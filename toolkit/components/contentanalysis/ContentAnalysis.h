@@ -79,7 +79,8 @@ class ContentAnalysisLocalCopyInfo final
   ContentAnalysisLocalCopyInfo(uint32_t aState, int32_t aSequenceNumber,
                                nsITransferable* aTransferable,
                                nsIPrincipal* aSourcePrincipal,
-                               const nsACString& aWarnRequestToken);
+                               const nsACString& aWarnRequestToken,
+                               const nsAString& aRuleMessage);
 
  private:
   virtual ~ContentAnalysisLocalCopyInfo() = default;
@@ -88,6 +89,7 @@ class ContentAnalysisLocalCopyInfo final
   nsString mPreview;
   nsString mSourceHost;
   nsCString mWarnRequestToken;
+  nsString mRuleMessage;
 };
 
 class ContentAnalysisRequest final : public nsIContentAnalysisRequest {

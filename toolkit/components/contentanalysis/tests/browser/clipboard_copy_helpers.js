@@ -177,9 +177,9 @@ function execCommandCopy(browser) {
 async function runCopy(
   mockCA,
   browser,
-  { verdict, holdVerdict, showDialogs, returnsAtOnce = true }
+  { verdict, holdVerdict, showDialogs, returnsAtOnce = true, ruleMessage }
 ) {
-  mockCA.setupForTest(verdict, holdVerdict, showDialogs);
+  mockCA.setupForTest(verdict, holdVerdict, showDialogs, ruleMessage);
   let inRequest = new Promise(resolve => {
     mockCA.eventTarget.addEventListener("inAnalyzeContentRequest", resolve, {
       once: true,
@@ -207,10 +207,15 @@ async function copyFromPage(
   mockCA,
   browser,
   verdict,
-  { showDialogs = true } = {}
+  { showDialogs = true, ruleMessage } = {}
 ) {
   setClipboardText(PREVIOUS_CLIPBOARD_TEXT);
-  await runCopy(mockCA, browser, { verdict, holdVerdict: false, showDialogs });
+  await runCopy(mockCA, browser, {
+    verdict,
+    holdVerdict: false,
+    showDialogs,
+    ruleMessage,
+  });
   await waitForCACalls(mockCA, 1);
 }
 
