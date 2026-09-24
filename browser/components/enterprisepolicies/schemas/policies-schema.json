@@ -1050,7 +1050,8 @@
             },
             "ClipboardCopy": {
               "Enabled": false,
-              "PlainTextOnly": true
+              "PlainTextOnly": true,
+              "KeepBlockedDataForSamePage": true
             },
             "Download": {
               "Enabled": false
@@ -1140,6 +1141,14 @@
                 },
                 "PlainTextOnly": {
                   "type": "boolean"
+                },
+                "KeepBlockedDataForSamePage": {
+                  "type": "boolean",
+                  "x-compatibility": {
+                    "firefox": { "version_added": false },
+                    "firefox_esr": { "version_added": false },
+                    "firefox_enterprise": { "version_added": "163" }
+                  }
                 }
               }
             },
