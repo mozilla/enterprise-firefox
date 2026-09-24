@@ -341,6 +341,11 @@ interface nsIContentAnalysisLocalCopyInfo : nsISupports
   // Identifies the undecided warning for respondToWarnDialog(); empty unless
   // state is WARN.
   readonly attribute ACString warnRequestToken;
+
+  // The admin-authored message from the rule that warned about or blocked the
+  // copy (see nsIContentAnalysisResponse.ruleMessage); empty if the rule
+  // supplied none, or while state is PENDING.
+  readonly attribute AString ruleMessage;
 };
 
 [scriptable, uuid(61497587-2bba-4a88-acd3-3fbb2cedf163)]

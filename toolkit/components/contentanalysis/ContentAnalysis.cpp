@@ -3826,10 +3826,12 @@ static void GetLocalCopyPreviewText(nsITransferable* aTransferable,
 
 ContentAnalysisLocalCopyInfo::ContentAnalysisLocalCopyInfo(
     uint32_t aState, int32_t aSequenceNumber, nsITransferable* aTransferable,
-    nsIPrincipal* aSourcePrincipal, const nsACString& aWarnRequestToken)
+    nsIPrincipal* aSourcePrincipal, const nsACString& aWarnRequestToken,
+    const nsAString& aRuleMessage)
     : mState(aState),
       mSequenceNumber(aSequenceNumber),
-      mWarnRequestToken(aWarnRequestToken) {
+      mWarnRequestToken(aWarnRequestToken),
+      mRuleMessage(aRuleMessage) {
   GetLocalCopyPreviewText(aTransferable, kLocalCopyPreviewGraphemes, mPreview);
   if (aSourcePrincipal) {
     nsAutoCString host;
@@ -3861,6 +3863,11 @@ NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetSourceHost(
 NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetWarnRequestToken(
     nsACString& aWarnRequestToken) {
   aWarnRequestToken = mWarnRequestToken;
+  return NS_OK;
+}
+NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetRuleMessage(
+    nsAString& aRuleMessage) {
+  aRuleMessage = mRuleMessage;
   return NS_OK;
 }
 
