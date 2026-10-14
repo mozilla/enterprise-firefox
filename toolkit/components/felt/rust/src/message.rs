@@ -65,7 +65,9 @@ pub enum FeltMessage {
     /// unconditionally on the first IPC handshake, ahead of
     /// `AccessToken` / `Ready`.
     PrimarySecret(String),
-    RefreshTokens,
+    RefreshTokens {
+        network_loss_enforced: bool,
+    },
     TokenRefreshResult {
         access_token: String,
         expires_at: i64,

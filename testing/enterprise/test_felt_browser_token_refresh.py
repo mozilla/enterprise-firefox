@@ -31,7 +31,7 @@ class BrowserTokenRefresh(FeltTests):
         driver = self.get_driver(Environment.FIREFOX)
         driver.set_context("chrome")
         try:
-            driver.execute_script("Services.felt.refreshTokens();")
+            driver.execute_script("Services.felt.refreshTokens(false);")
         except Exception:
             # refreshTokens() triggers an async IPC message to Felt and may throw
             # before the refresh completes. The exception is expected and harmless.
