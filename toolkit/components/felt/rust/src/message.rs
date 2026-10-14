@@ -66,6 +66,11 @@ pub enum FeltMessage {
     /// `AccessToken` / `Ready`.
     PrimarySecret(String),
     RefreshTokens,
+    TokenRefreshResult {
+        access_token: String,
+        expires_at: i64,
+        error: String,
+    },
     FeltReady(u32),
     OpenURL((String, i32, Option<FocusHint>)),
     RestartForced,
@@ -91,4 +96,4 @@ pub enum FocusHint {
     Timestamp(u32),
 }
 
-pub const FELT_IPC_VERSION: u32 = 17;
+pub const FELT_IPC_VERSION: u32 = 18;

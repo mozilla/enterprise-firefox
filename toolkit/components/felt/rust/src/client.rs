@@ -572,6 +572,23 @@ impl FeltClientThread {
                                     trace!("FeltClientThread::felt_client::ipc_loop(): UpdateReady");
                                     utils::notify_observers("felt-update-ready".to_string());
                                 },
+                                Ok(FeltMessage::TokenRefreshResult { access_token, expires_at, error }) => {
+                                    // Stored here rather than by the observer so a later
+                                    // AccessToken message cannot be overwritten by this older one.
+                                    let error = if !error.is_empty() {
+                                        error
+                                    } else if let Ok(mut tokens) = TOKENS.write() {
+                                        *tokens = Tokens { access_token, refresh_token: String::default(), expires_at };
+                                        error
+                                    } else {
+                                        trace!("FeltClientThread::felt_client::ipc_loop(): ERROR setting refreshed access token");
+                                        "Failed to store the refreshed token".to_string()
+                                    };
+                                    let payload = serde_json::json!({
+                                        "error": error,
+                                    }).to_string();
+                                    utils::notify_observers_with_payload("felt-firefox-token-refresh-result".to_string(), Some(payload));
+                                }
                                 Ok(FeltMessage::AccessToken((access_token, expires_at))) => {
                                     if let Ok(mut tokens) = TOKENS.write() {
                                         *tokens = Tokens { access_token, refresh_token: String::default(), expires_at };

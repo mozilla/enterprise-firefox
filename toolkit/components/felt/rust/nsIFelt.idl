@@ -92,6 +92,9 @@ interface nsIFelt : nsISupports {
   void refreshTokens();
 
   [must_use]
+  void completeTokenRefresh(in ACString error);
+
+  [must_use]
   ACString getRefreshToken();
 
   [must_use]

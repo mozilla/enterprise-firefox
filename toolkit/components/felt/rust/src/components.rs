@@ -314,6 +314,23 @@ impl FeltXPCOM {
         }
     }
 
+    xpcom_method!(complete_token_refresh => CompleteTokenRefresh(error: *const nsACString));
+    fn complete_token_refresh(&self, error: &nsACString) -> Result<(), nserror::nsresult> {
+        let error = error.to_string();
+        let (access_token, expires_at) = if error.is_empty() {
+            let tokens = TOKENS.read().map_err(|_| NS_ERROR_FAILURE)?;
+            (tokens.access_token.clone(), tokens.expires_at)
+        } else {
+            (String::new(), 0)
+        };
+        self.send(FeltMessage::TokenRefreshResult {
+            access_token,
+            expires_at,
+            error,
+        })
+        .to_result()
+    }
+
     xpcom_method!(get_refresh_token => GetRefreshToken() -> nsACString);
     fn get_refresh_token(&self) -> Result<nsCString, nserror::nsresult> {
         let t = TOKENS.read().map_err(|_| NS_ERROR_FAILURE)?;
