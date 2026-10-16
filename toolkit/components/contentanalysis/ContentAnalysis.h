@@ -78,7 +78,8 @@ class ContentAnalysisLocalCopyInfo final
   // aState is one of the nsIContentAnalysisLocalCopyInfo state constants.
   ContentAnalysisLocalCopyInfo(uint32_t aState, int32_t aSequenceNumber,
                                nsITransferable* aTransferable,
-                               nsIPrincipal* aSourcePrincipal);
+                               nsIPrincipal* aSourcePrincipal,
+                               const nsACString& aWarnRequestToken);
 
  private:
   virtual ~ContentAnalysisLocalCopyInfo() = default;
@@ -86,6 +87,7 @@ class ContentAnalysisLocalCopyInfo final
   int32_t mSequenceNumber;
   nsString mPreview;
   nsString mSourceHost;
+  nsCString mWarnRequestToken;
 };
 
 class ContentAnalysisRequest final : public nsIContentAnalysisRequest {
@@ -266,10 +268,13 @@ class ContentAnalysis final : public nsIContentAnalysis,
   // global clipboard should be checked -- see nsBaseClipboard::SetData.
   // aKeptLocally says whether the clipboard is keeping the copy locally while
   // the verdict is pending; it is reported to observers on the requests as
-  // nsIContentAnalysisRequest::clipboardCopyKeptLocally.
+  // nsIContentAnalysisRequest::clipboardCopyKeptLocally. aUserActionId is set
+  // to the user action ID of the check, for CancelClipboardCopy, or left empty
+  // if no check was started.
   static void CheckClipboardCopyContentAnalysis(
       mozilla::dom::WindowGlobalParent* aWindow, nsITransferable* aTransferable,
-      bool aKeptLocally, ContentAnalysisCallback* aResolver);
+      bool aKeptLocally, ContentAnalysisCallback* aResolver,
+      nsACString& aUserActionId);
 
   // Whether aRequesting is web content in the page whose top-level document
   // has inner window id aSourceTopInnerWindowId and whose document principal
@@ -278,6 +283,14 @@ class ContentAnalysis final : public nsIContentAnalysis,
   static bool IsSamePageAndSite(dom::WindowGlobalParent* aRequesting,
                                 uint64_t aSourceTopInnerWindowId,
                                 nsIPrincipal* aSourcePrincipal);
+
+  // Abandons the check of a clipboard copy, started by
+  // CheckClipboardCopyContentAnalysis, because the copy is gone (it was
+  // superseded, say): an undecided warn verdict is answered with "deny" and
+  // any verdicts still pending are cancelled, so no warning is issued for the
+  // copy later. Safe to call from the check's warnPending notification. No-op
+  // if nothing is outstanding for aUserActionId.
+  static void CancelClipboardCopy(const nsACString& aUserActionId);
 
   using FilesAllowedPromise = MozPromise<nsCOMArray<nsIFile>, nsresult, true>;
   // Checks the passed in files in "batch mode", meaning that all requests will
@@ -524,6 +537,8 @@ class ContentAnalysis final : public nsIContentAnalysis,
   };
   // Request token to warn response map.
   nsTHashMap<nsCString, WarnResponseData> mWarnResponseDataMap;
+  // The user action whose callback is being sent warnPending, if any.
+  nsCString mUserActionIdDeliveringWarn;
 
   std::vector<std::regex> mAllowUrlList;
   std::vector<std::regex> mDenyUrlList;
@@ -647,9 +662,12 @@ class ContentAnalysisCallback final : public nsIContentAnalysisCallback {
   NS_DECL_NSICONTENTANALYSISCALLBACK
   ContentAnalysisCallback(
       std::function<void(nsIContentAnalysisResult*)>&& aContentResponseCallback,
-      std::function<void(nsresult)>&& aErrorCallback)
+      std::function<void(nsresult)>&& aErrorCallback,
+      std::function<void(nsIContentAnalysisResponse*)>&& aWarnPendingCallback =
+          nullptr)
       : mContentResponseCallback(std::move(aContentResponseCallback)),
-        mErrorCallback(std::move(aErrorCallback)) {}
+        mErrorCallback(std::move(aErrorCallback)),
+        mWarnPendingCallback(std::move(aWarnPendingCallback)) {}
 
   explicit ContentAnalysisCallback(
       std::function<void(nsIContentAnalysisResult*)>&&
@@ -657,15 +675,7 @@ class ContentAnalysisCallback final : public nsIContentAnalysisCallback {
 
   // Wrap a given callback, in case it doesn't provide the guarantees that
   // this one does (such as checking that it is eventually called).
-  explicit ContentAnalysisCallback(nsIContentAnalysisCallback* aDecoratedCB) {
-    mContentResponseCallback = [decoratedCB = RefPtr{aDecoratedCB}](
-                                   nsIContentAnalysisResult* aResult) {
-      decoratedCB->ContentResult(aResult);
-    };
-    mErrorCallback = [decoratedCB = RefPtr{aDecoratedCB}](nsresult aRv) {
-      decoratedCB->Error(aRv);
-    };
-  }
+  explicit ContentAnalysisCallback(nsIContentAnalysisCallback* aDecoratedCB);
 
  private:
   virtual ~ContentAnalysisCallback() {
@@ -677,12 +687,14 @@ class ContentAnalysisCallback final : public nsIContentAnalysisCallback {
   void ClearCallbacks() {
     mContentResponseCallback = nullptr;
     mErrorCallback = nullptr;
+    mWarnPendingCallback = nullptr;
     mPromise = nullptr;
   }
 
   explicit ContentAnalysisCallback(dom::Promise* aPromise);
   std::function<void(nsIContentAnalysisResult*)> mContentResponseCallback;
   std::function<void(nsresult)> mErrorCallback;
+  std::function<void(nsIContentAnalysisResponse*)> mWarnPendingCallback;
   RefPtr<dom::Promise> mPromise;
   friend class ContentAnalysis;
 };

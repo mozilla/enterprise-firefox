@@ -245,3 +245,9 @@ preonboarding-enterprise-title = Welcome to { -brand-short-name }
 # Variant of preonboarding-subtitle (preonboarding.ftl), without the statement
 # about sending data to Mozilla, since data collection is managed by the organization.
 preonboarding-enterprise-subtitle = By continuing, you agree to the { -brand-product-name } Terms of Use and our Privacy Notice. Contact your administrator to learn more about your organization’s data policies.
+
+# Written to the system clipboard in place of content that the user's data
+# protection software flagged, until the user releases it from the data loss
+# prevention panel (content-analysis-panel-title2 in browser.ftl) or it is
+# superseded.
+contentanalysis-clipboard-copy-warn-replacement = Your organization’s data protection software flagged this content. To use it anyway, open the DLP panel in { -brand-short-name } and choose Release.
