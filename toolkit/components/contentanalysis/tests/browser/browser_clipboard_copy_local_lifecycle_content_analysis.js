@@ -492,10 +492,16 @@ add_task(async function testOtherWriteSupersedesPendingCopy() {
       "the pending copy is kept for the page"
     );
 
+    let agentCancelCalls = mockCA.agentCancelCalls;
     let changed = TestUtils.topicObserved("clipboard-local-copy-changed");
     setClipboardText(EXTERNAL_CLIPBOARD_TEXT);
     await changed;
     ok(!getLocalCopyInfo(mockCA), "the write dropped the pending copy");
+    is(
+      mockCA.agentCancelCalls,
+      agentCancelCalls + 1,
+      "the write cancelled the copy's request to the agent"
+    );
 
     let responded = TestUtils.topicObserved("dlp-response");
     releaseCopyVerdict(mockCA, /* allow */ true);

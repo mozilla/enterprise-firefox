@@ -11,6 +11,7 @@
 #include "GMPUtils.h"  // ToHexString
 #include "MainThreadUtils.h"
 #include "mozilla/AppShutdown.h"
+#include "mozilla/AutoRestore.h"
 #include "mozilla/Components.h"
 #include "mozilla/dom/BrowserParent.h"
 #include "mozilla/dom/CanonicalBrowsingContext.h"
@@ -1089,6 +1090,42 @@ void ContentAnalysis::CachedClipboardResponse::SetCachedResponse(
 }
 
 /* static */
+void ContentAnalysis::CancelClipboardCopy(const nsACString& aUserActionId) {
+  AssertIsOnMainThread();
+  RefPtr<ContentAnalysis> self = GetContentAnalysisFromService();
+  if (!self || aUserActionId.IsEmpty()) {
+    return;
+  }
+  if (self->mUserActionIdDeliveringWarn == aUserActionId) {
+    // We have not finished handling the warn verdict, so answering it now
+    // would issue the response twice.
+    NS_DispatchToCurrentThread(
+        NS_NewRunnableFunction("ContentAnalysis::CancelClipboardCopy",
+                               [userActionId = nsCString(aUserActionId)]() {
+                                 CancelClipboardCopy(userActionId);
+                               }));
+    return;
+  }
+  LOGD("CancelClipboardCopy | userActionId: %s",
+       PromiseFlatCString(aUserActionId).get());
+
+  AutoTArray<nsCString, 1> warnTokens;
+  for (const auto& entry : self->mWarnResponseDataMap) {
+    if (entry.GetData().mUserActionId == aUserActionId) {
+      warnTokens.AppendElement(entry.GetKey());
+    }
+  }
+  for (const auto& token : warnTokens) {
+    self->RespondToWarnDialogInternal(token, /* aAllowContent */ false,
+                                      /* aFromCancel */ true);
+  }
+  // Denying a warning blocks, and so cancels, the whole user action.
+  if (self->mUserActionMap.Contains(aUserActionId)) {
+    self->CancelRequestsByUserAction(aUserActionId);
+  }
+}
+
+/* static */
 bool ContentAnalysis::IsSamePageAndSite(dom::WindowGlobalParent* aRequesting,
                                         uint64_t aSourceTopInnerWindowId,
                                         nsIPrincipal* aSourcePrincipal) {
@@ -1425,6 +1462,16 @@ void ContentAnalysis::HandleResponseFromAgent(
   }
   nsCString userActionId;
   MOZ_ALWAYS_SUCCEEDS(aResponse->GetUserActionId(userActionId));
+  if (aResponse->GetAction() == nsIContentAnalysisResponse::Action::eWarn &&
+      !mUserActionMap.Contains(userActionId)) {
+    // The request was cancelled, so nobody is left to answer the warning.
+    // Holding it for an answer would also mean never acknowledging it.
+    LOGD(
+        "Denying warn verdict for cancelled user action %s | request token: "
+        "%s",
+        userActionId.get(), requestToken.get());
+    aResponse->ResolveWarnAction(/* aAllowContent */ false);
+  }
   NotifyObserversAndMaybeIssueResponseFromAgent(
       aResponse, std::move(userActionId), aAutoAcknowledge);
 }
@@ -1441,9 +1488,22 @@ void ContentAnalysis::NotifyResponseObservers(
     nsCString requestToken;
     MOZ_ALWAYS_SUCCEEDS(aResponse->GetRequestToken(requestToken));
 
+    nsCOMPtr<nsIContentAnalysisCallback> callback;
+    if (auto entry = mUserActionMap.Lookup(aUserActionId)) {
+      callback = entry->mCallback;
+    }
+
+    nsCString userActionId(aUserActionId);
     mWarnResponseDataMap.InsertOrUpdate(
         requestToken, WarnResponseData{aResponse, std::move(aUserActionId),
                                        aAutoAcknowledge, aIsTimeout});
+    // Tell the caller only once the verdict is stored, so that it can
+    // respond to it from this notification.
+    if (callback) {
+      AutoRestore<nsCString> restoreDelivering(mUserActionIdDeliveringWarn);
+      mUserActionIdDeliveringWarn = userActionId;
+      callback->WarnPending(aResponse);
+    }
   }
 
   nsCOMPtr<nsIObserverService> obsServ =
@@ -2059,6 +2119,16 @@ ContentAnalysis::MultipartRequestCallback::Error(nsresult aRv) {
   mResponded = true;
   mCallback->Error(aRv);
   CancelRequests();
+  return NS_OK;
+}
+
+NS_IMETHODIMP
+ContentAnalysis::MultipartRequestCallback::WarnPending(
+    nsIContentAnalysisResponse* aResponse) {
+  MOZ_ASSERT(NS_IsMainThread());
+  if (!mResponded) {
+    mCallback->WarnPending(aResponse);
+  }
   return NS_OK;
 }
 
@@ -2987,7 +3057,7 @@ static nsresult CheckClipboard(
     nsITransferable* aTransferable,
     mozilla::dom::WindowGlobalParent* aWindowGlobal,
     mozilla::dom::WindowGlobalParent* aSourceWindowGlobal,
-    bool aKeptLocally = false) {
+    bool aKeptLocally = false, nsACString* aUserActionId = nullptr) {
   MOZ_ASSERT(aReason == nsIContentAnalysisRequest::Reason::eClipboardCopy ||
              aReason == nsIContentAnalysisRequest::Reason::eClipboardPaste);
   const bool useCache =
@@ -3016,6 +3086,10 @@ static nsresult CheckClipboard(
   auto request = MakeRefPtr<ContentAnalysisRequest>(
       TextAnalysisTypeForReason(aReason), aReason, aTransferable, aWindowGlobal,
       aSourceWindowGlobal, aKeptLocally);
+  if (aUserActionId) {
+    *aUserActionId = GenerateUUID();
+    request->SetUserActionId(*aUserActionId);
+  }
 
   // Don't use the cache if the request can store to the cache -- that
   // is an indication that this is a separate operation from the previous
@@ -3130,7 +3204,9 @@ void ContentAnalysis::CheckClipboardContentAnalysis(
 
 void ContentAnalysis::CheckClipboardCopyContentAnalysis(
     mozilla::dom::WindowGlobalParent* aWindow, nsITransferable* aTransferable,
-    bool aKeptLocally, ContentAnalysisCallback* aResolver) {
+    bool aKeptLocally, ContentAnalysisCallback* aResolver,
+    nsACString& aUserActionId) {
+  aUserActionId.Truncate();
   // Make sure we call aResolver on error.  Use the current value of
   // noCAResult.
   NoContentAnalysisResult noCAResult =
@@ -3163,7 +3239,8 @@ void ContentAnalysis::CheckClipboardCopyContentAnalysis(
   CheckClipboard(aResolver, nsIContentAnalysisRequest::Reason::eClipboardCopy,
                  Nothing() /* aClipboardSequenceNumber */,
                  false /* aStoreInCache */, aTransferable, aWindow,
-                 aWindow /* aSourceWindowGlobal */, aKeptLocally);
+                 aWindow /* aSourceWindowGlobal */, aKeptLocally,
+                 &aUserActionId);
 
   issueNoAnalysisResponse.release();
 }
@@ -3623,6 +3700,20 @@ NS_IMETHODIMP ContentAnalysis::MakeResponseForTest(
   return NS_OK;
 }
 
+NS_IMETHODIMP ContentAnalysis::TestOnlyDeliverWarnVerdict(
+    const nsACString& aToken, const nsACString& aUserActionId,
+    const nsAString& aRuleMessage) {
+  MOZ_ASSERT(NS_IsMainThread());
+  // Not synthetic so dialogs will show in tests.
+  auto response = MakeRefPtr<ContentAnalysisResponse>(
+      nsIContentAnalysisResponse::Action::eWarn, aToken, aUserActionId);
+  response->SetRuleMessage(aRuleMessage);
+  // No agent sent this, so there is no one to acknowledge it to.
+  response->DoNotAcknowledge();
+  HandleResponseFromAgent(response, /* aAutoAcknowledge */ false);
+  return NS_OK;
+}
+
 NS_IMETHODIMP ContentAnalysisCallback::ContentResult(
     nsIContentAnalysisResult* aResult) {
   LOGD("[%p] Called ContentAnalysisCallback::ContentResult", this);
@@ -3654,8 +3745,33 @@ NS_IMETHODIMP ContentAnalysisCallback::Error(nsresult aError) {
   return NS_OK;
 }
 
+NS_IMETHODIMP ContentAnalysisCallback::WarnPending(
+    nsIContentAnalysisResponse* aResponse) {
+  // Still need to call contentResult() after a final response,
+  // so the callbacks are left in place.
+  if (mWarnPendingCallback) {
+    mWarnPendingCallback(aResponse);
+  }
+  return NS_OK;
+}
+
 ContentAnalysisCallback::ContentAnalysisCallback(dom::Promise* aPromise)
     : mPromise(aPromise) {}
+
+ContentAnalysisCallback::ContentAnalysisCallback(
+    nsIContentAnalysisCallback* aDecoratedCB) {
+  mContentResponseCallback =
+      [decoratedCB = RefPtr{aDecoratedCB}](nsIContentAnalysisResult* aResult) {
+        decoratedCB->ContentResult(aResult);
+      };
+  mErrorCallback = [decoratedCB = RefPtr{aDecoratedCB}](nsresult aRv) {
+    decoratedCB->Error(aRv);
+  };
+  mWarnPendingCallback = [decoratedCB = RefPtr{aDecoratedCB}](
+                             nsIContentAnalysisResponse* aResponse) {
+    decoratedCB->WarnPending(aResponse);
+  };
+}
 
 // How many characters (grapheme clusters) of a locally kept copy's text the
 // DLP panel shows. Note that we don't want to show too much here because the
@@ -3710,8 +3826,10 @@ static void GetLocalCopyPreviewText(nsITransferable* aTransferable,
 
 ContentAnalysisLocalCopyInfo::ContentAnalysisLocalCopyInfo(
     uint32_t aState, int32_t aSequenceNumber, nsITransferable* aTransferable,
-    nsIPrincipal* aSourcePrincipal)
-    : mState(aState), mSequenceNumber(aSequenceNumber) {
+    nsIPrincipal* aSourcePrincipal, const nsACString& aWarnRequestToken)
+    : mState(aState),
+      mSequenceNumber(aSequenceNumber),
+      mWarnRequestToken(aWarnRequestToken) {
   GetLocalCopyPreviewText(aTransferable, kLocalCopyPreviewGraphemes, mPreview);
   if (aSourcePrincipal) {
     nsAutoCString host;
@@ -3738,6 +3856,11 @@ NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetPreview(nsAString& aPreview) {
 NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetSourceHost(
     nsAString& aSourceHost) {
   aSourceHost = mSourceHost;
+  return NS_OK;
+}
+NS_IMETHODIMP ContentAnalysisLocalCopyInfo::GetWarnRequestToken(
+    nsACString& aWarnRequestToken) {
+  aWarnRequestToken = mWarnRequestToken;
   return NS_OK;
 }
 

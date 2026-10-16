@@ -218,3 +218,9 @@ data-collection-backlogged-crash-reports-enterprise =
     .label = Automatically send crash reports
     .description = Crash reports help your organization diagnose and fix issues with the browser. Reports may include personal or sensitive data.
     .accesskey = c
+
+# Written to the system clipboard in place of content that the user's data
+# protection software flagged, until the user releases it from the data loss
+# prevention panel (content-analysis-panel-title2 in browser.ftl) or it is
+# superseded.
+contentanalysis-clipboard-copy-warn-replacement = Your organization’s data protection software flagged this content. To use it anyway, open the DLP panel in { -brand-short-name } and choose Release.

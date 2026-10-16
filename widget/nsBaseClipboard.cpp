@@ -34,6 +34,7 @@
 #include "nsIPrincipal.h"
 #include "nsIPromptService.h"
 #include "nsISupportsPrimitives.h"
+#include "nsThreadUtils.h"
 #include "nsXPCOM.h"
 
 using mozilla::GenericPromise;
@@ -241,7 +242,11 @@ already_AddRefed<nsITransferable> CreateCopyPlaceholder(
     mozilla::IgnoredErrorResult rv;
     nsTArray<nsCString> resIds = {
         "branding/brand.ftl"_ns,
-        "toolkit/contentanalysis/contentanalysis.ftl"_ns};
+        "toolkit/contentanalysis/contentanalysis.ftl"_ns,
+#ifdef MOZ_ENTERPRISE
+        "toolkit/enterprise/enterprise.ftl"_ns,
+#endif
+    };
     RefPtr<mozilla::intl::Localization> l10n =
         mozilla::intl::Localization::Create(resIds, /* aSync */ true);
     l10n->FormatValueSync(aL10nId, {}, message, rv);
@@ -547,6 +552,13 @@ void nsBaseClipboard::OnKeptCopyDropped(PendingCopy* aPendingCopy) {
     mPendingCopy = nullptr;
     aPendingCopy->Complete(NS_ERROR_ABORT);
   }
+  // Nobody is left to act on a verdict or answer a warning, so the check is
+  // cancelled. An undecided warning is denied, so the agent hears "denied".
+  // Either way, the resulting verdict finds the copy superseded.
+  MOZ_CLIPBOARD_LOG("%s: cancelling content analysis of the copy %s",
+                    __FUNCTION__, aPendingCopy->mUserActionId.get());
+  mozilla::contentanalysis::ContentAnalysis::CancelClipboardCopy(
+      aPendingCopy->mUserActionId);
   NotifyKeptCopyChanged();
 }
 
@@ -573,6 +585,9 @@ nsBaseClipboard::GetKeptCopyInfo() {
     case PendingCopy::KeptState::ePending:
       state = nsIContentAnalysisLocalCopyInfo::PENDING;
       break;
+    case PendingCopy::KeptState::eWarn:
+      state = nsIContentAnalysisLocalCopyInfo::WARN;
+      break;
     case PendingCopy::KeptState::eBlocked:
       state = nsIContentAnalysisLocalCopyInfo::BLOCKED;
       break;
@@ -580,7 +595,10 @@ nsBaseClipboard::GetKeptCopyInfo() {
   return mozilla::MakeAndAddRef<
       mozilla::contentanalysis::ContentAnalysisLocalCopyInfo>(
       state, mCaches[kGlobalClipboard]->GetKeptCopySequenceNumber(),
-      keptCopy->mTransferable, principal);
+      keptCopy->mTransferable, principal,
+      state == nsIContentAnalysisLocalCopyInfo::WARN
+          ? keptCopy->mWarnRequestToken
+          : EmptyCString());
 }
 
 void nsBaseClipboard::OnCopyContentAnalysisResult(ClipboardType aWhichClipboard,
@@ -590,11 +608,7 @@ void nsBaseClipboard::OnCopyContentAnalysisResult(ClipboardType aWhichClipboard,
   // We only analyze copies to the global clipboard
   MOZ_ASSERT(aWhichClipboard == kGlobalClipboard);
 
-  if (IsKept(aPendingCopy)) {
-    // Drops the kept data, superseding the copy, if the native clipboard has
-    // changed in the meantime.
-    GetKeptCopyIfValid(aWhichClipboard);
-  }
+  DropKeptCopyIfStale(aWhichClipboard);
 
   if (mPendingCopy != aPendingCopy) {
     // A write issued after this one already superseded it.  The newer write
@@ -639,6 +653,49 @@ void nsBaseClipboard::OnCopyContentAnalysisResult(ClipboardType aWhichClipboard,
   SetDataImpl(pendingCopy->mTransferable, pendingCopy->mOwner, aWhichClipboard,
               pendingCopy->mWindowContext, /* aCheckContentAnalysis */ false,
               [pendingCopy](nsresult aRv) { pendingCopy->Complete(aRv); });
+}
+
+void nsBaseClipboard::OnCopyContentAnalysisWarn(
+    ClipboardType aWhichClipboard, PendingCopy* aPendingCopy,
+    nsIContentAnalysisResponse* aResponse) {
+  MOZ_ASSERT(NS_IsMainThread());
+  MOZ_ASSERT(aWhichClipboard == kGlobalClipboard);
+
+  nsAutoCString token;
+  if (NS_FAILED(aResponse->GetRequestToken(token)) || token.IsEmpty()) {
+    return;
+  }
+
+  // A copy superseded before this cancelled its check, so ContentAnalysis
+  // does not warn about it. This may drop the copy, which does the same.
+  DropKeptCopyIfStale(aWhichClipboard);
+  if (!IsKept(aPendingCopy)) {
+    MOZ_CLIPBOARD_LOG("%s: copy was superseded, clipboard=%d", __FUNCTION__,
+                      aWhichClipboard);
+    return;
+  }
+  MOZ_ASSERT(mPendingCopy == aPendingCopy);
+
+  MOZ_CLIPBOARD_LOG("%s: copy warned by content analysis, clipboard=%d",
+                    __FUNCTION__, aWhichClipboard);
+  // The placeholder tells other applications (and other sites) where the
+  // content went; the copying page keeps pasting the real data.
+  if (!WriteCopyPlaceholderForKeptCopy(
+          "contentanalysis-clipboard-copy-warn-replacement"_ns)) {
+    // Answer the warning now rather than leave other applications the old
+    // clipboard contents; the resulting block verdict is handled as usual.
+    mozilla::contentanalysis::ContentAnalysis::CancelClipboardCopy(
+        aPendingCopy->mUserActionId);
+    return;
+  }
+  aPendingCopy->mKeptState = PendingCopy::KeptState::eWarn;
+  aPendingCopy->mWarnRequestToken = token;
+  NotifyKeptCopyChanged();
+  // From the page's point of view the copy happened: it is pasteable in the
+  // copying page, and the user may yet allow it everywhere. Matches the
+  // execCommand path, so a warned cut deletes its selection like an editor
+  // cut does.
+  aPendingCopy->Complete(NS_OK);
 }
 
 nsresult nsBaseClipboard::SetDataImpl(
@@ -718,6 +775,9 @@ nsresult nsBaseClipboard::SetDataImpl(
 
     const bool keptLocally =
         KeepsCopiesLocally() && KeepPendingCopyInClipboardCache();
+    // A kept copy need not hold up the page for a warning: the user answers
+    // it later from the Data protection panel. Otherwise the warning is left
+    // to the modal dialog and only its resolved verdict arrives here.
     auto callback =
         mozilla::MakeRefPtr<mozilla::contentanalysis::ContentAnalysisCallback>(
             [self = RefPtr{this}, aWhichClipboard,
@@ -734,10 +794,18 @@ nsresult nsBaseClipboard::SetDataImpl(
               self->OnCopyContentAnalysisResult(
                   aWhichClipboard, pendingCopy,
                   noResult->GetShouldAllowContent());
+            },
+            [self = RefPtr{this}, aWhichClipboard, pendingCopy,
+             keptLocally](nsIContentAnalysisResponse* aResponse) {
+              if (keptLocally) {
+                self->OnCopyContentAnalysisWarn(aWhichClipboard, pendingCopy,
+                                                aResponse);
+              }
             });
     mozilla::contentanalysis::ContentAnalysis::
         CheckClipboardCopyContentAnalysis(aWindowContext->Canonical(),
-                                          aTransferable, keptLocally, callback);
+                                          aTransferable, keptLocally, callback,
+                                          pendingCopy->mUserActionId);
     return NS_OK;
   }
 
@@ -2056,29 +2124,28 @@ bool nsBaseClipboard::CanReadWebCustomFormats(
   return dataPrincipal && aRequestingPrincipal->Subsumes(dataPrincipal);
 }
 
-nsBaseClipboard::PendingCopy* nsBaseClipboard::GetKeptCopyIfValid(
-    ClipboardType aClipboardType) {
+void nsBaseClipboard::DropKeptCopyIfStale(ClipboardType aClipboardType) {
   MOZ_ASSERT(nsIClipboard::IsClipboardTypeSupported(aClipboardType));
 
   const mozilla::UniquePtr<ClipboardCache>& cache = mCaches[aClipboardType];
   PendingCopy* keptCopy = cache->GetKeptCopy();
   if (!keptCopy) {
-    return nullptr;
+    return;
   }
 
   auto changeCountOrError = GetNativeClipboardSequenceNumber(aClipboardType);
-  if (changeCountOrError.isErr()) {
-    return nullptr;
-  }
-
-  if (changeCountOrError.unwrap() != cache->GetKeptCopySequenceNumber() ||
+  if (changeCountOrError.isErr() ||
+      changeCountOrError.unwrap() != cache->GetKeptCopySequenceNumber() ||
       keptCopy->mWindowContext->TopWindowContext()->IsDiscarded()) {
     RefPtr<PendingCopy> droppedCopy = cache->DropKeptCopy();
     OnKeptCopyDropped(droppedCopy);
-    return nullptr;
   }
+}
 
-  return keptCopy;
+nsBaseClipboard::PendingCopy* nsBaseClipboard::GetKeptCopyIfValid(
+    ClipboardType aClipboardType) {
+  DropKeptCopyIfStale(aClipboardType);
+  return mCaches[aClipboardType]->GetKeptCopy();
 }
 
 nsBaseClipboard::PendingCopy* nsBaseClipboard::GetKeptCopyForReading(
