@@ -52,6 +52,13 @@ nsClipboardProxy::SetData(nsITransferable* aTransferable,
   // avoid deleting the selection for a blocked cut. These conditions mirror
   // nsBaseClipboard::NeedsCopyContentAnalysis so that copies the parent
   // wouldn't analyze anyway don't pay for a sync round trip.
+  //
+  // When the parent keeps the copied data for same-page paste while the
+  // verdict is pending, it answers as soon as the copy is kept, since a paste
+  // back into the same page can already get the data. The write still has to
+  // go through PClipboardContentAnalysis: reads go through it while content
+  // analysis is active, so a write sent through PContent could be overtaken by
+  // a paste that follows it.
   if (MOZ_UNLIKELY(nsIContentAnalysis::MightBeActive()) &&
       aWhichClipboard == nsIClipboard::kGlobalClipboard && aWindowContext &&
       mozilla::StaticPrefs::

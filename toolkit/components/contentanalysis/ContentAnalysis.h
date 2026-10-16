@@ -24,6 +24,7 @@
 class nsBaseClipboard;
 class nsIPrincipal;
 class nsIPrintSettings;
+class nsITransferable;
 class ContentAnalysisTest;
 class ContentAnalysisTelemetryTest;
 
@@ -67,6 +68,26 @@ class ContentAnalysisDiagnosticInfo final
   bool mIsBuiltInAgent;
 };
 
+// What the clipboard cache is keeping for a copying page, for the front end;
+// see nsIContentAnalysis::getLocalClipboardCopyInfo.
+class ContentAnalysisLocalCopyInfo final
+    : public nsIContentAnalysisLocalCopyInfo {
+ public:
+  NS_DECL_ISUPPORTS
+  NS_DECL_NSICONTENTANALYSISLOCALCOPYINFO
+  // aState is one of the nsIContentAnalysisLocalCopyInfo state constants.
+  ContentAnalysisLocalCopyInfo(uint32_t aState, int32_t aSequenceNumber,
+                               nsITransferable* aTransferable,
+                               nsIPrincipal* aSourcePrincipal);
+
+ private:
+  virtual ~ContentAnalysisLocalCopyInfo() = default;
+  uint32_t mState;
+  int32_t mSequenceNumber;
+  nsString mPreview;
+  nsString mSourceHost;
+};
+
 class ContentAnalysisRequest final : public nsIContentAnalysisRequest {
  public:
   NS_DECL_ISUPPORTS
@@ -78,12 +99,14 @@ class ContentAnalysisRequest final : public nsIContentAnalysisRequest {
                          OperationType aOperationType,
                          dom::WindowGlobalParent* aWindowGlobalParent,
                          dom::WindowGlobalParent* aSourceWindowGlobal = nullptr,
-                         nsCString&& aUserActionId = nsCString());
+                         nsCString&& aUserActionId = nsCString(),
+                         bool aClipboardCopyKeptLocally = false);
 
   ContentAnalysisRequest(AnalysisType aAnalysisType, Reason aReason,
                          nsITransferable* aTransferable,
                          dom::WindowGlobalParent* aWindowGlobal,
-                         dom::WindowGlobalParent* aSourceWindowGlobal);
+                         dom::WindowGlobalParent* aSourceWindowGlobal,
+                         bool aClipboardCopyKeptLocally = false);
 
   ContentAnalysisRequest(nsTArray<uint8_t> aPrintData, nsCOMPtr<nsIURI> aUrl,
                          nsString aPrinterName, Reason aReason,
@@ -167,6 +190,8 @@ class ContentAnalysisRequest final : public nsIContentAnalysisRequest {
   // if not in tests.
   bool mTestOnlyAlwaysSubmitToAgent = false;
 
+  bool mClipboardCopyKeptLocally = false;
+
   friend class ::ContentAnalysisTest;
   template <typename T, typename... Args>
   friend RefPtr<T> mozilla::MakeRefPtr(Args&&...);
@@ -239,9 +264,12 @@ class ContentAnalysis final : public nsIContentAnalysis,
   // Checks data that aWindow is writing to the clipboard. aWindow must be
   // non-null, and parent-process and chrome copies are not analyzed. Only the
   // global clipboard should be checked -- see nsBaseClipboard::SetData.
+  // aKeptLocally says whether the clipboard is keeping the copy locally while
+  // the verdict is pending; it is reported to observers on the requests as
+  // nsIContentAnalysisRequest::clipboardCopyKeptLocally.
   static void CheckClipboardCopyContentAnalysis(
       mozilla::dom::WindowGlobalParent* aWindow, nsITransferable* aTransferable,
-      ContentAnalysisCallback* aResolver);
+      bool aKeptLocally, ContentAnalysisCallback* aResolver);
 
   // Whether aRequesting is web content in the page whose top-level document
   // has inner window id aSourceTopInnerWindowId and whose document principal
@@ -451,6 +479,12 @@ class ContentAnalysis final : public nsIContentAnalysis,
   nsTHashMap<nsCString, UserActionData> mUserActionMap;
   void RemoveFromUserActionMap(nsCString&& aUserActionId);
 
+  // The one instance, for GetContentAnalysisFromService() when the component
+  // registration has been overridden (tests mock the service with a JS object
+  // that cannot stand in for this class). Not used once XPCOM shutdown has
+  // started, so a null result there still means we are shutting down.
+  static ContentAnalysis* sInstance;
+
   // The agent may respond to actions that we have canceled and we need to
   // remember how we handled them, whether it was to cancel (block) them,
   // or to issue a default response.
@@ -474,9 +508,11 @@ class ContentAnalysis final : public nsIContentAnalysis,
                            nsIContentAnalysisResponse::Action aAction);
 
    private:
-    Maybe<int32_t> mClipboardSequenceNumber;
+    // Avoid synchronization by making these main thread only
+    Maybe<int32_t> mClipboardSequenceNumber
+        MOZ_GUARDED_BY(sMainThreadCapability);
     nsTArray<std::pair<nsCOMPtr<nsIURI>, nsIContentAnalysisResponse::Action>>
-        mData;
+        mData MOZ_GUARDED_BY(sMainThreadCapability);
   };
   CachedClipboardResponse mCachedClipboardResponse;
 

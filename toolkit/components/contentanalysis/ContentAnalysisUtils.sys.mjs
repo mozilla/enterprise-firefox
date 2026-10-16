@@ -42,6 +42,7 @@ export const ContentAnalysisUtils = {
     return /** @type {nsIContentAnalysisRequest} */ ({
       QueryInterface: ChromeUtils.generateQI(["nsIContentAnalysisRequest"]),
       analysisType,
+      clipboardCopyKeptLocally: false,
       dataTransfer: undefined,
       email: undefined,
       fileNameForDisplay: undefined,
@@ -180,7 +181,8 @@ export const ContentAnalysisUtils = {
    * This works by taking over the copy and writing the text to the clipboard
    * on behalf of the page's window. nsBaseClipboard then treats it like any
    * copy from that page: it runs the content analysis check, and on block
-   * writes the placeholder notice.
+   * writes the placeholder notice (and, in Enterprise builds, keeps the data
+   * for pasting back into the same page).
    *
    * @param {Element} element The DOM element to monitor.
    * @param {CanonicalBrowsingContext} browsingContext The browsing context the

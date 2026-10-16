@@ -250,10 +250,23 @@ static RefPtr<SetClipboardPromise> SetClipboardImpl(
   // nsBaseClipboard runs the content analysis check itself and commits (or
   // replaces) the clipboard contents when the verdict arrives, so all that is
   // needed here is to hear about the final result.
+  //
+  // The exception is a copy kept for the copying page: it can already be
+  // pasted there, so the page need not wait for the verdict, and the copy
+  // succeeds whatever the verdict is (even one that arrives before
+  // SetDataWithCompletion returns). Answering only once the copy is kept,
+  // rather than not waiting at all, means that a paste that follows, which
+  // comes through this actor too, cannot overtake the copy.
   auto resultPromise = MakeRefPtr<SetClipboardPromise::Private>(__func__);
   clipboard->SetDataWithCompletion(
       trans, nullptr /* aOwner */, aWhichClipboard, window,
-      [resultPromise](nsresult aRv) { resultPromise->Resolve(aRv, __func__); });
+      [resultPromise, clipboard, trans](nsresult aRv) {
+        resultPromise->Resolve(clipboard->IsKeepingCopyOf(trans) ? NS_OK : aRv,
+                               __func__);
+      });
+  if (clipboard->IsKeepingCopyOf(trans)) {
+    resultPromise->Resolve(NS_OK, __func__);
+  }
   return resultPromise;
 }
 }  // namespace
