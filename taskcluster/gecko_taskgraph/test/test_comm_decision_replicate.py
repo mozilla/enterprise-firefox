@@ -160,6 +160,32 @@ def github_push_context(project="enterprise-firefox", branch="enterprise-main"):
     }
 
 
+def github_pull_request_context():
+    return {
+        "tasks_for": "github-pull-request",
+        "event": {
+            "action": "synchronize",
+            "pull_request": {
+                "number": 42,
+                "user": {"login": "someone"},
+                "base": {
+                    "repo": {"html_url": REPO, "name": "enterprise-firefox"},
+                    "ref": "enterprise-beta",
+                    "sha": BASE_REV,
+                },
+                "head": {
+                    "repo": {
+                        "html_url": "https://github.com/someone/enterprise-firefox"
+                    },
+                    "ref": "some-feature",
+                    "sha": REV,
+                },
+            },
+        },
+        "as_slugid": lambda name: DECISION_ID,
+    }
+
+
 def cron_context(job, branch):
     """The context of fxci-config's build_decision.cron.decision."""
     return {
@@ -193,6 +219,7 @@ SCENARIOS = {
     "push-beta": github_push_context(branch="enterprise-beta"),
     "push-release": github_push_context(branch="enterprise-release"),
     "push-try": github_push_context(project="enterprise-firefox-try", branch="main"),
+    "pull-request": github_pull_request_context(),
 }
 
 
@@ -552,6 +579,20 @@ def test_comm_decision_task_routes(monkeypatch, graph_config, queue):
     ]
 
 
+def test_comm_decision_task_pull_request(monkeypatch, graph_config, queue):
+    """A pull request builds against the Thunderbird ref of its base branch."""
+    _, params, comm_task = generate_comm_decision(
+        graph_config, queue, monkeypatch, SCENARIOS["pull-request"]
+    )
+    assert params["level"] == "1"
+    assert comm_task["payload"]["env"]["COMM_HEAD_REF"] == "refs/heads/beta"
+    assert comm_task["routes"] == [
+        "checks",
+        f"tc-treeherder.v2.enterprise-firefox-pr.{REV}",
+        f"index.enterprise.v2.enterprise-firefox-pr.revision.{REV}.taskgraph.comm-decision",
+    ]
+
+
 @pytest.mark.parametrize("job,branch", enterprise_cron_jobs())
 def test_comm_decision_task_cron(monkeypatch, graph_config, queue, job, branch):
     """The Enterprise cron jobs that generate the comm graph pass their options
@@ -650,8 +691,6 @@ def test_comm_decision_kind_outside_decision_task(monkeypatch, graph_config):
     "project,tasks_for",
     (
         ("enterprise-firefox", "action"),
-        # Only the Gecko graph of pull requests, restricted to linting.
-        ("enterprise-firefox", "github-pull-request"),
         ("mozilla-central", "github-push"),
         ("try", "github-push"),
     ),
