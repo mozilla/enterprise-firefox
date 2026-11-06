@@ -438,6 +438,11 @@ Thunderbird revision pinned in `.comm_rev.yml` and creates the Thunderbird
 graph in its own task group. It is indexed as
 `<trust-domain>.v2.<project>.revision.<rev>.taskgraph.comm-decision`.
 
+Actions on the comm graph run from a copy of the action task, which checks out
+Thunderbird. The `enterprise-release-promotion` action of the Gecko graph,
+which Treeherder triggers, also offers the Thunderbird Enterprise flavors: it
+runs them on the comm graph of the push.
+
 ## cron-bouncer-check
 
 Checks Bouncer (download.mozilla.org) uptake.

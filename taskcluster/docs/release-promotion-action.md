@@ -120,6 +120,11 @@ Currently, we're able to trigger this action via [Treeherder]; we sometimes use 
 
 This requires being signed in with the right scopes. On [Release Promotion Projects], there's a dropdown in the top right of a given revision. Choose `Custom Push Action`, then `Release Promotion`. The inputs are specifiable as raw yaml on the left hand column.
 
+On Enterprise Firefox repositories, Treeherder only offers the actions of the
+Firefox graph. Choose `Enterprise Release Promotion` there to promote a
+Thunderbird Enterprise release too: its `*_thunderbird_ent` flavors run on the
+Thunderbird graph of the push.
+
 (taskid-vs-taskgroupid)=
 
 ## Release promotion action taskId and taskGroupId

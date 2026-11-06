@@ -8,6 +8,10 @@ from gecko_taskgraph.util.attributes import (
     ENTERPRISE_PRODUCTS,
     ENTERPRISE_PROMOTION_PROJECTS,
 )
+from gecko_taskgraph.util.comm_decision import (
+    COMM_RELEASE_PROMOTION_FLAVORS,
+    ENTERPRISE_RELEASE_PROMOTION,
+)
 
 
 def is_enterprise_release_promotion_available(parameters):
@@ -15,18 +19,24 @@ def is_enterprise_release_promotion_available(parameters):
 
 
 def get_enterprise_flavors(graph_config):
-    return sorted(
+    flavors = {
         flavor
         for flavor, config in graph_config["release-promotion"]["flavors"].items()
         if config["product"] in ENTERPRISE_PRODUCTS
-    )
+    }
+    if not graph_config["project-repo-param-prefix"]:
+        # The Gecko graph also offers the flavors of its comm graph, which run
+        # there (see util/comm_decision.py): Treeherder only triggers actions
+        # from the Gecko decision task.
+        flavors.update(COMM_RELEASE_PROMOTION_FLAVORS)
+    return sorted(flavors)
 
 
 # Same callback as `release-promotion`, restricted to the enterprise products.
 # `permission` deliberately stays `release-promotion` so the existing
 # in-tree-action hook and its role are reused.
 register_callback_action(
-    name="enterprise-release-promotion",
+    name=ENTERPRISE_RELEASE_PROMOTION,
     title="Enterprise Release Promotion",
     symbol="${input.release_promotion_flavor}",
     description="Promote an enterprise release.",
@@ -34,7 +44,7 @@ register_callback_action(
     order=500,
     context=[],
     available=is_enterprise_release_promotion_available,
-    cb_name="enterprise-release-promotion",
+    cb_name=ENTERPRISE_RELEASE_PROMOTION,
     schema=lambda graph_config: {
         "type": "object",
         "properties": {
@@ -59,7 +69,9 @@ register_callback_action(
                 "title": "Optional: revision to promote",
                 "description": (
                     "Optional: the revision to promote. Defaults to the "
-                    "revision this action was triggered from."
+                    "revision this action was triggered from. For Thunderbird, "
+                    "a revision of this repository, which pins the Thunderbird "
+                    "one."
                 ),
             },
             "previous_graph_ids": {

@@ -9,7 +9,9 @@ import pytest
 from mozunit import main
 from taskgraph.parameters import Parameters
 
+from gecko_taskgraph.actions import registry
 from gecko_taskgraph.util import comm_decision
+from gecko_taskgraph.util import taskgraph as util_taskgraph
 
 DECISION_ID = "DDDDDDDDDDDDDDDDDDDDDD"
 COMM_DECISION_ID = "XXXXXXXXXXXXXXXXXXXXXX"
@@ -350,6 +352,155 @@ def test_no_redirect_on_gecko_graph(monkeypatch, task_definitions):
     assert not comm_decision.redirect_action_to_child_graph(
         "taskcluster", DECISION_ID, None, PARAMS
     )
+
+
+def test_find_decision_task_child(monkeypatch, graph_config):
+    found = []
+    monkeypatch.setattr(
+        util_taskgraph, "find_task_id", lambda index: found.append(index) or "id"
+    )
+    util_taskgraph.find_decision_task(COMM_PARAMS, graph_config)
+    util_taskgraph.find_decision_task(PARAMS, graph_config)
+    assert found == [
+        f"{CHILD_INDEX}-decision",
+        f"enterprise.v2.enterprise-firefox.revision.{REV}.taskgraph.decision",
+    ]
+
+
+def test_child_actions_json(graph_config):
+    """The actions of a child graph use the top-level repository's hooks."""
+    comm_config = copy.deepcopy(graph_config)
+    comm_config._config["project-repo-param-prefix"] = "comm_"
+    actions = registry.render_actions_json(
+        Parameters(strict=False, **COMM_PARAMS), comm_config, COMM_DECISION_ID
+    )["actions"]
+    gecko_actions = registry.render_actions_json(
+        Parameters(strict=False, **PARAMS), graph_config, DECISION_ID
+    )["actions"]
+    action = actions[0]
+    assert action["hookId"] == gecko_actions[0]["hookId"]
+    decision = action["hookPayload"]["decision"]
+    assert decision["action"]["taskGroupId"] == COMM_DECISION_ID
+    assert decision["repository"] == {
+        "url": PARAMS["head_repository"],
+        "project": "enterprise-firefox",
+        "level": "3",
+        "base_url": PARAMS["base_repository"],
+    }
+    assert decision["push"]["revision"] == REV
+    assert decision["push"]["base_revision"] == PARAMS["base_rev"]
+
+
+def test_child_graph_at_revision():
+    other = "0123456789abcdef0123456789abcdef01234567"
+    assert comm_decision.child_graph_at_revision(COMM_PARAMS["child_graph"], other) == {
+        "project": "enterprise-firefox",
+        "index": f"enterprise.v2.enterprise-firefox.revision.{other}.taskgraph.comm",
+    }
+
+
+@pytest.mark.parametrize(
+    "label_to_taskid,expected",
+    (
+        # A redirected action task: its graph only has the comm action task.
+        ({"comm-action": COMM_TASK_ID}, COMM_TASK_ID),
+        # A comm action task, or a decision task.
+        ({"build-linux64/opt": COMM_TASK_ID}, ACTION_ID),
+        ({}, ACTION_ID),
+    ),
+)
+def test_get_child_action_task_id(monkeypatch, label_to_taskid, expected):
+    monkeypatch.setattr(
+        comm_decision,
+        "get_artifact",
+        lambda task_id, name: {
+            (ACTION_ID, "public/label-to-taskid.json"): label_to_taskid
+        }[(task_id, name)],
+    )
+    assert comm_decision.get_child_action_task_id(ACTION_ID) == expected
+
+
+@pytest.fixture
+def run_release_promotion(monkeypatch, graph_config):
+    """Run the release promotion callback on a graph with `params`, and return
+    the decision task ids it looked up and the task ids of the previous graphs
+    it read."""
+    from gecko_taskgraph.actions import release_promotion  # noqa: PLC0415
+
+    found, read = [], []
+
+    def get_artifact(task_id, name):
+        read.append(task_id)
+        return {} if name == "public/full-task-graph.json" else dict(COMM_PARAMS)
+
+    monkeypatch.setenv("TASK_ID", COMM_TASK_ID)
+    monkeypatch.setattr(
+        util_taskgraph,
+        "find_task_id",
+        lambda index: found.append(index) or COMM_DECISION_ID,
+    )
+    monkeypatch.setattr(release_promotion, "get_artifact", get_artifact)
+    monkeypatch.setattr(
+        comm_decision,
+        "get_artifact",
+        lambda task_id, name: (
+            {"comm-action": COMM_TASK_ID}
+            if task_id == ACTION_ID
+            else {"build-linux64/opt": "B"}
+        ),
+    )
+    monkeypatch.setattr(
+        release_promotion, "list_task_group_incomplete_tasks", lambda _: []
+    )
+    monkeypatch.setattr(
+        release_promotion, "find_existing_tasks_from_previous_kinds", lambda *args: {}
+    )
+    monkeypatch.setattr(
+        release_promotion,
+        "get_partner_url_config",
+        lambda *args: {"enterprise-repack": "git@github.com:org/manifests.git"},
+    )
+    monkeypatch.setattr(
+        release_promotion, "get_release_partner_config", lambda *args: {}
+    )
+    monkeypatch.setattr(release_promotion, "get_release_partners", lambda *args: [])
+    monkeypatch.setattr(
+        release_promotion, "taskgraph_decision", lambda *args, **kw: None
+    )
+
+    def run(params, **input):
+        release_promotion.release_promotion_action(
+            Parameters(strict=False, **params),
+            graph_config,
+            {"release_promotion_flavor": "push_firefox_enterprise", "build_number": 1}
+            | input,
+            COMM_DECISION_ID,
+            None,
+        )
+        return found, read
+
+    return run
+
+
+def test_release_promotion_child_graph_revision(run_release_promotion):
+    """The revision to promote on a child graph is a top-level one, whose
+    push generated the child graph."""
+    other = "0123456789abcdef0123456789abcdef01234567"
+    found, read = run_release_promotion(COMM_PARAMS, revision=other)
+    assert found == [
+        f"enterprise.v2.enterprise-firefox.revision.{other}.taskgraph.comm-decision"
+    ]
+    assert read[0] == COMM_DECISION_ID
+
+
+def test_release_promotion_child_graph_previous_action(run_release_promotion):
+    """A previous graph id can be the action task the hook created, which
+    redirected the action to a comm action task."""
+    _, read = run_release_promotion(
+        COMM_PARAMS, previous_graph_ids=[COMM_DECISION_ID, ACTION_ID]
+    )
+    assert ACTION_ID not in read
+    assert read == [COMM_DECISION_ID, COMM_DECISION_ID, COMM_TASK_ID]
 
 
 if __name__ == "__main__":

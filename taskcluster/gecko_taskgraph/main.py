@@ -641,7 +641,9 @@ def action_callback(options):
 
         # Actions on the Thunderbird graph of Enterprise Firefox repositories
         # run from a copy of this task that also checks out Thunderbird.
-        if redirect_action_to_child_graph(root, task_group_id, task_id, parameters):
+        if redirect_action_to_child_graph(
+            root, task_group_id, task_id, parameters, input, callback
+        ):
             return None
 
         return trigger_action_callback(

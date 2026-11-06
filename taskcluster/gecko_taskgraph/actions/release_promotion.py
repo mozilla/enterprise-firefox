@@ -20,6 +20,10 @@ from gecko_taskgraph.util.attributes import (
     ENTERPRISE_PROMOTION_PROJECTS,
     RELEASE_PROMOTION_PROJECTS,
 )
+from gecko_taskgraph.util.comm_decision import (
+    child_graph_at_revision,
+    get_child_action_task_id,
+)
 from gecko_taskgraph.util.partials import populate_release_history
 from gecko_taskgraph.util.partners import (
     fix_partner_config,
@@ -313,9 +317,22 @@ def release_promotion_action(parameters, graph_config, input, task_group_id, tas
     # Build previous_graph_ids from ``previous_graph_ids``, ``revision``,
     # or the action parameters.
     previous_graph_ids = input.get("previous_graph_ids")
+    child_graph = parameters.get("child_graph")
+    if previous_graph_ids and child_graph:
+        # An action on a child graph runs in a comm copy of the action task the
+        # hook created, see util/comm_decision.py.
+        previous_graph_ids = [
+            get_child_action_task_id(graph_id) for graph_id in previous_graph_ids
+        ]
     if not previous_graph_ids:
         revision = input.get("revision")
-        if revision:
+        if revision and child_graph:
+            # A revision of the top-level repository, whose push generated the
+            # child graph.
+            push_parameters = {
+                "child_graph": child_graph_at_revision(child_graph, revision)
+            }
+        elif revision:
             head_rev_param = "{}head_rev".format(
                 graph_config["project-repo-param-prefix"]
             )
