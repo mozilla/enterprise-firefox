@@ -10,7 +10,7 @@
 # to find the changed Thunderbird files.
 base-repository: https://github.com/thunderbird/thunderbird-desktop
 # The repository checked out at `head-rev`.
-head-repository: https://github.com/thunderbird/thunderbird-desktop
+head-repository: https://github.com/lissyx/thunderbird-desktop
 # The Thunderbird ref matching the Gecko branch (`head_ref` without
 # `refs/heads/`). `default` covers try and any other branch.
 refs:
@@ -19,4 +19,4 @@ refs:
     enterprise-release: refs/heads/release
     default: refs/heads/main
 base-rev: ec57d30632bf3f5491757d81c39cacc63c521fee
-head-rev: ec57d30632bf3f5491757d81c39cacc63c521fee
+head-rev: 6353b859eb741029463acebf8c0d33e3c04bd1fa
