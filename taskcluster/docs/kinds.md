@@ -438,6 +438,10 @@ Thunderbird revision pinned in `.comm_rev.yml` and creates the Thunderbird
 graph in its own task group. It is indexed as
 `<trust-domain>.v2.<project>.revision.<rev>.taskgraph.comm-decision`.
 
+It also runs on the `nightly-enterprise` and `daily-releases-enterprise` cron
+jobs, where it generates the comm graph with the same target tasks method,
+indexed as `...taskgraph.comm-decision-<cron job>`.
+
 Actions on the comm graph run from a copy of the action task, which checks out
 Thunderbird. The `enterprise-release-promotion` action of the Gecko graph,
 which Treeherder triggers, also offers the Thunderbird Enterprise flavors: it
