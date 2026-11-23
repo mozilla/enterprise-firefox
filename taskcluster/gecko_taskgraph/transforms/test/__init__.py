@@ -701,7 +701,7 @@ def make_job_description(config, tasks):
             jobdesc["index"] = index
         jobdesc["run-on-repo-type"] = sorted(task["run-on-repo-type"])
         jobdesc["run-on-projects"] = sorted(task["run-on-projects"])
-        jobdesc["scopes"] = []
+        jobdesc["scopes"] = task.pop("scopes", [])
         jobdesc["tags"] = task.get("tags", {})
         jobdesc["extra"] = {
             "chunks": {

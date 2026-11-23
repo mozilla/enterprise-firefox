@@ -38,6 +38,10 @@ class EnterpriseEnd2EndSchema(Schema, kw_only=True):
     # we give up on it.
     poll_interval: int
     timeout: int
+    # The driver reads the GitHub App private key through the proxy, from the
+    # secret these scopes grant. `{level}` is substituted when the task is built.
+    taskcluster_proxy: bool
+    scopes: list[str]
 
 
 class EnterpriseEnd2EndDescriptionSchema(
@@ -88,7 +92,12 @@ def setup_worker(config, tasks):
             f"--upload-dir={WORKDIR}/artifacts",
         ]
 
+        # Picked up by `make_job_description`, which would otherwise start the
+        # task with no scopes.
+        task["scopes"] = end2end["scopes"]
+
         worker = task.setdefault("worker", {})
+        worker["taskcluster-proxy"] = end2end["taskcluster-proxy"]
         worker["docker-image"] = task["docker-image"]
         worker["max-run-time"] = task["max-run-time"]
         worker.setdefault("artifacts", []).append({
@@ -97,19 +106,6 @@ def setup_worker(config, tasks):
             "type": "directory",
         })
         worker.setdefault("env", {})["MOZ_UPLOAD_DIR"] = f"{WORKDIR}/artifacts"
-        yield task
-
-
-@task_transforms.add
-def add_scopes_and_proxy(config, tasks):
-    """
-    `make_job_description` resets `scopes` to [], so the kind cannot carry them
-    """
-    for task in tasks:
-        task.setdefault("worker", {})["taskcluster-proxy"] = True
-        task.setdefault("scopes", []).append(
-            "secrets:get:project/enterprise/level-{level}/enterprise-console-backend-apitoken"
-        )
         yield task
 
 
