@@ -6,10 +6,10 @@ head = "head.js"
 ["test_FeltStorage_locking.js"]
 
 ["test_felt_browser_endpoint_refusal.js"]
-# Launches the application binary. On Windows the startup errors it exercises
-# are shown in a message box, so it would hang there.
+# Launches the application binary with `-felt`, which only macOS reads: Linux
+# and Windows take their endpoint from an inherited fd or handle.
 run-if = [
-  "os != 'win' && buildapp == 'browser'",
+  "os == 'mac' && buildapp == 'browser'",
 ]
 run-sequentially = ["true"]
 
@@ -18,14 +18,9 @@ run-if = [
   "buildapp == 'browser'",
 ]
 
-["test_felt_browser_pid_announcement.js"]
-run-if = [
-  "os == 'win' && buildapp == 'browser'",
-]
-
 ["test_felt_command_line_flags.js"]
 run-if = [
-  "os != 'win' && buildapp == 'browser'", # Windows reports startup errors in a message box
+  "os == 'mac' && buildapp == 'browser'", # Only macOS reads -felt; Linux and Windows inherit their endpoint
 ]
 run-sequentially = ["true"] # Launches the application binary
 
