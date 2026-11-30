@@ -306,6 +306,12 @@ def handle_run_on_repo_type(config, jobs):
             item_name=job["name"],
             **{"trust-domain": config.graph_config["trust-domain"]},
         )
+        resolve_keyed_by(
+            job,
+            "worker.env.TGDIFF_PARAMETERS",
+            item_name=job["name"],
+            **{"trust-domain": config.graph_config["trust-domain"]},
+        )
         yield job
 
 
