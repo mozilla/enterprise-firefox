@@ -190,7 +190,7 @@ function parseWindowsFirmwareTable(rawTableBytes) {
 
 function getWindowsFirmwareMachineId() {
   const { ctypes } = ChromeUtils.importESModule(
-    "resource://gre/modules/ctypes.sys.mjs"
+    "moz-src:///toolkit/components/ctypes/ctypes.sys.mjs"
   );
   const DWORD = ctypes.uint32_t;
   const BYTE = ctypes.uint8_t;
