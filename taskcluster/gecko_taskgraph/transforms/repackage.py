@@ -599,7 +599,13 @@ def make_job_description(config, jobs):
                 raise ValueError(f"Unsupported {build_platform}")
 
         treeherder.setdefault("platform", dep_th_platform)
-        treeherder.setdefault("tier", 1)
+        # Inherit the upstream tier: some builds (e.g. enterprise debug builds
+        # outside of enterprise projects) are tier 2, so their repackage tasks
+        # cannot be tier 1.
+        treeherder.setdefault(
+            "tier",
+            dep_job.task.get("extra", {}).get("treeherder", {}).get("tier", 1),
+        )
         treeherder.setdefault("kind", "build")
 
         # Search dependencies before adding langpack dependencies
