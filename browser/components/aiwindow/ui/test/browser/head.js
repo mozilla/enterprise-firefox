@@ -97,18 +97,6 @@ function waitForSmartbarAction(browser, expectedAction) {
   return AIWindowTestUtils.waitForSmartbarAction(browser, expectedAction);
 }
 
-function startMockOpenAI(options) {
-  return AIWindowTestUtils.startMockOpenAI(options);
-}
-
-function stopMockOpenAI(server) {
-  return AIWindowTestUtils.stopMockOpenAI(server);
-}
-
-function withServer(serverOptions, task) {
-  return AIWindowTestUtils.withServer(serverOptions, task);
-}
-
 let gIntentEngineStub;
 
 // Minimal RS records returned by the global getRemoteClient stub.
@@ -463,10 +451,12 @@ add_setup(async function () {
       ];
     },
   };
-  gIntentEngineStub = sinon
+  // A sandbox of its own keeps a test's sinon.restore() from removing it.
+  const headSandbox = sinon.createSandbox();
+  gIntentEngineStub = headSandbox
     .stub(IntentClassifier, "_createEngine")
     .resolves(fakeIntentEngine);
-  registerCleanupFunction(() => gIntentEngineStub.restore());
+  registerCleanupFunction(() => headSandbox.restore());
 
   // Stub the RS client so PromptLoader.buildConversation never hits real Remote Settings.
   _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });
