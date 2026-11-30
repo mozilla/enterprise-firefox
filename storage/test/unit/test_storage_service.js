@@ -223,7 +223,18 @@ function test_busy_telemetry() {
 }
 
 function test_busy_open_telemetry() {
-  let file = copyToTempDir("goodDB.sqlite", "busyOpen.sqlite");
+  let tempDir = do_get_tempdir();
+  // obfsvfs rejects the plaintext fixture, so start from an empty database.
+  if (
+    !Services.prefs.getBoolPref(
+      "security.storage.encryption.sqlite.enabled",
+      false
+    )
+  ) {
+    do_get_file("goodDB.sqlite").copyTo(tempDir, "busyOpen.sqlite");
+  }
+  let file = tempDir.clone();
+  file.append("busyOpen.sqlite");
   let conn1 = Services.storage.openUnsharedDatabase(file);
   conn1.executeSimpleSQL("BEGIN EXCLUSIVE");
 
