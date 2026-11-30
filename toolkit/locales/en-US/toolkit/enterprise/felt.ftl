@@ -68,6 +68,9 @@ felt-error-primary-secret =
 felt-error-sdr-token-unlock-failed =
     .heading = { -brand-short-name } cannot unlock your profile
     .message = Your secure profile could not be unlocked. Please try again, or contact your administrator if the problem persists.
+felt-error-invalid-login-source =
+    .heading = { -brand-short-name } cannot start
+    .message = Connection to console was unsuccessful due to incorrect sender. Please contact your administrator.
 
 ## Logout messages
 

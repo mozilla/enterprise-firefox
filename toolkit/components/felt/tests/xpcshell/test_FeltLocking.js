@@ -313,7 +313,7 @@ function installFakeFelt() {
 function makeFakeBrowser(messages) {
   return {
     browsingContext: {
-      currentWindowGlobal: {
+      embedderWindowGlobal: {
         domProcess: {
           getActor: () => ({
             async receiveMessage(message) {

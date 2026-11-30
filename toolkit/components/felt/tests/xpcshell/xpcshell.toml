@@ -8,21 +8,33 @@ head = "head.js"
 ["test_felt_browser_endpoint_refusal.js"]
 # Launches the application binary. On Windows the startup errors it exercises
 # are shown in a message box, so it would hang there.
-run-if = ["os != 'win' && buildapp == 'browser'"]
+run-if = [
+  "os != 'win' && buildapp == 'browser'",
+]
 run-sequentially = ["true"]
 
 ["test_felt_browser_ipc_args.js"]
-run-if = ["buildapp == 'browser'"]
+run-if = [
+  "buildapp == 'browser'",
+]
 
 ["test_felt_browser_pid_announcement.js"]
-run-if = ["os == 'win' && buildapp == 'browser'"]
-
-["test_felt_parent_message_sender.js"]
+run-if = [
+  "os == 'win' && buildapp == 'browser'",
+]
 
 ["test_felt_command_line_flags.js"]
-run-if = ["os != 'win' && buildapp == 'browser'"] # Windows reports startup errors in a message box
+run-if = [
+  "os != 'win' && buildapp == 'browser'", # Windows reports startup errors in a message box
+]
 run-sequentially = ["true"] # Launches the application binary
 
 ["test_felt_ipc_channel_refusal.js"]
-run-if = ["buildapp == 'browser'"]
+run-if = [
+  "buildapp == 'browser'",
+]
 run-sequentially = ["true"] # Launches the application binary
+
+["test_felt_parent_message_sender.js"]
+
+["test_felt_window_parent_sender.js"]
