@@ -110,9 +110,7 @@ suites:
             buzzfeed: ""
             cnn: ""
             docomo: ""
-            ebay: ""
             espn: ""
-            expedia: ""
             fandom: ""
             google-docs: ""
             google-search: ""
@@ -125,31 +123,20 @@ suites:
             tiktok: ""
             twitter: ""
             weather: ""
-            wikia: ""
             wikipedia: ""
             youtube: ""
 
     mobile:
         description: "Page-load performance test suite on Android. The links direct to the actual websites that are being tested."
         tests:
-            amazon: ""
-            youtube: ""
             allrecipes: ""
             amazon-search: ""
             bing: ""
             bing-search-restaurants: ""
-            booking: ""
             cnn-ampstories: ""
             dailymail: ""
-            ebay-kleinanzeigen: ""
-            ebay-kleinanzeigen-search: ""
-            espn: ""
-            google-maps: ""
             google-search-restaurants: ""
             imdb: ""
-            reddit: ""
-            stackoverflow: ""
-            bild-de: ""
             wikipedia: ""
     live:
         description: "A set of test pages that are run as live sites instead of recorded versions. These tests are available on all browsers, on all platforms."
@@ -328,13 +315,6 @@ suites:
             ve-vp9-rt-cam: "Measures VP9 encoding performance for 1080p camera input in real-time mode."
             ve-vp9-q-cam: "Measures VP9 encoding performance for 1080p camera input in quality mode."
 
-    interactive:
-        description: "Browsertime tests that interact with the webpage. Includes responsiveness tests as they make use of this support for navigation. This type of test allows the specification of browsertime commands through the test manifest."
-        tests:
-            cnn-nav: "Navigates to cnn main page, then to the world sub-page."
-            reddit-billgates-ama: "Navigates from the Bill Gates AMA to the Reddit members section."
-            reddit-billgates-post-1: "Navigates the `thisisbillgates` user starting at the main user page, then to the posts, comments, hot, and top sections."
-            reddit-billgates-post-2: "Navigates the `thisisbillgates` user starting at the main user page, then to the posts, comments, hot, and top sections."
     nav-bench:
         description: >
             A composite benchmark that measures page loading and sub-navigation performance across

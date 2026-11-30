@@ -12,6 +12,7 @@
   }
 }
 
+/* stylelint-disable-next-line stylelint-plugin-mozilla/use-boolean-forced-colors-query */
 @media (forced-colors: active) {
   :root {
     --badge-border-color: CanvasText;

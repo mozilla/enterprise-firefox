@@ -96,7 +96,7 @@ class FeltAppPipe(FeltTests):
         self._child_driver.set_context("chrome")
         total_dumped = self._child_driver.execute_script(
             """
-            const { ctypes } = ChromeUtils.importESModule("resource://gre/modules/ctypes.sys.mjs");
+            const { ctypes } = ChromeUtils.importESModule("moz-src:///toolkit/components/ctypes/ctypes.sys.mjs");
 
             function writeToSomeStd(fd, str) {
               const bytes = str;
