@@ -15,6 +15,12 @@ transforms = TransformSequence()
 @transforms.add
 def add_task_info(config, jobs):
     for job in jobs:
+        # In Enterprise, lacks scopes, and needs to be figured out where to
+        # upload in bug 2099132. So run on every project except on
+        # enterprise-firefox one.
+        if "enterprise" in config.params["project"]:
+            return
+
         dep_task = get_primary_dependency(config, job)
         assert dep_task
 
