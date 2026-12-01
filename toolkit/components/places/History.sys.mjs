@@ -430,10 +430,12 @@ export var History = Object.freeze({
    *   Remove visits that have been added before this date (inclusive).
    * @param {number} filter.limit
    *   Limit the number of visits we remove to this number.
-   * @param {string|nsIURI|URL} filter.url
-   *   Only remove visits to this URL.
+   * @param {string|nsIURI|URL|Array<string|nsIURI|URL>} filter.url
+   *   Only remove visits to this URL, or to any of these URLs.
    * @param {nsINavHistoryService.TransitionType} filter.transition
    *   The type of the transition (see TRANSITIONS below).
+   * @param {number} filter.userContextId
+   *   Only remove visits made in this container, 0 for the default one.
    * @param {(visit: VisitInfo) => void} [onResult]
    *   A callback invoked for each visit found and removed. Note that the
    *   referrer property of `VisitInfo` is NOT populated.
@@ -453,6 +455,7 @@ export var History = Object.freeze({
     let hasURL = "url" in filter;
     let hasLimit = "limit" in filter;
     let hasTransition = "transition" in filter;
+    let hasUserContextId = "userContextId" in filter;
     if (hasBeginDate) {
       this.ensureDate(filter.beginDate);
     }
@@ -470,18 +473,32 @@ export var History = Object.freeze({
       !hasEndDate &&
       !hasURL &&
       !hasLimit &&
-      !hasTransition
+      !hasTransition &&
+      !hasUserContextId
     ) {
       throw new TypeError("Expected a non-empty filter");
     }
 
     if (
-      hasURL &&
-      !URL.isInstance(filter.url) &&
-      typeof filter.url != "string" &&
-      !(filter.url instanceof Ci.nsIURI)
+      hasUserContextId &&
+      (!Number.isInteger(filter.userContextId) || filter.userContextId < 0)
     ) {
-      throw new TypeError("Expected a valid URL for `url`");
+      throw new TypeError("Expected a non-negative integer as a userContextId");
+    }
+
+    if (hasURL) {
+      let urls = Array.isArray(filter.url) ? filter.url : [filter.url];
+      if (
+        !urls.length ||
+        urls.some(
+          url =>
+            !URL.isInstance(url) &&
+            typeof url != "string" &&
+            !(url instanceof Ci.nsIURI)
+        )
+      ) {
+        throw new TypeError("Expected a valid URL for `url`");
+      }
     }
 
     if (
@@ -610,6 +627,52 @@ export var History = Object.freeze({
       );
       return rows[0].getResultByName("count");
     });
+  },
+
+  /**
+   * Count the distinct pages visited in a container, as shown in the history
+   * UI. Hidden pages, like redirect sources, are not counted.
+   *
+   * @param {number} userContextId
+   *   The container to count pages for. Must not be the default one.
+   * @returns {Promise<number>}
+   */
+  countPagesByUserContextId(userContextId) {
+    ensureNonDefaultUserContextId(userContextId);
+    return lazy.PlacesUtils.promiseDBConnection().then(async db => {
+      let rows = await db.executeCached(
+        `SELECT COUNT(DISTINCT v.place_id) AS count
+         FROM moz_historyvisits v
+         JOIN moz_places h ON h.id = v.place_id
+         WHERE v.userContextId = :userContextId AND v.userContextId <> 0
+           AND h.hidden = 0`,
+        { userContextId }
+      );
+      return rows[0].getResultByName("count");
+    });
+  },
+
+  /**
+   * Move all the visits made in a container to the default one.
+   *
+   * No Places notification is fired, so history views that are already open
+   * keep showing the moved visits in the container until they are refreshed.
+   *
+   * @param {number} userContextId
+   *   The container whose visits are moved. Must not be the default one.
+   * @returns {Promise<void>}
+   */
+  moveVisitsToDefaultUserContext(userContextId) {
+    ensureNonDefaultUserContextId(userContextId);
+    return lazy.PlacesUtils.withConnectionWrapper(
+      "History.sys.mjs: moveVisitsToDefaultUserContext",
+      db =>
+        db.executeCached(
+          `UPDATE moz_historyvisits SET userContextId = 0
+           WHERE userContextId = :userContextId AND userContextId <> 0`,
+          { userContextId }
+        )
+    );
   },
 
   /**
@@ -818,6 +881,12 @@ function convertForUpdatePlaces(pageInfo) {
     info.visits.push(visit);
   }
   return info;
+}
+
+function ensureNonDefaultUserContextId(userContextId) {
+  if (!Number.isInteger(userContextId) || userContextId <= 0) {
+    throw new TypeError("Expected a non-default userContextId");
+  }
 }
 
 // Inner implementation of History.clear().
@@ -1273,18 +1342,22 @@ var removeVisitsByFilter = async function (db, filter, onResult = null) {
     args.transition = filter.transition;
     transition = filter.transition;
   }
+  if ("userContextId" in filter) {
+    conditions.push("v.userContextId = :userContextId");
+    args.userContextId = filter.userContextId;
+  }
 
   let optionalJoin = "";
   if ("url" in filter) {
-    let url = filter.url;
-    if (url instanceof Ci.nsIURI) {
-      url = filter.url.spec;
-    } else {
-      url = new URL(url).href;
-    }
+    let urls = Array.isArray(filter.url) ? filter.url : [filter.url];
     optionalJoin = `JOIN moz_places h ON h.id = v.place_id`;
-    conditions.push("h.url_hash = hash(:url)", "h.url = :url");
-    args.url = url;
+    conditions.push(
+      "h.url_hash IN (SELECT hash(value) FROM carray(:urls))",
+      "h.url IN carray(:urls)"
+    );
+    args.urls = urls.map(url =>
+      url instanceof Ci.nsIURI ? url.spec : new URL(url).href
+    );
   }
 
   let visitsToRemove = [];

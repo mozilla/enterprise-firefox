@@ -2940,6 +2940,11 @@
   value: false
   mirror: always
 
+- name: dom.element.set-html-unsafe.run-scripts.enabled
+  type: bool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
 - name: dom.element.transform-getters.enabled
   type: bool
   value: false
@@ -4502,9 +4507,8 @@
 
 # Should we try to load origin information from the secondary cache?
 #
-# When enabled, quota information may be initialized from metadata files
-# instead of scanning origin directories, if the cached data is considered
-# valid.
+# When enabled, a repository scan initializes an origin from its clean row in
+# the storage database instead of scanning its directory.
 #
 # For the L2 quota info cache to work effectively, the following pref must also
 # be enabled:
@@ -7483,6 +7487,11 @@
 #---------------------------------------------------------------------------
 # Prefs starting with "gfx."
 #---------------------------------------------------------------------------
+
+- name: gfx.angle.vulkan.enabled
+  type: bool
+  value: false
+  mirror: once
 
 - name: gfx.apitrace.enabled
   type: bool
@@ -21492,6 +21501,15 @@
   mirror: always
 
 #ifdef XP_MACOSX
+
+# Whether direct touches (a touch display, or an iPad through Sidecar) go
+# through Gecko's touch event and APZ pipeline. If false, they're left to
+# AppKit, which emulates mouse events for them unless the app sets
+# NSIsTouchNative.
+- name: widget.macos.direct-touch.enabled
+  type: bool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
 
 # If true, use native NSPopover for arrow panel popups (type="arrow") on macOS
 # Someone like Zen browser will use this pref by default, so

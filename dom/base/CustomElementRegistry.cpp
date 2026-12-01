@@ -917,10 +917,15 @@ DocGroup* CustomElementRegistry::GetDocGroup() const {
   return mWindow ? mWindow->GetDocGroup() : nullptr;
 }
 
-int32_t CustomElementRegistry::InferNamespace(
-    JSContext* aCx, JS::Handle<JSObject*> constructor) {
+int32_t CustomElementRegistry::InferNamespace(JSContext* aCx,
+                                              JS::Handle<JSObject*> constructor,
+                                              ErrorResult& aRv) {
   JS::Rooted<JSObject*> XULConstructor(
       aCx, XULElement_Binding::GetConstructorObjectHandle(aCx));
+  if (!XULConstructor) {
+    aRv.NoteJSContextException(aCx);
+    return kNameSpaceID_Unknown;
+  }
 
   JS::Rooted<JSObject*> proto(aCx, constructor);
   while (proto) {
@@ -928,7 +933,10 @@ int32_t CustomElementRegistry::InferNamespace(
       return kNameSpaceID_XUL;
     }
 
-    JS_GetPrototype(aCx, proto, &proto);
+    if (!JS_GetPrototype(aCx, proto, &proto)) {
+      aRv.NoteJSContextException(aCx);
+      return kNameSpaceID_Unknown;
+    }
   }
 
   return kNameSpaceID_XHTML;
@@ -1021,7 +1029,14 @@ void CustomElementRegistry::Define(
     return;
   }
 
-  int32_t nameSpaceID = InferNamespace(aCx, constructor);
+  int32_t nameSpaceID = kNameSpaceID_XHTML;
+  nsIPrincipal* principal = mWindow->AsGlobal()->PrincipalOrNull();
+  if (principal && principal->IsSystemPrincipal()) {
+    nameSpaceID = InferNamespace(aCx, constructor, aRv);
+    if (aRv.Failed()) {
+      return;
+    }
+  }
 
   /**
    * 2. If name is not a valid custom element name, then throw a "SyntaxError"
@@ -1920,33 +1935,33 @@ void CustomElementReactionsStack::InvokeReactions(ElementQueue* aElementQueue,
       continue;
     }
 
+    // https://html.spec.whatwg.org/multipage/custom-elements.html#invoke-custom-element-reactions
+    // step 1.3: dequeue each reaction before invoking it, since a reentrant
+    // invocation can consume reactions from this queue, and a reaction can be
+    // enqueued for this element while it runs.
     auto& reactions = elementData->mReactionQueue;
-    for (uint32_t j = 0; j < reactions.Length(); ++j) {
-      // Transfer the ownership of the entry due to reentrant invocation of
-      // this function.
-      auto reaction(std::move(reactions.ElementAt(j)));
-      if (reaction) {
-        if (!aGlobal && reaction->IsUpgradeReaction()) {
-          nsIGlobalObject* global = element->GetRelevantGlobal();
-          MOZ_ASSERT(!aes);
-          aes.emplace(global, "custom elements reaction invocation");
-        }
-        ErrorResult rv;
-        reaction->Invoke(MOZ_KnownLive(element), rv);
-        if (aes) {
-          JSContext* cx = aes->cx();
-          if (rv.MaybeSetPendingException(cx)) {
-            aes->ReportException();
-          }
-          MOZ_ASSERT(!JS_IsExceptionPending(cx));
-          if (!aGlobal && reaction->IsUpgradeReaction()) {
-            aes.reset();
-          }
-        }
-        MOZ_ASSERT(!rv.Failed());
+    while (!reactions.IsEmpty()) {
+      UniquePtr<CustomElementReaction> reaction = std::move(reactions[0]);
+      reactions.RemoveElementAt(0);
+      if (!aGlobal && reaction->IsUpgradeReaction()) {
+        nsIGlobalObject* global = element->GetRelevantGlobal();
+        MOZ_ASSERT(!aes);
+        aes.emplace(global, "custom elements reaction invocation");
       }
+      ErrorResult rv;
+      reaction->Invoke(MOZ_KnownLive(element), rv);
+      if (aes) {
+        JSContext* cx = aes->cx();
+        if (rv.MaybeSetPendingException(cx)) {
+          aes->ReportException();
+        }
+        MOZ_ASSERT(!JS_IsExceptionPending(cx));
+        if (!aGlobal && reaction->IsUpgradeReaction()) {
+          aes.reset();
+        }
+      }
+      MOZ_ASSERT(!rv.Failed());
     }
-    reactions.Clear();
   }
   aElementQueue->Clear();
 }

@@ -18612,6 +18612,23 @@ void Document::ReportTrustedTypesReadiness() {
     return;
   }
 
+  // Documents that are not web pages are counted apart, so that the labels
+  // still add up to content_documents_destroyed.
+  const bool initial = IsInitialDocument();
+  const bool excluded =
+      initial || IsSyntheticDocument() ||
+      (IsHTMLOrXHTML() &&
+       (AsHTMLDocument()->IsPlainText() || AsHTMLDocument()->IsViewSource())) ||
+      (mDocumentURI->SchemeIs("about") && !NS_IsAboutSrcdoc(mDocumentURI));
+  if (excluded) {
+    glean::security::trusted_types_readiness
+        .Get(nsPrintfCString("excluded-%s_%s",
+                             IsTopLevelContentDocument() ? "top" : "sub",
+                             initial ? "initial" : "other"))
+        .Add();
+    return;
+  }
+
   const char* ttcsp = "none";
   const char* strict = "none";
   if (nsIContentSecurityPolicy* policy =
@@ -22404,7 +22421,7 @@ static already_AddRefed<Document> CreateHTMLDocument(GlobalObject& aGlobal,
 /* static */
 already_AddRefed<Document> Document::ParseHTMLUnsafe(
     GlobalObject& aGlobal, const TrustedHTMLOrString& aHTML,
-    const SetHTMLUnsafeOptions& aOptions, nsIPrincipal* aSubjectPrincipal,
+    const ParseHTMLUnsafeOptions& aOptions, nsIPrincipal* aSubjectPrincipal,
     ErrorResult& aError) {
   // Step 1. Let compliantHTML be the result of invoking the Get Trusted Type
   // compliant string algorithm with TrustedHTML, this’s relevant global object,

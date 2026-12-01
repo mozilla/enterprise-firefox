@@ -6,14 +6,28 @@
 // "SCRIPT_RAN" themselves.
 
 // Returns the URL the <script> element |script| requests, without its
-// fragment, like the blocked URL of a violation.
+// fragment, like the blocked URL of a violation. An SVG <script> requests its
+// href attribute, or its xlink:href attribute without one.
 function test_script_url(script) {
-  const url = new URL(script.src);
+  const url = script instanceof HTMLScriptElement ? new URL(script.src) :
+      new URL(script.getAttribute('href') ??
+                  script.getAttributeNS('http://www.w3.org/1999/xlink', 'href'),
+              document.baseURI);
   url.hash = '';
   return url.href;
 }
 
+const params = new URLSearchParams(location.search);
+
+// Violations of the directive given in the ignored_violation_directive
+// parameter, e.g. base-uri for a <base> it blocks, aren't the result of the
+// test.
+const ignoredDirective = params.get('ignored_violation_directive');
+
 window.addEventListener('securitypolicyviolation', e => {
+  if (e.effectiveDirective == ignoredDirective) {
+    return;
+  }
   const script = document.getElementById('test-script');
   top.postMessage({
     directive: e.effectiveDirective,
@@ -22,3 +36,10 @@ window.addEventListener('securitypolicyviolation', e => {
     scriptURL: script ? test_script_url(script) : null,
   }, '*');
 });
+
+// Insert a <base> with the URL given in the base_url parameter, if any.
+if (params.has('base_url')) {
+  const element = document.createElement('base');
+  element.href = params.get('base_url');
+  document.head.appendChild(element);
+}

@@ -12,7 +12,6 @@ import android.media.MediaCodecList;
 import android.os.Build;
 import android.util.Log;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -64,13 +63,16 @@ public final class HardwareCodecCapabilityUtils {
   // NV12 color format supported by QCOM codec, but not declared in MediaCodec -
   // see /hardware/qcom/media/mm-core/inc/OMX_QCOMExtns.h
   private static final int COLOR_QCOM_FORMATYUV420PackedSemiPlanar32m = 0x7FA30C04;
+
   // Allowable color formats supported by codec - in order of preference.
+  @SuppressWarnings("deprecation")
   private static final int[] supportedColorList = {
     CodecCapabilities.COLOR_FormatYUV420Planar,
     CodecCapabilities.COLOR_FormatYUV420SemiPlanar,
     CodecCapabilities.COLOR_QCOM_FormatYUV420SemiPlanar,
     COLOR_QCOM_FORMATYUV420PackedSemiPlanar32m
   };
+
   private static final int COLOR_FORMAT_NOT_SUPPORTED = -1;
   private static final String[] adaptivePlaybackBlocklist = {
     "GT-I9300", // S3 (I9300 / I9300I)
@@ -89,27 +91,8 @@ public final class HardwareCodecCapabilityUtils {
     "LG-D605" // LG Optimus L9 II
   };
 
-  private static MediaCodecInfo[] getCodecListWithOldAPI() {
-    int numCodecs = 0;
-    try {
-      numCodecs = MediaCodecList.getCodecCount();
-    } catch (final RuntimeException e) {
-      Log.e(LOGTAG, "Failed to retrieve media codec count", e);
-      return new MediaCodecInfo[numCodecs];
-    }
-
-    final MediaCodecInfo[] codecList = new MediaCodecInfo[numCodecs];
-
-    for (int i = 0; i < numCodecs; ++i) {
-      final MediaCodecInfo info = MediaCodecList.getCodecInfoAt(i);
-      codecList[i] = info;
-    }
-
-    return codecList;
-  }
-
   // Return list of all codecs (decode + encode).
-  private static MediaCodecInfo[] getCodecList() {
+  public static MediaCodecInfo[] getCodecList() {
     final MediaCodecInfo[] codecList;
     try {
       final MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
@@ -141,17 +124,6 @@ public final class HardwareCodecCapabilityUtils {
       }
     }
     return encoderList.toArray(new MediaCodecInfo[0]);
-  }
-
-  // Return list of all decoder-supported MIME types without distinguishing
-  // between SW/HW support.
-  @WrapForJNI
-  public static String[] getDecoderSupportedMimeTypes() {
-    final Set<String> mimeTypes = new HashSet<>();
-    for (final MediaCodecInfo info : getDecoderInfos()) {
-      mimeTypes.addAll(Arrays.asList(info.getSupportedTypes()));
-    }
-    return mimeTypes.toArray(new String[0]);
   }
 
   // Return list of all decoder-supported and encoder-supported MIME types,
@@ -358,21 +330,6 @@ public final class HardwareCodecCapabilityUtils {
     return getHWCodecCapability(VP8_MIME_TYPE, aIsEncoder);
   }
 
-  @WrapForJNI
-  public static boolean hasHWVP9(final boolean aIsEncoder) {
-    return getHWCodecCapability(VP9_MIME_TYPE, aIsEncoder);
-  }
-
-  @WrapForJNI
-  public static boolean hasHWAV1(final boolean aIsEncoder) {
-    return getHWCodecCapability(AV1_MIME_TYPE, aIsEncoder);
-  }
-
-  @WrapForJNI
-  public static boolean hasHWHEVC(final boolean aIsEncoder) {
-    return getHWCodecCapability(HEVC_MIME_TYPE, aIsEncoder);
-  }
-
   private static final HashMap<String, Integer> sMaxEncoderPixels = new HashMap<>();
 
   // The largest frame size, in pixels, any encoder for aMimeType accepts, or 0
@@ -440,11 +397,6 @@ public final class HardwareCodecCapabilityUtils {
     return width * height;
   }
 
-  @WrapForJNI
-  public static boolean hasHWH264(final boolean aIsEncoder) {
-    return getHWCodecCapability(H264_MIME_TYPE, aIsEncoder);
-  }
-
   @WrapForJNI(calledFrom = "gecko")
   public static boolean hasHWH264() {
     return getHWCodecCapability(H264_MIME_TYPE, true)
@@ -473,26 +425,20 @@ public final class HardwareCodecCapabilityUtils {
       return true;
     }
 
-    return Build.VERSION.SDK_INT >= 29
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         && ((profile == MediaCodecInfo.CodecProfileLevel.VP9Profile2HDR10Plus)
             || (profile == MediaCodecInfo.CodecProfileLevel.VP9Profile3HDR10Plus));
   }
 
   private static boolean is10BitHEVCProfile(final int profile) {
-    if (profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10) {
-      return true;
-    }
-    // API 24+
-    if (Build.VERSION.SDK_INT < 29) {
-      return profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10;
-    }
-    // API 29+
-    return (profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
-        || (profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus);
+    return profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+        || profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+        || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            && profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus);
   }
 
   private static boolean is10BitAV1Profile(final int profile) {
-    if (Build.VERSION.SDK_INT < 29) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       // Be conservative when we cannot get supported profile.
       return false;
     }

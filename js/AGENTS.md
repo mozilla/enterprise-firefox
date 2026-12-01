@@ -33,7 +33,7 @@ SpiderMonkey is organized along the pipeline a script flows through:
     -> Baseline Interpreter -> Baseline JIT -> Ion -> Warp.  CacheIR is the
     shared IC representation consumed by all tiers (BaselineCacheIRCompiler,
     IonCacheIRCompiler, WarpCacheIRTranspiler). Backends live under
-    `jit/{x86-shared,arm,arm64,loong64,mips-shared,riscv64,wasm32}`.
+    `jit/{x86-shared,arm,arm64,loong64,mips-shared,riscv64}`.
 - **`src/gc/`** — generational, incremental, compacting GC. Nursery + tenured
     heap of Arenas/Chunks; `Allocator.{h,cpp}` is the allocation entry point;
     `BufferAllocator.{h,cpp}` is the malloc-replacement used for GC-tracked
@@ -78,3 +78,13 @@ When trying to learn something about the engine, search for a relevant
 `searchfox-cli` (see `../AGENTS.md`) indexes the whole tree, including this
 directory. Restrict path searches with `--path 'js/...'` to stay inside the
 engine.
+
+## Testing Tips
+
+When benchmarking and reporting top line time numbers, be sure to use
+`--strict-benchmark-mode`.  Investigations may also get value from using
+`--benchmark-mode` and seeing if it produces warnings that are relevant.
+
+Shell defaults differ from the browser's so results without one of these
+flags are not representative, however intentional deviation (e.g. for
+isolating part of the system) are acceptable but should be flagged.

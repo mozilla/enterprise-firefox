@@ -4,6 +4,8 @@
 
 #include "IMEContentObserver.h"
 
+#include <algorithm>
+
 #include "ContentEventHandler.h"
 #include "WritingModes.h"
 #include "mozilla/Assertions.h"
@@ -30,6 +32,7 @@
 #include "nsAtom.h"
 #include "nsContentUtils.h"
 #include "nsDocShell.h"
+#include "nsElementTable.h"
 #include "nsIContent.h"
 #include "nsIFrame.h"
 #include "nsINode.h"
@@ -53,15 +56,18 @@ LazyLogModule sCacheLog("IMEContentObserverCache");
 
 static const char* ToChar(bool aBool) { return aBool ? "true" : "false"; }
 
-static const char* ShortenFunctionName(const char* aFunctionName) {
-  const nsDependentCString name(aFunctionName);
-  const int32_t startIndexOfIMEContentObserverPrefix =
-      name.Find("IMEContentObserver::", 0);
-  if (startIndexOfIMEContentObserverPrefix >= 0) {
-    return aFunctionName + startIndexOfIMEContentObserverPrefix +
-           strlen("IMEContentObserver::");
+/**
+ * Return flattened text length of aContent.  I.e., the length includes a line
+ * break caused by the open tag of aContent if it's an element node.
+ */
+static Result<uint32_t, nsresult> ComputeTextLengthOfContent(
+    const nsIContent& aContent, const Element* aRootElement) {
+  if (const Text* textNode = Text::FromNode(aContent)) {
+    return ContentEventHandler::GetNativeTextLength(*textNode);
   }
-  return aFunctionName;
+  return ContentEventHandler::GetFlatTextLengthInRange(
+      RawNodePosition::Before(aContent), RawNodePosition::After(aContent),
+      aRootElement);
 }
 
 /******************************************************************************
@@ -69,10 +75,6 @@ static const char* ShortenFunctionName(const char* aFunctionName) {
  ******************************************************************************/
 
 NS_IMPL_CYCLE_COLLECTION_CLASS(IMEContentObserver)
-
-// Note that we don't need to add mFirstAddedContainer nor
-// mLastAddedContainer to cycle collection because they are non-null only
-// during short time and shouldn't be touched while they are non-null.
 
 NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(IMEContentObserver)
   nsAutoScriptBlocker scriptBlocker;
@@ -85,10 +87,10 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN(IMEContentObserver)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mDocShell)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mEditorBase)
   NS_IMPL_CYCLE_COLLECTION_UNLINK(mDocumentObserver)
-  NS_IMPL_CYCLE_COLLECTION_UNLINK(mEndOfAddedTextCache.mContainerNode)
-  NS_IMPL_CYCLE_COLLECTION_UNLINK(mEndOfAddedTextCache.mContent)
-  NS_IMPL_CYCLE_COLLECTION_UNLINK(mStartOfRemovingTextRangeCache.mContainerNode)
-  NS_IMPL_CYCLE_COLLECTION_UNLINK(mStartOfRemovingTextRangeCache.mContent)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mPendingTextChange.mStart.mContainer)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mPendingTextChange.mStart.mRef)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mPendingTextChange.mEnd.mContainer)
+  NS_IMPL_CYCLE_COLLECTION_UNLINK(mPendingTextChange.mEnd.mRef)
   NS_IMPL_CYCLE_COLLECTION_UNLINK_WEAK_REFERENCE
 
   tmp->mIMENotificationRequests = nullptr;
@@ -103,11 +105,10 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN(IMEContentObserver)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDocShell)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mEditorBase)
   NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mDocumentObserver)
-  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mEndOfAddedTextCache.mContainerNode)
-  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mEndOfAddedTextCache.mContent)
-  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(
-      mStartOfRemovingTextRangeCache.mContainerNode)
-  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mStartOfRemovingTextRangeCache.mContent)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mPendingTextChange.mStart.mContainer)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mPendingTextChange.mStart.mRef)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mPendingTextChange.mEnd.mContainer)
+  NS_IMPL_CYCLE_COLLECTION_TRAVERSE(mPendingTextChange.mEnd.mRef)
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(IMEContentObserver)
@@ -361,6 +362,7 @@ Element* IMEContentObserver::ComputeRootElement(PresShell* aPresShell) const {
 }
 
 void IMEContentObserver::Clear() {
+  mPendingTextChange.Clear();
   mEditorBase = nullptr;
   mRootEditableNodeOrTextControlElement = nullptr;
   mRootElement = nullptr;
@@ -463,6 +465,25 @@ void IMEContentObserver::UnregisterObservers() {
           ("0x%p UnregisterObservers(), stop observing 0x%p (%s)", this,
            mRootElement.get(),
            mRootElement ? ToString(*mRootElement).c_str() : "nullptr"));
+
+  // The pending change cannot be tracked without observing the mutations.
+  // Keep it as mTextChangeData if IME still needs it, e.g., when this is being
+  // reinitialized.
+  if (NeedsTextChangeNotification()) {
+    FlushPendingTextChange();
+    if (mNeedsToNotifyIMEOfTextChange &&
+        NS_WARN_IF(!mTextChangeData.IsValid())) {
+      MOZ_LOG_FMT(sIMECOLog, LogLevel::Error,
+                  "{}   UnregisterObservers(), FAILED, due to failing to "
+                  "compute the pending text change, IME won't be notified of "
+                  "it",
+                  static_cast<void*>(this));
+    }
+  }
+  mPendingTextChange.Clear();
+  if (!mTextChangeData.IsValid()) {
+    mNeedsToNotifyIMEOfTextChange = false;
+  }
 
   mIsObserving = false;
   mSelectionData.Clear();
@@ -1034,16 +1055,6 @@ void IMEContentObserver::CharacterDataWillChange(
   MOZ_ASSERT(mPreCharacterDataChangeLength < 0,
              "CharacterDataChanged() should've reset "
              "mPreCharacterDataChangeLength");
-  mEndOfAddedTextCache.Clear(__FUNCTION__);
-  mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-
-  // Although we don't assume this change occurs while this is storing
-  // the range of added consecutive nodes, if it actually happens, we need to
-  // flush them since this change may occur before or in the range.  So, it's
-  // safe to flush pending computation of mTextChangeData before handling this.
-  if (mAddedContentCache.HasCache()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
 
   mPreCharacterDataChangeLength = ContentEventHandler::GetNativeTextLength(
       *aContent->AsText(), aInfo.mChangeStart, aInfo.mChangeEnd);
@@ -1070,59 +1081,35 @@ void IMEContentObserver::CharacterDataChanged(
     }
   }
 
+  const Text& text = *aContent->AsText();
+  mPendingTextChange.CharacterDataChanged(text, aInfo);
+
   if (!NeedsTextChangeNotification()) {
     return;
   }
 
-  if (mAddedContentCache.HasCache()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
-  mEndOfAddedTextCache.Clear(__FUNCTION__);
-  mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-  MOZ_ASSERT(
-      !mAddedContentCache.HasCache(),
-      "The stored range should be flushed before actually the data is changed");
-
-  int64_t removedLength = mPreCharacterDataChangeLength;
+  const int64_t removedLength = mPreCharacterDataChangeLength;
   mPreCharacterDataChangeLength = -1;
 
   MOZ_ASSERT(removedLength >= 0,
              "mPreCharacterDataChangeLength should've been set by "
              "CharacterDataWillChange()");
-
-  uint32_t offset = 0;
-  if (mIsTextControl) {
-    // If we're observing a text control, mRootElement is the anonymous <div>
-    // element which has only one text node and/or invisible <br> element.
-    // TextEditor assumes this structure when it handles editing commands.
-    // Therefore, it's safe to assume same things here.
-    MOZ_ASSERT(mRootElement->GetFirstChild() == aContent);
-    if (aInfo.mChangeStart) {
-      offset = ContentEventHandler::GetNativeTextLength(*aContent->AsText(), 0,
-                                                        aInfo.mChangeStart);
-    }
-  } else {
-    Result<uint32_t, nsresult> offsetOrError =
-        ContentEventHandler::GetFlatTextLengthInRange(
-            RawNodePosition::BeforeFirstContentOf(*mRootElement),
-            RawNodePosition(aContent, aInfo.mChangeStart), mRootElement);
-    if (NS_WARN_IF(offsetOrError.isErr())) {
-      return;
-    }
-    offset = offsetOrError.unwrap();
+  if (NS_WARN_IF(removedLength < 0)) {
+    return;
   }
 
-  uint32_t newLength = ContentEventHandler::GetNativeTextLength(
-      *aContent->AsText(), aInfo.mChangeStart,
-      aInfo.mChangeStart + aInfo.mReplaceLength);
+  const uint32_t replacedEnd = aInfo.mChangeStart + aInfo.mReplaceLength;
+  const uint32_t addedLength = ContentEventHandler::GetNativeTextLength(
+      text, aInfo.mChangeStart, replacedEnd);
+  if (!removedLength && !addedLength) {
+    return;
+  }
 
-  uint32_t oldEnd = offset + static_cast<uint32_t>(removedLength);
-  uint32_t newEnd = offset + newLength;
-
-  TextChangeData data(offset, oldEnd, newEnd,
-                      IsEditorHandlingEventForComposition(),
-                      IsEditorComposing());
-  MaybeNotifyIMEOfTextChange(data);
+  AddPendingTextChange(
+      RawRangeBoundary(aContent, aInfo.mChangeStart,
+                       RangeBoundarySetBy::Offset),
+      RawRangeBoundary(aContent, replacedEnd, RangeBoundarySetBy::Offset),
+      static_cast<int64_t>(addedLength) - removedLength, DOMChanged::Yes);
 }
 
 void IMEContentObserver::EditContextTextChanged(uint32_t aRangeStart,
@@ -1166,167 +1153,23 @@ void IMEContentObserver::ContentAdded(nsINode* aContainer,
     }
   }
 
-  MOZ_ASSERT(IsInDocumentChange());
   MOZ_ASSERT_IF(aFirstContent, aFirstContent->GetParentNode() == aContainer);
   MOZ_ASSERT_IF(aLastContent, aLastContent->GetParentNode() == aContainer);
 
-  // While a document change, new nodes should be added consecutively in a
-  // container node.  Therefore, we can cache the first added node and the last
-  // added node until ending the document change at least.  Then, we can avoid
-  // to compute first added node offset in the flattened text repeatedly.
-  bool needToCache = true;
-  if (mAddedContentCache.HasCache()) {
-    MOZ_DIAGNOSTIC_ASSERT(aFirstContent->GetParentNode() ==
-                          aLastContent->GetParentNode());
-    if (mAddedContentCache.IsInRange(*aFirstContent, mRootElement)) {
-      // The new content nodes are in the range, we can include their text
-      // length when we flush the cached range later.  Therefore, we need to
-      // do nothing in this case.
-      needToCache = false;
-      MOZ_LOG(sCacheLog, LogLevel::Info,
-              ("ContentAdded: mAddedContentCache already caches the give "
-               "content nodes"));
-      MOZ_ASSERT(mAddedContentCache.IsInRange(*aLastContent, mRootElement));
-    }
-    // When new nodes are inserted in a different container, let's flush the
-    // preceding content first.  Then, we should restart to cache the new
-    // inserted nodes.
-    else if (!mAddedContentCache.CanMergeWith(*aFirstContent, *aLastContent,
-                                              mRootElement)) {
-      MOZ_LOG(sCacheLog, LogLevel::Info,
-              ("ContentAdded: mAddedContentCache was cached not in current "
-               "document change and new content nodes cannot be merged"));
-      mEndOfAddedTextCache.Clear(__FUNCTION__);
-      mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-      OffsetAndLengthAdjustments differences;
-      Result<std::pair<uint32_t, uint32_t>, nsresult> offsetAndLength =
-          mAddedContentCache.ComputeFlatTextRangeBeforeInsertingNewContent(
-              *aFirstContent, *aLastContent, mRootElement, differences);
-      if (NS_WARN_IF(offsetAndLength.isErr())) {
-        MOZ_LOG(sCacheLog, LogLevel::Error,
-                ("ContentAdded: "
-                 "AddedContentCache::"
-                 "ComputeFlatTextRangeExcludingInsertingNewContent() failed"));
-        mAddedContentCache.Clear(__FUNCTION__);
-        return;
-      }
-      NotifyIMEOfCachedConsecutiveNewNodes(
-          __FUNCTION__, Some(offsetAndLength.inspect().first),
-          Some(offsetAndLength.inspect().second), differences);
-      mAddedContentCache.Clear(__FUNCTION__);
-    }
-  }
-
-  mEndOfAddedTextCache.ContentAdded(__FUNCTION__, *aFirstContent, *aLastContent,
-                                    Nothing(), mRootElement);
-  mStartOfRemovingTextRangeCache.ContentAdded(
-      __FUNCTION__, *aFirstContent, *aLastContent, Nothing(), mRootElement);
-
-  if (!needToCache) {
+  const Result<uint32_t, nsresult> lengthOrError =
+      aFirstContent == aLastContent
+          ? ComputeTextLengthOfContent(*aFirstContent, mRootElement)
+          : ContentEventHandler::GetFlatTextLengthInRange(
+                RawNodePosition::Before(*aFirstContent),
+                RawNodePosition::After(*aLastContent), mRootElement);
+  if (NS_WARN_IF(lengthOrError.isErr()) || !lengthOrError.inspect()) {
     return;
   }
 
-  // Okay, now, we can start to cache new nodes or merge the range of new
-  // nodes with the cached range.
-  if (!mAddedContentCache.TryToCache(*aFirstContent, *aLastContent,
-                                     mRootElement)) {
-    // Flush the old range first.
-    MOZ_LOG(sCacheLog, LogLevel::Info,
-            ("ContentAdded: called during a document change flushed "
-             "previous added nodes (aFirstContent=%s, aLastContent=%s)",
-             ToString(RefPtr<nsINode>(aFirstContent)).c_str(),
-             ToString(RefPtr<nsINode>(aLastContent)).c_str()));
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-    MOZ_ASSERT(!mAddedContentCache.HasCache());
-    MOZ_ALWAYS_TRUE(mAddedContentCache.TryToCache(*aFirstContent, *aLastContent,
-                                                  mRootElement));
-  }
-}
-
-void IMEContentObserver::NotifyIMEOfCachedConsecutiveNewNodes(
-    const char* aCallerName,
-    const Maybe<uint32_t>& aOffsetOfFirstContent /* = Nothing() */,
-    const Maybe<uint32_t>& aLengthOfContentNNodes /* = Nothing() */,
-    const OffsetAndLengthAdjustments& aAdjustments /* = Nothing() */) {
-  MOZ_ASSERT(mAddedContentCache.HasCache());
-
-  MOZ_LOG(sIMECOLog, LogLevel::Debug,
-          ("0x%p "
-           "IMEContentObserver::NotifyIMEOfCachedConsecutiveNewNodes(), "
-           "flushing stored consecutive nodes",
-           this));
-  MOZ_LOG(
-      sCacheLog, LogLevel::Info,
-      ("NotifyIMEOfCachedConsecutiveNewNodes: called by %s "
-       "(mAddedContentCache=%s)",
-       ShortenFunctionName(aCallerName), ToString(mAddedContentCache).c_str()));
-
-  // If 2 <div> elements are inserted into the DOM, we wan't the text length
-  // from start of the first <div> (including line break caused by its open
-  // tag) to end of the second <div>.  I.e., we want to compute:
-  // ...{<div>.....</div><div>......</div>}...
-  //    ^  ^               ^              ^
-  //    |  mFirst          |              |
-  //    |                  mLast          |
-  //    offset                            (offset + length)
-  Maybe<uint32_t> offset =
-      aOffsetOfFirstContent.isSome()
-          ? aOffsetOfFirstContent
-          : mEndOfAddedTextCache.GetFlatTextLengthBeforeContent(
-                *mAddedContentCache.mFirst, mRootElement);
-  if (offset.isNothing()) {
-    Result<uint32_t, nsresult> textLengthBeforeFirstContentOrError =
-        FlatTextCache::ComputeTextLengthBeforeContent(
-            *mAddedContentCache.mFirst, mRootElement);
-    if (NS_WARN_IF(textLengthBeforeFirstContentOrError.isErr())) {
-      mEndOfAddedTextCache.Clear(__FUNCTION__);
-      mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-      MOZ_LOG(
-          sCacheLog, LogLevel::Error,
-          ("NotifyContentAdded: failed to compute text length before mFirst"));
-      mAddedContentCache.Clear(__FUNCTION__);
-      return;
-    }
-    offset = Some(textLengthBeforeFirstContentOrError.unwrap());
-  }
-  Maybe<uint32_t> length = aLengthOfContentNNodes;
-  if (aLengthOfContentNNodes.isNothing()) {
-    Result<uint32_t, nsresult> addingLengthOrError =
-        FlatTextCache::ComputeTextLengthStartOfContentToEndOfContent(
-            *mAddedContentCache.mFirst, *mAddedContentCache.mLast,
-            mRootElement);
-    if (NS_WARN_IF(addingLengthOrError.isErr())) {
-      mEndOfAddedTextCache.Clear(__FUNCTION__);
-      mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-      MOZ_LOG(sCacheLog, LogLevel::Error,
-              ("NotifyContentAdded: failed to compute text length of added"));
-      mAddedContentCache.Clear(__FUNCTION__);
-      return;
-    }
-    length = Some(addingLengthOrError.inspect());
-  }
-
-  // If multiple lines are being inserted in an HTML editor, next call of
-  // NotifyContentAdded() is for adding next node.  Therefore, caching the text
-  // length can skip to compute the text length before the adding node and
-  // before of it.
-  mEndOfAddedTextCache.CacheFlatTextLengthBeforeEndOfContent(
-      __FUNCTION__, *mAddedContentCache.mLast,
-      aAdjustments.AdjustedEndOffset(*offset + *length), mRootElement);
-  mStartOfRemovingTextRangeCache.ContentAdded(
-      __FUNCTION__, *mAddedContentCache.mFirst, *mAddedContentCache.mLast,
-      Some(aAdjustments.AdjustedEndOffset(*offset + *length)), mRootElement);
-
-  mAddedContentCache.Clear(__FUNCTION__);
-
-  if (*length == 0u) {
-    return;
-  }
-
-  TextChangeData data(*offset, *offset, *offset + *length,
-                      IsEditorHandlingEventForComposition(),
-                      IsEditorComposing());
-  MaybeNotifyIMEOfTextChange(data);
+  AddPendingTextChange(
+      RawRangeBoundary(aContainer, aFirstContent->GetPreviousSibling()),
+      RawRangeBoundary(aContainer, aLastContent), lengthOrError.inspect(),
+      DOMChanged::Yes);
 }
 
 void IMEContentObserver::ContentAppended(nsIContent* aFirstNewContent,
@@ -1344,6 +1187,16 @@ void IMEContentObserver::ContentInserted(nsIContent* aChild,
 
 void IMEContentObserver::ContentWillBeRemoved(nsIContent* aChild,
                                               const ContentRemoveInfo&) {
+  // mPendingTextChange may refer to aChild or its descendants, e.g., when
+  // aChild has been inserted or the text in it has been changed since the last
+  // flush. The early returns below do not notify IME of the removal, e.g., when
+  // aChild is a padding <br> element or its text length is 0.  However, even in
+  // such cases, mPendingTextChange needs to be updated to keep its boundaries
+  // in the DOM.
+  if (mRootElement) {
+    mPendingTextChange.ContentWillBeRemoved(*aChild, *mRootElement);
+  }
+
   if (!NeedsTextChangeNotification() ||
       !nsContentUtils::IsInSameAnonymousTree(mRootElement, aChild)) {
     return;
@@ -1359,81 +1212,187 @@ void IMEContentObserver::ContentWillBeRemoved(nsIContent* aChild,
     }
   }
 
-  const Result<uint32_t, nsresult> textLengthOrError =
-      FlatTextCache::ComputeTextLengthOfContent(*aChild, mRootElement);
-  if (NS_WARN_IF(textLengthOrError.isErr())) {
-    mEndOfAddedTextCache.Clear(__FUNCTION__);
-    mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
-    mAddedContentCache.Clear(__FUNCTION__);
+  const Result<uint32_t, nsresult> lengthOrError =
+      ComputeTextLengthOfContent(*aChild, mRootElement);
+  if (NS_WARN_IF(lengthOrError.isErr()) || !lengthOrError.inspect()) {
     return;
   }
 
-  if (mAddedContentCache.HasCache()) {
-    mEndOfAddedTextCache.ContentWillBeRemoved(
-        *aChild, textLengthOrError.inspect(), mRootElement);
-    mStartOfRemovingTextRangeCache.ContentWillBeRemoved(
-        *aChild, textLengthOrError.inspect(), mRootElement);
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-    MOZ_DIAGNOSTIC_ASSERT(!mAddedContentCache.HasCache());
-  }
+  // The point is still valid after removing aChild.
+  const RawRangeBoundary point(aChild->GetParentNode(),
+                               aChild->GetPreviousSibling());
+  AddPendingTextChange(point, point,
+                       -static_cast<int64_t>(lengthOrError.inspect()),
+                       DOMChanged::No);
+}
 
-  nsINode* containerNode = aChild->GetParentNode();
-  MOZ_ASSERT(containerNode);
+void IMEContentObserver::AddPendingTextChange(
+    const RawRangeBoundary& aStart, const RawRangeBoundary& aEnd,
+    int64_t aDifference, [[maybe_unused]] DOMChanged aDOMChanged) {
+  MOZ_ASSERT(mRootElement);
+  MOZ_ASSERT(aStart.IsSet());
+  MOZ_ASSERT(aEnd.IsSet());
 
-  mEndOfAddedTextCache.ContentWillBeRemoved(
-      *aChild, textLengthOrError.inspect(), mRootElement);
-
-  Maybe<uint32_t> offset =
-      mStartOfRemovingTextRangeCache.GetFlatTextLengthBeforeContent(
-          *aChild, mRootElement);
-  nsIContent* const prevSibling = aChild->GetPreviousSibling();
-  if (offset.isSome()) {
-    // Update the cache because next remove may be the previous or the next
-    // sibling removal.  So, caching offset of currently removing content node
-    // makes us skip computing offset of next removal.
-    if (prevSibling) {
-      mStartOfRemovingTextRangeCache.CacheFlatTextLengthBeforeEndOfContent(
-          __FUNCTION__, *prevSibling, *offset, mRootElement);
-    } else {
-      mStartOfRemovingTextRangeCache.CacheFlatTextLengthBeforeFirstContent(
-          __FUNCTION__, *containerNode, *offset, mRootElement);
+#ifdef DEBUG
+  if (!mPendingTextChange.HasChange() &&
+      StaticPrefs::test_ime_content_observer_assert_valid_cache()) {
+    const Result<uint32_t, nsresult> lengthOrError =
+        ContentEventHandler::GetFlatTextLengthInRange(
+            RawNodePosition::BeforeFirstContentOf(*mRootElement),
+            RawNodePosition::AtEndOf(*mRootElement), mRootElement);
+    MOZ_ASSERT(lengthOrError.isOk());
+    if (lengthOrError.isOk()) {
+      mPendingTextChange.mFlatTextLengthBeforeChange =
+          Some(static_cast<uint32_t>(
+              lengthOrError.inspect() -
+              (aDOMChanged == DOMChanged::Yes ? aDifference : 0)));
     }
+  }
+#endif  // #ifdef DEBUG
+
+  if (!mPendingTextChange.HasChange()) {
+    mPendingTextChange.mStart.Set(aStart);
+    mPendingTextChange.mEnd.Set(aEnd);
   } else {
-    if (prevSibling) {
-      // When we compute preceding text length of the removing content node, we
-      // cannot make the range cross the removing node boundary because
-      // containerNode->ComputeIndexOf(aChild) returns Nothing so that
-      // ContentEventHandler fails to compute the length.  Therefore, if a <div>
-      // is being removed, we want to compute the length of `...}<div>`.
-      if (NS_WARN_IF(
-              NS_FAILED(mStartOfRemovingTextRangeCache
-                            .ComputeAndCacheFlatTextLengthBeforeEndOfContent(
-                                __FUNCTION__, *prevSibling, mRootElement)))) {
-        return;
-      }
+    // No boundary of the pending change is between aStart and aEnd.  Therefore,
+    // comparing only aStart is enough, and when web apps modify the DOM in the
+    // tree order, the first comparison is enough.
+    const Maybe<int32_t> orderToEnd =
+        mPendingTextChange.mEnd.Compare(aStart, *mRootElement);
+    if (orderToEnd.isSome() && *orderToEnd >= 0) {
+      mPendingTextChange.mEnd.Set(aEnd);
     } else {
-      // At removing a child node of containerNode, we need the line break
-      // caused by open tag of containerNode.
-      if (NS_WARN_IF(
-              NS_FAILED(mStartOfRemovingTextRangeCache
-                            .ComputeAndCacheFlatTextLengthBeforeFirstContent(
-                                __FUNCTION__, *containerNode, mRootElement)))) {
-        return;
+      const Maybe<int32_t> orderToStart =
+          orderToEnd.isSome()
+              ? mPendingTextChange.mStart.Compare(aStart, *mRootElement)
+              : Nothing();
+      if (orderToStart.isNothing()) [[unlikely]] {
+        // Treat all content as changed if we fail to compare the points.
+        MOZ_LOG_FMT(sIMECOLog, LogLevel::Warning,
+                    "{}   AddPendingTextChange(), Warning, notifying IME of a "
+                    "change of all content due to failing to compare aStart={} "
+                    "with the pending text change",
+                    static_cast<void*>(this), ToString(aStart));
+        mPendingTextChange.SetToAllContentOf(*mRootElement);
+      } else if (*orderToStart < 0) {
+        mPendingTextChange.mStart.Set(aStart);
       }
     }
-    offset = Some(mStartOfRemovingTextRangeCache.GetFlatTextLength());
   }
+  mPendingTextChange.mDifference += aDifference;
+  mPendingTextChange.MergeCompositionState(
+      IsEditorHandlingEventForComposition(), IsEditorComposing());
 
-  // We do not need a text change notification since removing aChild does not
-  // change flattened text and no pending added length.
-  if (textLengthOrError.inspect() == 0u) {
+  MOZ_LOG_FMT(sCacheLog, LogLevel::Debug,
+              "{} AddPendingTextChange(aStart={}, aEnd={}, aDifference={}), "
+              "mPendingTextChange={{ mStart={}, mEnd={}, mDifference={} }}",
+              static_cast<void*>(this), ToString(aStart), ToString(aEnd),
+              aDifference, ToString(mPendingTextChange.mStart.AsRaw()),
+              ToString(mPendingTextChange.mEnd.AsRaw()),
+              mPendingTextChange.mDifference);
+
+  PostTextChangeNotification();
+  FlushMergeableNotifications();
+}
+
+void IMEContentObserver::FlushPendingTextChange() {
+  if (!mPendingTextChange.HasChange()) {
     return;
   }
 
-  TextChangeData data(*offset, *offset + textLengthOrError.inspect(), *offset,
-                      IsEditorHandlingEventForComposition(),
-                      IsEditorComposing());
-  MaybeNotifyIMEOfTextChange(data);
+  PendingTextChange pendingTextChange = mPendingTextChange;
+  mPendingTextChange.Clear();
+
+  if (NS_WARN_IF(!mRootElement)) {
+    return;
+  }
+
+  if (NS_WARN_IF(!pendingTextChange.mStart.IsValidIn(*mRootElement)) ||
+      NS_WARN_IF(!pendingTextChange.mEnd.IsValidIn(*mRootElement))) {
+    MOZ_LOG_FMT(sIMECOLog, LogLevel::Warning,
+                "{}   FlushPendingTextChange(), Warning, notifying IME of a "
+                "change of all content due to the pending text change having "
+                "an invalid boundary",
+                static_cast<void*>(this));
+    pendingTextChange.SetToAllContentOf(*mRootElement);
+  }
+  pendingTextChange.MoveOutOfNonContainerElements(*mRootElement);
+
+  Result<std::pair<uint32_t, uint32_t>, nsresult> startOffsetAndLengthOrError =
+      pendingTextChange.ComputeStartOffsetAndLength(*mRootElement);
+  if (startOffsetAndLengthOrError.isErr()) [[unlikely]] {
+    // The boundaries are valid in mRootElement, so this fails only when the
+    // range is inverted.  Even in that case, mDifference is correct.  So,
+    // notifying IME of a change of all content is better than notifying
+    // nothing.
+    MOZ_LOG_FMT(sIMECOLog, LogLevel::Error,
+                "{}   FlushPendingTextChange(), FAILED, due to failing to "
+                "compute the range of the pending text change {{ mStart={}, "
+                "mEnd={}, mDifference={} }}, notifying IME of a change of all "
+                "content",
+                static_cast<void*>(this),
+                ToString(pendingTextChange.mStart.AsRaw()),
+                ToString(pendingTextChange.mEnd.AsRaw()),
+                pendingTextChange.mDifference);
+    MOZ_ASSERT_UNREACHABLE("Failed to compute the range of the pending change");
+    pendingTextChange.SetToAllContentOf(*mRootElement);
+    startOffsetAndLengthOrError =
+        pendingTextChange.ComputeStartOffsetAndLength(*mRootElement);
+    if (NS_WARN_IF(startOffsetAndLengthOrError.isErr())) {
+      return;
+    }
+  }
+  const auto [startOffset, addedLength] = startOffsetAndLengthOrError.inspect();
+  const int64_t addedEndOffset =
+      static_cast<int64_t>(startOffset) + addedLength;
+  // The text after the range is not changed.  Therefore, the difference of the
+  // end offsets in the old text and in the new text is the difference of the
+  // text length.
+  int64_t removedEndOffset = addedEndOffset - pendingTextChange.mDifference;
+
+#ifdef DEBUG
+  if (pendingTextChange.mFlatTextLengthBeforeChange.isSome()) {
+    const Result<uint32_t, nsresult> lengthOrError =
+        ContentEventHandler::GetFlatTextLengthInRange(
+            RawNodePosition::BeforeFirstContentOf(*mRootElement),
+            RawNodePosition::AtEndOf(*mRootElement), mRootElement);
+    MOZ_ASSERT(lengthOrError.isOk());
+    MOZ_ASSERT(static_cast<int64_t>(lengthOrError.inspect()) -
+                       *pendingTextChange.mFlatTextLengthBeforeChange ==
+                   pendingTextChange.mDifference,
+               "The sum of the differences should be same as the difference of "
+               "the flattened text length");
+    const Result<uint32_t, nsresult> endOffsetOrError =
+        ContentEventHandler::GetFlatTextLengthInRange(
+            RawNodePosition::BeforeFirstContentOf(*mRootElement),
+            RawNodePosition(pendingTextChange.mEnd.AsRaw()), mRootElement);
+    MOZ_ASSERT(endOffsetOrError.isOk());
+    MOZ_ASSERT(endOffsetOrError.inspect() == addedEndOffset,
+               "The end offset should be same as the offset computed from the "
+               "start of the root");
+    MOZ_ASSERT(removedEndOffset >= startOffset);
+  }
+#endif  // #ifdef DEBUG
+
+  if (NS_WARN_IF(removedEndOffset < startOffset)) {
+    // Notifying IME of a narrower removed range is better than nothing.
+    removedEndOffset = startOffset;
+  }
+  if (NS_WARN_IF(addedEndOffset > UINT32_MAX) ||
+      NS_WARN_IF(removedEndOffset > UINT32_MAX)) {
+    return;
+  }
+
+  TextChangeData data(startOffset, static_cast<uint32_t>(removedEndOffset),
+                      static_cast<uint32_t>(addedEndOffset), false, false);
+  data.mCausedOnlyByComposition = pendingTextChange.mCausedOnlyByComposition;
+  data.mIncludingChangesDuringComposition =
+      pendingTextChange.mIncludingChangesDuringComposition;
+  data.mIncludingChangesWithoutComposition =
+      pendingTextChange.mIncludingChangesWithoutComposition;
+  MOZ_LOG_FMT(sCacheLog, LogLevel::Info, "{} FlushPendingTextChange(), data={}",
+              static_cast<void*>(this), ToString(data));
+  MergeTextChangeData(data);
 }
 
 MOZ_CAN_RUN_SCRIPT_BOUNDARY void IMEContentObserver::ParentChainChanged(
@@ -1463,10 +1422,6 @@ void IMEContentObserver::BeginDocumentUpdate() {
 
 void IMEContentObserver::EndDocumentUpdate() {
   MOZ_LOG(sIMECOLog, LogLevel::Debug, ("0x%p EndDocumentUpdate()", this));
-
-  if (mAddedContentCache.HasCache() && !EditorIsHandlingEditSubAction()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
 }
 
 void IMEContentObserver::SuppressNotifyingIME() {
@@ -1489,33 +1444,15 @@ void IMEContentObserver::UnsuppressNotifyingIME() {
 
 void IMEContentObserver::OnEditActionHandled() {
   MOZ_LOG(sIMECOLog, LogLevel::Debug, ("0x%p OnEditActionHandled()", this));
-
-  if (mAddedContentCache.HasCache()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
-  mEndOfAddedTextCache.Clear(__FUNCTION__);
-  mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
   FlushMergeableNotifications();
 }
 
 void IMEContentObserver::BeforeEditAction() {
   MOZ_LOG(sIMECOLog, LogLevel::Debug, ("0x%p BeforeEditAction()", this));
-
-  if (mAddedContentCache.HasCache()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
-  mEndOfAddedTextCache.Clear(__FUNCTION__);
-  mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
 }
 
 void IMEContentObserver::CancelEditAction() {
   MOZ_LOG(sIMECOLog, LogLevel::Debug, ("0x%p CancelEditAction()", this));
-
-  if (mAddedContentCache.HasCache()) {
-    NotifyIMEOfCachedConsecutiveNewNodes(__FUNCTION__);
-  }
-  mEndOfAddedTextCache.Clear(__FUNCTION__);
-  mStartOfRemovingTextRangeCache.Clear(__FUNCTION__);
   FlushMergeableNotifications();
 }
 
@@ -1535,8 +1472,8 @@ void IMEContentObserver::PostTextChangeNotification() {
           ("0x%p PostTextChangeNotification(mTextChangeData=%s)", this,
            ToString(mTextChangeData).c_str()));
 
-  MOZ_ASSERT(mTextChangeData.IsValid(),
-             "mTextChangeData must have text change data");
+  MOZ_ASSERT(mTextChangeData.IsValid() || mPendingTextChange.HasChange(),
+             "mTextChangeData or mPendingTextChange must have text change");
   mNeedsToNotifyIMEOfTextChange = true;
   // Even if the observer hasn't received selection change, selection in the
   // flat text may have already been changed.  For example, when previous `<p>`
@@ -1574,22 +1511,27 @@ void IMEContentObserver::MaybeNotifyIMEOfTextChange(
           ("0x%p MaybeNotifyIMEOfTextChange(aTextChangeData=%s)", this,
            ToString(aTextChangeData).c_str()));
 
+  MergeTextChangeData(aTextChangeData);
+  PostTextChangeNotification();
+  FlushMergeableNotifications();
+}
+
+void IMEContentObserver::MergeTextChangeData(
+    const TextChangeDataBase& aTextChangeData) {
   if (mEditorBase && mEditorBase->IsTextEditor()) {
     MOZ_DIAGNOSTIC_ASSERT(static_cast<int64_t>(mTextControlValueLength) +
                               aTextChangeData.Difference() >=
                           0);
     mTextControlValueLength += aTextChangeData.Difference();
   }
-
   mTextChangeData += aTextChangeData;
-  PostTextChangeNotification();
-  FlushMergeableNotifications();
 }
 
 void IMEContentObserver::CancelNotifyingIMEOfTextChange() {
   MOZ_LOG(sIMECOLog, LogLevel::Debug,
           ("0x%p CancelNotifyingIMEOfTextChange()", this));
   mTextChangeData.Clear();
+  mPendingTextChange.Clear();
   mNeedsToNotifyIMEOfTextChange = false;
 }
 
@@ -2306,6 +2248,19 @@ void IMEContentObserver::IMENotificationSender::SendTextChange() {
     return;
   }
 
+  // Now, it's safe to notify IME, i.e., the DOM is not being modified.  Compute
+  // the offsets of the pending DOM mutations only once.
+  observer->FlushPendingTextChange();
+  if (NS_WARN_IF(!observer->mTextChangeData.IsValid())) {
+    MOZ_LOG_FMT(sIMECOLog, LogLevel::Error,
+                "{}   IMENotificationSender::SendTextChange(), FAILED, due to "
+                "failing to compute the pending text change, canceling sending "
+                "NOTIFY_IME_OF_TEXT_CHANGE",
+                static_cast<void*>(this));
+    observer->CancelNotifyingIMEOfTextChange();
+    return;
+  }
+
   MOZ_LOG(sIMECOLog, LogLevel::Info,
           ("0x%p IMENotificationSender::SendTextChange(), sending "
            "NOTIFY_IME_OF_TEXT_CHANGE... mIMEContentObserver={ "
@@ -2506,692 +2461,197 @@ void IMEContentObserver::DocumentObserver::EndUpdate(Document* aDocument) {
 }
 
 /******************************************************************************
- * mozilla::IMEContentObserver::FlatTextCache
+ * mozilla::IMEContentObserver::PendingTextChange
  ******************************************************************************/
 
-void IMEContentObserver::FlatTextCache::Clear(const char* aCallerName) {
-  if (!HasCache()) {
-    return;
+RawRangeBoundary IMEContentObserver::PendingTextChange::Point::AsRaw() const {
+  MOZ_ASSERT(IsSet());
+  if (mContainer->IsText()) {
+    return RawRangeBoundary(mContainer.get(), mOffset,
+                            RangeBoundarySetBy::Offset);
   }
-  MOZ_LOG(sCacheLog, LogLevel::Info,
-          ("%s.Clear: called by %s", mInstanceName, aCallerName));
-  mContainerNode = nullptr;
-  mContent = nullptr;
-  mFlatTextLength = 0;
+  return RawRangeBoundary(mContainer.get(), mRef.get());
 }
 
-nsresult IMEContentObserver::FlatTextCache::
-    ComputeAndCacheFlatTextLengthBeforeEndOfContent(
-        const char* aCallerName, const nsIContent& aContent,
-        const Element* aRootElement) {
-  MOZ_ASSERT(aRootElement);
-  MOZ_ASSERT(aContent.GetParentNode());
+void IMEContentObserver::PendingTextChange::Point::Set(
+    const RawRangeBoundary& aPoint) {
+  MOZ_ASSERT(aPoint.IsSet());
+  mContainer = aPoint.GetContainer();
+  if (mContainer->IsText()) {
+    mRef = nullptr;
+    mOffset =
+        *aPoint.Offset(RawRangeBoundary::OffsetFilter::kValidOrInvalidOffsets);
+    return;
+  }
+  mRef = aPoint.Ref();
+  mOffset = 0;
+}
 
-  Result<uint32_t, nsresult> lengthOrError =
+Maybe<int32_t> IMEContentObserver::PendingTextChange::Point::Compare(
+    const RawRangeBoundary& aPoint, const Element& aRootElement) const {
+  MOZ_ASSERT(IsSet());
+  MOZ_ASSERT(aPoint.IsSet());
+  // Web apps usually modify the same node or adjacent nodes sequentially.
+  // Avoid walking the ancestors in such cases.
+  if (aPoint.GetContainer() == mContainer) {
+    if (mContainer->IsText()) {
+      const uint32_t offset = *aPoint.Offset(
+          RawRangeBoundary::OffsetFilter::kValidOrInvalidOffsets);
+      return Some(offset < mOffset ? -1 : (offset > mOffset ? 1 : 0));
+    }
+    if (aPoint.Ref() == mRef) {
+      return Some(0);
+    }
+  }
+  return nsContentUtils::ComparePoints<TreeKind::DOM>(aPoint, AsRaw(), nullptr,
+                                                      &aRootElement);
+}
+
+bool IMEContentObserver::PendingTextChange::Point::IsValidIn(
+    const Element& aRootElement) const {
+  if (!mContainer || !mContainer->IsInclusiveDescendantOf(&aRootElement)) {
+    return false;
+  }
+  if (const Text* const text = Text::FromNode(mContainer.get())) {
+    return mOffset <= text->TextDataLength();
+  }
+  return !mRef || mRef->GetParentNode() == mContainer;
+}
+
+void IMEContentObserver::PendingTextChange::SetToAllContentOf(
+    Element& aRootElement) {
+  mStart.Set(
+      RawRangeBoundary(&aRootElement, static_cast<nsIContent*>(nullptr)));
+  mEnd.Set(RawRangeBoundary(&aRootElement, aRootElement.GetLastChild()));
+}
+
+void IMEContentObserver::PendingTextChange::Point::ContentWillBeRemoved(
+    const nsIContent& aContent, const Element& aRootElement) {
+  if (mRef == &aContent) {
+    mRef = aContent.GetPreviousSibling();
+    return;
+  }
+  if (mContainer != &aContent && !aContent.HasChildren()) {
+    return;
+  }
+  for (const nsINode* node = mContainer; node && node != &aRootElement;
+       node = node->GetParentNode()) {
+    if (node == &aContent) {
+      mContainer = aContent.GetParentNode();
+      mRef = aContent.GetPreviousSibling();
+      mOffset = 0;
+      return;
+    }
+  }
+}
+
+void IMEContentObserver::PendingTextChange::Point::CharacterDataChanged(
+    const Text& aText, const CharacterDataChangeInfo& aInfo,
+    uint32_t aOffsetIfReplaced) {
+  if (mContainer != &aText || mOffset <= aInfo.mChangeStart) {
+    return;
+  }
+  if (mOffset >= aInfo.mChangeEnd) {
+    mOffset =
+        mOffset - aInfo.mChangeEnd + aInfo.mChangeStart + aInfo.mReplaceLength;
+    return;
+  }
+  mOffset = aOffsetIfReplaced;
+}
+
+nsIContent*
+IMEContentObserver::PendingTextChange::Point::GetOutermostNonContainerElement(
+    const Element& aRootElement) const {
+  nsIContent* outermostNonContainerElement = nullptr;
+  for (nsINode* node = mContainer; node && node != &aRootElement;
+       node = node->GetParentNode()) {
+    if (nsHTMLElement::IsNonContainer(*node)) {
+      outermostNonContainerElement = node->AsContent();
+    }
+  }
+  return outermostNonContainerElement;
+}
+
+void IMEContentObserver::PendingTextChange::ContentWillBeRemoved(
+    const nsIContent& aContent, const Element& aRootElement) {
+  if (!HasChange()) {
+    return;
+  }
+  mStart.ContentWillBeRemoved(aContent, aRootElement);
+  mEnd.ContentWillBeRemoved(aContent, aRootElement);
+}
+
+void IMEContentObserver::PendingTextChange::CharacterDataChanged(
+    const Text& aText, const CharacterDataChangeInfo& aInfo) {
+  if (!HasChange()) {
+    return;
+  }
+  mStart.CharacterDataChanged(aText, aInfo, aInfo.mChangeStart);
+  mEnd.CharacterDataChanged(aText, aInfo,
+                            aInfo.mChangeStart + aInfo.mReplaceLength);
+}
+
+void IMEContentObserver::PendingTextChange::MoveOutOfNonContainerElements(
+    const Element& aRootElement) {
+  if (nsIContent* const element =
+          mStart.GetOutermostNonContainerElement(aRootElement)) {
+    mStart.Set(RawRangeBoundary(element->GetParentNode(),
+                                element->GetPreviousSibling()));
+  }
+  if (nsIContent* const element =
+          mEnd.GetOutermostNonContainerElement(aRootElement)) {
+    mEnd.Set(RawRangeBoundary(element->GetParentNode(), element));
+  }
+}
+
+Result<std::pair<uint32_t, uint32_t>, nsresult>
+IMEContentObserver::PendingTextChange::ComputeStartOffsetAndLength(
+    const Element& aRootElement) const {
+  const Result<uint32_t, nsresult> startOffsetOrError =
       ContentEventHandler::GetFlatTextLengthInRange(
-          RawNodePosition::BeforeFirstContentOf(*aRootElement),
-          RawNodePosition::After(aContent), aRootElement);
-  if (lengthOrError.isErr()) [[unlikely]] {
-    Clear(aCallerName);
-    return lengthOrError.unwrapErr();
+          RawNodePosition::BeforeFirstContentOf(aRootElement),
+          RawNodePosition(mStart.AsRaw()), &aRootElement);
+  if (NS_WARN_IF(startOffsetOrError.isErr())) {
+    return Err(startOffsetOrError.inspectErr());
   }
-
-  CacheFlatTextLengthBeforeEndOfContent(aCallerName, aContent,
-                                        lengthOrError.inspect(), aRootElement);
-  return NS_OK;
+  if (mStart == mEnd) {
+    return std::make_pair(startOffsetOrError.inspect(), 0u);
+  }
+  // Compute the length only in the range instead of computing the end offset
+  // from the start of the root again.
+  const Result<uint32_t, nsresult> lengthOrError =
+      ContentEventHandler::GetFlatTextLengthInRange(
+          RawNodePosition(mStart.AsRaw()), RawNodePosition(mEnd.AsRaw()),
+          &aRootElement);
+  if (NS_WARN_IF(lengthOrError.isErr())) {
+    return Err(lengthOrError.inspectErr());
+  }
+  uint32_t length = lengthOrError.inspect();
+  // If the range starts in a text node, ContentEventHandler computes the
+  // length from the start of the text node.
+  if (const Text* const startText = Text::FromNode(mStart.mContainer.get())) {
+    const uint32_t lengthBeforeStart =
+        ContentEventHandler::GetNativeTextLength(*startText, mStart.mOffset);
+    MOZ_ASSERT(length >= lengthBeforeStart);
+    length -= std::min(length, lengthBeforeStart);
+  }
+  return std::make_pair(startOffsetOrError.inspect(), length);
 }
 
-void IMEContentObserver::FlatTextCache::CacheFlatTextLengthBeforeEndOfContent(
-    const char* aCallerName, const nsIContent& aContent,
-    uint32_t aFlatTextLength, const dom::Element* aRootElement) {
-  mContainerNode = aContent.GetParentNode();
-  mContent = const_cast<nsIContent*>(&aContent);
-  mFlatTextLength = aFlatTextLength;
-  MOZ_ASSERT(IsCachingToEndOfContent());
-  MOZ_LOG(sCacheLog, LogLevel::Info,
-          ("%s.%s: called by %s -> %s", mInstanceName, __func__,
-           ShortenFunctionName(aCallerName), ToString(*this).c_str()));
-  AssertValidCache(aRootElement);
-}
-
-nsresult IMEContentObserver::FlatTextCache::
-    ComputeAndCacheFlatTextLengthBeforeFirstContent(
-        const char* aCallerName, const nsINode& aContainer,
-        const Element* aRootElement) {
-  MOZ_ASSERT(aRootElement);
-
-  const Result<uint32_t, nsresult>
-      lengthIncludingLineBreakCausedByOpenTagOfContainer =
-          FlatTextCache::ComputeTextLengthBeforeFirstContentOf(aContainer,
-                                                               aRootElement);
-  if (MOZ_UNLIKELY(
-          lengthIncludingLineBreakCausedByOpenTagOfContainer.isErr())) {
-    Clear(__FUNCTION__);
-    return lengthIncludingLineBreakCausedByOpenTagOfContainer.inspectErr();
-  }
-
-  CacheFlatTextLengthBeforeFirstContent(
-      aCallerName, aContainer,
-      lengthIncludingLineBreakCausedByOpenTagOfContainer.inspect(),
-      aRootElement);
-  return NS_OK;
-}
-
-void IMEContentObserver::FlatTextCache::CacheFlatTextLengthBeforeFirstContent(
-    const char* aCallerName, const nsINode& aContainer,
-    uint32_t aFlatTextLength, const dom::Element* aRootElement) {
-  mContainerNode = const_cast<nsINode*>(&aContainer);
-  mContent = nullptr;
-  mFlatTextLength = aFlatTextLength;
-  MOZ_ASSERT(IsCachingToStartOfContainer());
-  MOZ_LOG(sCacheLog, LogLevel::Info,
-          ("%s.%s: called by %s -> %s", mInstanceName, __func__,
-           ShortenFunctionName(aCallerName), ToString(*this).c_str()));
-  AssertValidCache(aRootElement);
-}
-
-Maybe<uint32_t>
-IMEContentObserver::FlatTextCache::GetFlatTextLengthBeforeContent(
-    const nsIContent& aContent, const dom::Element* aRootElement) const {
-  MOZ_ASSERT(aRootElement);
-  if (!mContainerNode) {
-    return Nothing();
-  }
-
-  nsIContent* const prevSibling = aContent.GetPreviousSibling();
-  if (IsCachingToStartOfContainer()) {
-    MOZ_ASSERT(!mContent);
-    // If aContent is the first child of mContainerNode and we're caching text
-    // length before first child of mContainerNode, we're caching the result
-    // as-is..
-    if (!prevSibling && mContainerNode == aContent.GetParentNode()) {
-      return Some(mFlatTextLength);
-    }
-    return Nothing();
-  }
-
-  MOZ_ASSERT(IsCachingToEndOfContent());
-  MOZ_ASSERT(mContent);
-
-  // If we're caching text length before end of previous sibling of aContent,
-  // the cached length is the result of this call.
-  if (mContent == prevSibling) {
-    return Some(mFlatTextLength);
-  }
-
-  // If we're caching text length before end of aContent, aContent siblings
-  // may be being removed backward because aContent is the previous sibling of
-  // previously removed node.  We should return the length with computing the
-  // text length of aContent because it's much faster than computing the length
-  // starting from the root element especially when there are a lot of preceding
-  // content.
-  if (mContent == &aContent) {
-    const Result<uint32_t, nsresult> textLength =
-        FlatTextCache::ComputeTextLengthOfContent(aContent, aRootElement);
-    if (NS_WARN_IF(textLength.isErr()) ||
-        NS_WARN_IF(mFlatTextLength < textLength.inspect())) {
-      return Nothing();
-    }
-    return Some(mFlatTextLength - textLength.inspect());
-  }
-  return Nothing();
-}
-
-Maybe<uint32_t> IMEContentObserver::FlatTextCache::GetFlatTextOffsetOnInsertion(
-    const nsIContent& aFirstContent, const nsIContent& aLastContent,
-    const dom::Element* aRootElement) const {
-  MOZ_ASSERT(aRootElement);
-  MOZ_ASSERT(aFirstContent.GetParentNode() == aLastContent.GetParentNode());
-  MOZ_ASSERT(!aFirstContent.IsBeingRemoved());
-  MOZ_ASSERT(!aLastContent.IsBeingRemoved());
-
-  if (!mContainerNode || mContainerNode != aFirstContent.GetParentNode()) {
-    return Nothing();
-  }
-
-  if (IsCachingToStartOfContainer()) {
-    MOZ_ASSERT(!mContent);
-    // If aFirstContent is the first child of mContainerNode, we're caching the
-    // result as-is.
-    if (mContainerNode->GetFirstChild() == &aFirstContent) {
-      return Some(mFlatTextLength);
-    }
-    return Nothing();
-  }
-
-  MOZ_ASSERT(IsCachingToEndOfContent());
-  MOZ_ASSERT(mContent);
-  MOZ_ASSERT(mContent != &aFirstContent);
-  MOZ_ASSERT(mContent != &aLastContent);
-
-  // When the content nodes are inserted forward, we may cache text length
-  // before end of last inserted content.  If so, mContent should be the
-  // previous sibling of aFirstContent.  Then, we can return the cached length
-  // simply.
-  if (mContent == aFirstContent.GetPreviousSibling()) {
-    return Some(mFlatTextLength);
-  }
-  // When the content nodes inserted backward, we may cache text length before
-  // the end of the last inserted content which is next or latter sibling of
-  // aLastContent.  In this case, we can compute the length with the cache with
-  // computing text length starting from the next sibling of aLastContent to
-  // mContent which were previously inserted.  That must be faster than
-  // computing the length starting from the root element.
-  if (mContent == aLastContent.GetNextSibling() ||
-      aLastContent.ComputeIndexInParentNode().valueOr(UINT32_MAX) <
-          mContent->ComputeIndexInParentNode().valueOr(0u)) {
-    Result<uint32_t, nsresult> previouslyInsertedTextLengthOrError =
-        FlatTextCache::ComputeTextLengthStartOfContentToEndOfContent(
-            *aLastContent.GetNextSibling(), *mContent, aRootElement);
-    if (NS_WARN_IF(previouslyInsertedTextLengthOrError.isErr()) ||
-        NS_WARN_IF(mFlatTextLength <
-                   previouslyInsertedTextLengthOrError.inspect())) {
-      return Nothing();
-    }
-    // mFlatTextLength contains the last inserted text length, but it does not
-    // contain text length starting from aFirstContent to aLastContent.
-    // Therefore, subtracting the last inserted text length from mFlatTextLength
-    // equals the text length before aFirstContent.
-    return Some(mFlatTextLength - previouslyInsertedTextLengthOrError.unwrap());
-  }
-  return Nothing();
-}
-
-/* static */
-Result<uint32_t, nsresult>
-IMEContentObserver::FlatTextCache::ComputeTextLengthOfContent(
-    const nsIContent& aContent, const dom::Element* aRootElement) {
-  MOZ_ASSERT(aRootElement);
-
-  if (const Text* textNode = Text::FromNode(aContent)) {
-    return ContentEventHandler::GetNativeTextLength(*textNode);
-  }
-
-  return ComputeTextLengthStartOfContentToEndOfContent(aContent, aContent,
-                                                       aRootElement);
-}
-
-/* static */
-Result<uint32_t, nsresult>
-IMEContentObserver::FlatTextCache::ComputeTextLengthBeforeContent(
-    const nsIContent& aContent, const dom::Element* aRootElement) {
-  return ContentEventHandler::GetFlatTextLengthInRange(
-      RawNodePosition::BeforeFirstContentOf(*aRootElement),
-      RawNodePosition::Before(aContent), aRootElement);
-}
-
-/* static */
-Result<uint32_t, nsresult> IMEContentObserver::FlatTextCache::
-    ComputeTextLengthStartOfContentToEndOfContent(
-        const nsIContent& aStartContent, const nsIContent& aEndContent,
-        const dom::Element* aRootElement) {
-  return ContentEventHandler::GetFlatTextLengthInRange(
-      RawNodePosition::Before(aStartContent),
-      RawNodePosition::After(aEndContent), aRootElement);
-}
-
-/* static */
-Result<uint32_t, nsresult>
-IMEContentObserver::FlatTextCache::ComputeTextLengthBeforeFirstContentOf(
-    const nsINode& aContainer, const dom::Element* aRootElement) {
-  return ContentEventHandler::GetFlatTextLengthInRange(
-      RawNodePosition::BeforeFirstContentOf(*aRootElement),
-      // Include the line break caused by open tag of aContainer if it's an
-      // element when we cache text length before first content of aContainer.
-      RawNodePosition(const_cast<nsINode*>(&aContainer), nullptr),
-      aRootElement);
-}
-
-void IMEContentObserver::FlatTextCache::AssertValidCache(
-    const Element* aRootElement) const {
-#ifdef DEBUG
-  if (MOZ_LIKELY(
-          !StaticPrefs::test_ime_content_observer_assert_valid_cache())) {
+void IMEContentObserver::PendingTextChange::MergeCompositionState(
+    bool aCausedByComposition, bool aOccurredDuringComposition) {
+  mCausedOnlyByComposition = mCausedOnlyByComposition && aCausedByComposition;
+  if (aCausedByComposition) {
     return;
   }
-  MOZ_ASSERT(aRootElement);
-  if (!mContainerNode) {
+  if (aOccurredDuringComposition) {
+    mIncludingChangesDuringComposition = true;
     return;
   }
-  MOZ_ASSERT(mContainerNode->IsInclusiveDescendantOf(aRootElement));
-  MOZ_ASSERT_IF(mContent, mContent->IsInclusiveDescendantOf(aRootElement));
-
-  if (IsCachingToEndOfContent()) {
-    MOZ_ASSERT(mContent);
-    Result<uint32_t, nsresult> offset =
-        FlatTextCache::ComputeTextLengthBeforeContent(*mContent, aRootElement);
-    MOZ_ASSERT(offset.isOk());
-    Result<uint32_t, nsresult> length =
-        FlatTextCache::ComputeTextLengthStartOfContentToEndOfContent(
-            *mContent, *mContent, aRootElement);
-    MOZ_ASSERT(length.isOk());
-    if (mFlatTextLength != offset.inspect() + length.inspect()) {
-      nsAutoString innerHTMLOfEditable;
-      const_cast<Element*>(aRootElement)
-          ->GetInnerHTML(innerHTMLOfEditable, IgnoreErrors());
-      NS_WARNING(
-          nsPrintfCString(
-              "mFlatTextLength=%u, offset: %u, length: %u, mContainerNode:%s, "
-              "mContent=%s (%s)",
-              mFlatTextLength, offset.inspect(), length.inspect(),
-              ToString(mContainerNode).c_str(), ToString(*mContent).c_str(),
-              NS_ConvertUTF16toUTF8(innerHTMLOfEditable).get())
-              .get());
-    }
-    MOZ_ASSERT(mFlatTextLength == offset.inspect() + length.inspect());
-    return;
-  }
-
-  MOZ_ASSERT(!mContent);
-  MOZ_ASSERT(mContainerNode->IsContent());
-  Result<uint32_t, nsresult> offset =
-      ComputeTextLengthBeforeFirstContentOf(*mContainerNode, aRootElement);
-  MOZ_ASSERT(offset.isOk());
-  if (mFlatTextLength != offset.inspect()) {
-    nsAutoString innerHTMLOfEditable;
-    const_cast<Element*>(aRootElement)
-        ->GetInnerHTML(innerHTMLOfEditable, IgnoreErrors());
-    NS_WARNING(nsPrintfCString(
-                   "mFlatTextLength=%u, offset: %u, mContainerNode:%s (%s)",
-                   mFlatTextLength, offset.inspect(),
-                   ToString(mContainerNode).c_str(),
-                   NS_ConvertUTF16toUTF8(innerHTMLOfEditable).get())
-                   .get());
-  }
-  MOZ_ASSERT(mFlatTextLength == offset.inspect());
-#endif  // #ifdef DEBUG
-}
-
-void IMEContentObserver::FlatTextCache::ContentAdded(
-    const char* aCallerName, const nsIContent& aFirstContent,
-    const nsIContent& aLastContent, const Maybe<uint32_t>& aAddedFlatTextLength,
-    const Element* aRootElement) {
-  // XXX Should use TreeKind::DOM? Editable state won't cross shadow DOM
-  // boundaries.
-  MOZ_ASSERT(nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                 ConstRawRangeBoundary::FromChild(aFirstContent),
-                 ConstRawRangeBoundary::FromChild(aLastContent))
-                 .value() <= 0);
-  if (!mContainerNode) {
-    return;  // No cache.
-  }
-
-  // We can keep cache without anything if the next sibling is the first added
-  // content.
-  if (mContent && &aFirstContent == mContent->GetNextSibling()) {
-    return;
-  }
-
-  if (IsCachingToStartOfContainer()) {
-    MOZ_ASSERT(!mContent);
-    // We can keep the cache if added nodes are children of mContainerNode since
-    // we cache the text length before its first child.
-    if (mContainerNode == aFirstContent.GetParentNode()) {
-      AssertValidCache(aRootElement);
-      return;
-    }
-
-    // Let's clear the cache for avoiding to do anything expensive for a hot
-    // path only for not frequent cases.  Be aware, this is a hot code path
-    // here.  Therefore, expensive computation would make the DOM mutation
-    // slower.
-    Clear(aCallerName);
-    return;
-  }
-
-  MOZ_ASSERT(IsCachingToEndOfContent());
-  MOZ_ASSERT(mContent);
-  if (aAddedFlatTextLength.isSome() &&
-      aLastContent.GetNextSibling() == mContent) {
-    // If we cache test length before end of next sibling of the last added
-    // content node, we can update the cached text simply.
-    CacheFlatTextLengthBeforeEndOfContent(
-        aCallerName, *mContent, mFlatTextLength + *aAddedFlatTextLength,
-        aRootElement);
-    return;
-  }
-
-  // If empty nodes are appended, we can avoid to clear the cache because the
-  // new nodes won't affect to the flattened text content.
-  const bool addingEmptyNode = [&]() {
-    if (aAddedFlatTextLength.isSome()) {
-      return !aAddedFlatTextLength.value();
-    }
-    if (&aFirstContent != &aLastContent) {
-      return false;  // If it's better to check here strictly, please do that.
-    }
-    if (aFirstContent.IsText()) {
-      return !aFirstContent.AsText()->TextDataLength();
-    }
-    if (aFirstContent.IsCharacterData()) {
-      return true;  // Should be invisible.
-    }
-    if (aFirstContent.HasChildren()) {
-      return false;  // If it's better to check here strictly, please do that.
-    }
-    Result<uint32_t, nsresult> lengthOrError =
-        ComputeTextLengthOfContent(aFirstContent, aRootElement);
-    return lengthOrError.isOk() && !lengthOrError.unwrap();
-  }();
-  if (addingEmptyNode) {
-    return;
-  }
-
-  // Let's clear the cache for avoiding to do anything expensive for a hot
-  // path only for not frequent cases.  Be aware, this is a hot code path here.
-  // Therefore, expensive computation would make the DOM mutation slower.
-  Clear(aCallerName);
-}
-
-void IMEContentObserver::FlatTextCache::ContentWillBeRemoved(
-    const nsIContent& aContent, uint32_t aFlatTextLengthOfContent,
-    const Element* aRootElement) {
-  if (!mContainerNode) {
-    return;  // No cache.
-  }
-
-  // We can keep the cache without anything if the next sibling is removed.
-  if (mContent && mContent == aContent.GetPreviousSibling()) {
-    return;
-  }
-
-  if (IsCachingToStartOfContainer()) {
-    MOZ_ASSERT(!mContent);
-    // We're caching text length before first child of mContainerNode.
-    // Therefore, if a child of mContainerNode is being removed, we can keep the
-    // cache.
-    if (mContainerNode == aContent.GetParentNode()) {
-      AssertValidCache(aRootElement);
-      return;
-    }
-
-    // Let's clear the cache for avoiding to do anything expensive for a hot
-    // path only for not frequent cases.  Be aware, this is a hot code path
-    // here.  Therefore, expensive computation would make the DOM mutation
-    // slower.
-    Clear(__FUNCTION__);
-    return;
-  }
-
-  MOZ_ASSERT(IsCachingToEndOfContent());
-  if (&aContent == mContent) {
-    MOZ_ASSERT(mFlatTextLength >= aFlatTextLengthOfContent);
-    if (NS_WARN_IF(mFlatTextLength < aFlatTextLengthOfContent)) {
-      Clear(__FUNCTION__);
-      return;
-    }
-    // We're caching text length before end of aContent.  So, if there is a
-    // previous sibling, we can cache text length before aContent with
-    // subtracting the text length caused by aContent from the cached value.
-    if (nsIContent* prevSibling = aContent.GetPreviousSibling()) {
-      CacheFlatTextLengthBeforeEndOfContent(
-          __FUNCTION__, *prevSibling,
-          mFlatTextLength - aFlatTextLengthOfContent, aRootElement);
-      return;
-    }
-    // Otherwise, i.e., if aContent is first child of mContainerNode, we can
-    // cache text length before first content of mContainerNode with subtracting
-    // the text length caused by aContent from the cached value.
-    CacheFlatTextLengthBeforeFirstContent(
-        __FUNCTION__, *mContainerNode,
-        mFlatTextLength - aFlatTextLengthOfContent, aRootElement);
-    return;
-  }
-
-  // If the removing content is empty, removing that won't affect to the
-  // flattened text.  Therefore, we can avoid to clear the cache.
-  if (!aFlatTextLengthOfContent) {
-    return;
-  }
-
-  // Let's clear the cache for avoiding to do anything expensive for a hot
-  // path only for not frequent cases.  Be aware, this is a hot code path here.
-  // Therefore, expensive computation would make the DOM mutation slower.
-  Clear(__FUNCTION__);
-}
-
-/******************************************************************************
- * mozilla::IMEContentObserver::AddedContentCache
- ******************************************************************************/
-
-void IMEContentObserver::AddedContentCache::Clear(const char* aCallerName) {
-  mFirst = nullptr;
-  mLast = nullptr;
-  MOZ_LOG(sCacheLog, LogLevel::Info,
-          ("AddedContentCache::Clear: called by %s",
-           ShortenFunctionName(aCallerName)));
-}
-
-bool IMEContentObserver::AddedContentCache::IsInRange(
-    const nsIContent& aContent, const dom::Element* aRootElement) const {
-  MOZ_ASSERT(HasCache());
-
-  // First, try to find sibling of mFirst from the ancestor chain of aContent.
-  const nsIContent* sibling = [&]() -> const nsIContent* {
-    const nsIContent* maybeSibling = &aContent;
-    const nsIContent* const container = mFirst->GetParent();
-    for (const nsIContent* ancestor : aContent.AncestorsOfType<nsIContent>()) {
-      if (ancestor == container) {
-        return maybeSibling;
-      }
-      if (ancestor == aRootElement) {
-        return nullptr;
-      }
-      maybeSibling = ancestor;
-    }
-    return nullptr;
-  }();
-  if (!sibling) {
-    return false;  // Not in same container node
-  }
-  // Let's avoid to compute indices...
-  if (mFirst == sibling || mLast == sibling ||
-      (mFirst != mLast && (mFirst->GetNextSibling() == sibling ||
-                           sibling->GetNextSibling() == mLast))) {
-    return true;
-  }
-  if (mFirst == mLast || sibling->GetNextSibling() == mFirst ||
-      mLast->GetNextSibling() == sibling || !sibling->GetPreviousSibling() ||
-      !sibling->GetNextSibling()) {
-    return false;
-  }
-  const Maybe<uint32_t> index = aContent.ComputeIndexInParentNode();
-  MOZ_ASSERT(index.isSome());
-  const Maybe<uint32_t> firstIndex = mFirst->ComputeIndexInParentNode();
-  MOZ_ASSERT(firstIndex.isSome());
-  const Maybe<uint32_t> lastIndex = mLast->ComputeIndexInParentNode();
-  MOZ_ASSERT(lastIndex.isSome());
-  return firstIndex.value() < index.value() &&
-         index.value() < lastIndex.value();
-}
-
-bool IMEContentObserver::AddedContentCache::CanMergeWith(
-    const nsIContent& aFirstContent, const nsIContent& aLastContent,
-    const dom::Element* aRootElement) const {
-  MOZ_ASSERT(HasCache());
-  if (aLastContent.GetNextSibling() == mFirst ||
-      mLast->GetNextSibling() == &aFirstContent) {
-    return true;
-  }
-  MOZ_DIAGNOSTIC_ASSERT(aFirstContent.GetParentNode() ==
-                        aLastContent.GetParentNode());
-  if (mFirst->GetParentNode() != aFirstContent.GetParentNode()) {
-    return false;
-  }
-  const Maybe<uint32_t> newFirstIndex =
-      aFirstContent.ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(newFirstIndex.isSome());
-  const Maybe<uint32_t> newLastIndex =
-      &aFirstContent == &aLastContent ? newFirstIndex
-                                      : aLastContent.ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(newLastIndex.isSome());
-  const Maybe<uint32_t> currentFirstIndex = mFirst->ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(currentFirstIndex.isSome());
-  const Maybe<uint32_t> currentLastIndex =
-      mFirst == mLast ? currentFirstIndex : mLast->ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(currentLastIndex.isSome());
-  MOZ_ASSERT(!(newFirstIndex.value() < currentFirstIndex.value() &&
-               newLastIndex.value() > currentLastIndex.value()),
-             "New content nodes shouldn't contain mFirst nor mLast");
-  MOZ_ASSERT(!(newFirstIndex.value() < currentFirstIndex.value() &&
-               newLastIndex.value() > currentFirstIndex.value()),
-             "New content nodes shouldn't contain mFirst");
-  MOZ_ASSERT(!(newFirstIndex.value() < currentLastIndex.value() &&
-               newLastIndex.value() > currentLastIndex.value()),
-             "New content nodes shouldn't contain mLast");
-  return *newFirstIndex > *currentFirstIndex &&
-         *newLastIndex < *currentLastIndex;
-}
-
-bool IMEContentObserver::AddedContentCache::TryToCache(
-    const nsIContent& aFirstContent, const nsIContent& aLastContent,
-    const dom::Element* aRootElement) {
-  if (!HasCache()) {
-    mFirst = const_cast<nsIContent*>(&aFirstContent);
-    mLast = const_cast<nsIContent*>(&aLastContent);
-    MOZ_LOG(
-        sCacheLog, LogLevel::Info,
-        ("AddedContentCache::TryToCache: Starting to cache the range: %s - %s",
-         ToString(mFirst).c_str(), ToString(mLast).c_str()));
-    return true;
-  }
-  MOZ_ASSERT(mFirst != &aFirstContent);
-  MOZ_ASSERT(mLast != &aLastContent);
-  if (aLastContent.GetNextSibling() == mFirst) {
-    MOZ_ASSERT(CanMergeWith(aFirstContent, aLastContent, aRootElement));
-    mFirst = const_cast<nsIContent*>(&aFirstContent);
-    MOZ_LOG(
-        sCacheLog, LogLevel::Info,
-        ("AddedContentCache::TryToCache: Extending the range backward (to %s)",
-         ToString(mFirst).c_str()));
-    return true;
-  }
-  if (mLast->GetNextSibling() == &aFirstContent) {
-    MOZ_ASSERT(CanMergeWith(aFirstContent, aLastContent, aRootElement));
-    mLast = const_cast<nsIContent*>(&aLastContent);
-    MOZ_LOG(
-        sCacheLog, LogLevel::Info,
-        ("AddedContentCache::TryToCache: Extending the range forward (to %s)",
-         ToString(mLast).c_str()));
-    return true;
-  }
-
-  MOZ_DIAGNOSTIC_ASSERT(aFirstContent.GetParentNode() ==
-                        aLastContent.GetParentNode());
-  if (mFirst->GetParentNode() != aFirstContent.GetParentNode()) {
-    MOZ_ASSERT(!CanMergeWith(aFirstContent, aLastContent, aRootElement));
-    return false;
-  }
-  const Maybe<uint32_t> newFirstIndex =
-      aFirstContent.ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(newFirstIndex.isSome());
-  const Maybe<uint32_t> newLastIndex =
-      &aFirstContent == &aLastContent ? newFirstIndex
-                                      : aLastContent.ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(newLastIndex.isSome());
-  const Maybe<uint32_t> currentFirstIndex = mFirst->ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(currentFirstIndex.isSome());
-  const Maybe<uint32_t> currentLastIndex =
-      mFirst == mLast ? currentFirstIndex : mLast->ComputeIndexInParentNode();
-  MOZ_RELEASE_ASSERT(currentLastIndex.isSome());
-  MOZ_ASSERT(!(newFirstIndex.value() < currentFirstIndex.value() &&
-               newLastIndex.value() > currentLastIndex.value()),
-             "New content nodes shouldn't contain mFirst nor mLast");
-  MOZ_ASSERT(!(newFirstIndex.value() < currentFirstIndex.value() &&
-               newLastIndex.value() > currentFirstIndex.value()),
-             "New content nodes shouldn't contain mFirst");
-  MOZ_ASSERT(!(newFirstIndex.value() < currentLastIndex.value() &&
-               newLastIndex.value() > currentLastIndex.value()),
-             "New content nodes shouldn't contain mLast");
-  if (*newFirstIndex > *currentFirstIndex &&
-      *newLastIndex < *currentLastIndex) {
-    MOZ_ASSERT(CanMergeWith(aFirstContent, aLastContent, aRootElement));
-    MOZ_LOG(sCacheLog, LogLevel::Info,
-            ("AddedContentCache::TryToCache: New nodes in the range"));
-    return true;
-  }
-  MOZ_ASSERT(!CanMergeWith(aFirstContent, aLastContent, aRootElement));
-  return false;
-}
-
-Result<std::pair<uint32_t, uint32_t>, nsresult> IMEContentObserver::
-    AddedContentCache::ComputeFlatTextRangeBeforeInsertingNewContent(
-        const nsIContent& aNewFirstContent, const nsIContent& aNewLastContent,
-        const dom::Element* aRootElement,
-        OffsetAndLengthAdjustments& aDifferences) const {
-  MOZ_ASSERT(HasCache());
-  // XXX Should use TreeKind::DOM? Editable state won't cross shadow DOM
-  // boundaries.
-  const Maybe<int32_t> newLastContentComparedWithCachedFirstContent =
-      nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-          ConstRawRangeBoundary::FromChild(aNewLastContent),
-          ConstRawRangeBoundary::FromChild(*mFirst));
-  MOZ_RELEASE_ASSERT(newLastContentComparedWithCachedFirstContent.isSome());
-  MOZ_ASSERT(*newLastContentComparedWithCachedFirstContent != 0);
-  MOZ_ASSERT((*nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                  ConstRawRangeBoundary::FromChild(aNewFirstContent),
-                  ConstRawRangeBoundary::FromChild(*mFirst)) > 0) ==
-                 (*newLastContentComparedWithCachedFirstContent > 0),
-             "New nodes shouldn't contain mFirst");
-  const Maybe<int32_t> newFirstContentComparedWithCachedLastContent =
-      mLast->GetNextSibling() == &aNewFirstContent
-          ? Some(1)
-          : nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                ConstRawRangeBoundary::FromChild(aNewFirstContent),
-                // aNewFirstContent and aNewLastContent may be descendants of
-                // mLast. Then, we need to ignore the new length.  Therefore,
-                // we need to compare aNewFirstContent position with next
-                // sibling of mLast.
-                ConstRawRangeBoundary::After(*mLast));
-  MOZ_RELEASE_ASSERT(newFirstContentComparedWithCachedLastContent.isSome());
-  MOZ_ASSERT(*newFirstContentComparedWithCachedLastContent != 0);
-  MOZ_ASSERT((*newFirstContentComparedWithCachedLastContent > 0) ==
-                 (*nsContentUtils::ComparePoints<TreeKind::ShadowIncludingDOM>(
-                      ConstRawRangeBoundary::FromChild(aNewLastContent),
-                      ConstRawRangeBoundary::After(*mLast)) > 0),
-             "New nodes shouldn't contain mLast");
-
-  Result<uint32_t, nsresult> length =
-      FlatTextCache::ComputeTextLengthStartOfContentToEndOfContent(
-          *mFirst, *mLast, aRootElement);
-  if (NS_WARN_IF(length.isErr())) {
-    return length.propagateErr();
-  }
-  Result<uint32_t, nsresult> offset =
-      FlatTextCache::ComputeTextLengthBeforeContent(*mFirst, aRootElement);
-  if (NS_WARN_IF(offset.isErr())) {
-    return offset.propagateErr();
-  }
-
-  // If new content nodes are after the cached range, we can just ignore the
-  // new content nodes.
-  if (*newFirstContentComparedWithCachedLastContent == 1u) {
-    aDifferences = OffsetAndLengthAdjustments{0, 0};
-    return std::make_pair(offset.inspect(), length.inspect());
-  }
-
-  Result<uint32_t, nsresult> newLength =
-      FlatTextCache::ComputeTextLengthStartOfContentToEndOfContent(
-          aNewFirstContent, aNewLastContent, aRootElement);
-  if (NS_WARN_IF(newLength.isErr())) {
-    return newLength.propagateErr();
-  }
-
-  // If new content nodes are in the cached range, we need to subtract the new
-  // content length from cached content length.
-  if (*newLastContentComparedWithCachedFirstContent == 1u) {
-    MOZ_RELEASE_ASSERT(length.inspect() >= newLength.inspect());
-    aDifferences = OffsetAndLengthAdjustments{0, newLength.inspect()};
-    return std::make_pair(offset.inspect(),
-                          length.inspect() - newLength.inspect());
-  }
-
-  // If new content nodes are before the cached range, we need to subtract the
-  // new content length from cached offset.
-  MOZ_RELEASE_ASSERT(offset.inspect() >= newLength.inspect());
-  aDifferences = OffsetAndLengthAdjustments{newLength.inspect(), 0};
-  return std::make_pair(offset.inspect() - newLength.inspect(),
-                        length.inspect());
+  mIncludingChangesWithoutComposition = true;
+  // IME does not want the preceding changes as changes during the latest
+  // composition.
+  mIncludingChangesDuringComposition = false;
 }
 
 }  // namespace mozilla
