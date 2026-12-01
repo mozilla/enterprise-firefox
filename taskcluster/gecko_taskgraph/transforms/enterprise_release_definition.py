@@ -25,8 +25,9 @@ definition per config with one variant per ``(build_target, locale)``.
 
 A build target is only present if some per-repack artifact backs it, so the
 definition degrades rather than breaking when a platform is missing from the
-graph: notarization is level-3 only (see ``filter_notarization``), so a level-1
-staging promotion yields definitions without the macOS variants.
+graph. Notarization is level-3 only (see ``filter_notarization``), so below
+level 3 the macOS .pkg is the signed, not notarized, one (see
+``LEVEL_BLOB_KINDS``).
 
 If the graph contains no partner repacks (e.g. a non-promotion graph), no tasks
 are emitted. The resulting definition is embedded into the task's
@@ -94,11 +95,34 @@ BLOB_SPECS = {
         "linux_deb",
         lambda repack_config, locale: f"{locale}/target.deb",
     ),
-    "enterprise-repack-mac-notarization": (
+    # The .pkg built by repackage from the signed .app, then signed and
+    # notarized on its own (bug 1812480). `enterprise-repack-mac-notarization`
+    # only notarizes the .app.
+    "enterprise-repack-repackage-pkg-notarization": (
+        "macos_pkg",
+        lambda repack_config, locale: f"{repack_config}/{locale}/target.pkg",
+    ),
+    "enterprise-repack-repackage-pkg-signing": (
         "macos_pkg",
         lambda repack_config, locale: f"{repack_config}/{locale}/target.pkg",
     ),
 }
+
+# Kinds only used at, or only below, level 3, like upstream beetmover picks the
+# .pkg `by-level`. At level 3 only the notarized .pkg may ship: the signed one
+# is never even a dependency, so a missing notarization leaves the variant
+# without a .pkg rather than shipping one Gatekeeper rejects. Below level 3
+# there is no notarization to wait for (see `filter_notarization`).
+LEVEL_BLOB_KINDS = {
+    "enterprise-repack-repackage-pkg-notarization": lambda level: level == 3,
+    "enterprise-repack-repackage-pkg-signing": lambda level: level != 3,
+}
+
+
+def _blob_kind_applies(kind, level):
+    applies = LEVEL_BLOB_KINDS.get(kind)
+    return applies is None or applies(level)
+
 
 # How a blob addresses its artifact: through the taskcluster proxy, which
 # authenticates with the reading task's own scopes and redirects to wherever
@@ -115,7 +139,9 @@ def make_release_definitions(config, tasks):
     for task in tasks:
         release_config = task.pop("release-config")
         build_assets = task.pop("build-assets")
-        releases = _collect_releases(get_dependencies(config, task))
+        releases = _collect_releases(
+            get_dependencies(config, task), int(config.params["level"])
+        )
 
         if not releases and config.params.get(
             "release_enable_enterprise_repack", False
@@ -151,8 +177,9 @@ def _repack(dep):
     Every kind fanned out per repack carries this on its ``extra``, set where
     the fan-out happens: ``chunk_partners`` for the macOS chain,
     ``repackage.py`` for the deb/msi/msix chain, and ``repackage_signing``
-    passes it along. A dependency without it is not a repack, like the plain
-    per-locale MSIs, and contributes nothing.
+    and the ``enterprise_repack_*`` signing transforms pass it along. A
+    dependency without it is not a repack, like the plain per-locale MSIs, and
+    contributes nothing.
     """
     extra = dep.task.get("extra", {})
     if extra.get("repack_config"):
@@ -166,7 +193,7 @@ def _artifact_path(dep, relpath):
     ``release_artifacts`` is the list of artifacts a task promises to the
     release pipeline, spelled exactly as the queue serves them, so it settles
     both where a kind publishes -- the enterprise repack prefix, the per-repack
-    subdirectories of the chunked mac notarization tasks -- and whether the
+    subdirectories of the per-repack mac notarization tasks -- and whether the
     artifact exists at all.
     """
     path = get_artifact_path(dep, relpath)
@@ -175,7 +202,7 @@ def _artifact_path(dep, relpath):
     return None
 
 
-def _collect_releases(deps):
+def _collect_releases(deps, level):
     """Group dependency artifacts into releases keyed by repack config.
 
     Returns ``{repack_config: (variants, labels)}`` where ``variants``
@@ -192,13 +219,20 @@ def _collect_releases(deps):
     A blob is only emitted for an artifact the dependency lists in
     ``release_artifacts``. A locale a kind does not cover simply has no blob of
     that type, rather than a URL to a file nobody published.
+
+    A dependency of a kind that does not apply at ``level`` (see
+    ``LEVEL_BLOB_KINDS``) contributes nothing, and is not a dependency.
     """
     releases = {}
 
     for dep in deps:
         build_target = ENTERPRISE_PLATFORM_MAP.get(dep.attributes.get("build_platform"))
         spec = BLOB_SPECS.get(dep.kind)
-        if build_target is None or spec is None:
+        if (
+            build_target is None
+            or spec is None
+            or not _blob_kind_applies(dep.kind, level)
+        ):
             continue
 
         blob_type, relpath_for = spec

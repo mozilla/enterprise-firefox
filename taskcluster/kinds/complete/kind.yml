@@ -13,7 +13,7 @@ kind-dependencies:
     - repackage-deb
     - repackage-signing-msi
     - repackage-signing-msix
-    - enterprise-repack-mac-notarization
+    - enterprise-repack-repackage-pkg-notarization
 
 task-defaults:
     description: "Blocks until all {name} tasks are complete."
@@ -43,7 +43,7 @@ tasks:
                 - repackage-deb
                 - repackage-signing-msi
                 - repackage-signing-msix
-                - enterprise-repack-mac-notarization
+                - enterprise-repack-repackage-pkg-notarization
             with-attributes:
                 shipping_product: firefox-enterprise
         shipping-product: firefox-enterprise

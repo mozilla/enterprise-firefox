@@ -10,7 +10,8 @@ transforms:
     - gecko_taskgraph.transforms.chunk_partners
     - gecko_taskgraph.transforms.partner_signing
     - gecko_taskgraph.transforms.signing
-    - gecko_taskgraph.transforms.repackage_routes
+    # No repackage_routes: the repack's index now points at the notarized
+    # .pkg, see enterprise-repack-repackage-pkg-notarization.
     - gecko_taskgraph.transforms.task
 
 kind-dependencies:
