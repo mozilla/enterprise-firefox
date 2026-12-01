@@ -314,12 +314,6 @@ button:disabled {
       margin-block: 0 var(--space-large);
       margin-inline-end: 0;
     }
-
-    &.access-connector-error {
-      width: var(--size-image-large);
-      -moz-context-properties: fill;
-      fill: var(--text-color);
-    }
   }
 
   #viewCertificate {
