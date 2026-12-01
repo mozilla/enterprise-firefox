@@ -194,6 +194,18 @@
               ></browser>
             </div>
             <div class="felt-login__portal is-hidden">
+              <moz-message-bar
+                id="felt-portal-notice"
+                type="warning"
+                role="status"
+              >
+                <span
+                  slot="message"
+                  id="felt-portal-notice-text"
+                  data-l10n-id="felt-captive-portal-notice"
+                  data-l10n-args='{"host": ""}'
+                ></span>
+              </moz-message-bar>
               <!-- No remote="true": it would spin up a content process at every
                    startup. Loading the portal URL switches it to one then
                    (URL-driven, gated on maychangeremoteness here). -->
@@ -201,6 +213,7 @@
                 xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
                 id="portal-browser"
                 type="content"
+                aria-describedby="felt-portal-notice-text"
                 usercontextid="1"
                 disablehistory="true"
                 disableglobalhistory="true"

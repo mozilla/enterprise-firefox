@@ -9,6 +9,12 @@ ChromeUtils.defineESModuleGetters(lazy, {
   FeltErrorReport: "moz-src:///toolkit/components/felt/FeltErrorReport.sys.mjs",
 });
 
+// From nsSandboxFlags.h. Portal content must not open further windows: in the
+// FELT UI process those would be full browser.xhtml windows, and network
+// content has no reason to hand the user a file before they're online.
+const SANDBOXED_AUXILIARY_NAVIGATION = 0x2;
+const SANDBOXED_DOWNLOADS = 0x10000;
+
 /**
  * Pre-authentication captive-portal sign-in for FELT. Shows a
  * banner rather than auto-opening anything, and hosts the portal in an
@@ -16,8 +22,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
  * FELT's window-lifecycle bookkeeping). Dismissal follows CaptivePortalService's
  * connectivity signal, not the portal's navigation.
  *
- * Owns the captive-portal parts of the FELT login DOM (the banner and the
- * portal browser) and drives them by selector off the document passed to
+ * Owns the captive-portal parts of the FELT login DOM (the banner, the portal
+ * browser and its notice) and drives them by selector off the document passed to
  * init(). It does not touch the sign-in flow itself: the FELT window injects
  * callbacks (resetLoginUi, onConnectivityRestored, suspend/resumeUpdates) so
  * this module never calls into window.js's sign-in logic directly.
@@ -44,6 +50,33 @@ export const CaptivePortal = {
   // True while we've suspended the update check for a portal, so we only resume
   // a check we actually stopped (and never disturb an in-progress one).
   _updatesSuspended: false,
+
+  // Keeps the portal notice naming the host on screen. Held here because the
+  // browser only keeps a weak reference to it.
+  _hostListener: {
+    QueryInterface: ChromeUtils.generateQI([
+      "nsIWebProgressListener",
+      "nsISupportsWeakReference",
+    ]),
+
+    onLocationChange(webProgress, _request, location) {
+      if (!webProgress.isTopLevel || !CaptivePortal._doc) {
+        return;
+      }
+      let host;
+      try {
+        host = location.host;
+      } catch {}
+      // Hostless pages (the about:blank the pane resets to on close) keep the
+      // last host rather than showing an empty one.
+      if (host) {
+        CaptivePortal._doc.l10n.setArgs(
+          CaptivePortal._doc.getElementById("felt-portal-notice-text"),
+          { host }
+        );
+      }
+    },
+  },
 
   get canonicalURL() {
     return Services.prefs.getCharPref("captivedetect.canonicalURL");
@@ -78,6 +111,12 @@ export const CaptivePortal = {
     this._doc
       .getElementById("felt-open-network-login")
       .addEventListener("click", () => this.showPortalBrowser());
+    this._doc
+      .getElementById("portal-browser")
+      .addProgressListener(
+        this._hostListener,
+        Ci.nsIWebProgress.NOTIFY_LOCATION
+      );
 
     // Already behind a portal at startup: stop the update check and surface the
     // banner. Otherwise let the update check (already running) proceed; if a
@@ -214,8 +253,18 @@ export const CaptivePortal = {
     this._doc
       .querySelector(".felt-login__portal")
       .classList.remove("is-hidden");
+    this._doc.getElementById("felt-back-button").classList.remove("is-hidden");
+
+    this._doc.l10n.setArgs(
+      this._doc.getElementById("felt-portal-notice-text"),
+      {
+        host: uri.host,
+      }
+    );
 
     const browser = this._doc.getElementById("portal-browser");
+    browser.browsingContext.sandboxFlags |=
+      SANDBOXED_AUXILIARY_NAVIGATION | SANDBOXED_DOWNLOADS;
     // Browser starts in-process (no remote="true" in markup, saving a startup
     // content process); DocumentLoadListener switches it to a content process
     // from the URL (gated on the markup's maychangeremoteness), so untrusted
@@ -239,8 +288,31 @@ export const CaptivePortal = {
     );
   },
 
+  get isPortalBrowserShown() {
+    return !this._doc
+      .querySelector(".felt-login__portal")
+      .classList.contains("is-hidden");
+  },
+
+  /**
+   * Leaves the portal at the user's request, from the back button. The portal
+   * hasn't cleared yet, so the banner comes back to let the user reopen it.
+   */
+  closePortalBrowser() {
+    this.hidePortalBrowser();
+    this._doc
+      .querySelector(".felt-browser-error-captive-portal")
+      .classList.remove("is-hidden");
+  },
+
   hideOverlay() {
+    if (!this.isPortalBrowserShown) {
+      return;
+    }
     this._doc.querySelector(".felt-login__portal").classList.add("is-hidden");
+    this._doc.getElementById("felt-back-button").classList.add("is-hidden");
+    // Errors shown while the portal was up came from the portal page.
+    lazy.FeltErrorReport.reset();
   },
 
   hidePortalBrowser() {
