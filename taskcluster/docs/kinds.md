@@ -1031,7 +1031,9 @@ Repackage customized versions of releases for enterprises.
 
 ## enterprise-repack-mac-notarization
 
-Mac notarization of customized versions of releases for enterprises.
+Mac notarization of customized versions of releases for enterprises. Only the
+.app is notarized; the shipped .pkg comes from
+enterprise-repack-repackage-pkg-notarization.
 
 ## enterprise-repack-mac-signing
 
@@ -1040,3 +1042,11 @@ Mac signature of customized versions of releases for enterprises.
 ## enterprise-repack-repackage-signing
 
 Signature of MAR update file after customer-specific repackaging.
+
+## enterprise-repack-repackage-pkg-signing
+
+Signature of the macOS .pkg installers built by enterprise-repack-repackage.
+
+## enterprise-repack-repackage-pkg-notarization
+
+Mac notarization of the signed macOS .pkg installers of the enterprise repacks.

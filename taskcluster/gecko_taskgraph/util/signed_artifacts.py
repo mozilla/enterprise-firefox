@@ -65,12 +65,15 @@ def generate_specifications_of_artifacts_to_sign(
         langpack_formats = []
         if is_notarization_kind(config.kind):
             formats = ["apple_notarization_stacked"]
+            artifacts = [get_artifact_path(job, "{locale}/target.tar.gz")]
+            # Enterprise repacks ship the .pkg built by repackage, notarized by
+            # enterprise-repack-repackage-pkg-notarization, not the one iscript
+            # builds alongside the signed .app (bug 1812480).
+            if not (kind or "").startswith("enterprise-repack"):
+                artifacts.append(get_artifact_path(job, "{locale}/target.pkg"))
             artifacts_specifications = [
                 {
-                    "artifacts": [
-                        get_artifact_path(job, "{locale}/target.tar.gz"),
-                        get_artifact_path(job, "{locale}/target.pkg"),
-                    ],
+                    "artifacts": artifacts,
                     "formats": formats,
                 }
             ]
