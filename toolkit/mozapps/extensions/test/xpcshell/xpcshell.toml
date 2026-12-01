@@ -63,9 +63,6 @@ head = "head_addons.js head_amremotesettings.js"
 ["test_QuarantinedDomains_AddonWrapper.js"]
 
 ["test_XPIStates.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 
 ["test_XPIcancel.js"]
 
@@ -172,6 +169,7 @@ skip-if = [
 ["test_harness.js"]
 
 ["test_hidden.js"]
+requesttimeoutfactor = 2  # Slow on debug: each extension launches its own extension process
 
 ["test_install.js"]
 
@@ -188,6 +186,7 @@ skip-if = [
 ["test_installtrigger_deprecation.js"]
 prefs = ["dom.security.https_first=false"]
 head = "head_addons.js head_amremotesettings.js"
+requesttimeoutfactor = 2  # Slow on tsan and debug: each of its 8 content pages starts its own content process
 
 ["test_isDebuggable.js"]
 
@@ -269,28 +268,14 @@ skip-if = [
 ]
 
 ["test_shutdown_early.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 
 ["test_sideload_scopes.js"]
 head = "head_addons.js head_sideload.js"
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 
 ["test_sideloads.js"]
 
 ["test_sideloads_after_rebuild.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 head = "head_addons.js head_sideload.js"
-
-["test_signed_inject.js"]
-skip-if = [
-  "true", # Bug 1394122
-]
 
 ["test_signed_install.js"]
 
@@ -318,9 +303,6 @@ skip-if = [
 
 ["test_startup.js"]
 head = "head_addons.js head_sideload.js"
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 
 ["test_startupTimeline.js"]
 
@@ -356,9 +338,6 @@ head = "head_addons.js head_system_addons.js"
 head = "head_addons.js head_system_addons.js"
 
 ["test_system_startupprefs.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 head = "head_addons.js head_system_addons.js"
 
 ["test_system_update_blank.js"]
@@ -401,9 +380,6 @@ head = "head_addons.js head_system_addons.js"
 head = "head_addons.js head_system_addons.js"
 
 ["test_system_upgrades.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 head = "head_addons.js head_system_addons.js"
 
 ["test_temporary.js"]
@@ -432,15 +408,7 @@ run-if = [
 ["test_update_compatmode.js"]
 head = "head_addons.js head_compat.js"
 
-["test_update_ignorecompat.js"]
-skip-if = [
-  "true", # Bug 676922 Bug 1437697
-]
-
 ["test_update_isPrivileged.js"]
-skip-if = [
-  "condprof", # Bug 1769184 - by design for now
-]
 
 ["test_update_noSystemAddonUpdate.js"]
 head = "head_addons.js head_system_addons.js"

@@ -112,6 +112,7 @@ skip-if = ["enterprise"] # Bug 2065476: skip tests for enterprise builds ; re-en
 run-if = ["enterprise"]
 
 ["test_simple_pref_policies.js"]
+prefs = ["network.trr.confirmationNS=skip"]
 
 ["test_sitepolicies.js"]
 

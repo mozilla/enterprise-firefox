@@ -80,7 +80,8 @@ ChromeUtils.defineESModuleGetters(this, {
   Referrals: "moz-src:///browser/components/referrals/Referrals.sys.mjs",
   ResetPBMPanel:
     "moz-src:///browser/components/privatebrowsing/ResetPBMPanel.sys.mjs",
-  SafeBrowsing: "resource://gre/modules/SafeBrowsing.sys.mjs",
+  SafeBrowsing:
+    "moz-src:///toolkit/components/url-classifier/SafeBrowsing.sys.mjs",
   Sanitizer: "resource:///modules/Sanitizer.sys.mjs",
   ScreenshotsUtils:
     "moz-src:///browser/components/screenshots/ScreenshotsUtils.sys.mjs",
@@ -152,7 +153,7 @@ ChromeUtils.defineLazyGetter(this, "FullZoom", () => {
   const { FullZoom } = ChromeUtils.importESModule(
     "moz-src:///browser/components/tabbrowser/FullZoom.sys.mjs"
   );
-  return new FullZoom(window);
+  return FullZoom.forWindow(window);
 });
 
 if (AppConstants.MOZ_ENTERPRISE) {

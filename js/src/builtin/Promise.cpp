@@ -29,8 +29,9 @@
 #include "vm/Iteration.h"
 #include "vm/JSContext.h"
 #include "vm/JSObject.h"
-#include "vm/List.h"           // js::ListObject
-#include "vm/PlainObject.h"    // js::PlainObject
+#include "vm/List.h"         // js::ListObject
+#include "vm/PlainObject.h"  // js::PlainObject
+#include "vm/Probes.h"
 #include "vm/PromiseObject.h"  // js::PromiseObject
 #include "vm/SelfHosting.h"
 #include "vm/Warnings.h"  // js::WarnNumberASCII
@@ -2895,6 +2896,24 @@ enum GetCapabilitiesExecutorSlots {
   return promise;
 }
 
+// Create a promise with default resolving functions which is already fulfilled
+// with |value|, as if it had been created pending and then resolved with
+// |value|. A primitive can't be a thenable, so this skips the resolution steps.
+[[nodiscard]] static PromiseObject* CreatePromiseObjectFulfilledWithPrimitive(
+    JSContext* cx, HandleValue value) {
+  MOZ_ASSERT(!value.isObject());
+
+  Rooted<PromiseObject*> promise(
+      cx, CreatePromiseObjectWithoutResolutionFunctions(
+              cx, PROMISE_FLAG_DEFAULT_RESOLVING_FUNCTIONS_ALREADY_RESOLVED));
+  if (!promise) {
+    return nullptr;
+  }
+
+  SettlePromise(cx, promise, value, JS::PromiseState::Fulfilled, nullptr);
+  return promise;
+}
+
 /**
  * ES2022 draft rev d03c1ec6e235a5180fa772b6178727c17974cb14
  *
@@ -2921,6 +2940,13 @@ enum GetCapabilitiesExecutorSlots {
 
   // Step 11. Return promise.
   return promise;
+}
+
+// Whether |C| is the original Promise constructor of the current realm, so
+// that constructing a promise with it is unobservable.
+static bool IsCurrentRealmPromiseConstructor(JSContext* cx, JSObject* C) {
+  return IsNativeFunction(C, PromiseConstructor) &&
+         C->nonCCWRealm() == cx->realm();
 }
 
 /**
@@ -2956,8 +2982,7 @@ enum GetCapabilitiesExecutorSlots {
   // For Promise.all and Promise.race we can only optimize away the creation
   // of the GetCapabilitiesExecutor function, and directly allocate the
   // result promise instead of invoking the Promise constructor.
-  if (IsNativeFunction(cVal, PromiseConstructor) &&
-      cVal.toObject().nonCCWRealm() == cx->realm()) {
+  if (IsCurrentRealmPromiseConstructor(cx, C)) {
     PromiseObject* promise;
     if (canOmitResolutionFunctions) {
       promise = CreatePromiseObjectWithoutResolutionFunctions(cx);
@@ -3975,6 +4000,52 @@ static JSFunction* GetResolveFunctionFromPromise(PromiseObject* promise) {
   return GetResolveFunctionFromReject(rejectFun);
 }
 
+static gc::AllocKind PromiseObjectAllocKind() {
+  return gc::GetFinalizedAllocKindForClass(
+      gc::GetGCObjectKind(&PromiseObject::class_), &PromiseObject::class_);
+}
+
+/* static */
+SharedShape* GlobalObject::createPromiseShapeWithDefaultProto(JSContext* cx) {
+  MOZ_ASSERT(!cx->global()->data().promiseShapeWithDefaultProto);
+
+  RootedObject proto(
+      cx, GlobalObject::getOrCreatePromisePrototype(cx, cx->global()));
+  if (!proto) {
+    return nullptr;
+  }
+
+  SharedShape* shape = SharedShape::getInitialShape(
+      cx, &PromiseObject::class_, cx->realm(), TaggedProto(proto),
+      PromiseObjectAllocKind());
+  if (!shape) {
+    return nullptr;
+  }
+
+  cx->global()->data().promiseShapeWithDefaultProto.init(shape);
+  return shape;
+}
+
+// Allocate a PromiseObject with %Promise.prototype% as its prototype. As with
+// NewObjectWithClassProto, the caller initializes the promise's state.
+static PromiseObject* NewPromiseObjectWithDefaultProto(JSContext* cx) {
+  Rooted<SharedShape*> shape(cx,
+                             GlobalObject::getPromiseShapeWithDefaultProto(cx));
+  if (!shape) {
+    return nullptr;
+  }
+
+  gc::Heap heap = GetInitialHeap(GenericObject, &PromiseObject::class_);
+  auto* promise = NativeObject::create<PromiseObject>(
+      cx, PromiseObjectAllocKind(), heap, shape);
+  if (!promise) {
+    return nullptr;
+  }
+
+  probes::CreateObject(cx, promise);
+  return promise;
+}
+
 /**
  * ES2022 draft rev d03c1ec6e235a5180fa772b6178727c17974cb14
  *
@@ -4002,7 +4073,9 @@ CreatePromiseObjectInternal(JSContext* cx, HandleObject proto /* = nullptr */,
   //             « [[PromiseState]], [[PromiseResult]],
   //               [[PromiseFulfillReactions]], [[PromiseRejectReactions]],
   //               [[PromiseIsHandled]] »).
-  PromiseObject* promise = NewObjectWithClassProto<PromiseObject>(cx, proto);
+  PromiseObject* promise =
+      proto ? NewObjectWithClassProto<PromiseObject>(cx, proto)
+            : NewPromiseObjectWithDefaultProto(cx);
   if (!promise) {
     return nullptr;
   }
@@ -6798,6 +6871,12 @@ static bool PromiseAllSettledKeyedRejectElementFunction(JSContext* cx,
   }
 
   // PromiseResolve
+  // Steps 3-5 for the current realm's %Promise% and a primitive, which can't be
+  // a thenable: resolving the new promise just fulfills it.
+  if (!argVal.isObject() && IsCurrentRealmPromiseConstructor(cx, C)) {
+    return CreatePromiseObjectFulfilledWithPrimitive(cx, argVal);
+  }
+
   // Step 3. Let promiseCapability be ? NewPromiseCapability(C).
   Rooted<PromiseCapability> capability(cx);
   if (!NewPromiseCapability(cx, C, &capability, true)) {

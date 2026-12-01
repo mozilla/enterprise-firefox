@@ -5,8 +5,12 @@
 #ifndef mozilla_IMEContentObserver_h
 #define mozilla_IMEContentObserver_h
 
+#include <utility>
+
 #include "mozilla/Attributes.h"
 #include "mozilla/EditorBase.h"
+#include "mozilla/RangeBoundary.h"
+#include "mozilla/Result.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/Selection.h"
 #include "mozilla/dom/Text.h"
@@ -319,53 +323,39 @@ class IMEContentObserver final : public nsStubMutationObserver,
   void ContentAdded(nsINode* aContainer, nsIContent* aFirstContent,
                     nsIContent* aLastContent);
 
-  struct MOZ_STACK_CLASS OffsetAndLengthAdjustments {
-    [[nodiscard]] uint32_t AdjustedOffset(uint32_t aOffset) const {
-      MOZ_ASSERT_IF(mOffsetAdjustment < 0, aOffset >= mOffsetAdjustment);
-      return aOffset + mOffsetAdjustment;
-    }
-    [[nodiscard]] uint32_t AdjustedLength(uint32_t aLength) const {
-      MOZ_ASSERT_IF(mOffsetAdjustment < 0, aLength >= mLengthAdjustment);
-      return aLength + mLengthAdjustment;
-    }
-    [[nodiscard]] uint32_t AdjustedEndOffset(uint32_t aEndOffset) const {
-      MOZ_ASSERT_IF(mOffsetAdjustment + mLengthAdjustment < 0,
-                    aEndOffset >= mOffsetAdjustment + mLengthAdjustment);
-      return aEndOffset + (mOffsetAdjustment + mLengthAdjustment);
-    }
-
-    int64_t mOffsetAdjustment = 0;
-    int64_t mLengthAdjustment = 0;
-  };
+  enum class DOMChanged : bool { No, Yes };
 
   /**
-   * Posts a text change caused by cached added content in mAddedContentCache.
+   * Extend mPendingTextChange to contain the DOM range from aStart to aEnd,
+   * add aDifference to its flattened text length difference and post a text
+   * change notification.
    *
-   * @param aOffsetOfFirstContent
-   *                            Flattened text offset of mFirst.  This can be
-   *                            different value from the computed value in the
-   *                            current tree.  However, in the case,
-   *                            aAdjustments should have the difference. If this
-   *                            is Nothing, it's computed with the current DOM.
-   * @param aLengthOfContentNNodes
-   *                            Flattened text length starting from mFirst and
-   *                            ending by end of mLast. This can be different
-   *                            value from the computed value in the current
-   *                            tree.  However, in the case, aAdjustments should
-   *                            have the difference. If this is Nothing, it's
-   *                            computed with the current DOM.
-   * @param aAdjustments        When aOffsetOfFirstContent and/or
-   *                            aLengthOfContentNodes are specified different
-   *                            value(s) from the computed value(s) in the
-   *                            current DOM, these members should have non-zero
-   *                            values of the differences.
+   * @param aStart, aEnd        A DOM range in the current DOM which contains
+   *                            all text changed by the mutation.  aStart must
+   *                            be the point where the mutation occurred, i.e.,
+   *                            no boundary of mPendingTextChange is between
+   *                            aStart and aEnd.
+   * @param aDifference         New flattened text length minus old flattened
+   *                            text length caused by the mutation.
+   * @param aDOMChanged         Whether the DOM has already been changed by the
+   *                            mutation.  This is used only by a debug check.
    */
-  void NotifyIMEOfCachedConsecutiveNewNodes(
-      const char* aCallerName,
-      const Maybe<uint32_t>& aOffsetOfFirstContent = Nothing(),
-      const Maybe<uint32_t>& aLengthOfContentNNodes = Nothing(),
-      const OffsetAndLengthAdjustments& aAdjustments =
-          OffsetAndLengthAdjustments{0, 0});
+  void AddPendingTextChange(const RawRangeBoundary& aStart,
+                            const RawRangeBoundary& aEnd, int64_t aDifference,
+                            DOMChanged aDOMChanged);
+
+  /**
+   * Compute the flattened text offsets of mPendingTextChange in the current
+   * DOM and merge the result into mTextChangeData.  This walks the flattened
+   * text from the start of mRootElement to the end of mPendingTextChange only
+   * once however many mutations were merged into it.
+   */
+  void FlushPendingTextChange();
+
+  /**
+   * Merge aTextChangeData into mTextChangeData without posting a notification.
+   */
+  void MergeTextChangeData(const TextChangeDataBase& aTextChangeData);
 
   void ObserveEditableNode();
   /**
@@ -393,6 +383,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
     mTicksUntilNotifyIMEOfPositionChange = 0;
     mNeedsToNotifyIMEOfCompositionEventHandled = false;
     mTextChangeData.Clear();
+    mPendingTextChange.Clear();
   }
   bool NeedsToNotifyIMEOfSomething() const {
     return mNeedsToNotifyIMEOfFocusSet || mNeedsToNotifyIMEOfTextChange ||
@@ -533,319 +524,148 @@ class IMEContentObserver final : public nsStubMutationObserver,
   RefPtr<DocumentObserver> mDocumentObserver;
 
   /**
-   * FlatTextCache stores length of flattened text starting from start of
-   * the observing node (typically editing host or the anonymous <div> of
-   * TextEditor) to:
-   * - end of mContent if it's set (IsCachingToEndOfContent() returns true)
-   * - before first content of mContainerNode if mContent is not set
-   * (IsCachingToStartOfContainer() returns true).  In this case, the text
-   * length includes a line break length which is caused by the open tag of
-   * mContainerNode if and only if it's an element node and the open tag causes
-   * a line break.
+   * PendingTextChange stores a DOM range which contains all text changed by
+   * the DOM mutations since the last FlushPendingTextChange() call, and the
+   * sum of the flattened text length differences caused by the mutations.
+   * The flattened text outside the range is not changed.  Therefore, the text
+   * change can be computed only with the flattened text offsets of the range
+   * boundaries in the current DOM, i.e., the cost does not depend on the
+   * number of the mutations.
+   * Unlike dom::Range, this is not a mutation observer.  IMEContentObserver
+   * updates the boundaries when a mutation changes their meaning.
    */
-  struct FlatTextCache {
-   public:
-    explicit FlatTextCache(const char* aInstanceName)
-        : mInstanceName(aInstanceName) {}
-
-    void Clear(const char* aCallerName);
-
-    [[nodiscard]] bool HasCache() const { return !!mContainerNode; }
-
+  struct PendingTextChange {
     /**
-     * Return true if mFlatTextLength caches flattened text length starting from
-     * start of the observing node to the end of mContent.
+     * Point is a boundary of the range.  If mContainer is a Text, mOffset is
+     * the offset in it.  Otherwise, the point is immediately after mRef or at
+     * the start of mContainer if mRef is nullptr.
      */
-    [[nodiscard]] bool IsCachingToEndOfContent() const {
-      return mContainerNode && mContent;
+    struct Point {
+      [[nodiscard]] bool IsSet() const { return !!mContainer; }
+      [[nodiscard]] RawRangeBoundary AsRaw() const;
+      void Set(const RawRangeBoundary& aPoint);
+      /**
+       * Return -1 if aPoint is before this, 0 if they are same, or 1 if aPoint
+       * is after this.  Return Nothing if they cannot be compared.
+       */
+      [[nodiscard]] Maybe<int32_t> Compare(
+          const RawRangeBoundary& aPoint,
+          const dom::Element& aRootElement) const;
+      [[nodiscard]] bool IsValidIn(const dom::Element& aRootElement) const;
+
+      /**
+       * Move this to the point where aContent is if this is in aContent or
+       * immediately after aContent.  This should be called before aContent is
+       * removed.
+       */
+      void ContentWillBeRemoved(const nsIContent& aContent,
+                                const dom::Element& aRootElement);
+
+      /**
+       * Update mOffset for replacing the data from aInfo.mChangeStart to
+       * aInfo.mChangeEnd in aText.  If this is in the replaced data, set
+       * mOffset to aOffsetIfReplaced.
+       */
+      void CharacterDataChanged(const dom::Text& aText,
+                                const CharacterDataChangeInfo& aInfo,
+                                uint32_t aOffsetIfReplaced);
+
+      /**
+       * Return the outermost non-container element like <br> which contains
+       * this.
+       */
+      [[nodiscard]] nsIContent* GetOutermostNonContainerElement(
+          const dom::Element& aRootElement) const;
+
+      bool operator==(const Point& aOther) const {
+        return mContainer == aOther.mContainer && mRef == aOther.mRef &&
+               mOffset == aOther.mOffset;
+      }
+      bool operator!=(const Point& aOther) const { return !(*this == aOther); }
+      void Clear() {
+        mContainer = nullptr;
+        mRef = nullptr;
+        mOffset = 0;
+      }
+
+      nsCOMPtr<nsINode> mContainer;
+      nsCOMPtr<nsIContent> mRef;
+      uint32_t mOffset = 0;
+    };
+
+    [[nodiscard]] bool HasChange() const { return mStart.IsSet(); }
+    void Clear() {
+      mStart.Clear();
+      mEnd.Clear();
+      mDifference = 0;
+      mCausedOnlyByComposition = true;
+      mIncludingChangesDuringComposition = false;
+      mIncludingChangesWithoutComposition = false;
+#ifdef DEBUG
+      mFlatTextLengthBeforeChange.reset();
+#endif
     }
 
     /**
-     * Return true if mFlatTextLength caches flattened text length starting from
-     * start of the observing node to the start of mContainerNode.  Note that if
-     * mContainerNode is an element and whose open tag causes a line break,
-     * mFlatTextLength includes the line break length too.
+     * Make the range contain all children of aRootElement.
      */
-    [[nodiscard]] bool IsCachingToStartOfContainer() const {
-      return mContainerNode && !mContent;
-    }
+    void SetToAllContentOf(dom::Element& aRootElement);
 
     /**
-     * Compute flattened text length starting from first content of aRootElement
-     * and ending at end of aContent.
-     *
-     * @param aContent          This will be set to mContent which points the
-     *                          last child content node which participates in
-     *                          the computed mFlatTextLength.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          (This is required to suppress
-     *                          ContentEventHandler to generate a line break
-     *                          caused by open tag of the editable root element
-     *                          due to not editable.  Therefore, we need to call
-     *                          ContentEventHandler methods with this.)
-     */
-    [[nodiscard]] nsresult ComputeAndCacheFlatTextLengthBeforeEndOfContent(
-        const char* aCallerName, const nsIContent& aContent,
-        const dom::Element* aRootElement);
-
-    void CacheFlatTextLengthBeforeEndOfContent(
-        const char* aCallerName, const nsIContent& aContent,
-        uint32_t aFlatTextLength, const dom::Element* aRootElement);
-
-    /**
-     * Compute flattened text length starting from first content of aRootElement
-     * and ending at start of the first content of aContainer.
-     *
-     * @param aContainer        This will be set to mContainer and mContent will
-     *                          be set to nullptr.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          (This is required to suppress
-     *                          ContentEventHandler to generate a line break
-     *                          caused by open tag of the editable root element
-     *                          due to not editable.  Therefore, we need to call
-     *                          ContentEventHandler methods with this.)
-     */
-    [[nodiscard]] nsresult ComputeAndCacheFlatTextLengthBeforeFirstContent(
-        const char* aCallerName, const nsINode& aContainer,
-        const dom::Element* aRootElement);
-
-    void CacheFlatTextLengthBeforeFirstContent(
-        const char* aCallerName, const nsINode& aContainer,
-        uint32_t aFlatTextLength, const dom::Element* aRootElement);
-
-    /**
-     * Return flattened text length of aContent.  I.e., the length includes a
-     * line break caused by the open tag of aContent if it's an element node.
-     *
-     * @param aRemovingContent  The content node which is being removed.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          For avoiding to generate a redundant line break
-     *                          at open tag of this element, this is required
-     *                          to call methods of ContentEventHandler.
-     */
-    [[nodiscard]] static Result<uint32_t, nsresult> ComputeTextLengthOfContent(
-        const nsIContent& aContent, const dom::Element* aRootElement);
-
-    /**
-     * Return flattened text length of starting from first content of
-     * aRootElement and ending at before aContent (if ContentEventHandler
-     * generates a line break at open tag of aContent, the result does not
-     * contain the line break length).
-     *
-     * @param aContent          The content node which is immediately after a
-     *                          content which you want to compute the flattened
-     *                          text length before end of it.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          For avoiding to generate a redundant line break
-     *                          at open tag of this element, this is required
-     *                          to call methods of ContentEventHandler.
-     */
-    [[nodiscard]] static Result<uint32_t, nsresult>
-    ComputeTextLengthBeforeContent(const nsIContent& aContent,
-                                   const dom::Element* aRootElement);
-
-    /**
-     * Return flattened text length starting from first content of aRootElement
-     * and ending at start of the first content of aContainer.  This means that
-     * if ContentEventHandler generates a line break at the open tag of
-     * aContainer, the result includes the line break length.
-     * NOTE: The difference from ComputeTextLengthBeforeContent() is, result of
-     * this method includes a line break caused by the open tag of aContainer
-     * if and only if it's an element node and ContentEventHandler generates
-     * a line break for its open tag.
-     *
-     * @param aContainer        The container node which you want to compute the
-     *                          flattened text length before the first content
-     *                          of.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          For avoiding to generate a redundant line break
-     *                          at open tag of this element, this is required
-     *                          to call methods of ContentEventHandler.
-     */
-    [[nodiscard]] static Result<uint32_t, nsresult>
-    ComputeTextLengthBeforeFirstContentOf(const nsINode& aContainer,
-                                          const dom::Element* aRootElement);
-
-    /**
-     * Return flattened text length of starting from start of aStartContent and
-     * ending at end of aEndContent.  If ContentEventHandler generates a line
-     * break at open tag of aStartContent, the result includes the line break
-     * length.
-     *
-     * @param aStartContent     The first content node of consecutive nodes
-     *                          which you want to compute flattened text length
-     *                          starting from.
-     * @param aEndContent       The last content node of consecutive nodes
-     *                          which you want to compute flattened text length
-     *                          ending at.
-     * @param aRootElement      The root element of the editor, i.e., editing
-     *                          host or the anonymous <div> in a text control.
-     *                          For avoiding to generate a redundant line break
-     *                          at open tag of this element, this is required
-     *                          to call methods of ContentEventHandler.
-     */
-    [[nodiscard]] static Result<uint32_t, nsresult>
-    ComputeTextLengthStartOfContentToEndOfContent(
-        const nsIContent& aStartContent, const nsIContent& aEndContent,
-        const dom::Element* aRootElement);
-
-    [[nodiscard]] uint32_t GetFlatTextLength() const { return mFlatTextLength; }
-
-    /**
-     * Return text length if it's exactly cached or can compute it quickly from
-     * the cached data.  aContent must not be new node which is inserted before
-     * mContent because the cached text length does not include the text length
-     * of aContent in such case.
-     */
-    [[nodiscard]] Maybe<uint32_t> GetFlatTextLengthBeforeContent(
-        const nsIContent& aContent, const dom::Element* aRootElement) const;
-
-    /**
-     * Return text length before aFirstContent if it's exactly cached or can
-     * compute it quickly from the caching data.  This is called when the nodes
-     * between aFirstContent and aLastContent are inserted into the tree.
-     */
-    [[nodiscard]] Maybe<uint32_t> GetFlatTextOffsetOnInsertion(
-        const nsIContent& aFirstContent, const nsIContent& aLastContent,
-        const dom::Element* aRootElement) const;
-
-    /**
-     * This works only in the debug build and
-     * test.ime_content_observer.assert_valid_cache pref is enabled.  This
-     * checks with expensive computation, therefore, the pref is enabled only
-     * when running automated tests for editors.
-     */
-    void AssertValidCache(const dom::Element* aRootElement) const;
-
-    /**
-     * Called when content nodes from aFirstContent to aLastContent are added.
-     * aAddedFlatTextLength may be flattened text length from start of
-     * aFirstContent to end of aLastContent if it's computed by the caller.
-     * Note that aFirstContent and aLastContent can be in different container
-     * nodes, but this method is currently called with (maybe indirect) siblings
-     * in the same container.
-     */
-    void ContentAdded(const char* aCallerName, const nsIContent& aFirstContent,
-                      const nsIContent& aLastContent,
-                      const Maybe<uint32_t>& aAddedFlatTextLength,
-                      const dom::Element* aRootElement);
-
-    /**
-     * Called when aContent will be removed. aFlatTextLengthOfContent is
-     * flattened text length of aContent.
+     * Update the boundaries for removing aContent from the DOM.  This should be
+     * called before aContent is removed.
      */
     void ContentWillBeRemoved(const nsIContent& aContent,
-                              uint32_t aFlatTextLengthOfContent,
-                              const dom::Element* aRootElement);
+                              const dom::Element& aRootElement);
 
-   public:
-    // mContainerNode is parent node of mContent when it's cached.
-    nsCOMPtr<nsINode> mContainerNode;
-    // mContent points to the last child which participates in the current
-    // mFlatTextLength.  If this is nullptr, mFlatTextLength means that it
-    // length before the first content of mContainerNode, i.e., including the
-    // line break of that caused by the open tag of mContainerNode.
-    nsCOMPtr<nsIContent> mContent;
-
-   private:
-    // Length of flat text generated from contents between the start of the
-    // observing node (typically editing host or the anonymous <div> of
-    // TextEditor) and the end of mContent.
-    uint32_t mFlatTextLength = 0;
-    MOZ_DEFINE_DBG(FlatTextCache, mContainerNode, mContent, mFlatTextLength);
-
-    const char* mInstanceName;
-  };
-
-  friend std::ostream& operator<<(std::ostream& aStream,
-                                  const FlatTextCache& aCache);
-
-  // mEndOfAddedTextCache caches text length from the start of the observing
-  // node to the end of the last added content only while an edit action is
-  // being handled by the editor and no other mutation (e.g., removing node)
-  // occur.
-  FlatTextCache mEndOfAddedTextCache = FlatTextCache("mEndOfAddedTextCache");
-  // mStartOfRemovingTextRangeCache caches text length from the start of the
-  // observing node to the start of the last removed content only while an edit
-  // action is being handled by the editor and no other mutation (e.g., adding
-  // node) occur.  In other words, this caches text length before end of
-  // mContent or before first child of mContainerNode.
-  FlatTextCache mStartOfRemovingTextRangeCache =
-      FlatTextCache("mStartOfRemovingTextRangeCache");
-
-  /**
-   * Caches the DOM node ranges with storing the first node and the last node.
-   * This is designed for mAddedContentCache.  See comment at declaration of it
-   * for the detail.
-   */
-  struct AddedContentCache {
     /**
-     * Clear the range. Callers should call this with __FUNCTION__ which will be
-     * used to log which caller did it.
+     * Update the boundaries in aText for replacing the data from
+     * aInfo.mChangeStart to aInfo.mChangeEnd with aInfo.mReplaceLength
+     * characters.
      */
-    void Clear(const char* aCallerName);
-
-    [[nodiscard]] bool HasCache() const { return mFirst && mLast; }
+    void CharacterDataChanged(const dom::Text& aText,
+                              const CharacterDataChangeInfo& aInfo);
 
     /**
-     * Return true if aFirstContent and aLastContent can be merged into the
-     * cached range.  This should be called only when the instance caches
-     * something.
+     * ContentIterator does not treat the start of a non-container element like
+     * <br> as after its open tag.  So, the line break caused by it is not
+     * counted consistently if a boundary is in it.  Such element can have
+     * children only when web apps add them with the DOM API.  In that case,
+     * move the boundaries to outside the element.  This extends the range.
      */
-    [[nodiscard]] bool CanMergeWith(const nsIContent& aFirstContent,
-                                    const nsIContent& aLastContent,
-                                    const dom::Element* aRootElement) const;
+    void MoveOutOfNonContainerElements(const dom::Element& aRootElement);
 
     /**
-     * Return true if aContent is in the cached range.  aContent can be not
-     * a child of the common container of the caching range.
-     */
-    [[nodiscard]] bool IsInRange(const nsIContent& aContent,
-                                 const dom::Element* aRootElement) const;
-
-    /**
-     * Try to cache the range represented by aFirstContent and aLastContent.
-     * If there is a cache, this will extend the caching range to contain
-     * the new range.
-     *
-     * @return          true if cached, otherwise, false.
-     */
-    bool TryToCache(const nsIContent& aFirstContent,
-                    const nsIContent& aLastContent,
-                    const dom::Element* aRootElement);
-
-    /**
-     * Compute offset and length of the cached range before the nodes between
-     * aNewFirstContent and aNewLastContent are inserted.
-     *
-     * @return The first one is offset, the other is length.
+     * Return the flattened text offset of mStart and the flattened text length
+     * between mStart and mEnd in the current DOM.
      */
     [[nodiscard]] Result<std::pair<uint32_t, uint32_t>, nsresult>
-    ComputeFlatTextRangeBeforeInsertingNewContent(
-        const nsIContent& aNewFirstContent, const nsIContent& aNewLastContent,
-        const dom::Element* aRootElement,
-        OffsetAndLengthAdjustments& aDifferences) const;
+    ComputeStartOffsetAndLength(const dom::Element& aRootElement) const;
 
-    MOZ_DEFINE_DBG(AddedContentCache, mFirst, mLast);
+    /**
+     * Merge the composition state of a mutation into the members below with
+     * the same rules as TextChangeDataBase::MergeWith().
+     */
+    void MergeCompositionState(bool aCausedByComposition,
+                               bool aOccurredDuringComposition);
 
-    nsCOMPtr<nsIContent> mFirst;
-    nsCOMPtr<nsIContent> mLast;
+    Point mStart;
+    Point mEnd;
+    // New flattened text length minus old flattened text length.
+    int64_t mDifference = 0;
+    // The composition state of the merged changes.  See the members of
+    // TextChangeDataBase which have the same names.
+    bool mCausedOnlyByComposition = true;
+    bool mIncludingChangesDuringComposition = false;
+    bool mIncludingChangesWithoutComposition = false;
+#ifdef DEBUG
+    // The flattened text length of the root element before the merged changes.
+    // This is set only when test.ime_content_observer.assert_valid_cache is
+    // enabled.
+    Maybe<uint32_t> mFlatTextLengthBeforeChange;
+#endif
   };
-
-  // Caches the first node and the last node of new inserted nodes while editor
-  // handles an editing command/operation.  Therefore, the range is always in
-  // the same container node.  So, the range means that the direct siblings
-  // between the first node and the last node are the inserted nodes, but not
-  // yet post a text change notification.
-  // FYI: This is cleared when editor ends handling current edit
-  // operation/command.  Therefore, the strong pointers in this member don't
-  // need to be added to the cycle collection.
-  AddedContentCache mAddedContentCache;
+  PendingTextChange mPendingTextChange;
 
   TextChangeData mTextChangeData;
 

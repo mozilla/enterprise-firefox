@@ -1212,12 +1212,18 @@ JSObject* CreateGeneratorFromFrame(JSContext* cx, BaselineFrame* frame) {
 }
 
 JSObject* CreateGenerator(JSContext* cx, HandleFunction callee,
-                          HandleScript script, HandleObject environmentChain,
-                          HandleObject args) {
-  Rooted<ArgumentsObject*> argsObj(
-      cx, args ? &args->as<ArgumentsObject>() : nullptr);
-  return AbstractGeneratorObject::create(cx, callee, script, environmentChain,
-                                         argsObj);
+                          HandleObject environmentChain, HandleValue args) {
+  MOZ_ASSERT(args.isObject() || args.isNull());
+  Rooted<ArgumentsObject*> argsObj(cx);
+  if (args.isObject()) {
+    argsObj = &args.toObject().as<ArgumentsObject>();
+  }
+  return AbstractGeneratorObject::create(cx, callee, environmentChain, argsObj);
+}
+
+JSObject* CreateModuleGenerator(JSContext* cx, Handle<ModuleObject*> module,
+                                HandleObject environmentChain) {
+  return AbstractGeneratorObject::create(cx, module, environmentChain);
 }
 
 bool ResumeGeneratorFromJit(JSContext* cx, HandleObject obj, HandleValue value,
