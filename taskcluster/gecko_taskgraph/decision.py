@@ -38,6 +38,7 @@ from .parameters import (
     get_release_type,
     get_version,
 )
+from .util.attributes import ENTERPRISE_PROMOTION_PROJECTS
 from .util.backstop import ANDROID_PERFTEST_BACKSTOP_INDEX, BACKSTOP_INDEX, is_backstop
 from .util.bugbug import (
     PUSH_SCHEDULES_ENV,
@@ -578,6 +579,16 @@ def get_decision_parameters(graph_config, options):
                 parameters["try_mode"] = "try_task_config"
             except ValueError as e:
                 raise Exception(f"Failed to parse {note_ref} as JSON: {e}") from e
+
+    # `mach try release` writes the upstream release type (`beta`, `release`),
+    # which matches nothing on Enterprise: builds would get upstream channels and
+    # the MSIX channel would fall back to the invalid `default-enterprise`. Use the
+    # release type of the matching Enterprise branch, like upstream staging
+    # releases use the mozilla-beta/mozilla-release one.
+    if parameters["project"] in ENTERPRISE_PROMOTION_PROJECTS and parameters[
+        "release_type"
+    ] in ("beta", "release"):
+        parameters["release_type"] += "-enterprise"
 
     # Github reports a null base revision for a push that creates a branch, which would
     # make the diff cover the whole tree. `mach try` records the real base in the
