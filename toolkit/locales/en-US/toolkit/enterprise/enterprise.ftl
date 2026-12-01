@@ -125,7 +125,8 @@ enterprise-close-prompt-message-with-tabcount = Closing { -brand-short-name } wi
 enterprise-close-prompt-message-reauth = To use { -brand-short-name } again, you’ll need to reauthenticate through your organization’s SSO provider.
 enterprise-close-prompt-checkbox-label = Warn me when closing { -brand-short-name } signs me out
 enterprise-close-prompt-tabs-checkbox-label = Warn me when closing multiple tabs
-enterprise-close-prompt-primary-btn-label = Close and sign out
+enterprise-close-prompt-primary-btn-2 =
+    .label = Close and sign out
 
 # Shown instead of the sign-out variants when the session is locked (persisted)
 # on close rather than signed out.
@@ -142,7 +143,8 @@ enterprise-close-prompt-message-with-tabcount-and-lock-warning =
 enterprise-close-prompt-message-with-tabcount-lock = Closing { -brand-short-name } will lock your session.
 enterprise-close-prompt-message-lock-reauth = You can resume your session after authenticating on this device.
 enterprise-close-prompt-checkbox-label-lock = Warn me when closing { -brand-short-name } locks my session
-enterprise-close-prompt-primary-btn-label-lock = Close and lock
+enterprise-close-prompt-primary-btn-lock-2 =
+    .label = Close and lock
 
 enterprise-quit-shortcut-prompt-title-with-tabs = Quit { -brand-short-name } or close current tab?
 enterprise-quit-shortcut-prompt-title = Close window and quit { -brand-short-name }?

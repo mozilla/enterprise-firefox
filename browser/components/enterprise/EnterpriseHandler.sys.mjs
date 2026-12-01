@@ -161,33 +161,22 @@ export const EnterpriseHandler = {
       };
     }
 
-    const [
-      title,
-      message,
-      acceptLabel,
-      reauthNotice,
-      checkLabel,
-      tabsCheckLabel,
-    ] = await lazy.localization.formatValues([
-      titleId,
-      messageId,
-      {
-        id: willLock
-          ? "enterprise-close-prompt-primary-btn-label-lock"
-          : "enterprise-close-prompt-primary-btn-label",
-      },
-      {
-        id: willLock
-          ? "enterprise-close-prompt-message-lock-reauth"
-          : "enterprise-close-prompt-message-reauth",
-      },
-      {
-        id: willLock
-          ? "enterprise-close-prompt-checkbox-label-lock"
-          : "enterprise-close-prompt-checkbox-label",
-      },
-      { id: "enterprise-close-prompt-tabs-checkbox-label" },
-    ]);
+    const [title, message, reauthNotice, checkLabel, tabsCheckLabel] =
+      await lazy.localization.formatValues([
+        titleId,
+        messageId,
+        {
+          id: willLock
+            ? "enterprise-close-prompt-message-lock-reauth"
+            : "enterprise-close-prompt-message-reauth",
+        },
+        {
+          id: willLock
+            ? "enterprise-close-prompt-checkbox-label-lock"
+            : "enterprise-close-prompt-checkbox-label",
+        },
+        { id: "enterprise-close-prompt-tabs-checkbox-label" },
+      ]);
 
     const checkboxes = [
       { id: "warnOnSignout", label: checkLabel, checked: warnOnSignout },
@@ -208,7 +197,9 @@ export const EnterpriseHandler = {
       // When locking, the resume notice is always shown; when signing out it is
       // only shown if the user opted into sign-out warnings.
       reauthNotice: willLock || warnOnSignout ? reauthNotice : null,
-      acceptLabel,
+      acceptL10nId: willLock
+        ? "enterprise-close-prompt-primary-btn-lock-2"
+        : "enterprise-close-prompt-primary-btn-2",
       checkboxes,
       accepted: false,
     };
