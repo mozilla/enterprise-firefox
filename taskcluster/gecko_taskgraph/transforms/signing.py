@@ -147,7 +147,9 @@ def make_task_description(config, jobs):
             if "enterprise-repack-mac" in config.kind:
                 repack_config = job["extra"]["repack_config"]
 
-                th_group = "BMS-Ent" if "signing" in config.kind else "BMN-Ent"
+                # The .app only: BMS-Ent/BMN-Ent are the shipped .pkg, see
+                # enterprise-repack-repackage-pkg-{signing,notarization}.
+                th_group = "BMSapp-Ent" if "signing" in config.kind else "BMNapp-Ent"
                 th_symbol = f"{th_group}({repack_config})"
 
                 repack_label = "enterprise-repack-" + repack_config.replace("/", "_")

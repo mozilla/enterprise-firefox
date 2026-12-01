@@ -266,8 +266,10 @@ treeherder:
         'MSIX-Ent': "MSIX Enterprise repacks"
         'MSIXs-Ent': "MSIX signed Enterprise repacks"
         'DEB-Ent': "Debian Enterprise repacks"
-        'BMS-Ent': "Mac signing for Enterprise repacks"
-        'BMN-Ent': "Mac notarization for Enterprise repacks"
+        'BMS-Ent': "Mac pkg signing for Enterprise repacks"
+        'BMN-Ent': "Mac pkg notarization for Enterprise repacks"
+        'BMSapp-Ent': "Mac app signing for Enterprise repacks"
+        'BMNapp-Ent': "Mac app notarization for Enterprise repacks"
         'MnEnt': 'Marionette tests Enterprise'
         'E2E': 'Enterprise end-to-end tests, per console repository ref'
 
@@ -552,12 +554,17 @@ release-promotion:
                 - enterprise-repack-mac-signing
                 - enterprise-repack-mac-notarization
                 - enterprise-repack-repackage
+                - enterprise-repack-repackage-signing
+                - enterprise-repack-repackage-pkg-signing
+                - enterprise-repack-repackage-pkg-notarization
                 - repackage-deb
                 - repackage-msi
                 - repackage-msix
                 - repackage-signing-msi
                 - repackage-signing-msix
                 - repackage-shippable-l10n-msix
+                - repackage-signing-shippable-l10n-msix
+                - complete
             target-tasks-method: promote_firefox_enterprise_tasks
         push_devedition:
             product: devedition
