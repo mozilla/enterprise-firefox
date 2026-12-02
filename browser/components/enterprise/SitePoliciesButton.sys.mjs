@@ -20,37 +20,73 @@ const DETAILS_BUTTON_ID = "lockdown-mode-details-button";
 const DETAILS_COUNT_ID = "lockdown-mode-details-count";
 const DETAILS_PANEL_ID = "panelUI-lockdown-mode-details";
 const DETAILS_LIST_ID = "lockdown-mode-details-list";
+const POLICY_UPDATES_TOPIC = "EnterprisePolicies:PolicyUpdatesApplied";
+
+/**
+ * What the SitePolicies enforcement code looks at for a page.
+ *
+ * @typedef {object} PageInfo
+ * @property {nsIURI|null} siteURI - The site origin of the page's principal,
+ *   which JIT and HTTPS-Only enforcement check. Null for non-content pages.
+ * @property {nsIURI} documentURI - The document URI, which service worker and
+ *   container enforcement check.
+ * @property {number} userContextId - The container the page is loaded in.
+ */
+
+/**
+ * Whether the URI is one that service worker and container enforcement apply
+ * to.
+ *
+ * @param {nsIURI} uri
+ * @returns {boolean}
+ */
+function isHttpURI(uri) {
+  return uri.schemeIs("http") || uri.schemeIs("https");
+}
 
 /**
  * The SitePolicies protections that can be listed in the details panel, in
- * display order.
+ * display order. Protections marked `atLoad` are decided when a page loads,
+ * so they are recorded then rather than checked against the current policy.
  *
- * @type {Array<{policy: string, l10nId: string, isApplied: function(nsIURI, number): boolean}>}
+ * @type {Array<{policy: string, l10nId: string, atLoad: boolean, isApplied: function(PageInfo): boolean}>}
  */
 export const SITE_PROTECTIONS = [
   {
     policy: "HttpsOnly",
     l10nId: "lockdown-mode-protection-https-only",
-    isApplied: uri => !Services.policies.isAllowedForURI("http", uri),
+    atLoad: false,
+    isApplied: page =>
+      !!page.siteURI &&
+      !Services.policies.isAllowedForURI("http", page.siteURI),
   },
   {
     policy: "DisableServiceWorkers",
     l10nId: "lockdown-mode-protection-disable-service-workers",
-    isApplied: uri => !Services.policies.isAllowedForURI("serviceworkers", uri),
+    atLoad: true,
+    isApplied: page =>
+      isHttpURI(page.documentURI) &&
+      !Services.policies.isAllowedForURI("serviceworkers", page.documentURI),
   },
   {
     policy: "Container",
     l10nId: "lockdown-mode-protection-container",
+    atLoad: true,
     // Tabs only move into the policy container for some navigations.
-    isApplied: (uri, userContextId) => {
-      const container = Services.policies.getContainerForURI(uri);
-      return container != 0 && container == userContextId;
+    isApplied: page => {
+      if (!isHttpURI(page.documentURI)) {
+        return false;
+      }
+      const container = Services.policies.getContainerForURI(page.documentURI);
+      return container != 0 && container == page.userContextId;
     },
   },
   {
     policy: "DisableJit",
     l10nId: "lockdown-mode-protection-disable-jit",
-    isApplied: uri => !Services.policies.isAllowedForURI("jit", uri),
+    atLoad: true,
+    isApplied: page =>
+      !!page.siteURI && !Services.policies.isAllowedForURI("jit", page.siteURI),
   },
 ];
 
@@ -60,11 +96,19 @@ export const SITE_PROTECTIONS = [
  */
 export class SitePoliciesButton {
   #window = null;
-  #progressListener = null;
+  #tabsProgressListener = null;
   #onClick = null;
   #onMainShowing = null;
   #onDetailsCommand = null;
   #onDetailsShowing = null;
+  #onPolicyUpdates = null;
+
+  /**
+   * The `atLoad` protections in effect for each browser's current page.
+   *
+   * @type {WeakMap<Element, Set<string>>}
+   */
+  #loadTimeProtections = new WeakMap();
 
   /**
    * @param {Window} window - The chrome window that owns the button.
@@ -83,7 +127,7 @@ export class SitePoliciesButton {
     };
     button.addEventListener("click", this.#onClick);
 
-    this.#onMainShowing = event => this.#updateDetailsCount(event);
+    this.#onMainShowing = () => this.#updateDetailsCount();
     this.#mainView.addEventListener("ViewShowing", this.#onMainShowing);
 
     this.#onDetailsCommand = event => {
@@ -96,15 +140,34 @@ export class SitePoliciesButton {
     this.#onDetailsShowing = event => this.#populateDetails(event);
     this.#detailsView.addEventListener("ViewShowing", this.#onDetailsShowing);
 
-    this.#progressListener = {
-      onLocationChange: (webProgress, _request, location) => {
-        if (!webProgress.isTopLevel) {
+    this.#tabsProgressListener = {
+      onLocationChange: (browser, webProgress, _request, _location, flags) => {
+        if (
+          !webProgress.isTopLevel ||
+          flags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT
+        ) {
           return;
         }
-        this.#update(location);
+        this.#recordLoadTimeProtections(browser);
+        if (browser == this.#gBrowser.selectedBrowser) {
+          this.#update();
+        }
       },
     };
-    window.gBrowser.addProgressListener(this.#progressListener);
+    window.gBrowser.addTabsProgressListener(this.#tabsProgressListener);
+    window.gBrowser.tabContainer.addEventListener("TabSelect", this);
+
+    this.#onPolicyUpdates = () => this.#update();
+    Services.obs.addObserver(this.#onPolicyUpdates, POLICY_UPDATES_TOPIC);
+  }
+
+  /**
+   * Refreshes the button when another tab is selected.
+   *
+   * @param {Event} _event - The TabSelect event.
+   */
+  handleEvent(_event) {
+    this.#update();
   }
 
   /**
@@ -112,7 +175,7 @@ export class SitePoliciesButton {
    *
    * @returns {object}
    */
-  get gBrowser() {
+  get #gBrowser() {
     return this.#window.gBrowser;
   }
 
@@ -163,67 +226,99 @@ export class SitePoliciesButton {
   }
 
   /**
-   * Shows the button when at least one SitePolicies protection is applied to
-   * the given URI.
+   * Describes the page in a browser the way SitePolicies enforcement sees it.
    *
-   * @param {nsIURI} uri
+   * @param {Element} browser
+   * @returns {PageInfo}
    */
-  #update(uri) {
-    this.#button.hidden = !SitePoliciesButton.getAppliedProtections(
-      uri,
-      this.#userContextId
-    ).length;
+  static #getPageInfo(browser) {
+    const principal = browser.contentPrincipal;
+    let siteURI = null;
+    if (principal?.isContentPrincipal || principal?.isNullPrincipal) {
+      try {
+        siteURI = Services.io.newURI(principal.siteOriginNoSuffix);
+      } catch (e) {
+        lazy.log.warn("Failed to get the site origin of the page: ", e);
+      }
+    }
+    return {
+      siteURI,
+      documentURI: browser.currentURI,
+      userContextId: principal?.userContextId ?? 0,
+    };
   }
 
   /**
-   * The container of the page shown in the selected tab.
+   * Checks one protection for a page, treating errors as not applied.
    *
-   * @returns {number}
+   * @param {object} protection - An entry of SITE_PROTECTIONS.
+   * @param {PageInfo} page
+   * @returns {boolean}
    */
-  get #userContextId() {
-    return this.gBrowser.selectedBrowser.contentPrincipal.userContextId;
+  static #isApplied(protection, page) {
+    try {
+      return protection.isApplied(page);
+    } catch (e) {
+      lazy.log.warn(`Failed to check ${protection.policy} for the page: `, e);
+      return false;
+    }
   }
 
   /**
-   * Returns the protections that apply to a page.
+   * Records the `atLoad` protections in effect for the page a browser has just
+   * loaded.
    *
-   * @param {nsIURI} uri - The page's URI.
-   * @param {number} userContextId - The container the page is loaded in.
+   * @param {Element} browser
+   */
+  #recordLoadTimeProtections(browser) {
+    const page = SitePoliciesButton.#getPageInfo(browser);
+    this.#loadTimeProtections.set(
+      browser,
+      new Set(
+        SITE_PROTECTIONS.filter(
+          protection =>
+            protection.atLoad && SitePoliciesButton.#isApplied(protection, page)
+        ).map(protection => protection.policy)
+      )
+    );
+  }
+
+  /**
+   * Returns the protections in effect for the page in the selected tab: the
+   * `atLoad` ones recorded when it loaded, and the rest from the current
+   * policy.
+   *
    * @returns {Array<{policy: string, l10nId: string}>}
    */
-  static getAppliedProtections(uri, userContextId) {
-    return SITE_PROTECTIONS.filter(protection => {
-      try {
-        return protection.isApplied(uri, userContextId);
-      } catch (e) {
-        lazy.log.warn(`Failed to check ${protection.policy} for URI: `, e);
-        return false;
-      }
-    });
+  #getAppliedProtections() {
+    const browser = this.#gBrowser.selectedBrowser;
+    const page = SitePoliciesButton.#getPageInfo(browser);
+    const loadTime = this.#loadTimeProtections.get(browser);
+    return SITE_PROTECTIONS.filter(protection =>
+      protection.atLoad && loadTime
+        ? loadTime.has(protection.policy)
+        : SitePoliciesButton.#isApplied(protection, page)
+    );
+  }
+
+  /**
+   * Shows the button when at least one SitePolicies protection is in effect
+   * for the page in the selected tab.
+   */
+  #update() {
+    this.#button.hidden = !this.#getAppliedProtections().length;
   }
 
   /**
    * Shows how many protections apply to the current page on the row that
    * opens the details panel, hiding the row when there are none.
-   *
-   * @param {CustomEvent} event - The ViewShowing event for the main panel.
    */
-  #updateDetailsCount(event) {
+  #updateDetailsCount() {
     const mainView = this.#mainView;
-    const count = SitePoliciesButton.getAppliedProtections(
-      this.gBrowser.currentURI,
-      this.#userContextId
-    ).length;
-    const countLabel = mainView.querySelector(`#${DETAILS_COUNT_ID}`);
-    this.#document.l10n.setAttributes(
-      countLabel,
-      "lockdown-mode-details-count",
-      { count }
-    );
+    const count = this.#getAppliedProtections().length;
+    mainView.querySelector(`#${DETAILS_COUNT_ID}`).textContent =
+      new Intl.NumberFormat(Services.locale.appLocalesAsBCP47).format(count);
     mainView.querySelector(`#${DETAILS_FOOTER_ID}`).hidden = !count;
-    event.detail.addBlocker(
-      this.#document.l10n.translateElements([countLabel])
-    );
   }
 
   /**
@@ -233,10 +328,7 @@ export class SitePoliciesButton {
    */
   #populateDetails(event) {
     const document = this.#document;
-    const items = SitePoliciesButton.getAppliedProtections(
-      this.gBrowser.currentURI,
-      this.#userContextId
-    ).map(({ policy, l10nId }) => {
+    const items = this.#getAppliedProtections().map(({ policy, l10nId }) => {
       const item = document.createElement("div");
       item.className = "lockdown-mode-protection";
       const name = document.createElement("div");
@@ -270,7 +362,9 @@ export class SitePoliciesButton {
       "ViewShowing",
       this.#onDetailsShowing
     );
-    this.gBrowser.removeProgressListener(this.#progressListener);
+    this.#gBrowser.removeTabsProgressListener(this.#tabsProgressListener);
+    this.#gBrowser.tabContainer.removeEventListener("TabSelect", this);
+    Services.obs.removeObserver(this.#onPolicyUpdates, POLICY_UPDATES_TOPIC);
   }
 }
 

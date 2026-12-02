@@ -181,10 +181,6 @@ lockdown-mode-button =
 lockdown-mode-popup-header = Viewing with restrictions applied
 lockdown-mode-popup-message = You’re viewing this page with extra security protections applied by your organization. Some features may be limited to help reduce security risks.
 lockdown-mode-details-label = { -enterprise-feature-lockdown-mode } protections
-# Shown at the end of the "Lockdown Mode protections" row.
-# Variables:
-#   $count (number) - Number of protections applied to the current site.
-lockdown-mode-details-count = { $count }
 lockdown-mode-details-header =
     .title = { -enterprise-feature-lockdown-mode } protections
 

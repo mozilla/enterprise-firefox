@@ -463,6 +463,125 @@ add_task(async function test_button_hidden_when_container_not_used() {
   await BrowserTestUtils.closeWindow(privateWin);
 });
 
+function notifyPolicyUpdatesApplied() {
+  Services.obs.notifyObservers(null, "EnterprisePolicies:PolicyUpdatesApplied");
+}
+
+add_task(async function test_view_source_uses_the_site_origin() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        {
+          Match: ["*.example.com"],
+          Policies: { DisableJit: true, DisableServiceWorkers: true },
+        },
+      ],
+    },
+  });
+
+  await BrowserTestUtils.withNewTab(`view-source:${LOCKED_URL}`, async () => {
+    Assert.ok(
+      !getLockdownUrlbarButton().hidden,
+      "The button should be shown on view-source of a site with protections"
+    );
+    let { tempPanel, detailsView } = await openDetailsSubview();
+    Assert.deepEqual(
+      getListedPolicies(detailsView),
+      ["DisableJit"],
+      "JIT is checked against the site origin, service workers against the document"
+    );
+    await closePanel(tempPanel);
+  });
+});
+
+add_task(async function test_load_time_protections_survive_policy_updates() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { DisableJit: true } },
+      ],
+    },
+  });
+  let oldTab = await BrowserTestUtils.openNewForegroundTab(
+    gBrowser,
+    LOCKED_URL
+  );
+
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { HttpsOnly: true } },
+      ],
+    },
+  });
+  notifyPolicyUpdatesApplied();
+
+  let { tempPanel, detailsView } = await openDetailsSubview();
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["HttpsOnly", "DisableJit"],
+    "A page keeps the JIT setting it loaded with and picks up HTTPS-Only live"
+  );
+  await closePanel(tempPanel);
+
+  let newTab = await BrowserTestUtils.openNewForegroundTab(
+    gBrowser,
+    LOCKED_URL
+  );
+  ({ tempPanel, detailsView } = await openDetailsSubview());
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["HttpsOnly"],
+    "A page loaded after the update only has the new protections"
+  );
+  await closePanel(tempPanel);
+
+  await BrowserTestUtils.switchTab(gBrowser, oldTab);
+  ({ tempPanel, detailsView } = await openDetailsSubview());
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["HttpsOnly", "DisableJit"],
+    "Switching back shows the protections of the page in that tab"
+  );
+  await closePanel(tempPanel);
+
+  BrowserTestUtils.removeTab(newTab);
+  BrowserTestUtils.removeTab(oldTab);
+});
+
+add_task(async function test_button_follows_live_policy_updates() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({ policies: {} });
+  await BrowserTestUtils.withNewTab(LOCKED_URL, async () => {
+    Assert.ok(getLockdownUrlbarButton().hidden, "No protections yet");
+
+    await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+      policies: {
+        SitePolicies: [
+          { Match: ["*.example.com"], Policies: { DisableJit: true } },
+        ],
+      },
+    });
+    notifyPolicyUpdatesApplied();
+    Assert.ok(
+      getLockdownUrlbarButton().hidden,
+      "JIT is only disabled for pages loaded after the update"
+    );
+
+    await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+      policies: {
+        SitePolicies: [
+          { Match: ["*.example.com"], Policies: { HttpsOnly: true } },
+        ],
+      },
+    });
+    notifyPolicyUpdatesApplied();
+    Assert.ok(
+      !getLockdownUrlbarButton().hidden,
+      "HTTPS-Only applies to the current page as soon as the policy updates"
+    );
+  });
+});
+
 add_task(async function test_panel_closes_on_navigation() {
   await setupWithSitePolicies();
 
