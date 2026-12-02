@@ -15,7 +15,7 @@ use xpcom::RefPtr;
 use log::{error, trace};
 
 use crate::components::peer_is_authorized;
-use crate::message::{nsICookieWrapper, FeltMessage, FELT_IPC_VERSION};
+use crate::message::{nsICookieWrapper, FeltMessage, SessionEndReason, FELT_IPC_VERSION};
 use crate::utils::{self, Tokens, TOKENS};
 
 /// Once set, IPC failures are expected because the managed app is quitting.
@@ -214,7 +214,7 @@ impl FeltIpcClient {
         }
     }
 
-    pub fn notify_signout(&self, reason: Option<String>) -> nsresult {
+    pub fn notify_signout(&self, reason: Option<SessionEndReason>) -> nsresult {
         trace!("FeltIpcClient::notify_signout({:?})", reason);
         let msg = FeltMessage::LogoutShutdown(reason);
         match &*self.tx.lock().expect("Could not lock sender") {
@@ -430,7 +430,7 @@ impl FeltClientThread {
                                     let reason = crate::SHUTDOWN_LOCK_REASON
                                         .lock()
                                         .ok()
-                                        .and_then(|guard| guard.clone());
+                                        .and_then(|guard| *guard);
                                     if let Err(err) =
                                         tx.send(FeltMessage::Exiting(lock_intent, reason))
                                     {
@@ -702,7 +702,7 @@ impl FeltClientThread {
         client.send_felt_ready();
     }
 
-    pub fn notify_signout(&self, reason: Option<String>) -> nsresult {
+    pub fn notify_signout(&self, reason: Option<SessionEndReason>) -> nsresult {
         trace!("FeltClientThread::notify_signout({:?})", reason);
         let client = self.ipc_client.borrow();
         client.notify_signout(reason)

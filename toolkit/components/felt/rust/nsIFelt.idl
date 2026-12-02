@@ -166,7 +166,7 @@ interface nsIFelt : nsISupports {
    * @param reason Why the session is ending, for an exit the user did not ask
    *   for (e.g. "networkLoss"), so FELT can explain itself instead of just
    *   disappearing. Omit for an ordinary browser shutdown, which needs no
-   *   notice.
+   *   notice. Throws NS_ERROR_INVALID_ARG for an unknown reason.
    */
   [must_use]
   void setShutdownLockIntent(in boolean lockIntent, [optional] in ACString reason);
@@ -200,7 +200,8 @@ interface nsIFelt : nsISupports {
   /**
    * Like performSignout(), but ends the session with a reason (e.g.
    * "networkLoss") that routes the user to the matching error screen rather than
-   * the silent return to the login screen.
+   * the silent return to the login screen. Throws NS_ERROR_INVALID_ARG for an
+   * unknown reason.
    */
   [must_use]
   void performSignoutWithReason(in ACString reason);

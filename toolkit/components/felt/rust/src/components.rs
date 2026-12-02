@@ -20,7 +20,7 @@ use xpcom::{xpcom_method, RefPtr};
 
 use log::{error, trace};
 
-use crate::message::{FeltMessage, FELT_IPC_VERSION};
+use crate::message::{FeltMessage, SessionEndReason, FELT_IPC_VERSION};
 use crate::utils;
 use crate::utils::{Tokens, CONSOLE_URL, TOKENS, TOKEN_EXPIRY_SKEW};
 
@@ -443,9 +443,15 @@ impl FeltXPCOM {
         lock_intent: bool,
         reason: Option<&nsACString>,
     ) -> Result<(), nserror::nsresult> {
-        let reason = reason
-            .map(ToString::to_string)
-            .filter(|reason| !reason.is_empty());
+        let reason = match reason.map(ToString::to_string) {
+            Some(reason) if !reason.is_empty() => {
+                Some(reason.parse::<SessionEndReason>().map_err(|_| {
+                    error!("setShutdownLockIntent(): unknown reason {}", reason);
+                    NS_ERROR_INVALID_ARG
+                })?)
+            }
+            _ => None,
+        };
         trace!(
             "FeltXPCOM::SetShutdownLockIntent({}, {:?})",
             lock_intent,
@@ -486,9 +492,10 @@ impl FeltXPCOM {
     fn perform_signout_with_reason(&self, reason: &nsACString) -> Result<(), nserror::nsresult> {
         let reason = reason.to_string();
         trace!("FeltXPCOM::PerformSignoutWithReason({})", reason);
-        if reason.is_empty() {
-            return Err(NS_ERROR_INVALID_ARG);
-        }
+        let reason = reason.parse::<SessionEndReason>().map_err(|_| {
+            error!("performSignoutWithReason(): unknown reason {}", reason);
+            NS_ERROR_INVALID_ARG
+        })?;
         let guard = crate::FELT_CLIENT.lock().expect("Could not get lock");
         match &*guard {
             Some(client) => {
@@ -628,7 +635,7 @@ impl FeltXPCOM {
                                     Some(
                                         serde_json::json!({
                                             "lockIntent": lock_intent,
-                                            "reason": reason,
+                                            "reason": reason.map(|reason| reason.as_str()),
                                         })
                                         .to_string(),
                                     ),
@@ -642,7 +649,10 @@ impl FeltXPCOM {
                             Ok(FeltMessage::LogoutShutdown(reason)) => {
                                 trace!("FeltServerThread::felt_server::ipc_loop(): Shutdown for logout, reason={:?}", reason);
                                 crate::utils::BROWSER_PID.store(0, Ordering::Relaxed);
-                                crate::utils::notify_observers_with_payload("felt-firefox-logout".to_string(), reason);
+                                crate::utils::notify_observers_with_payload(
+                                    "felt-firefox-logout".to_string(),
+                                    reason.map(|reason| reason.as_str().to_string()),
+                                );
                             }
                             Ok(FeltMessage::CrashLockIntent(lock_intent)) => {
                                 trace!("FeltServerThread::felt_server::ipc_loop(): Crash lock intent {}", lock_intent);

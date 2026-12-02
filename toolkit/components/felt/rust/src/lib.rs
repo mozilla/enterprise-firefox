@@ -48,7 +48,8 @@ pub(crate) static RESTART_LOCK_INTENT: AtomicBool = AtomicBool::new(false);
 // Why the session is ending, when it is not the user shutting the browser down.
 // Rides along with SHUTDOWN_LOCK_INTENT so FELT can explain an exit nobody
 // asked for.
-pub(crate) static SHUTDOWN_LOCK_REASON: Mutex<Option<String>> = Mutex::new(None);
+pub(crate) static SHUTDOWN_LOCK_REASON: Mutex<Option<message::SessionEndReason>> =
+    Mutex::new(None);
 
 fn has_env(target: &str) -> bool {
     match env::var(target) {
