@@ -2417,6 +2417,21 @@
   value: false
   mirror: always
 
+# Whether the source URL attached to copied content (text/x-moz-url-priv,
+# SourceURL in CF_HTML on Windows) is the full document URL instead of only
+# its origin.
+- name: clipboard.copyFullSourceURL
+  type: bool
+  value: false
+  mirror: always
+
+# Same as clipboard.copyFullSourceURL, but for private browsing, where
+# about:internet is used otherwise.
+- name: clipboard.copyFullSourceURL.pbmode
+  type: bool
+  value: false
+  mirror: always
+
 #ifdef XP_WIN
   # Whether to put a file promise onto the clipboard when copying images on Windows
 -   name: clipboard.imageAsFile.enabled
@@ -5724,6 +5739,12 @@
 - name: dom.storage.testing
   type: SequentiallyConsistentAtomicBool
   value: false
+  mirror: always
+
+# Delay before flushing pending LocalStorage writes when testing is enabled.
+- name: dom.storage.testing.flushDelayMs
+  type: RelaxedAtomicUint32
+  value: 5000
   mirror: always
 
 # A pref that is used to slow down database initialization for testing purposes.
@@ -11485,7 +11506,7 @@
 # https://drafts.csswg.org/css-values-5/#ident
 - name: layout.css.ident-function.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 
@@ -11519,6 +11540,16 @@
   value: 2
 #else
   value: 0
+#endif
+  mirror: always
+
+# Whether letter-spacing after the last character of a line is trimmed.
+- name: layout.css.letter-spacing.trim-end
+  type: bool
+#ifdef NIGHTLY_BUILD
+  value: true
+#else
+  value: false
 #endif
   mirror: always
 
@@ -17298,7 +17329,7 @@
 # false to disable probing and usage without restarting Firefox.
 - name: network.http.http3.apple_fast_datapath
   type: RelaxedAtomicBool
-  value: false # Until https://bugzilla.mozilla.org/show_bug.cgi?id=2065491 is resolved.
+  value: true
   mirror: always
   rust: true
 
@@ -21501,15 +21532,6 @@
   mirror: always
 
 #ifdef XP_MACOSX
-
-# Whether direct touches (a touch display, or an iPad through Sidecar) go
-# through Gecko's touch event and APZ pipeline. If false, they're left to
-# AppKit, which emulates mouse events for them unless the app sets
-# NSIsTouchNative.
-- name: widget.macos.direct-touch.enabled
-  type: bool
-  value: @IS_NIGHTLY_BUILD@
-  mirror: always
 
 # If true, use native NSPopover for arrow panel popups (type="arrow") on macOS
 # Someone like Zen browser will use this pref by default, so

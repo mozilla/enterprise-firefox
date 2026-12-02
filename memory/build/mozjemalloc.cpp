@@ -263,17 +263,45 @@ class ArenaCollection {
     // The main arena allows more dirty pages than the default for other arenas.
     params.mMaxDirty = opt_dirty_max;
     params.mLabel = "Default";
-    mDefaultArena =
-        mLock.Init() ? CreateArena(/* aIsPrivate = */ false, &params) : nullptr;
-    mPurgeListLock.Init();
-    return bool(mDefaultArena);
+
+    if (!mLock.Init() || !mPurgeListLock.Init()) {
+      return false;
+    }
+
+    mDefaultArena = CreateArena(ArenaType::DEFAULT, &params);
+    if (!mDefaultArena) {
+      return false;
+    }
+
+    return true;
+  }
+
+  // Initialise mArenaIdKey and mArenaIdRotation for encrypting arena IDs.
+  // this must be done after the rest of the allocator starts
+  // (malloc_initialized must be true) because it might allocate.  But must
+  // also be done before any arena, other than the default arena, is
+  // created.  Therefore it requires gInitLock.
+  void InitCrypt() MOZ_REQUIRES(gInitLock) {
+    MOZ_ASSERT(!mArenaIdKey);
+
+    mozilla::Maybe<uint64_t> maybeRandom = mozilla::RandomUint64();
+    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
+    // Save the key and always set the lowest bit to 1, this bit is xor'd
+    // with the lowest bit in the arena address which is always zero and
+    // therefore every arena_id generated will have at least one bit set and
+    // never be equal to zero which is the default arena's ID.
+    mArenaIdKey = maybeRandom.value() | 1;
+
+    maybeRandom = mozilla::RandomUint64();
+    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
+    mArenaIdRotation = maybeRandom.value() & (sizeof(void*) * 8 - 1);
   }
 
   // The requested arena must exist.
-  inline arena_t* GetById(arena_id_t aArenaId, bool aIsPrivate)
-      MOZ_EXCLUDES(mLock);
+  inline arena_t* GetPrivateArena(arena_id_t aArenaId) MOZ_EXCLUDES(mLock);
 
-  arena_t* CreateArena(bool aIsPrivate, arena_params_t* aParams)
+  enum ArenaType { DEFAULT, THREAD_LOCAL, PRIVATE };
+  arena_t* CreateArena(ArenaType aArenaType, arena_params_t* aParams)
       MOZ_EXCLUDES(mLock);
 
   void DisposeArena(arena_t* aArena) MOZ_EXCLUDES(mLock) {
@@ -532,7 +560,6 @@ class ArenaCollection {
   }
 
   arena_t* mDefaultArena = nullptr;
-  arena_id_t mLastPublicArenaId MOZ_GUARDED_BY(mLock) = 0;
 
   // Accessing mArenas and mPrivateArenas can only be done while holding mLock.
   Tree mArenas MOZ_GUARDED_BY(mLock);
@@ -654,7 +681,7 @@ void jemalloc_set_profiler_callbacks(
 // Begin arena.
 
 static inline arena_t* thread_local_arena(bool enabled) {
-  arena_t* arena;
+  arena_t* arena = nullptr;
 
   if (enabled) {
     // The arena will essentially be leaked if this function is
@@ -663,10 +690,14 @@ static inline arena_t* thread_local_arena(bool enabled) {
     // with `false`, except maybe at shutdown.
     arena_params_t params;
     params.mLabel = "Thread local";
-    arena = gArenas.CreateArena(/* aIsPrivate = */ false, &params);
-  } else {
+    arena =
+        gArenas.CreateArena(ArenaCollection::ArenaType::THREAD_LOCAL, &params);
+  }
+
+  if (!arena) {
     arena = gArenas.GetDefault();
   }
+
   thread_arena.set(arena);
   return arena;
 }
@@ -3158,21 +3189,25 @@ arena_t::~arena_t() {
   mId = 0;
 }
 
-arena_t* ArenaCollection::CreateArena(bool aIsPrivate,
+arena_t* ArenaCollection::CreateArena(ArenaType aArenaType,
                                       arena_params_t* aParams) {
+  if (!mArenaIdKey && aArenaType != ArenaType::DEFAULT) {
+    // If this call isn't creating the default arena but mArenaIdKey isn't
+    // yet available, then this CreateArena call is racing with
+    // initialisation.  If this happens then refuse to create an arena,
+    // which isn't ideal however this situation is incredibly rare
+    return nullptr;
+  }
+
   // Allocate the memory for the arena before taking any locks, since it
   // will use the base allocator locks and could run a system call.
-  arena_t* ret = new (fallible) arena_t(aParams, aIsPrivate);
+  arena_t* ret =
+      new (fallible) arena_t(aParams, aArenaType == ArenaType::PRIVATE);
   if (!ret) {
     // Only reached if there is an OOM error.
-
-    // OOM here is quite inconvenient to propagate, since dealing with it
-    // would require a check for failure in the fast path.  Instead, punt
-    // by using the first arena.
-    // In practice, this is an extremely unlikely failure.
     _malloc_message(_getprogname(), ": (malloc) Error initializing arena\n");
 
-    return mDefaultArena;
+    return nullptr;
   }
 
   MutexAutoLock lock(mLock);
@@ -3188,27 +3223,27 @@ arena_t* ArenaCollection::CreateArena(bool aIsPrivate,
     ret->mIsDeferredPurgeEnabled = mIsDeferredPurgeEnabled;
   }
 
-  // For public arenas, it's fine to just use incrementing arena id
-  if (!aIsPrivate) {
-    ret->mId = mLastPublicArenaId++;
-    mArenas.Insert(ret);
-    return ret;
+  if (aArenaType == ArenaType::DEFAULT) {
+    MOZ_ASSERT(!mDefaultArena);
+    // When the default arena is being created mArenaIdKey hasn't been
+    // created yet, so the default arena always has ID 0.
+    MOZ_ASSERT(!mArenaIdKey);
+    ret->mId = 0;
+  } else {
+    // Slightly obfuscate the id by XORing a key generated once, and rotate
+    // the bits by an amount also generated once.
+    ret->mId = std::rotr(reinterpret_cast<arena_id_t>(ret) ^ mArenaIdKey,
+                         mArenaIdRotation);
+    // It's impossible to generate an ID of 0, see InitCrypt().
+    MOZ_ASSERT(ret->mId != 0);
   }
 
-  // For private arenas, slightly obfuscate the id by XORing a key generated
-  // once, and rotate the bits by an amount also generated once.
-  if (mArenaIdKey == 0) {
-    mozilla::Maybe<uint64_t> maybeRandom = mozilla::RandomUint64();
-    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
-    mArenaIdKey = maybeRandom.value();
-    maybeRandom = mozilla::RandomUint64();
-    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
-    mArenaIdRotation = maybeRandom.value() & (sizeof(void*) * 8 - 1);
+  if (aArenaType == ArenaType::PRIVATE) {
+    mPrivateArenas.Insert(ret);
+  } else {
+    mArenas.Insert(ret);
   }
-  arena_id_t id = reinterpret_cast<arena_id_t>(ret) ^ mArenaIdKey;
-  ret->mId =
-      (id >> mArenaIdRotation) | (id << (sizeof(void*) * 8 - mArenaIdRotation));
-  mPrivateArenas.Insert(ret);
+
   return ret;
 }
 
@@ -3578,6 +3613,9 @@ static bool malloc_init_hard() {
   // PHC must be initialised after mozjemalloc.
   phc_init();
 #endif
+
+  // This may allocate so it is called last.
+  gArenas.InitCrypt();
 
   return true;
 }
@@ -4041,39 +4079,49 @@ inline void MozJemalloc::jemalloc_free_excess_dirty_pages(void) {
   }
 }
 
-inline arena_t* ArenaCollection::GetById(arena_id_t aArenaId, bool aIsPrivate) {
+inline arena_t* ArenaCollection::GetPrivateArena(arena_id_t aArenaId) {
   if (!malloc_initialized) {
     return nullptr;
   }
 
-  // This function is never called with aIsPrivate = false, let's make sure it
-  // doesn't silently change while we're making that assumption below because
-  // we can't resolve non-private arenas this way.
-  MOZ_RELEASE_ASSERT(aIsPrivate);
+  // The default arena cannot be returned this way.
+  MOZ_ASSERT(aArenaId != 0);
+
   // This function is not expected to be called before at least one private
   // arena was created.
   // coverity[missing_lock]
   MOZ_RELEASE_ASSERT(mArenaIdKey);
-  arena_id_t id = (aArenaId << mArenaIdRotation) |
-                  (aArenaId >> (sizeof(void*) * 8 - mArenaIdRotation));
-  arena_t* result = reinterpret_cast<arena_t*>(id ^ mArenaIdKey);
+
+  arena_t* result = reinterpret_cast<arena_t*>(
+      std::rotl(aArenaId, mArenaIdRotation) ^ mArenaIdKey);
   MOZ_RELEASE_ASSERT(result);
   MOZ_DIAGNOSTIC_ASSERT(result->mMagic == ARENA_MAGIC);
   MOZ_RELEASE_ASSERT(result->mId == aArenaId);
+  // The arena must be a private arena.
+  MOZ_RELEASE_ASSERT(result->mIsPrivate);
+#ifdef MOZ_DEBUG
+  MutexAutoLock lock(mLock);
+  MOZ_ASSERT(mPrivateArenas.Search(aArenaId));
+#endif
+
   return result;
 }
 
 inline arena_id_t MozJemalloc::moz_create_arena_with_params(
     arena_params_t* aParams) {
   if (malloc_init()) {
-    arena_t* arena = gArenas.CreateArena(/* IsPrivate = */ true, aParams);
-    return arena->mId;
+    arena_t* arena =
+        gArenas.CreateArena(ArenaCollection::ArenaType::PRIVATE, aParams);
+    if (arena) {
+      return arena->mId;
+    }
   }
+
   return 0;
 }
 
 inline void MozJemalloc::moz_dispose_arena(arena_id_t aArenaId) {
-  arena_t* arena = gArenas.GetById(aArenaId, /* IsPrivate = */ true);
+  arena_t* arena = gArenas.GetPrivateArena(aArenaId);
   gArenas.DisposeArena(arena);
 }
 
@@ -4249,8 +4297,7 @@ void ArenaCollection::MayPurgeAll(PurgeCondition aCond, const char* aCaller) {
 #define MALLOC_DECL(name, return_type, ...)                          \
   inline return_type MozJemalloc::moz_arena_##name(                  \
       arena_id_t aArenaId, ARGS_HELPER(TYPED_ARGS, ##__VA_ARGS__)) { \
-    BaseAllocator allocator(                                         \
-        gArenas.GetById(aArenaId, /* IsPrivate = */ true));          \
+    BaseAllocator allocator(gArenas.GetPrivateArena(aArenaId));      \
     return allocator.name(ARGS_HELPER(ARGS, ##__VA_ARGS__));         \
   }
 #define MALLOC_FUNCS MALLOC_FUNCS_MALLOC_BASE

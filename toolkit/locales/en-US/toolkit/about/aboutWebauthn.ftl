@@ -86,7 +86,6 @@ about-webauthn-stop-button = Stop
 # Clears the log of messages exchanged with a security token.
 about-webauthn-clear-button = Clear
 about-webauthn-start-enrollment-button = Start enrollment
-about-webauthn-update-button = Update
 
 ## Authenticator options fields
 ## Option fields correspond to the CTAP2 option IDs and definitions found in https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#option-id
@@ -125,6 +124,10 @@ about-webauthn-auth-option-null = Not supported
 ## Info fields correspond to the CTAP2 authenticatorGetInfo field member name and definitions found in https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#authenticatorGetInfo
 
 about-webauthn-auth-info-vendor-prototype-config-commands = Vendor prototype config commands
+about-webauthn-auth-info-attestation-formats = Attestation formats
+about-webauthn-auth-info-uv-count-since-last-pin-entry = User verification count since last PIN entry
+# Whether the authenticator requires the user to touch it for several seconds before it can be reset.
+about-webauthn-auth-info-long-touch-for-reset = Long touch for reset
 about-webauthn-auth-info-remaining-discoverable-credentials = Remaining discoverable credentials
 about-webauthn-auth-info-certifications = Certifications
 about-webauthn-auth-info-uv-modality = User verification modality

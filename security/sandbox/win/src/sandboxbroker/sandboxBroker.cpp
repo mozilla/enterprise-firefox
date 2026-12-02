@@ -489,16 +489,18 @@ Result<Ok, mozilla::ipc::LaunchError> SandboxBroker::LaunchApp(
 
   auto* config = mPolicy->GetConfig();
 
-  // If we're running from a network drive then we can't block loading from
-  // remote locations. Strangely using MITIGATION_IMAGE_LOAD_NO_LOW_LABEL in
-  // this situation also means the process fails to start (bug 1423296).
-  if (sRunningFromNetworkDrive) {
+  // If we're running from a network drive or the child needs to load DLLs from
+  // one, then we can't block loading from remote locations. Strangely using
+  // MITIGATION_IMAGE_LOAD_NO_LOW_LABEL in this situation also means the process
+  // fails to start (bug 1423296).
+  if (sRunningFromNetworkDrive || mAllowRemoteImageLoads) {
     sandbox::MitigationFlags mitigations = config->GetProcessMitigations();
     mitigations &= ~(sandbox::MITIGATION_IMAGE_LOAD_NO_REMOTE |
                      sandbox::MITIGATION_IMAGE_LOAD_NO_LOW_LABEL);
-    MOZ_RELEASE_ASSERT(
-        config->SetProcessMitigations(mitigations) == sandbox::SBOX_ALL_OK,
-        "Setting the reduced set of flags should always succeed");
+    if (config->SetProcessMitigations(mitigations) != sandbox::SBOX_ALL_OK) {
+      NS_ERROR("Failed to remove the remote image load mitigations.");
+      LOG_E("Failed to remove the remote image load mitigations.");
+    }
   }
 
   sandbox::MitigationFlags delayedMitigations =
@@ -1054,8 +1056,6 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
   // The setting of these levels is pretty arbitrary, but they are a useful (if
   // crude) tool while we are tightening the policy. Gaps are left to try and
   // avoid changing their meaning.
-  MOZ_RELEASE_ASSERT(aSandboxLevel >= 1,
-                     "Should not be called with aSandboxLevel < 1");
   if (aSandboxLevel >= 20) {
     jobLevel = sandbox::JobLevel::kLockdown;
     accessTokenLevel = sandbox::USER_LOCKDOWN;
@@ -1076,28 +1076,13 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
     accessTokenLevel = sandbox::USER_LIMITED;
     initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
     delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_UNTRUSTED;
-  } else if (aSandboxLevel >= 4) {
+  } else if (aSandboxLevel >= 6) {
     jobLevel = sandbox::JobLevel::kLockdown;
     accessTokenLevel = sandbox::USER_LIMITED;
-    initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
-    delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
-  } else if (aSandboxLevel >= 3) {
-    jobLevel = sandbox::JobLevel::kLockdown;
-    accessTokenLevel = sandbox::USER_LIMITED;
-    initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
-    delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
-  } else if (aSandboxLevel == 2) {
-    jobLevel = sandbox::JobLevel::kInteractive;
-    accessTokenLevel = sandbox::USER_INTERACTIVE;
     initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
     delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
   } else {
-    MOZ_ASSERT(aSandboxLevel == 1);
-
-    jobLevel = sandbox::JobLevel::kUnprotected;
-    accessTokenLevel = sandbox::USER_RESTRICTED_NON_ADMIN;
-    initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
-    delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
+    MOZ_CRASH("Should not be called with aSandboxLevel < 6");
   }
 
   // If the process will handle file: URLs, don't allow settings that
@@ -1134,14 +1119,9 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
                      "SetIntegrityLevel should never fail, what happened?");
   config->SetDelayedIntegrityLevel(delayedIntegrityLevel);
 
-  if (aSandboxLevel > 5) {
-    config->SetLockdownDefaultDacl();
-    config->AddRestrictingRandomSid();
-  }
-
-  if (aSandboxLevel > 4) {
-    config->SetDesktop(sandbox::Desktop::kAlternateWinstation);
-  }
+  config->SetLockdownDefaultDacl();
+  config->AddRestrictingRandomSid();
+  config->SetDesktop(sandbox::Desktop::kAlternateWinstation);
 
   sandbox::MitigationFlags mitigations =
       sandbox::MITIGATION_BOTTOM_UP_ASLR | sandbox::MITIGATION_HEAP_TERMINATE |
@@ -1187,7 +1167,7 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
 
   // We still have edge cases where the child at low integrity can't read some
   // files, so add a rule to allow read access to everything when required.
-  if (aSandboxLevel == 1 || aIsFileProcess) {
+  if (aIsFileProcess) {
     result =
         config->AllowFileAccess(sandbox::FileSemantics::kAllowReadonly, L"*");
     MOZ_RELEASE_ASSERT(sandbox::SBOX_ALL_OK == result,
@@ -1346,7 +1326,7 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
   // files. This is added after the other rules here, so that paths they allow
   // never wait for the font path set to be rebuilt. File processes already have
   // read-only access to all files.
-  if (UseFontFileRule() && aSandboxLevel != 1 && !aIsFileProcess) {
+  if (UseFontFileRule() && !aIsFileProcess) {
     result = config->AllowFontFileAccess();
     MOZ_RELEASE_ASSERT(sandbox::SBOX_ALL_OK == result,
                        "Failed to add font file rules.");

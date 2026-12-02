@@ -263,6 +263,8 @@ export class nsContextMenu {
     this.linkURL = context.linkURL;
     this.linkURI = this.getLinkURI(); // can't send; regenerate
 
+    this.userSelectionIncludesLink = context.userSelectionIncludesLink;
+
     this.onAudio = context.onAudio;
     this.onCanvas = context.onCanvas;
     this.onCompletedImage = context.onCompletedImage;
@@ -427,16 +429,6 @@ export class nsContextMenu {
     }
   }
 
-  /**
-   * Returns whether the menu was opened on a link while anything in the
-   * document is selected, including a selection made by right click.
-   *
-   * @returns {boolean}
-   */
-  #isLinkWithSelection() {
-    return this.onLink && this.isContentSelected;
-  }
-
   initTextFragmentItems() {
     const shouldShow =
       !(
@@ -446,8 +438,7 @@ export class nsContextMenu {
         this.browser.currentURI.schemeIs("view-source")
       ) &&
       (this.hasTextFragments || this.isContentSelected) &&
-      !this.onLink &&
-      !this.#isLinkWithSelection();
+      !this.onLink;
     this.showItem("context-copy-link-to-highlight", shouldShow);
     this.showItem(
       "context-copy-clean-link-to-highlight",
@@ -641,35 +632,41 @@ export class nsContextMenu {
     this.showItem("context-stop", stopReloadItem == "stop");
 
     let { document } = this;
-    let initBackForwardMenuItemTooltip = (menuItemId, l10nId, shortcutId) => {
+    let initBackForwardMenuItemTooltip = (
+      menuItemId,
+      l10nId,
+      shortcutId,
+      l10nIdWithoutShortcut
+    ) => {
       // On macOS regular menuitems are used and the shortcut isn't added
       if (AppConstants.platform == "macosx") {
         return;
       }
 
-      let shortcut = document.getElementById(shortcutId);
-      if (shortcut) {
-        shortcut = lazy.ShortcutUtils.prettifyShortcut(shortcut);
-      } else {
-        // Sidebar doesn't have navigation buttons or shortcuts, but we still
-        // want to format the menu item tooltip to remove "$shortcut" string.
-        shortcut = "";
-      }
-
+      // The sidebar has no navigation shortcuts.
+      let key = document.getElementById(shortcutId);
       let menuItem = document.getElementById(menuItemId);
-      document.l10n.setAttributes(menuItem, l10nId, { shortcut });
+      if (key && lazy.ShortcutUtils.hasShortcut(key)) {
+        document.l10n.setAttributes(menuItem, l10nId, {
+          shortcut: lazy.ShortcutUtils.prettifyShortcut(key),
+        });
+      } else {
+        document.l10n.setAttributes(menuItem, l10nIdWithoutShortcut);
+      }
     };
 
     initBackForwardMenuItemTooltip(
       "context-back",
       "main-context-menu-back-3",
-      "goBackKb"
+      "goBackKb",
+      "main-context-menu-back-without-shortcut"
     );
 
     initBackForwardMenuItemTooltip(
       "context-forward",
       "main-context-menu-forward-3",
-      "goForwardKb"
+      "goForwardKb",
+      "main-context-menu-forward-without-shortcut"
     );
   }
 
@@ -885,7 +882,7 @@ export class nsContextMenu {
         this.isContentSelected &&
         this.selectionInfo.isDocumentLevelSelection &&
         lazy.gPrintEnabled &&
-        !this.#isLinkWithSelection()
+        !this.onLink
     );
 
     var showViewSource = !(
@@ -1089,20 +1086,32 @@ export class nsContextMenu {
     this.showItem("context-redo", this.onTextInput);
     this.showItem("context-cut", this.onTextInput);
 
-    // For selected links, do not show the Copy item.
+    // On a link, only show Copy if the user made a selection,
+    // and the selection includes the link.
     const canShowCopy =
-      (this.isContentSelected || this.onTextInput) &&
-      !this.#isLinkWithSelection();
+      this.onTextInput ||
+      (this.isContentSelected &&
+        (!this.onLink || this.userSelectionIncludesLink));
     if (canShowCopy) {
       let copyItem = this.document.getElementById("context-copy");
-      // For selected plain text links outside of inputs, move Copy next to
-      // "Copy Link" and "Copy Clean Link".
+      // For selected links and plain text links outside of inputs, move Copy
+      // below "Copy Link" and "Copy Clean Link", labelled "Copy Selection".
       // Otherwise, keep it with other items.
-      if (this.isContentSelected && this.onPlainTextLink && !this.onTextInput) {
-        this.document.getElementById("context-copylink").before(copyItem);
+      const isLinkSelection =
+        this.isContentSelected &&
+        (this.onLink || this.onPlainTextLink) &&
+        !this.onTextInput;
+      if (isLinkSelection) {
+        this.document.getElementById("context-sep-copylink").before(copyItem);
       } else {
         this.document.getElementById("context-paste").before(copyItem);
       }
+      this.document.l10n.setAttributes(
+        copyItem,
+        isLinkSelection
+          ? "main-context-menu-copy-selection"
+          : "text-action-copy"
+      );
     }
     this.showItem("context-copy", canShowCopy);
 

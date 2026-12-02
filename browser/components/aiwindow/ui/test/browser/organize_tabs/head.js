@@ -125,7 +125,6 @@ async function closePanel(win) {
 add_setup(async function setup() {
   await SpecialPowers.pushPrefEnv({
     set: [
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.firstrun.hasCompleted", true],
       ["browser.ml.enable", true],
       ["browser.ml.modelHubRootUrl", "http://localhost:0/"],
@@ -160,7 +159,6 @@ function setupAutoTabGroupingTest() {
 }
 
 async function cleanupAutoTabGroupingTest(win, mockEngineManager) {
-  await mockEngineManager.rejectAllRequests();
   if (win) {
     await BrowserTestUtils.closeWindow(win);
   }
@@ -168,7 +166,7 @@ async function cleanupAutoTabGroupingTest(win, mockEngineManager) {
   // Popping the feature pref while the window is alive would tear the widget
   // down under a panel that may still be open.
   await SpecialPowers.popPrefEnv();
-  mockEngineManager.cleanupMocks();
+  await mockEngineManager.cleanupMocks();
 }
 
 /**

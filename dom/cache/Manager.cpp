@@ -243,6 +243,8 @@ class DeleteOrphanedBodyAction final : public SyncDBAction {
         mManager(std::move(aManager)),
         mDeletedBodyIdList{aBodyId} {}
 
+  bool IsWrite() const override { return true; }
+
   virtual nsresult RunSyncWithDBOnTarget(
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,
       mozIStorageConnection* aConn) override {
@@ -627,6 +629,8 @@ class Manager::DeleteOrphanedCacheAction final : public SyncDBAction {
         mManager(std::move(aManager)),
         mCacheId(aCacheId) {}
 
+  bool IsWrite() const override { return true; }
+
   virtual nsresult RunSyncWithDBOnTarget(
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,
       mozIStorageConnection* aConn) override {
@@ -867,6 +871,8 @@ class Manager::CachePutAllAction final : public DBAction {
  private:
   ~CachePutAllAction() = default;
 
+  bool IsWrite() const override { return true; }
+
   virtual void RunWithDBOnTarget(
       SafeRefPtr<Resolver> aResolver,
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,
@@ -976,10 +982,13 @@ class Manager::CachePutAllAction final : public DBAction {
       return;
     }
 
-    mozStorageTransaction trans(mConn, false,
-                                mozIStorageConnection::TRANSACTION_IMMEDIATE);
+    // Destroy the transaction before DoResolve() so that its leftover
+    // transaction check only catches a failed commit, which
+    // mozStorageTransaction does not roll back.
+    const nsresult rv = [this]() -> nsresult {
+      mozStorageTransaction trans(mConn, false,
+                                  mozIStorageConnection::TRANSACTION_IMMEDIATE);
 
-    const nsresult rv = [this, &trans]() -> nsresult {
       QM_TRY(MOZ_TO_RESULT(trans.Start()));
 
       QM_TRY(CollectEachInRange(mList, [this](Entry& e) -> nsresult {
@@ -1287,6 +1296,8 @@ class Manager::CacheDeleteAction final : public Manager::BaseAction {
         mArgs(aArgs),
         mSuccess(false) {}
 
+  bool IsWrite() const override { return true; }
+
   virtual nsresult RunSyncWithDBOnTarget(
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,
       mozIStorageConnection* aConn) override {
@@ -1543,6 +1554,8 @@ class Manager::StorageOpenAction final : public Manager::BaseAction {
         mArgs(aArgs),
         mCacheId(INVALID_CACHE_ID) {}
 
+  bool IsWrite() const override { return true; }
+
   virtual nsresult RunSyncWithDBOnTarget(
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,
       mozIStorageConnection* aConn) override {
@@ -1597,6 +1610,8 @@ class Manager::StorageDeleteAction final : public Manager::BaseAction {
         mArgs(aArgs),
         mCacheDeleted(false),
         mCacheId(INVALID_CACHE_ID) {}
+
+  bool IsWrite() const override { return true; }
 
   virtual nsresult RunSyncWithDBOnTarget(
       const CacheDirectoryMetadata& aDirectoryMetadata, nsIFile* aDBDir,

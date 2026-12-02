@@ -4,14 +4,15 @@
 
 package mozilla.components.feature.pictureinpicture
 
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import mozilla.components.browser.state.selector.findCustomTab
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.concept.base.crash.CrashReporting
 import mozilla.components.concept.engine.Engine
 import mozilla.components.support.base.feature.ViewBoundFeatureWrapper
 import mozilla.components.support.base.log.logger.Logger
@@ -25,6 +26,10 @@ abstract class AbstractPictureInPictureActivity : AppCompatActivity() {
     protected abstract val store: BrowserStore
     protected abstract val engine: Engine
     protected abstract val pictureInPictureUseCases: PictureInPictureUseCases
+    protected open val crashReporter: CrashReporting? = null
+
+    /** Whether the app is in the foreground, reported along with the window telemetry. */
+    protected abstract fun isAppInForeground(): Boolean
 
     private val logger = Logger("PictureInPictureActivity")
 
@@ -66,6 +71,7 @@ abstract class AbstractPictureInPictureActivity : AppCompatActivity() {
                 onVideoGone = ::finish,
                 onReturnToTab = ::onReturnToTab,
                 pictureInPictureUseCases = pictureInPictureUseCases,
+                isAppInForeground = ::isAppInForeground,
             ),
             owner = this,
             view = engineView.asView(),
@@ -83,23 +89,34 @@ abstract class AbstractPictureInPictureActivity : AppCompatActivity() {
         }
     }
 
-    private fun tryEnterPictureInPictureMode(): Boolean =
-        try {
-            enterPictureInPictureMode(buildPipParams())
+    private fun tryEnterPictureInPictureMode(): Boolean {
+        val params = pictureInPictureSessionFeature.get()?.buildPictureInPictureParams() ?: return false
+        return try {
+            enterPictureInPictureMode(params)
         } catch (e: IllegalStateException) {
             logger.warn("Entering picture-in-picture mode failed", e)
+            crashReporter?.submitCaughtException(e)
+            false
+        } catch (e: IllegalArgumentException) {
+            // https://cs.android.com/android/platform/superproject/main/+/main:frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java;drc=2567782fb32058a912e3cdf752d612ede280cc38;l=1076
+            logger.warn("Aspect ratio refused, not entering picture-in-picture mode", e)
+            crashReporter?.submitCaughtException(e)
             false
         }
+    }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pictureInPictureSessionFeature.get()?.onPictureInPictureModeChanged(isInPictureInPictureMode)
-        if (!isInPictureInPictureMode) {
+        if (isInPictureInPictureMode) {
+            emitWindowShownFact()
+        } else {
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isFinishing) {
+                emitWindowDismissedFact(isAppInForeground())
+            }
             finish()
         }
     }
-
-    private fun buildPipParams(): PictureInPictureParams = PictureInPictureParams.Builder().build()
 
     internal companion object {
         /** Creates the intent starting [activityClass]. */

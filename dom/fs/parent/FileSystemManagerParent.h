@@ -6,10 +6,16 @@
 #define DOM_FS_PARENT_FILESYSTEMMANAGERPARENT_H_
 
 #include "ErrorList.h"
+#include "mozilla/Maybe.h"
+#include "mozilla/Result.h"
+#include "mozilla/dom/FileSystemParentTypes.h"
 #include "mozilla/dom/FlippedOnce.h"
 #include "mozilla/dom/PFileSystemManagerParent.h"
 #include "mozilla/dom/quota/ConditionalCompilation.h"
+#include "nsCOMPtr.h"
 #include "nsISupports.h"
+
+class nsIFile;
 
 namespace mozilla::dom {
 
@@ -75,6 +81,10 @@ class FileSystemManagerParent : public PFileSystemManagerParent {
   virtual ~FileSystemManagerParent();
 
  private:
+  // Nothing means an existing entry needs its file id or backing file created.
+  mozilla::Result<Maybe<FileSystemFileProperties>, nsresult> GetFileProperties(
+      const fs::EntryId& aEntryId, bool aCreate);
+
   RefPtr<fs::data::FileSystemDataManager> mDataManager;
 
   FileSystemGetHandleResponse mRootResponse;

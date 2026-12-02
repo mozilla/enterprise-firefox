@@ -10,7 +10,6 @@ prefs = [
   "browser.urlbar.trustPanel.featureGate=false",
   "sidebar.revamp=false",
   "browser.tabs.groups.alternateMenu=true",
-  "browser.toolbars.tab-groups.enabled=true",
 ]
 
 ["browser_1003588_no_specials_in_panel.js"]
@@ -300,6 +299,8 @@ https_first_disabled = true
 ["browser_history_sync_promo.js"]
 
 ["browser_insert_before_moved_node.js"]
+
+["browser_ipprotection_unavailable_default_state.js"]
 
 ["browser_menubar_visibility.js"]
 run-if = [

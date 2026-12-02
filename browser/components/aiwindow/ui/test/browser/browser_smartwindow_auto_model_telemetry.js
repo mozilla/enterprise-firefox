@@ -10,9 +10,6 @@ const { _clearModelsDataCacheForTesting, FALLBACK_MODELS } =
   ChromeUtils.importESModule(
     "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
   );
-const { SmartWindowTelemetry } = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/ui/modules/SmartWindowTelemetry.sys.mjs"
-);
 
 const ROUTED_MODEL = MOCK_AUTO_RS_RECORD.inference_model;
 const PRESET_MODEL = FALLBACK_MODELS[3].model;
@@ -26,6 +23,14 @@ const REQUEST_EVENTS = [
   "timeToFirstCharacter",
   "timeToTurnComplete",
 ];
+
+add_setup(async function () {
+  // Errors that earlier files and test-verify reruns recorded count toward
+  // the per-session cap.
+  await SpecialPowers.pushPrefEnv({
+    set: [["browser.smartwindow.telemetry.clientErrorCap", 1000]],
+  });
+});
 
 /**
  * Runs one chat turn with a tool call, raises a client error in the Smart Window,
@@ -56,7 +61,6 @@ async function runTurnAndCollectModels(modelChoice, tabModelChoice) {
       await switchSmartbarModel(browser, tabModelChoice);
     }
     Services.fog.testResetFOG();
-    SmartWindowTelemetry._resetClientErrorDedupForTests();
 
     await typeInSmartbar(browser, "testing auto model telemetry");
     await submitSmartbar(browser);
@@ -90,8 +94,7 @@ async function runTurnAndCollectModels(modelChoice, tabModelChoice) {
     if (win) {
       await BrowserTestUtils.closeWindow(win);
     }
-    await engineManager.rejectAllRequests();
-    engineManager.cleanupMocks();
+    await engineManager.cleanupMocks();
     _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });
     _clearModelsDataCacheForTesting();
     await SpecialPowers.popPrefEnv();

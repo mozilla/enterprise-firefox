@@ -18,7 +18,7 @@ task-defaults:
             - artifact: target.condprof.tests.tar.zst
             - artifact: target.perftests.tests.tar.zst
             - artifact: target.xpcshell.tests.tar.zst
-            - artifact: target.mochitest.tests.tar.zst
+            - artifact: target.mochitest-perftest.tests.tar.zst
             - artifact: target.tar.xz
     platform:
         - linux2404-64-shippable/opt
@@ -1142,7 +1142,17 @@ perftest-accessibility:
             --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
             --flavor mochitest
             --output $MOZ_FETCHES_DIR/../artifacts
+            accessible/tests/browser/performance/browser_shadowHostManyChildren.js
+            && python3 python/mozperftest/mozperftest/runner.py
+            --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
+            --flavor mochitest
+            --output $MOZ_FETCHES_DIR/../artifacts
             accessible/tests/browser/performance/browser_testCSSVisibilityChange.js
+            && python3 python/mozperftest/mozperftest/runner.py
+            --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
+            --flavor mochitest
+            --output $MOZ_FETCHES_DIR/../artifacts
+            accessible/tests/browser/performance/browser_addClickListenersToHiddenNodes.js
 
 perftest-places:
     description: Run Places related performance tests

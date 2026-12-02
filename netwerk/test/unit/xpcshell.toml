@@ -1809,7 +1809,8 @@ skip-if = [
 ]
 
 ["test_socks_proxy_fetch.js"]
-run-sequentially = ["true"] # node server exceptions dont replay well
+
+["test_socks_proxy_ip_literal.js"]
 
 ["test_speculative_connect.js"]
 
@@ -1819,7 +1820,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_cache_load_disable.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
@@ -1827,7 +1830,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_cache_load_pause.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
@@ -1835,7 +1840,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_cache_load_removal.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
@@ -1843,7 +1850,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_cache_load_shutdown.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
@@ -1851,7 +1860,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_cache_persist.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
@@ -1886,7 +1897,9 @@ run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
-skip-if = ["os == 'android'"] # The runner starts the load before the test
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
 
 ["test_ssl_token_resumption_telemetry.js"]
 run-sequentially = ["true"] # tlsserver uses fixed port
@@ -1962,6 +1975,8 @@ skip-if = [
 firefox-appdir = "browser"
 
 ["test_tls_server_multiple_clients.js"]
+
+["test_tls_server_session_tickets.js"]
 
 ["test_traceable_channel.js"]
 
@@ -2134,6 +2149,14 @@ run-sequentially = ["true"] # node server exceptions dont replay well
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1982955
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1808049
+]
+
+["test_webtransport_datagram_open_at_shutdown.js"]
+prefs = ["network.http.happy_eyeballs_enabled=true"]
+run-sequentially = ["true"] # http3server
+skip-if = [
+  "os == 'android'",
+  "os == 'win' && msix", # Bug 1807931
 ]
 
 ["test_webtransport_https_rr_no_h3.js"]

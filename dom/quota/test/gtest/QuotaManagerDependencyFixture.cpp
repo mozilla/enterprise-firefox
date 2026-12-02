@@ -12,6 +12,7 @@
 #include "mozIStorageStatement.h"
 #include "mozStorageCID.h"
 #include "mozilla/BasePrincipal.h"
+#include "mozilla/TimeStamp.h"
 #include "mozilla/dom/ScriptSettings.h"
 #include "mozilla/dom/quota/QuotaManagerService.h"
 #include "mozilla/dom/quota/ResultExtensions.h"
@@ -21,12 +22,15 @@
 #include "mozilla/ipc/BackgroundUtils.h"
 #include "mozilla/ipc/PBackgroundSharedTypes.h"
 #include "nsIBinaryInputStream.h"
+#include "nsIEventTarget.h"
 #include "nsIPrefBranch.h"
 #include "nsIPrefService.h"
 #include "nsIQuotaCallbacks.h"
 #include "nsIQuotaRequests.h"
 #include "nsIVariant.h"
+#include "nsNetCID.h"
 #include "nsScriptSecurityManager.h"
+#include "nsThreadUtils.h"
 
 namespace mozilla::dom::quota::test {
 
@@ -68,6 +72,24 @@ void CreateContentPrincipalInfo(const nsACString& aOrigin,
 NS_IMPL_ISUPPORTS(RequestResolver, nsIQuotaCallback)
 
 // static
+void QuotaManagerDependencyFixture::WaitForCondition(
+    const std::function<bool()>& aCondition) {
+  const auto deadline = TimeStamp::Now() + TimeDuration::FromSeconds(10);
+  while (!aCondition()) {
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(TimeStamp::Now() < deadline)
+    << "Condition did not become true";
+    bool elapsed = false;
+    RefPtr<CancelableRunnable> timer = NS_NewCancelableRunnableFunction(
+        "QuotaManager test poll", [&] { elapsed = true; });
+    ASSERT_NS_SUCCEEDED(
+        NS_DelayedDispatchToCurrentThread(do_AddRef(timer), 10));
+    SpinEventLoopUntil("QuotaManager test poll"_ns, [&] { return elapsed; });
+    timer->Cancel();
+  }
+}
+
+// static
 void QuotaManagerDependencyFixture::InitializeFixture() {
   // Some QuotaManagerService methods fail if the testing pref is not set.
   nsCOMPtr<nsIPrefBranch> prefs = do_GetService(NS_PREFSERVICE_CONTRACTID);
@@ -79,6 +101,12 @@ void QuotaManagerDependencyFixture::InitializeFixture() {
   nsCOMPtr<mozIStorageService> storageService =
       do_GetService(MOZ_STORAGE_SERVICE_CONTRACTID);
   ASSERT_TRUE(storageService);
+
+  // The stream transport service registers a main thread observer when it is
+  // first created, and OPFS creates it from the PBackground thread.
+  nsCOMPtr<nsIEventTarget> streamTransportService =
+      do_GetService(NS_STREAMTRANSPORTSERVICE_CONTRACTID);
+  ASSERT_TRUE(streamTransportService);
 
   nsIObserver* observer = QuotaManager::GetObserver();
   ASSERT_TRUE(observer);
@@ -425,6 +453,19 @@ void QuotaManagerDependencyFixture::ProcessPendingNormalOriginOperations() {
     MOZ_RELEASE_ASSERT(quotaManager);
 
     quotaManager->ProcessPendingNormalOriginOperations();
+  });
+}
+
+// static
+Maybe<OriginStateMetadata>
+QuotaManagerDependencyFixture::GetCachedOriginStateMetadataForTesting(
+    const OriginMetadata& aOriginMetadata) {
+  return PerformOnIOThread([aOriginMetadata]() -> Maybe<OriginStateMetadata> {
+    QuotaManager* quotaManager = QuotaManager::Get();
+    MOZ_RELEASE_ASSERT(quotaManager);
+
+    return quotaManager->GetCachedOriginStateMetadataForTesting(
+        aOriginMetadata);
   });
 }
 

@@ -3548,7 +3548,7 @@ Preferences.addSetting({
   disabled: ({ dohMode }) => dohMode.locked,
   controllingExtensionInfo: {
     storeId: "dns.dohSettings",
-    l10nId: "extension-controlling-doh",
+    l10nId: "extension-controlling-doh-noicon",
   },
   onUserChange: (val, deps) => {
     let value = null;
@@ -3811,7 +3811,8 @@ Preferences.addSetting({
   // which levels to disable.
   controllingExtensionInfo: {
     storeId: "websites.trackingProtectionMode",
-    l10nId: "extension-controlling-websites-content-blocking-all-trackers",
+    l10nId:
+      "extension-controlling-websites-content-blocking-all-trackers-noicon",
     allowControl: true,
   },
   getControlConfig(config, _, setting) {
@@ -4158,7 +4159,8 @@ Preferences.addSetting({
   ],
   controllingExtensionInfo: {
     storeId: "websites.trackingProtectionMode",
-    l10nId: "extension-controlling-websites-content-blocking-all-trackers",
+    l10nId:
+      "extension-controlling-websites-content-blocking-all-trackers-noicon",
   },
   disabled: ({ trackingProtectionEnabled, trackingProtectionEnabledPBM }) => {
     return (

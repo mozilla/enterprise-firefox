@@ -44,10 +44,6 @@ const PREF_IS_MERINO_FEED_EXPERIMENT =
   "browser.newtabpage.activity-stream.discoverystream.merino-feed-experiment";
 const PREF_ENDPOINTS =
   "browser.newtabpage.activity-stream.discoverystream.endpoints";
-const PREF_UNIFIED_ADS_TILES_ENABLED =
-  "browser.newtabpage.activity-stream.unifiedAds.tiles.enabled";
-const PREF_UNIFIED_ADS_SPOCS_ENABLED =
-  "browser.newtabpage.activity-stream.unifiedAds.spocs.enabled";
 const PREF_SHOW_SPONSORED_TOP_SITES =
   "browser.newtabpage.activity-stream.showSponsoredTopSites";
 
