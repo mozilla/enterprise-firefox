@@ -47,9 +47,10 @@ fn simple() {
     assert_eq!(ipc_message.data, data);
 }
 
-// Round-trips a sender through into_raw_fd/from_raw_fd and checks that the
-// exported fd is not closed, can be made inheritable and still carries a
-// message.
+// Round-trips a sender through into_owned_fd/from_owned_fd and checks that
+// the exported fd stays open and close-on-exec, that a dup2 copy of it (what a
+// child is given between fork and exec) is not close-on-exec, and that the
+// rebuilt sender still carries a message.
 #[cfg(all(
     not(feature = "force-inprocess"),
     any(
@@ -60,40 +61,42 @@ fn simple() {
     )
 ))]
 #[test]
-fn raw_fd_round_trip() {
+fn owned_fd_round_trip() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
     let (tx, rx) = platform::channel().unwrap();
-    let tx_fd = tx.into_raw_fd().expect("sender should be uniquely owned");
+    let tx_fd = tx.into_owned_fd().expect("sender should be uniquely owned");
 
-    // On Linux and illumos endpoints are created SOCK_CLOEXEC, so an exported fd
-    // starts with FD_CLOEXEC set; openbsd/freebsd use SOCK_FLAGS = 0.
-    let fd_flags = || {
-        let flags = unsafe { libc::fcntl(tx_fd, libc::F_GETFD) };
-        assert!(flags >= 0, "the exported fd should still be open");
-        flags
+    let is_cloexec = |fd: &OwnedFd| {
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0, "the fd should be open");
+        flags & libc::FD_CLOEXEC != 0
     };
+    // On Linux and illumos endpoints are created SOCK_CLOEXEC; openbsd/freebsd
+    // use SOCK_FLAGS = 0.
+    #[cfg(any(target_os = "linux", target_os = "illumos"))]
+    assert!(is_cloexec(&tx_fd), "an exported fd stays close-on-exec");
+
+    let spare = unsafe { libc::dup(tx_fd.as_raw_fd()) };
+    assert!(spare >= 0);
+    let child_fd = unsafe { libc::dup2(tx_fd.as_raw_fd(), spare) };
+    assert_eq!(child_fd, spare);
+    let child_fd = unsafe { OwnedFd::from_raw_fd(child_fd) };
+    assert!(
+        !is_cloexec(&child_fd),
+        "a dup2 copy is inherited across exec"
+    );
+    drop(tx_fd);
+
+    let raw = child_fd.as_raw_fd();
+    let tx = OsIpcSender::from_owned_fd(child_fd).unwrap();
     #[cfg(any(target_os = "linux", target_os = "illumos"))]
     assert_ne!(
-        fd_flags() & libc::FD_CLOEXEC,
+        unsafe { libc::fcntl(raw, libc::F_GETFD) } & libc::FD_CLOEXEC,
         0,
-        "endpoint fd should start with FD_CLOEXEC set"
+        "from_owned_fd should set FD_CLOEXEC again"
     );
-
-    platform::set_fd_inheritable(tx_fd).unwrap();
-
-    assert_eq!(
-        fd_flags() & libc::FD_CLOEXEC,
-        0,
-        "set_fd_inheritable should clear FD_CLOEXEC"
-    );
-
-    let tx = unsafe { OsIpcSender::from_raw_fd(tx_fd) };
-
-    #[cfg(any(target_os = "linux", target_os = "illumos"))]
-    assert_ne!(
-        fd_flags() & libc::FD_CLOEXEC,
-        0,
-        "from_raw_fd should set FD_CLOEXEC again"
-    );
+    let _ = raw;
 
     let data: &[u8] = b"1234567";
     tx.send(data, Vec::new(), Vec::new()).unwrap();
@@ -107,24 +110,26 @@ fn raw_fd_round_trip() {
 // the duplicate alone keeps the channel usable once the original sender is gone.
 #[cfg(all(not(feature = "force-inprocess"), target_os = "windows"))]
 #[test]
-fn inheritable_raw_handle_round_trip() {
+fn inheritable_handle_round_trip() {
     let (tx, rx) = platform::channel().unwrap();
+    use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
 
-    let handle = tx.inheritable_raw_handle().unwrap();
+    let handle = tx.inheritable_handle().unwrap();
     drop(tx);
 
+    let raw = handle.as_raw_handle();
     let is_inheritable = || {
         let mut flags = 0;
-        unsafe { GetHandleInformation(HANDLE(handle as _), &mut flags) }.unwrap();
+        unsafe { GetHandleInformation(HANDLE(raw as _), &mut flags) }.unwrap();
         flags & HANDLE_FLAG_INHERIT.0 != 0
     };
     assert!(is_inheritable(), "the duplicate should be inheritable");
 
-    let tx = unsafe { OsIpcSender::from_raw_handle(handle) };
+    let tx = OsIpcSender::from_owned_handle(handle).unwrap();
     assert!(
         !is_inheritable(),
-        "from_raw_handle should make the handle non-inheritable"
+        "from_owned_handle should make the handle non-inheritable"
     );
 
     let data: &[u8] = b"1234567";
@@ -150,7 +155,7 @@ fn shared_sender_cannot_be_exported() {
     let (tx, rx) = platform::channel().unwrap();
     let tx_clone = tx.clone();
 
-    let tx = match tx.into_raw_fd() {
+    let tx = match tx.into_owned_fd() {
         Ok(_) => panic!("a shared sender must not be exportable"),
         Err(tx) => tx,
     };
