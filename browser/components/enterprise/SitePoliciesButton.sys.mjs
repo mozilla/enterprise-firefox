@@ -273,6 +273,10 @@ export class SitePoliciesButton {
    */
   #updateDetailsCount() {
     const mainView = this.#mainView;
+    // Added on show so the nav arrow icon isn't loaded at startup.
+    mainView
+      .querySelector(`#${DETAILS_BUTTON_ID}`)
+      .classList.add("subviewbutton-nav");
     const count = this.#getAppliedProtections().length;
     mainView.querySelector(`#${DETAILS_COUNT_ID}`).textContent =
       new Intl.NumberFormat(Services.locale.appLocalesAsBCP47).format(count);
