@@ -127,6 +127,12 @@ def run(
         "target_tasks_method": TARGET_TASKS[tasks],
         "optimize_target_tasks": True,
         "release_type": release_type,
+        # The decision task derives these from the version files changed below,
+        # but a comm decision task reads them from comm/mail/config instead,
+        # which this push does not change. Pin them so both graphs agree with
+        # the milestone the build actually uses.
+        "version": str(version),
+        "app_version": str(app_version),
     })
 
     with open(
