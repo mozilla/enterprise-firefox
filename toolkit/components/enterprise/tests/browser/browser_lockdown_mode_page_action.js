@@ -582,6 +582,79 @@ add_task(async function test_button_follows_live_policy_updates() {
   });
 });
 
+add_task(async function test_bfcache_restore_keeps_load_time_protections() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { DisableJit: true } },
+      ],
+    },
+  });
+
+  await BrowserTestUtils.withNewTab(LOCKED_URL, async browser => {
+    await EnterprisePolicyTesting.setupPolicyEngineWithJson({ policies: {} });
+    notifyPolicyUpdatesApplied();
+
+    BrowserTestUtils.startLoadingURIString(browser, UNLOCKED_URL);
+    await BrowserTestUtils.browserLoaded(browser, false, UNLOCKED_URL);
+
+    let restored = BrowserTestUtils.waitForContentEvent(
+      browser,
+      "pageshow",
+      true,
+      event => event.persisted,
+      true
+    );
+    browser.goBack();
+    await restored;
+
+    Assert.ok(
+      !getLockdownUrlbarButton().hidden,
+      "The button should still be shown for a page restored from the cache"
+    );
+    let { tempPanel, detailsView } = await openDetailsSubview();
+    Assert.deepEqual(
+      getListedPolicies(detailsView),
+      ["DisableJit"],
+      "The restored page keeps the JIT setting it loaded with"
+    );
+    await closePanel(tempPanel);
+  });
+});
+
+add_task(async function test_moved_tab_keeps_load_time_protections() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { DisableJit: true } },
+      ],
+    },
+  });
+  let tab = await BrowserTestUtils.openNewForegroundTab(gBrowser, LOCKED_URL);
+
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({ policies: {} });
+  notifyPolicyUpdatesApplied();
+
+  let delayedStartup = TestUtils.topicObserved(
+    "browser-delayed-startup-finished"
+  );
+  let newWin = gBrowser.replaceTabWithWindow(tab);
+  await delayedStartup;
+  await TestUtils.waitForCondition(
+    () => !getLockdownUrlbarButton(newWin).hidden,
+    "Waiting for the button in the new window"
+  );
+
+  let { tempPanel, detailsView } = await openDetailsSubview(newWin);
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["DisableJit"],
+    "A tab moved to another window keeps the JIT setting it loaded with"
+  );
+  await closePanel(tempPanel);
+  await BrowserTestUtils.closeWindow(newWin);
+});
+
 add_task(async function test_panel_closes_on_navigation() {
   await setupWithSitePolicies();
 
