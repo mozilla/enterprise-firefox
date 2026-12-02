@@ -394,10 +394,10 @@ class Process extends BaseProcess {
       launchOptions.fdMap.push({ src, dst });
     }
 
-    // Extra file descriptors to inherit into the child unchanged (same number in
-    // parent and child). The fds are already cleared of FD_CLOEXEC by the
-    // caller; mapping them keeps CloseSuperfluousFds (in the child) from closing
-    // them.
+    // Extra file descriptors to inherit into the child at the same number.
+    // Mapping them gives the child its own copies, which are not close-on-exec
+    // whatever the flag is here, and keeps CloseSuperfluousFds (in the child)
+    // from closing them.
     let inheritFds = options.fdInherit || [];
     for (let fd of inheritFds) {
       launchOptions.fdMap.push({ src: fd, dst: fd });

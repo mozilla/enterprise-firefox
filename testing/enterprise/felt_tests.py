@@ -1345,6 +1345,26 @@ class FeltTests(FeltTestsBase):
                 script_args=(pref, enabled),
             )
 
+    def browser_pid_of(self, spawned_pid):
+        """On Windows FELT spawns a launcher process, which runs the browser as
+        its child; elsewhere, and in applications without a launcher process,
+        the spawned process is the browser."""
+        if sys.platform != "win32":
+            return spawned_pid
+
+        import psutil
+
+        spawned = psutil.Process(spawned_pid)
+        browsers = [
+            child.pid
+            for child in spawned.children()
+            if child.exe() == spawned.exe() and "-contentproc" not in child.cmdline()
+        ]
+        self.assertLessEqual(
+            len(browsers), 1, "A launcher should run one browser as its child"
+        )
+        return browsers[0] if browsers else spawned_pid
+
     def _settle_after_child_exit(self, browser_pid):
         self.wait_process_exit(browser_pid)
         self.await_felt_auth_window()

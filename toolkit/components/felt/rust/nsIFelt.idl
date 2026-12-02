@@ -19,8 +19,7 @@ interface nsIFelt : nsISupports {
   /**
    * macOS bootstrap: create the published, connect-by-name one-shot IPC server
    * and return its name for the spawned browser to connect to. Fails on Linux
-   * and Windows, which use the fenced bootstrap (createInheritedChannelFd /
-   * createInheritedChannelHandle, then acceptInheritedChannel) instead.
+   * and Windows, which use createInheritedChannel() instead.
    *
    * macOS keeps the named server because an ordinary Mach right is not
    * inherited across posix_spawn the way an fd or a handle is. The name can be
@@ -34,37 +33,15 @@ interface nsIFelt : nsISupports {
   ACString oneShotIpcServer();
 
   /**
-   * Linux fenced bootstrap, step 1 (call BEFORE spawning the browser): create a
-   * normal anonymous ipc::channel(), retain the receiver, and return the raw fd
-   * of the sender endpoint with FD_CLOEXEC cleared so it survives exec. The
-   * caller hands this fd to the browser child at spawn (via fdInherit and an env
-   * var); there is no name to publish. Fails on non-Linux platforms.
+   * Linux and Windows bootstrap: create an anonymous IPC channel, keep its
+   * receiving end, and return the sending end for the spawned browser to
+   * inherit: an fd on Linux, an inheritable pipe HANDLE on Windows. No name is
+   * published. The caller passes the value to the spawn (fdInherit or
+   * handleInherit) and to the browser on its command line. Call it right before
+   * spawning: the spawn closes this process's copy. Fails on macOS.
    */
   [must_use]
-  long long createInheritedChannelFd();
-
-  /**
-   * Windows fenced bootstrap, step 1 (call BEFORE spawning the browser): create
-   * a normal ipc::channel() (a single-instance named pipe with a random,
-   * unpublished name, already connected inside this process), retain the
-   * receiver, and return the value of an inheritable duplicate of the sender
-   * endpoint's pipe HANDLE. The caller hands this HANDLE to the browser child at
-   * spawn (via handleInherit and the MOZ_FELT_IPC_HANDLE env var); on the
-   * launcher path it travels felt -> launcher -> browser by handle inheritance.
-   * Fails on non-Windows platforms.
-   */
-  [must_use]
-  long long createInheritedChannelHandle();
-
-  /**
-   * Linux/Windows fenced bootstrap, step 2 (call AFTER spawning the browser):
-   * receive the browser's felt->firefox sender over the retained bootstrap
-   * receiver and start the felt server. Replaces ipcChannel()'s one-shot
-   * accept(): the endpoint is inherited and no name is published, so no peer
-   * can connect by rendezvous. Fails on macOS.
-   */
-  [must_use]
-  void acceptInheritedChannel(in unsigned long browserGeneration);
+  long long createInheritedChannel();
 
   [must_use]
   AString binPath();
@@ -89,11 +66,15 @@ interface nsIFelt : nsISupports {
   boolean isFeltSafeMode();
 
   /**
-   * Verify the connecting IPC peer against the browser felt spawned and, only
-   * if it matches, retain the channel over which the managed secret and other
-   * state are sent. On platforms whose transport attests a peer pid, an
-   * unrelated same-user process that races to connect has a different pid and
-   * is refused.
+   * Receive the spawned browser's end of the channel and, once the peer is
+   * accepted, retain the channel over which the managed secret and other state
+   * are sent.
+   *
+   * On macOS the browser connects to the endpoint from oneShotIpcServer(), and
+   * the peer is only accepted if the kernel reports it as `pid`: any unrelated
+   * same-user process that races to connect has a different pid and is
+   * refused. On Linux and Windows the browser answers over the endpoint from
+   * createInheritedChannel(), which only it inherited, and `pid` is not used.
    *
    * @param pid
    *        The OS process id of the spawned browser process.
@@ -102,11 +83,10 @@ interface nsIFelt : nsISupports {
    *        intents the browser sends over the channel are reported with it, so
    *        that those from an earlier launch can be ignored.
    * @throws NS_ERROR_PORT_ACCESS_NOT_ALLOWED if the connecting peer is refused.
-   * @throws NS_ERROR_FAILURE if no endpoint from oneShotIpcServer() is
-   *         pending, the peer fails the accept, or the handshake cannot be
-   *         sent.
-   * @throws NS_ERROR_NOT_IMPLEMENTED on Linux and Windows, which use
-   *         acceptInheritedChannel() instead.
+   * @throws NS_ERROR_CONNECTION_REFUSED if the inherited endpoint was closed
+   *         without an answer.
+   * @throws NS_ERROR_FAILURE if no endpoint is pending, the peer fails the
+   *         accept, or the handshake cannot be sent.
    */
   [must_use]
   void ipcChannel(in unsigned long pid, in unsigned long browserGeneration);

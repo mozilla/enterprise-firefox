@@ -11,6 +11,7 @@ const { ctypes } = ChromeUtils.importESModule(
 // Not exposed by ChromeUtils.getLibcConstants(); the value is the same on
 // Linux and macOS.
 const F_GETFD = 1;
+const FD_CLOEXEC = 1;
 
 const TEST_SCRIPT = do_get_file("data_test_script.py").path;
 
@@ -23,11 +24,14 @@ add_task(async function test_subprocess_fd_inherit() {
   const fds = ctypes.int.array(2)();
   equal(libc.pipe(fds), 0, "Created a pipe");
   const [r, w] = [fds[0], fds[1]];
+  // The parent keeps the fd close-on-exec; the launch code hands the child its
+  // own copy, which is not.
   equal(
-    libc.fcntl(w, F_SETFD, ctypes.int(0)),
+    libc.fcntl(w, F_SETFD, ctypes.int(FD_CLOEXEC)),
     0,
-    "Cleared FD_CLOEXEC on the write end"
+    "Set FD_CLOEXEC on the write end"
   );
+  equal(libc.fcntl(w, F_GETFD), FD_CLOEXEC, "The write end is close-on-exec");
 
   const proc = await Subprocess.call({
     command: await Subprocess.pathSearch(Services.env.get("PYTHON")),
