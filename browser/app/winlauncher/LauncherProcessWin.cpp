@@ -580,16 +580,18 @@ Maybe<int> LauncherMain(int& argc, wchar_t* argv[]) {
 
   attrs.AddInheritableHandles(stdHandles);
 
-  // FELT fenced IPC endpoint: when this launcher is starting a Felt browser,
-  // the bootstrap pipe HANDLE was inherited from the Felt process (its value
-  // carried in MOZ_FELT_IPC_HANDLE, which also rides through to the browser).
-  // Add it to the handle list so the browser child inherits it and can
-  // reconstruct the channel.
+#if defined(MOZ_ENTERPRISE)
+  // When felt, the enterprise launcher UI, starts the browser through this
+  // launcher process, -felt carries the value of the IPC pipe HANDLE this
+  // process inherited from felt. Name it in the handle list so the browser
+  // child inherits it in turn.
   HANDLE feltHandle = nullptr;
-  if (const wchar_t* feltHandleStr = _wgetenv(L"MOZ_FELT_IPC_HANDLE")) {
+  const wchar_t* feltHandleStr = nullptr;
+  if (mozilla::CheckArg(argc, argv, "felt", &feltHandleStr,
+                        mozilla::CheckArgFlag::None) == mozilla::ARG_FOUND) {
     wchar_t* end = nullptr;
     unsigned long long feltHandleVal = ::wcstoull(feltHandleStr, &end, 10);
-    if (end && *end == L'\0' && feltHandleVal != 0) {
+    if (end != feltHandleStr && *end == L'\0' && feltHandleVal != 0) {
       feltHandle =
           reinterpret_cast<HANDLE>(static_cast<uintptr_t>(feltHandleVal));
       if (!attrs.AddInheritableHandle(feltHandle)) {
@@ -598,6 +600,7 @@ Maybe<int> LauncherMain(int& argc, wchar_t* argv[]) {
       }
     }
   }
+#endif
 
   DWORD creationFlags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
 
@@ -681,11 +684,13 @@ Maybe<int> LauncherMain(int& argc, wchar_t* argv[]) {
     return Nothing();
   }
 
+#if defined(MOZ_ENTERPRISE)
   // The browser child now owns the FELT endpoint and we can no longer fall back
   // to running as the browser ourselves, so drop our inherited copy.
   if (feltHandle) {
     ::CloseHandle(feltHandle);
   }
+#endif
 
   if (flags & LauncherFlags::eWaitForBrowser) {
     DWORD exitCode;

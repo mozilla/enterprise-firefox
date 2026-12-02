@@ -39,23 +39,6 @@ class FeltIpcDisconnect(FeltKeyStoreStub, FeltTests):
         self._browser_process = psutil.Process(pid)
         return pid
 
-    def _browser_pid_of(self, spawned_pid):
-        """On Windows FELT spawns a launcher process, which runs the browser as
-        its child; elsewhere, and in applications without a launcher process,
-        the spawned process is the browser."""
-        if platform.system() != "Windows":
-            return spawned_pid
-        spawned = psutil.Process(spawned_pid)
-        browsers = [
-            child.pid
-            for child in spawned.children()
-            if child.exe() == spawned.exe() and "-contentproc" not in child.cmdline()
-        ]
-        self.assertLessEqual(
-            len(browsers), 1, "A launcher should run one browser as its child"
-        )
-        return browsers[0] if browsers else spawned_pid
-
     def _kill_felt_and_wait_for_browser_exit(self, app_pid, expect_error_dialog=False):
         parent_pid = self._driver.session_capabilities["moz:processID"]
         self._driver.delete_session(send_request=False)
@@ -179,7 +162,7 @@ class FeltIpcDisconnect(FeltKeyStoreStub, FeltTests):
             lambda driver: driver.get_pref("enterprise.felt_tests.ipc_startup_app_pid"),
             message="FELT should pause browser startup before sending Ready",
         )
-        app_pid = self._track_browser(self._browser_pid_of(int(app_pid)))
+        app_pid = self._track_browser(self.browser_pid_of(int(app_pid)))
         self.assertTrue(
             self._browser_process.is_running()
             and self._browser_process.status() != psutil.STATUS_ZOMBIE,

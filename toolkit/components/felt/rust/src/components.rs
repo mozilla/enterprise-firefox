@@ -27,6 +27,31 @@ use crate::message::{FeltMessage, FELT_IPC_VERSION};
 use crate::utils;
 use crate::utils::{Tokens, CONSOLE_URL, TOKENS, TOKEN_EXPIRY_SKEW};
 
+type FeltSender = ipc_channel::ipc::IpcSender<FeltMessage>;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+type BootstrapSender = ipc_channel::ipc::IpcSender<FeltSender>;
+
+/// Turns the sending end of the bootstrap channel into the value the browser
+/// child is told on its command line: an fd that stays close-on-exec here and
+/// that the spawn copies into the child.
+#[cfg(target_os = "linux")]
+fn export_for_child(tx: BootstrapSender) -> std::io::Result<i64> {
+    use std::os::fd::IntoRawFd;
+    let fd = tx
+        .into_owned_fd()
+        .map_err(|_| std::io::ErrorKind::Other)?;
+    Ok(fd.into_raw_fd().into())
+}
+
+/// Turns the sending end of the bootstrap channel into the value the browser
+/// child is told on its command line: an inheritable duplicate of the pipe
+/// HANDLE, which the spawn names in the child's handle list.
+#[cfg(target_os = "windows")]
+fn export_for_child(tx: BootstrapSender) -> std::io::Result<i64> {
+    use std::os::windows::io::IntoRawHandle;
+    Ok(tx.inheritable_handle()?.into_raw_handle() as usize as i64)
+}
+
 #[xpcom(implement(nsIFelt), atomic)]
 pub struct FeltXPCOM {
     // The #[xpcom] macro does not forward #[cfg] on fields into the generated
@@ -34,12 +59,9 @@ pub struct FeltXPCOM {
     // only used where its bootstrap applies (one-shot server: macOS; inherited
     // channel: Linux/Windows).
     #[allow(dead_code)]
-    one_shot_server: RefCell<
-        Option<ipc_channel::ipc::IpcOneShotServer<ipc_channel::ipc::IpcSender<FeltMessage>>>,
-    >,
+    one_shot_server: RefCell<Option<ipc_channel::ipc::IpcOneShotServer<FeltSender>>>,
     #[allow(dead_code)]
-    bootstrap_rx:
-        RefCell<Option<ipc_channel::ipc::IpcReceiver<ipc_channel::ipc::IpcSender<FeltMessage>>>>,
+    bootstrap_rx: RefCell<Option<ipc_channel::ipc::IpcReceiver<FeltSender>>>,
     tx: RefCell<Option<ipc_channel::ipc::IpcSender<FeltMessage>>>,
     rx: RefCell<Option<ipc_channel::ipc::IpcReceiver<FeltMessage>>>,
     is_felt_ui: bool,
@@ -457,9 +479,11 @@ impl FeltXPCOM {
         }
     }
 
-    // macOS bootstrap: accept the connection to the published one-shot server,
-    // then start the felt server. On Linux/Windows the fenced path
-    // (accept_inherited_channel) is used instead and this is not called.
+    // Receive the browser's felt->firefox sender, then start the felt server.
+    // On macOS the browser connects to the published one-shot server and is
+    // only admitted if its pid is `expected_pid`. On Linux and Windows the
+    // sender arrives over the channel whose other end the browser inherited, so
+    // there is no peer to check.
     xpcom_method!(ipc_channel => IpcChannel(pid: u32, browser_generation: u32));
     #[cfg(target_os = "macos")]
     fn ipc_channel(
@@ -505,14 +529,19 @@ impl FeltXPCOM {
         self.start_felt_server(tx, browser_generation)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn ipc_channel(
         &self,
         _expected_pid: u32,
-        _browser_generation: u32,
+        browser_generation: u32,
     ) -> Result<(), nserror::nsresult> {
-        // Linux/Windows use the fenced bootstrap; see accept_inherited_channel.
-        Err(NS_ERROR_NOT_IMPLEMENTED)
+        let bootstrap_rx = self.bootstrap_rx.take().ok_or(NS_ERROR_FAILURE)?;
+        trace!("FeltXPCOM:IpcChannel() waiting on recv()");
+        let tx = bootstrap_rx.recv().map_err(|err| {
+            error!("FeltXPCOM:IpcChannel() recv failed: {}", err);
+            NS_ERROR_CONNECTION_REFUSED
+        })?;
+        self.start_felt_server(tx, browser_generation)
     }
 
     // Shared post-bootstrap setup: given the felt->firefox sender obtained from
@@ -667,117 +696,29 @@ impl FeltXPCOM {
         }
     }
 
-    // Linux fenced bootstrap, step 1 (called before spawn): create a normal,
-    // anonymous ipc::channel(), retain the receiver, and return the sender's raw
-    // fd cleared of FD_CLOEXEC so it survives exec. FeltProcessParent hands this
-    // fd to the browser child at spawn (fdInherit + env var); no name is ever
-    // published, which removes the server-name disclosure and the accept() race
-    // the one-shot server had.
-    xpcom_method!(create_inherited_channel_fd => CreateInheritedChannelFd() -> i64);
-    #[cfg(target_os = "linux")]
-    fn create_inherited_channel_fd(&self) -> Result<i64, nserror::nsresult> {
-        let (bootstrap_tx, bootstrap_rx): (
-            ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>,
-            ipc_channel::ipc::IpcReceiver<ipc_channel::ipc::IpcSender<FeltMessage>>,
-        ) = ipc_channel::ipc::channel().map_err(|err| {
-            error!("FeltXPCOM:CreateInheritedChannelFd() channel() failed: {err}");
-            NS_ERROR_FAILURE
-        })?;
-        self.bootstrap_rx.replace(Some(bootstrap_rx));
-
-        // into_raw_fd hands out the fd without closing it (Err returns the sender
-        // back if it was not uniquely owned, which it is here).
-        let fd = bootstrap_tx.into_raw_fd().map_err(|_| {
-            error!("FeltXPCOM:CreateInheritedChannelFd() into_raw_fd() failed: sender not uniquely owned");
-            NS_ERROR_FAILURE
-        })?;
-        if let Err(err) = ipc_channel::platform::set_fd_inheritable(fd) {
-            error!("FeltXPCOM:CreateInheritedChannelFd() set_fd_inheritable({fd}) failed: {err}");
-            unsafe { libc::close(fd) };
-            return Err(NS_ERROR_FAILURE);
-        }
-        trace!("FeltXPCOM:CreateInheritedChannelFd() fd={}", fd);
-        // The spawn worker closes the parent's copy of this fd right after launch
-        // (see subprocess_unix.worker.js fdInherit handling), leaving the browser
-        // child's inherited copy as the only one.
-        Ok(fd as i64)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn create_inherited_channel_fd(&self) -> Result<i64, nserror::nsresult> {
-        // Windows uses create_inherited_channel_handle (a pipe HANDLE, not an fd).
-        Err(NS_ERROR_NOT_IMPLEMENTED)
-    }
-
-    // Windows fenced bootstrap, step 1 (called before spawn): create a normal
-    // ipc::channel() (a single-instance named pipe with a random, unpublished
-    // name, already connected inside this process), retain the receiver, and
-    // return the value of an inheritable duplicate of the sender endpoint's pipe
-    // HANDLE. The original sender is dropped so only the inheritable duplicate
-    // remains; it is inherited by the launcher and re-inherited by the browser
-    // child (see FeltProcessParent handleInherit + MOZ_FELT_IPC_HANDLE, and the
-    // winlauncher handle-list addition).
-    xpcom_method!(create_inherited_channel_handle => CreateInheritedChannelHandle() -> i64);
-    #[cfg(target_os = "windows")]
-    fn create_inherited_channel_handle(&self) -> Result<i64, nserror::nsresult> {
-        let (bootstrap_tx, bootstrap_rx): (
-            ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>,
-            ipc_channel::ipc::IpcReceiver<ipc_channel::ipc::IpcSender<FeltMessage>>,
-        ) = ipc_channel::ipc::channel().map_err(|err| {
-            error!("FeltXPCOM:CreateInheritedChannelHandle() channel() failed: {err}");
-            NS_ERROR_FAILURE
-        })?;
-        self.bootstrap_rx.replace(Some(bootstrap_rx));
-
-        // inheritable_raw_handle duplicates the sender's pipe handle with
-        // HANDLE_FLAG_INHERIT set, leaving the sender intact; dropping the sender
-        // then closes the non-inheritable original, so only the inheritable
-        // duplicate survives to be inherited by the child.
-        let handle = bootstrap_tx.inheritable_raw_handle().map_err(|err| {
-            error!(
-                "FeltXPCOM:CreateInheritedChannelHandle() inheritable_raw_handle() failed: {err}"
-            );
-            NS_ERROR_FAILURE
-        })?;
-        drop(bootstrap_tx);
-        let handle_value = handle as usize as i64;
-        trace!("FeltXPCOM:CreateInheritedChannelHandle() handle={handle_value}");
-        // The spawn worker closes this process's copy right after launch (see
-        // subprocess_win.worker.js handleInherit handling); the launcher closes
-        // its inherited copy once it has spawned the browser, leaving the browser
-        // child's copy as the only one.
-        Ok(handle_value)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn create_inherited_channel_handle(&self) -> Result<i64, nserror::nsresult> {
-        // Linux uses create_inherited_channel_fd; macOS keeps the one-shot server.
-        Err(NS_ERROR_NOT_IMPLEMENTED)
-    }
-
-    // Linux/Windows fenced bootstrap, step 2 (called after spawn): receive the
-    // browser's felt->firefox sender over the retained bootstrap receiver, then
-    // start the felt server. Replaces the one-shot server accept() entirely; the
-    // endpoint was inherited and no name is published, so no peer can connect by
-    // rendezvous.
-    xpcom_method!(accept_inherited_channel => AcceptInheritedChannel(browser_generation: u32));
+    // Linux/Windows bootstrap, called right before the spawn: create an
+    // anonymous ipc::channel(), keep the receiver, and return the sending end as
+    // the value the browser is given on its command line. No name is published,
+    // so no other process can reach the receiver.
+    xpcom_method!(create_inherited_channel => CreateInheritedChannel() -> i64);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    fn accept_inherited_channel(&self, browser_generation: u32) -> Result<(), nserror::nsresult> {
-        let bootstrap_rx = match self.bootstrap_rx.take() {
-            Some(rx) => rx,
-            None => return Err(NS_ERROR_FAILURE),
-        };
-        trace!("FeltXPCOM:AcceptInheritedChannel() waiting on recv()");
-        let tx = bootstrap_rx.recv().map_err(|err| {
-            trace!("FeltXPCOM:AcceptInheritedChannel() recv failed: {}", err);
-            NS_ERROR_CONNECTION_REFUSED
+    fn create_inherited_channel(&self) -> Result<i64, nserror::nsresult> {
+        let (bootstrap_tx, bootstrap_rx): (BootstrapSender, _) = ipc_channel::ipc::channel()
+            .map_err(|err| {
+                error!("FeltXPCOM:CreateInheritedChannel() channel() failed: {err}");
+                NS_ERROR_FAILURE
+            })?;
+        self.bootstrap_rx.replace(Some(bootstrap_rx));
+        let endpoint = export_for_child(bootstrap_tx).map_err(|err| {
+            error!("FeltXPCOM:CreateInheritedChannel() export failed: {err}");
+            NS_ERROR_FAILURE
         })?;
-        trace!("FeltXPCOM:AcceptInheritedChannel() received browser sender");
-        self.start_felt_server(tx, browser_generation)
+        trace!("FeltXPCOM:CreateInheritedChannel() endpoint={endpoint}");
+        Ok(endpoint)
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    fn accept_inherited_channel(&self, _browser_generation: u32) -> Result<(), nserror::nsresult> {
+    #[cfg(target_os = "macos")]
+    fn create_inherited_channel(&self) -> Result<i64, nserror::nsresult> {
         Err(NS_ERROR_NOT_IMPLEMENTED)
     }
 
@@ -890,16 +831,13 @@ impl FeltXPCOM {
     }
 
     // macOS bootstrap: create the published one-shot server and return its name
-    // for the child to connect to. On Linux/Windows the fenced bootstrap
-    // (create_inherited_channel_fd / create_inherited_channel_handle) is used
-    // instead and this returns an error.
-    // TODO(macos): macOS keeps the one-shot server, which is fenced by the Mach
-    // bootstrap namespace; it could move to an inherited Mach right later.
+    // for the child to connect to. Linux and Windows use
+    // create_inherited_channel instead.
     xpcom_method!(one_shot_ipc_server => OneShotIpcServer() -> nsACString);
     #[cfg(target_os = "macos")]
     fn one_shot_ipc_server(&self) -> Result<nsCString, nserror::nsresult> {
         if let Ok((felt_server, felt_server_name)) =
-            ipc_channel::ipc::IpcOneShotServer::<ipc_channel::ipc::IpcSender<FeltMessage>>::new()
+            ipc_channel::ipc::IpcOneShotServer::<FeltSender>::new()
         {
             trace!(
                 "FeltXPCOM: IpcChannel(): felt_server_name={}",
@@ -912,7 +850,7 @@ impl FeltXPCOM {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn one_shot_ipc_server(&self) -> Result<nsCString, nserror::nsresult> {
         Err(NS_ERROR_NOT_IMPLEMENTED)
     }
@@ -1063,7 +1001,7 @@ mod tests {
     #[test]
     fn a_first_message_that_is_not_a_sender_fails_the_accept() {
         let (server, name) =
-            ipc_channel::ipc::IpcOneShotServer::<ipc_channel::ipc::IpcSender<FeltMessage>>::new()
+            ipc_channel::ipc::IpcOneShotServer::<FeltSender>::new()
                 .unwrap();
         ipc_channel::ipc::IpcSender::<()>::connect(name)
             .unwrap()

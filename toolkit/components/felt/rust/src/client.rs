@@ -14,10 +14,12 @@ use xpcom::RefPtr;
 
 use log::{error, trace};
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(target_os = "macos")]
 use crate::components::peer_is_authorized;
 use crate::message::{nsICookieWrapper, FeltMessage, FELT_IPC_VERSION};
 use crate::utils::{self, Tokens, TOKENS};
+
+type BootstrapSender = ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>;
 
 /// Once set, IPC failures are expected because the managed app is quitting.
 static MANAGED_APP_SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -75,9 +77,8 @@ pub struct FeltIpcClient {
 
 #[derive(Debug)]
 pub(crate) enum HandshakeError {
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     Connect(std::io::Error),
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     Refused { owner: Option<u32>, expected: u32 },
     Send(ipc_channel::IpcError),
     Receive(ipc_channel::IpcError),
@@ -87,9 +88,8 @@ pub(crate) enum HandshakeError {
 impl std::fmt::Display for HandshakeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            Self::Connect(err) => write!(f, "could not connect to the endpoint: {}", err),
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            Self::Connect(err) => write!(f, "could not open the endpoint: {}", err),
+            #[cfg(target_os = "macos")]
             Self::Refused { owner, expected } => write!(
                 f,
                 "endpoint owned by pid {:?}, expected the felt process {}",
@@ -103,57 +103,15 @@ impl std::fmt::Display for HandshakeError {
 }
 
 impl FeltIpcClient {
-    /// macOS: connects to the felt endpoint named on the command line and
-    /// completes the channel exchange. On `Err` nothing has been trusted and
-    /// the caller must not continue; `Refused` means another process sits at
-    /// felt's endpoint (see `receive_reply_from`).
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    pub fn new(felt_server_name: String, felt_pid: u32) -> Result<Self, HandshakeError> {
-        trace!("FeltIpcClient::new({})", felt_server_name);
-        let tx0 = ipc_channel::ipc::IpcSender::connect(felt_server_name)
-            .map_err(HandshakeError::Connect)?;
-        trace!("FeltIpcClient::new() connected!");
-        Self::bootstrap(tx0, |rx| Self::receive_reply_from(rx, felt_pid))
-    }
+    /// Opens the felt endpoint given on the command line and completes the
+    /// channel exchange. On `Err` nothing has been trusted and the caller must
+    /// not continue; `Refused` means another process sits at felt's endpoint
+    /// (see `receive_reply`).
+    pub fn new(felt_endpoint: String, felt_pid: u32) -> Result<Self, HandshakeError> {
+        trace!("FeltIpcClient::new({})", felt_endpoint);
+        let tx0 = Self::open_endpoint(&felt_endpoint).map_err(HandshakeError::Connect)?;
+        trace!("FeltIpcClient::new() endpoint open");
 
-    /// Linux: rebuilds the bootstrap sender from the fd inherited from felt,
-    /// then completes the channel exchange. Only felt holds the other end, so
-    /// there is no owner to verify.
-    #[cfg(target_os = "linux")]
-    pub fn new_from_fd(fd: std::os::unix::io::RawFd) -> Result<Self, HandshakeError> {
-        trace!("FeltIpcClient::new_from_fd({})", fd);
-        // SAFETY: fd is the inherited bootstrap sender endpoint produced by
-        // FeltXPCOM::create_inherited_channel_fd, carrying IpcSender<FeltMessage>.
-        let tx0: ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>> =
-            unsafe { ipc_channel::ipc::IpcSender::from_raw_fd(fd) };
-        Self::bootstrap(tx0, Self::receive_reply)
-    }
-
-    /// Windows: rebuilds the bootstrap sender from the pipe HANDLE inherited
-    /// through the launcher, then completes the channel exchange. Only felt
-    /// holds the other end, so there is no owner to verify.
-    #[cfg(target_os = "windows")]
-    pub fn new_from_handle(handle: usize) -> Result<Self, HandshakeError> {
-        trace!("FeltIpcClient::new_from_handle({})", handle);
-        // SAFETY: handle is the inherited bootstrap sender endpoint produced by
-        // FeltXPCOM::create_inherited_channel_handle, carrying IpcSender<FeltMessage>.
-        let tx0: ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>> = unsafe {
-            ipc_channel::ipc::IpcSender::from_raw_handle(
-                handle as std::os::windows::io::RawHandle,
-            )
-        };
-        Self::bootstrap(tx0, Self::receive_reply)
-    }
-
-    // Shared exchange over the bootstrap channel: send our felt->firefox sender
-    // to felt, then receive back, with `receive_reply`, the firefox->felt sender
-    // it created.
-    fn bootstrap(
-        tx0: ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>,
-        receive_reply: impl FnOnce(
-            &ipc_channel::ipc::IpcReceiver<FeltMessage>,
-        ) -> Result<FeltMessage, HandshakeError>,
-    ) -> Result<Self, HandshakeError> {
         let (tx_felt_to_firefox, rx_firefox_to_felt): (
             ipc_channel::ipc::IpcSender<FeltMessage>,
             ipc_channel::ipc::IpcReceiver<FeltMessage>,
@@ -161,9 +119,9 @@ impl FeltIpcClient {
 
         tx0.send(tx_felt_to_firefox).map_err(HandshakeError::Send)?;
 
-        match receive_reply(&rx_firefox_to_felt)? {
+        match Self::receive_reply(&rx_firefox_to_felt, felt_pid)? {
             FeltMessage::ClientChannel(tx_firefox_to_felt) => {
-                trace!("FeltIpcClient::bootstrap() rx_firefox_to_felt.recv() OK");
+                trace!("FeltIpcClient::new() rx_firefox_to_felt.recv() OK");
                 Ok(Self {
                     tx: Arc::new(Mutex::new(Some(tx_firefox_to_felt))),
                     rx: Some(rx_firefox_to_felt),
@@ -173,9 +131,51 @@ impl FeltIpcClient {
         }
     }
 
+    /// macOS: the endpoint is the name of felt's one-shot server.
+    #[cfg(target_os = "macos")]
+    fn open_endpoint(name: &str) -> std::io::Result<BootstrapSender> {
+        ipc_channel::ipc::IpcSender::connect(name.to_owned())
+    }
+
+    /// Linux: the endpoint is the number of the fd this process inherited from
+    /// felt.
+    #[cfg(target_os = "linux")]
+    fn open_endpoint(fd: &str) -> std::io::Result<BootstrapSender> {
+        use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+        let fd = fd
+            .parse::<RawFd>()
+            .ok()
+            .filter(|fd| *fd > libc::STDERR_FILENO)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: felt created this fd for this process and nothing else in it
+        // owns the fd.
+        ipc_channel::ipc::IpcSender::from_owned_fd(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// Windows: the endpoint is the value of the pipe HANDLE this process
+    /// inherited from felt, through the launcher process if there is one.
+    #[cfg(target_os = "windows")]
+    fn open_endpoint(handle: &str) -> std::io::Result<BootstrapSender> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+        let handle = handle
+            .parse::<usize>()
+            .ok()
+            .filter(|handle| *handle != 0)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: felt created this handle for this process and nothing else in
+        // it owns the handle.
+        ipc_channel::ipc::IpcSender::from_owned_handle(unsafe {
+            OwnedHandle::from_raw_handle(handle as RawHandle)
+        })
+    }
+
+    /// Receives felt's reply to the browser's channel. The endpoint was
+    /// inherited from felt, which alone holds its other end, so the reply needs
+    /// no check.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn receive_reply(
         rx: &ipc_channel::ipc::IpcReceiver<FeltMessage>,
+        _felt_pid: u32,
     ) -> Result<FeltMessage, HandshakeError> {
         rx.recv().map_err(HandshakeError::Receive)
     }
@@ -188,8 +188,8 @@ impl FeltIpcClient {
     /// browser has only handed out a send right to its own fresh receiver,
     /// which an impostor can do nothing with. Any other sender is logged and
     /// refused, and the connection attempt ends.
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    fn receive_reply_from(
+    #[cfg(target_os = "macos")]
+    fn receive_reply(
         rx: &ipc_channel::ipc::IpcReceiver<FeltMessage>,
         felt_pid: u32,
     ) -> Result<FeltMessage, HandshakeError> {
@@ -315,40 +315,20 @@ pub struct FeltClientThread {
 }
 
 impl FeltClientThread {
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    pub fn new(felt_server_name: String, felt_pid: u32) -> Result<Self, ()> {
-        trace!(
-            "FeltClientThread::new(): connecting to {}",
-            felt_server_name.clone()
-        );
-        Self::from_handshake(FeltIpcClient::new(felt_server_name, felt_pid))
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn new_from_fd(fd: std::os::unix::io::RawFd) -> Result<Self, ()> {
-        trace!("FeltClientThread::new_from_fd(): connecting via inherited fd {fd}");
-        Self::from_handshake(FeltIpcClient::new_from_fd(fd))
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn new_from_handle(handle: usize) -> Result<Self, ()> {
-        trace!("FeltClientThread::new_from_handle(): connecting via inherited handle {handle}");
-        Self::from_handshake(FeltIpcClient::new_from_handle(handle))
-    }
-
-    fn from_handshake(handshake: Result<FeltIpcClient, HandshakeError>) -> Result<Self, ()> {
-        let felt_client = match handshake {
+    pub fn new(felt_endpoint: String, felt_pid: u32) -> Result<Self, ()> {
+        trace!("FeltClientThread::new(): connecting to {}", felt_endpoint);
+        let felt_client = match FeltIpcClient::new(felt_endpoint, felt_pid) {
             Ok(client) => client,
             // Another process at felt's endpoint means something on the device
             // is impersonating felt, so abort instead of exiting like an
             // ordinary failure.
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+            #[cfg(target_os = "macos")]
             Err(HandshakeError::Refused { owner, expected }) => panic!(
                 "FELT endpoint owned by pid {:?}, expected the felt process {}",
                 owner, expected
             ),
             Err(err) => {
-                error!("FeltClientThread: FELT handshake failed: {}", err);
+                error!("FeltClientThread::new(): FELT handshake failed: {}", err);
                 return Err(());
             }
         };
@@ -358,7 +338,7 @@ impl FeltClientThread {
                 startup_ready: Arc::new(AtomicBool::new(false)),
             })
         } else {
-            error!("FeltClientThread::from_handshake(): failure to report version");
+            error!("FeltClientThread::new(): failure to report version");
             Err(())
         }
     }
@@ -724,9 +704,9 @@ impl FeltClientThread {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     use ipc_channel::ipc::{channel, IpcOneShotServer, IpcSender};
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     use std::thread;
     use std::sync::atomic::AtomicUsize;
     use std::sync::MutexGuard;
@@ -946,7 +926,7 @@ mod tests {
     // Plays the endpoint the browser is told about: accepts the browser's
     // connection and answers with the channel the browser talks back on, as
     // FeltXPCOM::ipc_channel does. Reports whether it got to answer the browser.
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     fn endpoint() -> (thread::JoinHandle<bool>, String) {
         let (server, name) = IpcOneShotServer::<IpcSender<FeltMessage>>::new().unwrap();
         let felt = thread::spawn(move || match server.accept() {
@@ -963,7 +943,7 @@ mod tests {
     // Bug 2073022: the browser must only complete the handshake with the felt
     // process that spawned it, whatever process the endpoint name resolves to.
     // Only macOS has a named endpoint; elsewhere the browser inherits its end.
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn browser_connects_to_the_endpoint_of_the_expected_pid() {
         let (felt, name) = endpoint();
@@ -973,7 +953,7 @@ mod tests {
         assert!(client.tx.lock().unwrap().is_some() && client.rx.is_some());
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "macos")]
     #[test]
     fn browser_refuses_an_endpoint_of_another_pid() {
         let (impostor, name) = endpoint();

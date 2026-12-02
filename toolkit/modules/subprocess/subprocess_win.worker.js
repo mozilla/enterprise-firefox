@@ -573,7 +573,7 @@ class Process extends BaseProcess {
     startupInfo.hStdOutput = handles[1];
     startupInfo.hStdError = handles[2];
 
-    // Extra inheritable handles (e.g. the FELT fenced IPC endpoint) travel to
+    // Extra inheritable handles (e.g. the FELT IPC endpoint) travel to
     // the child through the same PROC_THREAD_ATTRIBUTE_HANDLE_LIST as the stdio
     // handles; the caller made them inheritable, and CreateProcessW below already
     // inherits only the handles named in this list.
