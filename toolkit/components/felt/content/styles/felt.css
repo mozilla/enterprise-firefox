@@ -12,10 +12,10 @@
   min-width: 727px;
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   min-height: 744px;
-  --felt-update-spinner-fill: var(--color-accent-primary);
+  --felt-spinner-fill: var(--color-accent-primary);
 
   @media (forced-colors) {
-    --felt-update-spinner-fill: var(--icon-color);
+    --felt-spinner-fill: var(--icon-color);
   }
 }
 
@@ -151,16 +151,19 @@ body {
   gap: var(--space-small);
 }
 
-.felt-updates-spinner {
+.felt-spinner {
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   height: 24px;
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   width: 24px;
-  animation: spinner 1s linear infinite;
   content: url("chrome://felt/content/assets/enterprise-update-spinner.svg");
   -moz-context-properties: fill;
-  fill: var(--felt-update-spinner-fill);
+  fill: var(--felt-spinner-fill);
   flex-shrink: 0;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: spinner 1s linear infinite;
+  }
 }
 
 @keyframes spinner {
