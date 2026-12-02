@@ -90,9 +90,9 @@ git = "https://github.com/mozilla/happy-eyeballs"
 tag = "v2.0.0"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/mozilla/ipc-channel?rev=6f434e030386274746a7da94d576212c7995deab"]
+[source."git+https://github.com/mozilla/ipc-channel?rev=49d8fc58306655b5164e9716769d3d612dea5184"]
 git = "https://github.com/mozilla/ipc-channel"
-rev = "6f434e030386274746a7da94d576212c7995deab"
+rev = "49d8fc58306655b5164e9716769d3d612dea5184"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/mozilla/memtest?rev=ad681ba425beb0aeba95f03e671432b4be932174"]

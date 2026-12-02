@@ -21,7 +21,7 @@ use std::{
     marker::{Send, Sync},
     mem,
     ops::{Deref, DerefMut, RangeFrom},
-    os::windows::io::RawHandle,
+    os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle},
     ptr, slice,
     sync::LazyLock,
     thread,
@@ -1380,29 +1380,26 @@ impl OsIpcSender {
         OsIpcSender { handle }
     }
 
-    /// Reconstruct a sender from a raw pipe handle. The handle is made
-    /// non-inheritable, so it is not passed on to processes the caller spawns.
-    ///
-    /// # Safety
-    /// `handle` must be a valid pipe handle created by this crate's `channel()`,
-    /// and ownership of it is transferred to the returned sender.
-    pub unsafe fn from_raw_handle(handle: RawHandle) -> OsIpcSender {
-        let handle = HANDLE(handle as _);
-        let res = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
-        debug_assert!(res.is_ok(), "from_raw_handle: not an open handle");
-        OsIpcSender::from_handle(WinHandle::new(handle))
+    /// Reconstruct a sender from a pipe handle created by this crate's
+    /// `channel()`. The handle is made non-inheritable, so it is not passed on
+    /// to processes the caller spawns.
+    pub fn from_owned_handle(handle: OwnedHandle) -> Result<OsIpcSender, WinError> {
+        let raw = HANDLE(handle.as_raw_handle() as _);
+        unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))? };
+        Ok(OsIpcSender::from_handle(WinHandle::new(HANDLE(
+            handle.into_raw_handle() as _,
+        ))))
     }
 
     /// Duplicate the pipe handle as an inheritable handle, leaving this
-    /// sender's own handle intact. The returned raw handle is owned by the
-    /// caller, which must close its copy once the child is spawned. The
-    /// receiver only sees the channel close when every sender handle is closed,
-    /// so a parent that keeps this sender alive keeps the channel open.
-    pub fn inheritable_raw_handle(&self) -> Result<RawHandle, WinError> {
+    /// sender's own handle intact. The receiver only sees the channel close
+    /// when every sender handle is closed, so a parent that keeps this sender
+    /// alive keeps the channel open.
+    pub fn inheritable_handle(&self) -> Result<OwnedHandle, WinError> {
         let dup = dup_handle_inheritable(&self.handle)?;
         let raw = dup.as_raw();
         mem::forget(dup);
-        Ok(raw.0 as RawHandle)
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw.0 as RawHandle) })
     }
 
     /// Connect to a pipe server.

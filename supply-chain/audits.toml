@@ -4223,6 +4223,19 @@ types) and reads the sender's pid with libbsm's audit_token_to_pid.
 [[audits.ipc-channel]]
 who = "John Reitano <jreitano@mozilla.com>"
 criteria = "safe-to-deploy"
+delta = "0.21.0@git:6f434e030386274746a7da94d576212c7995deab -> 0.21.0@git:49d8fc58306655b5164e9716769d3d612dea5184"
+importable = false
+notes = """
+Review changes to the fd and handle export (Bug 2073137): the functions now
+take and return OwnedFd and OwnedHandle instead of raw values
+(IpcSender::into_owned_fd() / from_owned_fd(), inheritable_handle() /
+from_owned_handle()), and platform::set_fd_inheritable() is removed, so the
+exported fd stays close-on-exec. No new dependencies.
+"""
+
+[[audits.ipc-channel]]
+who = "John Reitano <jreitano@mozilla.com>"
+criteria = "safe-to-deploy"
 delta = "0.21.0@git:b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9 -> 0.21.0@git:6f434e030386274746a7da94d576212c7995deab"
 importable = false
 notes = """
