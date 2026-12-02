@@ -13,6 +13,7 @@ permalink: /changelog/
 * **browser-engine-gecko**
   * ⚠️ **Behavior change for embedders**: Implement `DownloadDelegate.getContentFileName` so that downloaded and shared PDFs from `content://` tabs keep their local filename. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
 * **compose-base**
+  * ⚠️ **Breaking change**: Removed the `scrollBehavior` parameter from `TopSearchBar`, which no longer uses the Material3 `AppBarWithSearch` so that its input field can show the soft keyboard. [Bug 2099093](https://bugzilla.mozilla.org/show_bug.cgi?id=2099093)
   * ⚠️ **Breaking change**: `Slider` takes a `SliderState` in place of its `value`, `start` and `end` parameters, like the Material3 `Slider`. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
   * ⚠️ **Breaking change**: Removed the `SearchBar` composable, whose content slot has no equivalent in the Material3 1.5 search bar APIs. Use `TopSearchBar` instead. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
   * 🆕 Added `rememberSyncedTextFieldState`, which remembers a `TextFieldState` kept in sync with a caller-owned string, for moving value-based text fields onto the state-based APIs. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
@@ -30,6 +31,7 @@ permalink: /changelog/
   * 🆕 Added `Uri.getFileNameOrNullForContentUris`, which finds the filename a content provider has for a `content://` Uri. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
 * **support-utils**
   * 🆕 Added `DownloadUtils.fileNameFromContentDisposition`, which pulls the filename from a Content-Disposition. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
+  * 🆕 Added `String.isAmexCardNumber()`, `requiredSecurityCodeLength(cardNumber)`, `AMEX_SECURITY_CODE_LENGTH` and `DEFAULT_SECURITY_CODE_LENGTH`, for checking the length of a credit card security code. They moved here from Fenix so the save credit card prompt can use them too. [Bug 2097429](https://bugzilla.mozilla.org/show_bug.cgi?id=2097429)
 * **lib-state**
   * A store declared as a `Fragment` property with `fragmentStore` is now built again, from its last state, for each new view of the fragment, instead of staying the one built for the first view. [Bug 2090975](https://bugzilla.mozilla.org/show_bug.cgi?id=2090975)
 * **compose-menu**

@@ -795,7 +795,7 @@ CanonicalBrowsingContext::ReplaceLoadingSessionHistoryEntryForLoad(
   for (size_t i = 0; i < mLoadingEntries.Length(); ++i) {
     if (mLoadingEntries[i].mLoadId == aInfo->mLoadId) {
       RefPtr<SessionHistoryEntry> loadingEntry = mLoadingEntries[i].mEntry;
-      loadingEntry->SetInfo(&newInfo);
+      loadingEntry->ReplaceInfo(&newInfo);
 
       if (!IsTop()) {
         loadingEntry->SetIsSubFrame(aInfo->mInfo.IsSubFrame());
@@ -1625,7 +1625,7 @@ bool CanonicalBrowsingContext::CreateSharedState(
 }
 
 bool CanonicalBrowsingContext::ValidateSessionHistoryInfo(
-    SessionHistoryInfo* aInfo) const {
+    SessionHistoryInfo* aInfo) {
   WindowGlobalParent* wgp = GetCurrentWindowGlobal();
   if (!wgp || !wgp->DocumentPrincipal()) {
     return false;
@@ -1638,6 +1638,14 @@ bool CanonicalBrowsingContext::ValidateSessionHistoryInfo(
       SHEntrySharedParentState::Lookup(aInfo->SharedId());
   if (!sharedState || sharedState->InnerWindowId() != wgp->InnerWindowId()) {
     return false;
+  }
+  // If aInfo is bound to a session history, it must be ours.
+  if (sharedState->mSHistory) {
+    const nsCOMPtr<nsISHistory> boundHistory =
+        do_QueryReferent(sharedState->mSHistory);
+    if (boundHistory != GetSessionHistory()) {
+      return false;
+    }
   }
 
   // Content may only store a URI its own process could have loaded, e.g. no

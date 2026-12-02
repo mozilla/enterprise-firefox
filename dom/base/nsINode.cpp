@@ -354,7 +354,7 @@ nsINode::nsINode(already_AddRefed<mozilla::dom::NodeInfo> aNodeInfo)
       ,
       mChildCount(0),
       mPreviousOrLastSibling(nullptr),
-      mSubtreeRoot(this) {
+      mSubtreeRootAndObserverBits(reinterpret_cast<uintptr_t>(this)) {
   SetIsOnMainThread();
 }
 #endif
@@ -595,6 +595,11 @@ nsClassHashtable<nsPtrHashKey<const nsINode>, ChildIndexCache::Entry>
 const nsINode* ChildIndexCache::sLastAccessedParent = nullptr;
 const nsINode* nsINode::sObserverChainStart = nullptr;
 nsINode* nsINode::sObserverChainSkipTo = nullptr;
+uint32_t nsINode::sMutationObserverCallbackBitsGeneration = 0;
+uint64_t nsINode::sChildListGeneration = 0;
+
+static_assert(alignof(nsINode) > NODE_OBSERVER_BITS_MASK,
+              "mSubtreeRootAndObserverBits needs free low bits");
 ChildIndexCache::Entry* ChildIndexCache::sLastAccessedEntry = nullptr;
 
 nsINode::~nsINode() {
@@ -605,7 +610,7 @@ nsINode::~nsINode() {
              "ChildIndexCache still memoizing a node being destroyed?");
   MOZ_ASSERT(mSlotsOrListenerManager == kListenerManagerBit,
              "LastRelease was not called?");
-  MOZ_ASSERT(mSubtreeRoot == this, "Didn't restore state properly?");
+  MOZ_ASSERT(SubtreeRootPointer() == this, "Didn't restore state properly?");
 }
 
 #ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
@@ -832,8 +837,10 @@ class IsItemInRangeComparator {
   Maybe<ConstRawRangeBoundary> mEndRef;
 };
 
-bool nsINode::IsSelected(const uint32_t aStartOffset, const uint32_t aEndOffset,
-                         SelectionNodeCache* aCache) const {
+bool nsINode::IsSelected(
+    const uint32_t aStartOffset, const uint32_t aEndOffset,
+    SelectionNodeCache* aCache,
+    FunctionRef<bool(const Selection&)> aSelectionFilter) const {
   MOZ_ASSERT(aStartOffset <= aEndOffset);
   MOZ_ASSERT(aStartOffset <= Length());
   MOZ_ASSERT(aEndOffset <= Length());
@@ -874,6 +881,14 @@ bool nsINode::IsSelected(const uint32_t aStartOffset, const uint32_t aEndOffset,
     if (aCache) {
       aCache->SetLastCommonAncestorSelections(ancestorForCache,
                                               ancestorSelections);
+    }
+  }
+  if (aSelectionFilter) {
+    ancestorSelections.RemoveElementsBy([&](const Selection* aSelection) {
+      return !aSelectionFilter(*aSelection);
+    });
+    if (ancestorSelections.IsEmpty()) {
+      return false;
     }
   }
   if (aCache && aCache->MaybeCollectNodesAndCheckIfFullySelectedInAnyOf(
@@ -1035,12 +1050,13 @@ void nsINode::AssertSubtreeRootIsInSync() const {
     }
     return const_cast<nsINode*>(node);
   };
-  MOZ_ASSERT(mSubtreeRoot, "Should always have a node here!");
-  MOZ_ASSERT(RootOfNode(this) == mSubtreeRoot,
+  nsINode* subtreeRoot = SubtreeRootPointer();
+  MOZ_ASSERT(subtreeRoot, "Should always have a node here!");
+  MOZ_ASSERT(RootOfNode(this) == subtreeRoot,
              "These should always be in sync!");
-  MOZ_ASSERT(!IsInShadowTree() || mSubtreeRoot->IsShadowRoot(),
+  MOZ_ASSERT(!IsInShadowTree() || subtreeRoot->IsShadowRoot(),
              "Subtree root should be a shadow root if in shadow tree");
-  MOZ_ASSERT(!IsInUncomposedDoc() || mSubtreeRoot == OwnerDoc(),
+  MOZ_ASSERT(!IsInUncomposedDoc() || subtreeRoot == OwnerDoc(),
              "Subtree root should be doc if in uncomposed doc");
 }
 #endif
@@ -2340,6 +2356,7 @@ void nsINode::AppendChildToChildList(nsIContent* aKid) {
   MOZ_ASSERT(!aKid->mNextSibling);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
 
   if (mFirstChild) {
     nsIContent* lastChild = GetLastChild();
@@ -2360,6 +2377,7 @@ void nsINode::InsertChildToChildList(nsIContent* aKid,
   MOZ_ASSERT(aNextSibling);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
   ChildIndexCache::Invalidate(this, aNextSibling);
 
   nsIContent* previousSibling = aNextSibling->mPreviousOrLastSibling;
@@ -2382,6 +2400,7 @@ void nsINode::DisconnectChild(nsIContent* aKid) {
   MOZ_ASSERT(GetChildCount() > 0);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
   // Clear the cache if there is a chance the start node is in the disconnected
   // subtree.
   if (!nsINode::IsObserverChainStart(this) && IsInComposedDoc()) {

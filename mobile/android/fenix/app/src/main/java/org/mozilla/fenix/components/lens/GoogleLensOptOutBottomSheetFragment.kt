@@ -22,7 +22,7 @@ import org.mozilla.fenix.theme.FirefoxTheme
 /**
  * [BottomSheetDialogFragment] wrapper for the compose [GoogleLensOptOutBottomSheet]. Reports the user's choice to the
  * host through [RESULT_REQUEST_KEY]; a swipe, back press, tap outside or accessibility dismissal is reported as
- * [ACTION_NOT_NOW].
+ * [ACTION_DISMISSED].
  */
 class GoogleLensOptOutBottomSheetFragment : BottomSheetDialogFragment() {
 
@@ -57,9 +57,10 @@ class GoogleLensOptOutBottomSheetFragment : BottomSheetDialogFragment() {
         return content {
             FirefoxTheme {
                 GoogleLensOptOutBottomSheet(
-                    onRequestDismiss = { reportAction(ACTION_NOT_NOW) },
-                    onTryItNowClick = { reportAction(ACTION_TRY_IT_NOW) },
-                    onNotNowClick = { reportAction(ACTION_NOT_NOW) },
+                    onRequestDismiss = { reportAction(ACTION_DISMISSED) },
+                    onTryGoogleLensClick = { reportAction(ACTION_TRY_GOOGLE_LENS) },
+                    onScanQrCodeClick = { reportAction(ACTION_SCAN_QR_CODE) },
+                    onAlwaysUseQrScannerClick = { reportAction(ACTION_ALWAYS_USE_QR_SCANNER) },
                     onSettingsClick = { reportAction(ACTION_SETTINGS) },
                 )
             }
@@ -91,18 +92,19 @@ class GoogleLensOptOutBottomSheetFragment : BottomSheetDialogFragment() {
     // report a choice the user never made. onCancel only covers swipe, back press and tap outside.
     override fun onCancel(dialog: DialogInterface) {
         super.onCancel(dialog)
-        // None of those leave an explicit choice; the user has not opted in, so treat it the same
-        // as "Not now".
-        reportAction(ACTION_NOT_NOW)
+        // None of those leave an explicit choice, so they are told apart from the sheet's buttons.
+        reportAction(ACTION_DISMISSED)
     }
 
     companion object {
         const val RESULT_REQUEST_KEY = "google_lens_opt_out_result_key"
         const val RESULT_ACTION = "google_lens_opt_out_action"
 
-        const val ACTION_TRY_IT_NOW = "try_it_now"
-        const val ACTION_NOT_NOW = "not_now"
+        const val ACTION_TRY_GOOGLE_LENS = "try_google_lens"
+        const val ACTION_SCAN_QR_CODE = "scan_qr_code"
+        const val ACTION_ALWAYS_USE_QR_SCANNER = "always_use_qr_scanner"
         const val ACTION_SETTINGS = "settings"
+        const val ACTION_DISMISSED = "dismissed"
 
         const val TAG = "GoogleLensOptOutBottomSheet"
 

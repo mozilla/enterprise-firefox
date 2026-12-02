@@ -1068,7 +1068,11 @@ pref("browser.search.totalSearches", 0);
 // Feature gate for visual search.
 pref("browser.search.visualSearch.featureGate", true);
 
+#ifdef NIGHTLY_BUILD
+pref("browser.highlightToSearch.featureGate", true);
+#else
 pref("browser.highlightToSearch.featureGate", false);
+#endif
 
 // Whether the actions menu is shown when text is selected on a page.
 pref("browser.highlightToSearch.enabled", true);
@@ -2689,9 +2693,17 @@ pref("browser.smartwindow.searchTheWebFast", true);
 // browser.smartwindow.searchTheWebFast.
 pref("browser.smartwindow.searchTheWebAnswers", false);
 
+// Smart Window: how many times search_the_web may reach the search provider
+// while the assistant writes one response. Further calls are refused and the
+// assistant is asked to answer with what it found.
+pref("browser.smartwindow.searchTheWebMaxCalls", 3);
+
 // Smart Window: approximate location (city, region, country) from Merino
 // geolocation, kept in memory.
 pref("browser.smartwindow.location.enabled", true);
+
+// Smart Window: how many identical client_error events one session records.
+pref("browser.smartwindow.telemetry.clientErrorCap", 20);
 
 // Smart Window Logging
 pref("browser.smartwindow.agentUI.logLevel", "Error");
@@ -3439,7 +3451,7 @@ pref("browser.urlbar.share-button.enabled", false);
 
 // Toggles the availability of the Tab Groups toolbar button.
 // Requires a restart to reflect state changes.
-pref("browser.toolbars.tab-groups.enabled", false);
+pref("browser.toolbars.tab-groups.enabled", true);
 
 pref("security.certerrors.felt-privacy-v1", true);
 

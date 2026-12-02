@@ -2,12 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include "OriginInfo.h"
 #include "QuotaManagerDependencyFixture.h"
+#include "QuotaManagerImpl.h"
 #include "QuotaManagerTestHelpers.h"
 #include "gtest/gtest.h"
+#include "mozIStorageConnection.h"
+#include "mozIStorageService.h"
+#include "mozIStorageStatement.h"
+#include "mozStorageCID.h"
 #include "mozilla/BasePrincipal.h"
 #include "mozilla/Preferences.h"
 #include "mozilla/ScopeExit.h"
+#include "mozilla/TimeStamp.h"
 #include "mozilla/dom/quota/Client.h"
 #include "mozilla/dom/quota/ClientDirectoryLock.h"
 #include "mozilla/dom/quota/ClientDirectoryLockHandle.h"
@@ -17,6 +24,7 @@
 #include "mozilla/dom/quota/OriginScope.h"
 #include "mozilla/dom/quota/PersistenceScope.h"
 #include "mozilla/dom/quota/QuotaManager.h"
+#include "mozilla/dom/quota/QuotaObject.h"
 #include "mozilla/dom/quota/ResultExtensions.h"
 #include "mozilla/dom/quota/UniversalDirectoryLock.h"
 #include "mozilla/gtest/MozAssertions.h"
@@ -27,6 +35,7 @@
 #include "nsIPrefService.h"
 #include "nsIQuotaArtificialFailure.h"
 #include "nsThreadUtils.h"
+#include "prtime.h"
 
 namespace mozilla::dom::quota::test {
 
@@ -128,15 +137,10 @@ TEST_F(TestQuotaManagerWithShortOriginFlushIntervals,
   ASSERT_TRUE(originStateMetadataAfterImmediateFlush);
   EXPECT_TRUE(originStateMetadataAfterImmediateFlush->mDirty);
 
-  bool flushIntervalsElapsed = false;
-  RefPtr<CancelableRunnable> timer = NS_NewCancelableRunnableFunction(
-      "QuotaManager origin flush intervals elapsed",
-      [&] { flushIntervalsElapsed = true; });
-  ASSERT_NS_SUCCEEDED(NS_DelayedDispatchToCurrentThread(
-      do_AddRef(timer), 3 * kOriginFlushIntervalMs));
-  SpinEventLoopUntil("Waiting for origin flush intervals"_ns,
-                     [&] { return flushIntervalsElapsed; });
-  timer->Cancel();
+  ASSERT_NO_FATAL_FAILURE(WaitForCondition([&] {
+    const auto state = GetOriginStateMetadata(originMetadata);
+    return state && !state->mDirty;
+  }));
 
   const auto originStateMetadataAfter = GetOriginStateMetadata(originMetadata);
   ASSERT_TRUE(originStateMetadataAfter);
@@ -552,6 +556,579 @@ TEST_F(TestQuotaManager, OpenClientDirectory_Simple) {
 
   ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
 }
+
+namespace {
+
+constexpr const char* kQuiescentThresholdPref =
+    "dom.quotaManager.originWriteQuiescentThresholdMs";
+
+// Makes every call in the given artificial failure category fail with
+// NS_ERROR_FAILURE while alive.
+struct MOZ_RAII AutoArtificialFailure {
+  explicit AutoArtificialFailure(uint32_t aCategory) {
+    Preferences::SetUint("dom.quotaManager.artificialFailure.categories",
+                         aCategory);
+    Preferences::SetUint("dom.quotaManager.artificialFailure.probability", 100);
+    Preferences::SetUint("dom.quotaManager.artificialFailure.errorCode",
+                         static_cast<uint32_t>(NS_ERROR_FAILURE));
+  }
+
+  ~AutoArtificialFailure() {
+    Preferences::ClearUser("dom.quotaManager.artificialFailure.categories");
+    Preferences::ClearUser("dom.quotaManager.artificialFailure.probability");
+    Preferences::ClearUser("dom.quotaManager.artificialFailure.errorCode");
+  }
+};
+
+}  // namespace
+
+class TestQuotaManagerDirtyTracking : public TestQuotaManager {
+ protected:
+  void SetUp() override {
+    Preferences::SetUint(kQuiescentThresholdPref, 100);
+    ASSERT_NO_FATAL_FAILURE(ClearStorage());
+    ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+    ASSERT_NO_FATAL_FAILURE(InitializeStorage());
+    mQuotaManager = QuotaManager::Get();
+    ASSERT_TRUE(mQuotaManager);
+  }
+
+  void TearDown() override {
+    EXPECT_NO_FATAL_FAILURE(ShutdownStorage());
+    Preferences::ClearUser(kQuiescentThresholdPref);
+    TestQuotaManager::TearDown();
+  }
+
+  void InitializeOrigin(const OriginMetadata& aOriginMetadata,
+                        bool aCreateIfNonExistent = true) {
+    ASSERT_NO_FATAL_FAILURE(InitializeTemporaryStorage());
+    ASSERT_NO_FATAL_FAILURE(
+        InitializeTemporaryOrigin(aOriginMetadata, aCreateIfNonExistent));
+    if (aCreateIfNonExistent) {
+      // Record an access to initialize the write-quiescence timestamp; like
+      // any IO thread mutation it runs under a lease.
+      PerformOnIOThread([this, aOriginMetadata]() {
+        auto writeLease =
+            mQuotaManager->AcquireWriteLeaseOnIOThread(aOriginMetadata);
+        ASSERT_TRUE(writeLease.isOk());
+
+        mQuotaManager->UpdateOriginAccessTime(aOriginMetadata, PR_Now());
+      });
+    }
+  }
+
+  Maybe<WriteLease> AcquireWriteLease(const OriginMetadata& aOriginMetadata) {
+    auto value = Await(mQuotaManager->AcquireWriteLease(aOriginMetadata));
+    if (value.IsReject()) {
+      return Nothing();
+    }
+    return Some(std::move(value.ResolveValue()));
+  }
+
+  bool HasWriteLease(const OriginMetadata& aOriginMetadata) {
+    return mQuotaManager->WithOriginInfo(
+        aOriginMetadata, [](const auto& aOriginInfo) {
+          return aOriginInfo->LockedHasWriteLease();
+        });
+  }
+
+  bool IsDirtyInMemory(const OriginMetadata& aOriginMetadata) {
+    return mQuotaManager->WithOriginInfo(
+        aOriginMetadata,
+        [](const auto& aOriginInfo) { return aOriginInfo->LockedDirty(); });
+  }
+
+  bool DirectoryExistsInMemory(const OriginMetadata& aOriginMetadata) {
+    return mQuotaManager->WithOriginInfo(
+        aOriginMetadata, [](const auto& aOriginInfo) {
+          return aOriginInfo->LockedDirectoryExists();
+        });
+  }
+
+  // Returns the dirty flag of the origin's row in the storage database.
+  Maybe<bool> IsDirtyOnDisk(const OriginMetadata& aOriginMetadata) {
+    auto metadata = GetCachedOriginStateMetadataForTesting(aOriginMetadata);
+    if (!metadata) {
+      return Nothing();
+    }
+
+    return Some(metadata->mDirty);
+  }
+
+  void FlushDirtyOriginInfos(bool aExpectDirty = false) {
+    const auto observationEnd =
+        TimeStamp::Now() + TimeDuration::FromMilliseconds(200);
+    ASSERT_NO_FATAL_FAILURE(WaitForCondition([&] {
+      PerformOnIOThread([&] { mQuotaManager->FlushDirtyOriginInfos(); });
+      if (aExpectDirty) {
+        EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+        return !IsDirtyInMemory(mOriginMetadata) ||
+               TimeStamp::Now() >= observationEnd;
+      }
+      return !IsDirtyInMemory(mOriginMetadata);
+    }));
+  }
+
+  OriginMetadata mOriginMetadata = GetTestOriginMetadata();
+  QuotaManager* mQuotaManager = nullptr;
+};
+
+// The testing flush request runs one settle round like the periodic flush.
+TEST_F(TestQuotaManagerDirtyTracking,
+       FlushDirtyOriginInfosForTesting_SettlesOrigin) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+  ASSERT_NO_FATAL_FAILURE(WaitForCondition([&] {
+    PerformOnBackgroundThread([this]() {
+      auto value = Await(mQuotaManager->FlushDirtyOriginInfosForTesting());
+      ASSERT_TRUE(value.IsResolve());
+      EXPECT_TRUE(value.ResolveValue());
+    });
+    return !IsDirtyInMemory(mOriginMetadata);
+  }));
+
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+}
+
+class TestQuotaManagerWriteLeaseFailure
+    : public TestQuotaManagerDirtyTracking,
+      public testing::WithParamInterface<uint32_t> {};
+
+// When dispatching or recording the dirty flag fails, no lease is left behind
+// and the origin is not claimed to be dirty on disk, so the next attempt
+// retries.
+TEST_P(TestQuotaManagerWriteLeaseFailure,
+       AcquireWriteLease_RejectedReleasesLease) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+
+  {
+    // Prefs can only be set on the main thread.
+    AutoArtificialFailure artificialFailure(GetParam());
+
+    PerformOnBackgroundThread([this]() {
+      auto value = Await(mQuotaManager->AcquireWriteLease(mOriginMetadata));
+      ASSERT_TRUE(value.IsReject());
+      EXPECT_EQ(value.RejectValue(), NS_ERROR_FAILURE);
+    });
+  }
+
+  EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+  EXPECT_TRUE(mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isNothing());
+
+  PerformOnBackgroundThread([this]() {
+    auto lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+  });
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    , TestQuotaManagerWriteLeaseFailure,
+    testing::Values(
+        nsIQuotaArtificialFailure::CATEGORY_FLAG_ORIGIN_INFO_AS_DIRTY,
+        nsIQuotaArtificialFailure::CATEGORY_ACQUIRE_WRITE_LEASE_DISPATCH),
+    [](const testing::TestParamInfo<uint32_t>& aInfo) {
+      return aInfo.param == nsIQuotaArtificialFailure::
+                                CATEGORY_FLAG_ORIGIN_INFO_AS_DIRTY
+                 ? "DirtyFlagWrite"
+                 : "Dispatch";
+    });
+
+// A write lease records the dirty flag on disk before it is handed out, and
+// the flush must not clear it until the last lease is gone.
+TEST_F(TestQuotaManagerDirtyTracking, AcquireWriteLease_KeepsOriginDirty) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+
+  PerformOnBackgroundThread([this]() {
+    // The flag is not recorded, so the fast path is not available.
+    EXPECT_TRUE(
+        mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isNothing());
+    EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+
+    auto lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    // A second lease can now be taken synchronously.
+    Maybe<WriteLease> lease2 =
+        mQuotaManager->TryAcquireWriteLease(mOriginMetadata);
+    EXPECT_TRUE(lease2.isSome());
+
+    ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    lease2.reset();
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+
+    ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    lease.reset();
+
+    EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    // Released but not yet settled: still no IO needed.
+    EXPECT_TRUE(mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isSome());
+  });
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+
+  PerformOnBackgroundThread([this]() {
+    EXPECT_TRUE(
+        mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isNothing());
+  });
+}
+
+// A lease still held at shutdown means a write may be in flight, so
+// UnloadQuota must leave the dirty flag on disk for the next startup to
+// rescan the origin.
+TEST_F(TestQuotaManagerDirtyTracking, UnloadQuota_DoesNotSettleLeasedOrigin) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+
+  Maybe<WriteLease> lease;
+  PerformOnBackgroundThread([this, &lease]() {
+    lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+  });
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+  ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+  lease.reset();
+
+  ASSERT_NO_FATAL_FAILURE(InitializeStorage());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+}
+
+// Client directory locks are held for as long as a client is open, so they
+// must not hold a write lease; otherwise idle origins would never settle.
+TEST_F(TestQuotaManagerDirtyTracking,
+       OpenClientDirectory_DoesNotHoldWriteLease) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  PerformOnBackgroundThread([this]() {
+    auto value =
+        Await(mQuotaManager->OpenClientDirectory(GetTestClientMetadata()));
+    ASSERT_TRUE(value.IsResolve());
+
+    ClientDirectoryLockHandle directoryLockHandle =
+        std::move(value.ResolveValue());
+
+    EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+
+    // The access time update made the origin dirty; without a lease the
+    // flush settles it while the directory is still open.
+    mQuotaManager->ProcessPendingNormalOriginOperations();
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+
+    FlushDirtyOriginInfos();
+    EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+
+    {
+      auto destroyingDirectoryLockHandle = std::move(directoryLockHandle);
+    }
+  });
+
+  ProcessPendingNormalOriginOperations();
+}
+
+// Quota manager operations on the IO thread take a lease with
+// AcquireWriteLeaseOnIOThread, which records the dirty flag before the
+// DirtyTrackingAutoLock for the mutation is constructed.
+TEST_F(TestQuotaManagerDirtyTracking,
+       AcquireWriteLeaseOnIOThread_RecordsDirtyFlag) {
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+
+  PerformOnIOThread([this]() {
+    auto writeLease =
+        mQuotaManager->AcquireWriteLeaseOnIOThread(mOriginMetadata);
+    ASSERT_TRUE(writeLease.isOk());
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+
+    mQuotaManager->UpdateOriginAccessTime(mOriginMetadata, PR_Now());
+
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+
+    auto metadata =
+        mQuotaManager->GetCachedOriginStateMetadataForTesting(mOriginMetadata);
+    ASSERT_TRUE(metadata);
+    EXPECT_TRUE(metadata->mDirty);
+  });
+
+  EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+}
+
+// Private origins have no row in the storage database and are never flushed;
+// a write lease must not try to record or flush anything for them.
+TEST_F(TestQuotaManagerDirtyTracking, AcquireWriteLease_PrivateOrigin) {
+  mOriginMetadata = {
+      GetPrincipalMetadata("^privateBrowsingId=1"_ns, "example.com"_ns,
+                           "http://example.com"_ns, /* aIsPrivate */ true),
+      PERSISTENCE_TYPE_PRIVATE};
+  mOriginMetadata.mStorageOrigin.Insert("uuid://"_ns, 0);
+
+  ASSERT_NO_FATAL_FAILURE(InitializeOrigin(mOriginMetadata));
+
+  PerformOnBackgroundThread([this]() {
+    auto lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Nothing());
+
+    ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+    lease.reset();
+
+    EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+  });
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+}
+
+// An origin initialized without its directory has no row yet. The lease must
+// not queue it for flushing, and the row must be created dirty once the
+// directory appears while the lease is held.
+TEST_F(TestQuotaManagerDirtyTracking,
+       AcquireWriteLease_WithoutOriginDirectory) {
+  ASSERT_NO_FATAL_FAILURE(ClearStoragesForOrigin(mOriginMetadata));
+  ASSERT_NO_FATAL_FAILURE(
+      InitializeOrigin(mOriginMetadata, /* aCreateIfNonExistent */ false));
+
+  EXPECT_FALSE(DirectoryExistsInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Nothing());
+
+  PerformOnBackgroundThread([this]() {
+    auto lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+    EXPECT_FALSE(DirectoryExistsInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Nothing());
+
+    ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+    EXPECT_TRUE(IsDirtyInMemory(mOriginMetadata));
+
+    PerformOnIOThread([this]() {
+      auto directory =
+          mQuotaManager->GetOrCreateTemporaryOriginDirectory(mOriginMetadata);
+      EXPECT_TRUE(directory.isOk());
+    });
+
+    EXPECT_TRUE(DirectoryExistsInMemory(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos(/* aExpectDirty */ true));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+
+    lease.reset();
+  });
+
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_FALSE(IsDirtyInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+}
+
+TEST_F(TestQuotaManagerDirtyTracking,
+       AcquireWriteLease_DirectoryMetadataFailure) {
+  ASSERT_NO_FATAL_FAILURE(ClearStoragesForOrigin(mOriginMetadata));
+  ASSERT_NO_FATAL_FAILURE(
+      InitializeOrigin(mOriginMetadata, /* aCreateIfNonExistent */ false));
+
+  EXPECT_FALSE(DirectoryExistsInMemory(mOriginMetadata));
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Nothing());
+
+  {
+    AutoArtificialFailure artificialFailure(
+        nsIQuotaArtificialFailure::CATEGORY_CREATE_DIRECTORY_METADATA2);
+
+    PerformOnBackgroundThread([this]() {
+      auto lease = AcquireWriteLease(mOriginMetadata);
+      ASSERT_TRUE(lease);
+
+      PerformOnIOThread([this]() {
+        auto directory =
+            mQuotaManager->GetOrCreateTemporaryOriginDirectory(mOriginMetadata);
+        ASSERT_TRUE(directory.isErr());
+        EXPECT_EQ(directory.unwrapErr(), NS_ERROR_FAILURE);
+      });
+
+      EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+      EXPECT_TRUE(DirectoryExistsInMemory(mOriginMetadata));
+      EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Nothing());
+      EXPECT_TRUE(
+          mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isNothing());
+    });
+  }
+
+  EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+
+  PerformOnBackgroundThread([this]() {
+    auto lease = AcquireWriteLease(mOriginMetadata);
+    ASSERT_TRUE(lease);
+    EXPECT_TRUE(HasWriteLease(mOriginMetadata));
+    EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(true));
+    EXPECT_TRUE(mQuotaManager->TryAcquireWriteLease(mOriginMetadata).isSome());
+  });
+
+  EXPECT_FALSE(HasWriteLease(mOriginMetadata));
+  ASSERT_NO_FATAL_FAILURE(FlushDirtyOriginInfos());
+  EXPECT_EQ(IsDirtyOnDisk(mOriginMetadata), Some(false));
+  ASSERT_NO_FATAL_FAILURE(ClearStoragesForOrigin(mOriginMetadata));
+}
+
+class TestQuotaManagerWriteLease
+    : public TestQuotaManagerAndClearStorage,
+      public testing::WithParamInterface<BoolPairTestParams> {};
+
+TEST_P(TestQuotaManagerWriteLease, AcquireWriteLease_MissingOriginRow) {
+  const auto [async, failInsert] = GetParam();
+  const auto metadata = GetTestOriginMetadata();
+
+  ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeTemporaryStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeTemporaryOrigin(metadata));
+
+  PerformClientDirectoryLockTest(
+      GetTestClientMetadata(), [&](auto directoryLock) {
+        auto* quotaManager = QuotaManager::Get();
+        nsCOMPtr<mozIStorageConnection> connection;
+        auto cleanup = MakeScopeExit([&] {
+          PerformOnIOThread([&] {
+            if (connection) {
+              EXPECT_NS_SUCCEEDED(connection->ExecuteSimpleSQL(
+                  "DROP TRIGGER IF EXISTS fail_origin_insert"_ns));
+              EXPECT_NS_SUCCEEDED(connection->Close());
+              connection = nullptr;
+            }
+          });
+          DropDirectoryLock(directoryLock);
+        });
+
+        PerformOnIOThread([&] {
+          nsCOMPtr<nsIFile> file;
+          ASSERT_NS_SUCCEEDED(NS_NewLocalFile(quotaManager->GetBasePath(),
+                                              getter_AddRefs(file)));
+          ASSERT_NS_SUCCEEDED(file->Append(u"storage.sqlite"_ns));
+          nsCOMPtr<mozIStorageService> service =
+              do_GetService(MOZ_STORAGE_SERVICE_CONTRACTID);
+          ASSERT_TRUE(service);
+          ASSERT_NS_SUCCEEDED(service->OpenUnsharedDatabase(
+              file, mozIStorageService::CONNECTION_DEFAULT,
+              getter_AddRefs(connection)));
+          QM_TRY_INSPECT(
+              const auto& statement,
+              CreateStatement(*connection,
+                              "DELETE FROM origin WHERE origin = :origin"_ns),
+              QM_TEST_FAIL);
+          ASSERT_NS_SUCCEEDED(
+              statement->BindUTF8StringByName("origin"_ns, metadata.mOrigin));
+          ASSERT_NS_SUCCEEDED(statement->Execute());
+          if (failInsert) {
+            ASSERT_NS_SUCCEEDED(connection->ExecuteSimpleSQL(
+                "CREATE TRIGGER fail_origin_insert BEFORE INSERT ON origin "
+                "BEGIN SELECT RAISE(ABORT, 'injected insert failure'); END"_ns));
+          }
+        });
+        ASSERT_FALSE(HasFatalFailure());
+
+        Maybe<WriteLease> lease;
+        if (async) {
+          auto result = Await(quotaManager->AcquireWriteLease(metadata));
+          EXPECT_EQ(result.IsReject(), failInsert);
+          if (result.IsResolve()) {
+            lease.emplace(std::move(result.ResolveValue()));
+          } else {
+            EXPECT_EQ(result.RejectValue(), NS_ERROR_STORAGE_CONSTRAINT);
+          }
+        } else {
+          auto result = PerformOnIOThread([&] {
+            return quotaManager->AcquireWriteLeaseOnIOThread(metadata);
+          });
+          EXPECT_EQ(result.isErr(), failInsert);
+          if (result.isOk()) {
+            lease.emplace(result.unwrap());
+          } else {
+            EXPECT_EQ(result.unwrapErr(), NS_ERROR_STORAGE_CONSTRAINT);
+          }
+        }
+
+        EXPECT_EQ(
+            quotaManager->WithOriginInfo(
+                metadata,
+                [](const auto& info) { return info->LockedDirtyOnDisk(); }),
+            !failInsert);
+        EXPECT_EQ(
+            quotaManager->WithOriginInfo(
+                metadata,
+                [](const auto& info) { return info->LockedHasWriteLease(); }),
+            !failInsert);
+
+        PerformOnIOThread([&] {
+          QM_TRY_INSPECT(
+              const auto& statement,
+              CreateAndExecuteSingleStepStatement<
+                  SingleStepResult::ReturnNullIfNoResult>(
+                  *connection,
+                  "SELECT metadata_flags FROM origin WHERE origin = :origin"_ns,
+                  [&](auto& stmt) {
+                    return MOZ_TO_RESULT(stmt.BindUTF8StringByName(
+                        "origin"_ns, metadata.mOrigin));
+                  }),
+              QM_TEST_FAIL);
+          EXPECT_EQ(!!statement, !failInsert);
+          if (statement) {
+            int32_t flags;
+            ASSERT_NS_SUCCEEDED(statement->GetInt32(0, &flags));
+            EXPECT_TRUE(flags & DirectoryMetadataFlags::Dirty);
+            EXPECT_TRUE(flags & DirectoryMetadataFlags::Accessed);
+          }
+        });
+      });
+}
+
+INSTANTIATE_TEST_SUITE_P(, TestQuotaManagerWriteLease,
+                         testing::Values(BoolPairTestParams{false, false},
+                                         BoolPairTestParams{false, true},
+                                         BoolPairTestParams{true, false},
+                                         BoolPairTestParams{true, true}));
 
 // Test simple OpenClientDirectory behavior when the origin directory exists,
 // and verify that access time updates are triggered on first and last access.
@@ -2977,6 +3554,67 @@ TEST_F(TestQuotaManager, ClearStoragesForOrigin_ClientDirectoryExists) {
   ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
 }
 
+TEST_F(TestQuotaManager, ClearStoragesForClient_OriginNotInMemory) {
+  const auto originMetadata = GetTestOriginMetadata();
+  auto testClientMetadata = GetTestClientMetadata();
+
+  ASSERT_NO_FATAL_FAILURE(ClearStorage());
+  ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeTemporaryStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeTemporaryOrigin(
+      originMetadata, /* aCreateIfNonExistent */ true));
+
+  // Create the SDB client directory on the IO thread without going through QM
+  // so it does not record an access (Accessed stays 0).
+  PerformOnIOThread([originMetadata]() {
+    auto directoryRes = QuotaManager::Get()->GetOriginDirectory(originMetadata);
+    MOZ_RELEASE_ASSERT(directoryRes.isOk());
+    auto directory = directoryRes.unwrap();
+    MOZ_RELEASE_ASSERT(NS_SUCCEEDED(directory->Append(u"sdb"_ns)));
+    MOZ_RELEASE_ASSERT(
+        NS_SUCCEEDED(directory->Create(nsIFile::DIRECTORY_TYPE, 0755)));
+  });
+
+  auto initialMetadata = LoadOriginStateMetadataFromDB(originMetadata);
+  ASSERT_TRUE(initialMetadata);
+  EXPECT_FALSE(initialMetadata->mDirty);
+
+  // Shutdown and reinitialize storage+temporary storage only, so the origin
+  // is NOT loaded (Accessed=0 means LoadQuotaFromCache skips it).
+  ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeStorage());
+  ASSERT_NO_FATAL_FAILURE(InitializeTemporaryStorage());
+  ASSERT_NO_FATAL_FAILURE(AssertTemporaryOriginNotInitialized(originMetadata));
+
+  // Clear the SDB client while the origin has no OriginInfo.
+  PerformOnBackgroundThread([testClientMetadata]() {
+    nsCOMPtr<nsIPrincipal> principal =
+        BasePrincipal::CreateContentPrincipal(testClientMetadata.mOrigin);
+    QM_TRY(MOZ_TO_RESULT(principal), QM_TEST_FAIL);
+
+    mozilla::ipc::PrincipalInfo principalInfo;
+    QM_TRY(MOZ_TO_RESULT(PrincipalToPrincipalInfo(principal, &principalInfo)),
+           QM_TEST_FAIL);
+
+    QuotaManager* quotaManager = QuotaManager::Get();
+    ASSERT_TRUE(quotaManager);
+
+    auto value = Await(quotaManager->ClearStoragesForClient(
+        /* aPersistenceType */ Nothing(), principalInfo,
+        testClientMetadata.mClientType));
+    ASSERT_TRUE(value.IsResolve());
+  });
+
+  // The origin's row must now be dirty and accessed.
+  auto metadata = LoadOriginStateMetadataFromDB(originMetadata);
+  ASSERT_TRUE(metadata);
+  EXPECT_TRUE(metadata->mDirty);
+  EXPECT_TRUE(metadata->mAccessed);
+
+  ASSERT_NO_FATAL_FAILURE(ShutdownStorage());
+}
+
 // Test simple ClearStoragesForClient.
 TEST_F(TestQuotaManager, ClearStoragesForClient_Simple) {
   auto testClientMetadata = GetTestClientMetadata();
@@ -4223,7 +4861,11 @@ TEST_F(TestQuotaManagerAndClearStorage,
     QuotaManager* quotaManager = QuotaManager::Get();
     ASSERT_TRUE(quotaManager);
 
-    quotaManager->UpdateOriginAccessTime(originMetadata, accessTime);
+    {
+      auto lease = quotaManager->AcquireWriteLeaseOnIOThread(originMetadata);
+      ASSERT_TRUE(lease.isOk());
+      quotaManager->UpdateOriginAccessTime(originMetadata, accessTime);
+    }
     quotaManager->FlushDirtyOriginInfos();
     quotaManager->FlushDirtyOriginInfos();
   });
@@ -4240,22 +4882,11 @@ TEST_F(TestQuotaManagerAndClearStorage,
             scannedMetadata->mLastAccessTime);
 
   ASSERT_NO_FATAL_FAILURE(InitializeTemporaryOrigin(originMetadata));
-  bool quiescentIntervalElapsed = false;
-  RefPtr<CancelableRunnable> timer = NS_NewCancelableRunnableFunction(
-      "QuotaManager origin write quiescent interval elapsed",
-      [&] { quiescentIntervalElapsed = true; });
-  ASSERT_NS_SUCCEEDED(NS_DelayedDispatchToCurrentThread(
-      do_AddRef(timer), 2 * kWriteQuiescentThresholdMs));
-  SpinEventLoopUntil("Waiting for origin write quiescent interval"_ns,
-                     [&] { return quiescentIntervalElapsed; });
-  timer->Cancel();
-
-  PerformOnIOThread([] {
-    QuotaManager* quotaManager = QuotaManager::Get();
-    ASSERT_TRUE(quotaManager);
-
-    quotaManager->FlushDirtyOriginInfos();
-  });
+  ASSERT_NO_FATAL_FAILURE(WaitForCondition([&] {
+    PerformOnIOThread([] { QuotaManager::Get()->FlushDirtyOriginInfos(); });
+    const auto state = GetOriginStateMetadata(originMetadata);
+    return state && !state->mDirty;
+  }));
 
   const auto flushedMetadata = GetOriginStateMetadata(originMetadata);
   ASSERT_TRUE(flushedMetadata);

@@ -128,6 +128,8 @@ RefPtr<BoolPromise> FileSystemAccessHandle::BeginClose() {
     return BoolPromise::CreateAndResolve(true, __func__);
   }
   MOZ_ASSERT(IsOpen());
+  MOZ_DIAGNOSTIC_ASSERT(
+      mDataManager->MutableIOTaskQueuePtr()->IsOnCurrentThread());
 
   LOG(("Closing AccessHandle"));
 
@@ -146,11 +148,14 @@ RefPtr<BoolPromise> FileSystemAccessHandle::BeginClose() {
                return self->mIOTaskQueue->BeginShutdown();
              })
       ->Then(
-          GetCurrentSerialEventTarget(), __func__,
+          mDataManager->MutableIOTaskQueuePtr(), __func__,
           [self = RefPtr(this)](const ShutdownPromise::ResolveOrRejectValue&) {
             if (self->mLocked) {
               self->mDataManager->UnlockExclusive(self->mEntryId);
             }
+
+            // Unlocking has updated the usage, nothing is written anymore.
+            self->mWriteLease = quota::WriteLease();
 
             return BoolPromise::CreateAndResolve(true, __func__);
           })
@@ -172,6 +177,26 @@ bool FileSystemAccessHandle::IsInactive() const {
 
 RefPtr<FileSystemAccessHandle::InitPromise>
 FileSystemAccessHandle::BeginInit() {
+  MOZ_DIAGNOSTIC_ASSERT(
+      mDataManager->MutableIOTaskQueuePtr()->IsOnCurrentThread());
+
+  // Locking the entry starts usage tracking, which already writes to the file
+  // system database, and the child then writes to the file directly, so the
+  // origin must be marked dirty on disk before any of that.
+  auto lease = mDataManager->AcquireWriteLease();
+  if (lease.isErr()) {
+    return InitPromise::CreateAndReject(lease.unwrapErr(), __func__);
+  }
+
+  mWriteLease = lease.unwrap();
+  return FinishInit();
+}
+
+RefPtr<FileSystemAccessHandle::InitPromise>
+FileSystemAccessHandle::FinishInit() {
+  MOZ_DIAGNOSTIC_ASSERT(
+      mDataManager->MutableIOTaskQueuePtr()->IsOnCurrentThread());
+
   QM_TRY_UNWRAP(fs::FileId fileId, mDataManager->LockExclusive(mEntryId),
                 [](const auto& aRv) {
                   return InitPromise::CreateAndReject(ToNSResult(aRv),

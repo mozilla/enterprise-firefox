@@ -1,15 +1,4 @@
 {
-  "A11Y_CONSUMERS": {
-    "record_in_processes": ["main"],
-    "products": ["firefox", "fennec"],
-    "expires_in_version": "never",
-    "kind": "enumerated",
-    "n_values": 11,
-    "releaseChannelCollection": "opt-out",
-    "bug_numbers": [1382820, 1462238],
-    "description": "A list of known accessibility clients that inject into Firefox process space (see https://searchfox.org/firefox-main/source/accessible/windows/msaa/Compatibility.h).",
-    "alert_emails": ["accessibility@mozilla.com", "jteh@mozilla.com"]
-  },
   "SHUTDOWN_OK": {
     "record_in_processes": ["main"],
     "products": ["firefox", "fennec"],
@@ -1805,16 +1794,6 @@
     "n_values": 10,
     "releaseChannelCollection": "opt-out",
     "description": "Number of mobile devices associated with this Sync account. Recorded each time Sync successfully completes the 'clients' engine."
-  },
-  "DOM_SCRIPT_LOADING_SOURCE": {
-    "record_in_processes": ["content"],
-    "products": ["firefox", "fennec"],
-    "alert_emails": ["nicolas.b.pierron@mozilla.com"],
-    "expires_in_version": "never",
-    "kind": "categorical",
-    "bug_numbers": [1362114],
-    "labels": ["Inline", "SourceFallback", "Source", "AltData"],
-    "description": "Record the input from which the bytes are coming from, for each script in a document."
   },
   "VIDEO_DROPPED_FRAMES_PROPORTION": {
     "record_in_processes": ["content"],

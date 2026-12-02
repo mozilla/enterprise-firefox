@@ -22,6 +22,7 @@
 #include "mozilla/JSONStringWriteFuncs.h"
 #include "mozilla/Logging.h"
 #include "mozilla/Result.h"
+#include "mozilla/Services.h"
 #include "mozilla/TimeStamp.h"
 #include "mozilla/Tokenizer.h"
 #include "mozilla/WindowsVersion.h"
@@ -31,6 +32,8 @@
 #include "nsDirectoryServiceDefs.h"
 #include "nsDirectoryServiceUtils.h"
 #include "nsIDUtils.h"
+#include "nsIObserverService.h"
+#include "nsIPrincipal.h"
 #include "nsIStringBundle.h"
 #include "nsIToolkitProfile.h"
 #include "nsIToolkitProfileService.h"
@@ -580,11 +583,23 @@ ComPtr<IXmlDocument> ToastNotificationHandler::CreateToastXmlDocument() {
     wantSettings = false;
   }
 #endif
+  RefPtr<intl::Localization> l10n;
+  if (wantSettings || (mRequireInteraction && !mActions.Length())) {
+    nsTArray<nsCString> resIds = {
+        "branding/brand.ftl"_ns,
+        "toolkit/global/alert.ftl"_ns,
+    };
+    l10n = intl::Localization::Create(resIds, true);
+  }
   if (MOZ_LIKELY(wantSettings)) {
-    nsAutoString settingsButtonTitle;
-    bundle->GetStringFromName("webActions.settings.label", settingsButtonTitle);
+    IgnoredErrorResult rv;
+    nsAutoCString settingsTitle;
+    l10n->FormatValueSync("notification-settings-with-brand"_ns, settingsTitle,
+                          rv);
+    NS_ENSURE_TRUE(!rv.Failed(), nullptr);
     success = AddActionNode(
-        toastXml, actionsNode, settingsButtonTitle, launchArgWithoutAction,
+        toastXml, actionsNode, NS_ConvertUTF8toUTF16(settingsTitle),
+        launchArgWithoutAction,
         // TODO: launch into `about:preferences`?
         ActionArgsJSONString(kAlertActionSettings), u"contextmenu"_ns);
     NS_ENSURE_TRUE(success, nullptr);
@@ -655,10 +670,6 @@ ComPtr<IXmlDocument> ToastNotificationHandler::CreateToastXmlDocument() {
     // `activationType="system" arguments="dismiss" content=""` provides
     // localized text from Windows, but we support more locales than Windows
     // does, so let's have our own.
-    nsTArray<nsCString> resIds = {
-        "toolkit/global/alert.ftl"_ns,
-    };
-    RefPtr<intl::Localization> l10n = intl::Localization::Create(resIds, true);
     IgnoredErrorResult rv;
     nsAutoCString closeTitle;
     l10n->FormatValueSync("notification-default-dismiss"_ns, closeTitle, rv);
@@ -907,6 +918,22 @@ ToastNotificationHandler::OnActivate(
       mAlertCallbacks->OnAlertSettings();
     } else if (actionValue && *actionValue == kAlertActionDisable) {
       mAlertCallbacks->OnAlertDisable();
+
+      // Without a browser window the user would see no result, so show the
+      // notification settings like when Firefox was closed
+      nsCOMPtr<nsIWindowMediator> winMediator(
+          do_GetService(NS_WINDOWMEDIATOR_CONTRACTID));
+      nsCOMPtr<mozIDOMWindowProxy> navWin;
+      if (winMediator) {
+        winMediator->GetMostRecentBrowserWindow(getter_AddRefs(navWin));
+      }
+      nsCOMPtr<nsIObserverService> obs =
+          mozilla::services::GetObserverService();
+      nsCOMPtr<nsIPrincipal> principal;
+      mAlertNotification->GetPrincipal(getter_AddRefs(principal));
+      if (!navWin && obs && principal) {
+        obs->NotifyObservers(principal, "notifications-open-settings", nullptr);
+      }
     } else if (mClickable) {
       nsIAlertCallbacks::ApplicationState state = GetApplicationState();
 

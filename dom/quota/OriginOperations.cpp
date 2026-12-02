@@ -386,6 +386,24 @@ class TemporaryStorageInitializedOp final : public InitializedRequestBase {
   bool UnwrapResolveValue() override;
 };
 
+// Reuse the base's open/close behavior without a directory lock; mInitialized
+// reports whether a flush round ran, rather than whether storage is
+// initialized.
+class FlushDirtyOriginInfosOp final : public InitializedRequestBase {
+ public:
+  explicit FlushDirtyOriginInfosOp(
+      MovingNotNull<RefPtr<QuotaManager>> aQuotaManager)
+      : InitializedRequestBase(std::move(aQuotaManager),
+                               "dom::quota::FlushDirtyOriginInfosOp") {}
+
+ private:
+  ~FlushDirtyOriginInfosOp() = default;
+
+  nsresult DoDirectoryWork(QuotaManager& aQuotaManager) override;
+
+  bool UnwrapResolveValue() override;
+};
+
 class TemporaryGroupInitializedOp final
     : public ResolvableNormalOriginOp<bool> {
   const PrincipalMetadata mPrincipalMetadata;
@@ -851,7 +869,7 @@ class ClearClientOp final
 
   RefPtr<BoolPromise> OpenDirectory() override;
 
-  void DeleteFiles(const ClientMetadata& aClientMetadata);
+  Result<Ok, nsresult> DeleteFiles(const ClientMetadata& aClientMetadata);
 
   nsresult DoDirectoryWork(QuotaManager& aQuotaManager) override;
 
@@ -1136,6 +1154,11 @@ RefPtr<ResolvableNormalOriginOp<bool>> CreateTemporaryStorageInitializedOp(
   return MakeRefPtr<TemporaryStorageInitializedOp>(std::move(aQuotaManager));
 }
 
+RefPtr<ResolvableNormalOriginOp<bool>> CreateFlushDirtyOriginInfosOp(
+    MovingNotNull<RefPtr<QuotaManager>> aQuotaManager) {
+  return MakeRefPtr<FlushDirtyOriginInfosOp>(std::move(aQuotaManager));
+}
+
 RefPtr<ResolvableNormalOriginOp<bool>> CreateTemporaryGroupInitializedOp(
     MovingNotNull<RefPtr<QuotaManager>> aQuotaManager,
     const PrincipalMetadata& aPrincipalMetadata) {
@@ -1412,6 +1435,12 @@ nsresult SaveOriginAccessTimeOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
   QM_TRY(
       OkIf(aQuotaManager.IsTemporaryOriginInitializedInternal(mOriginMetadata)),
       NS_ERROR_NOT_INITIALIZED);
+
+  // Taken before the metadata is flattened so that the upsert in
+  // CreateDirectoryMetadata2 writes the row dirty, and held across
+  // UpdateOriginAccessTime below.
+  QM_TRY_UNWRAP(const auto writeLease,
+                aQuotaManager.AcquireWriteLeaseOnIOThread(mOriginMetadata));
 
   auto maybeFullOriginMetadata =
       aQuotaManager.GetFullOriginMetadata(mOriginMetadata);
@@ -2019,6 +2048,26 @@ nsresult PersistentStorageInitializedOp::DoDirectoryWork(
 }
 
 bool PersistentStorageInitializedOp::UnwrapResolveValue() {
+  AssertIsOnOwningThread();
+
+  return mInitialized;
+}
+
+nsresult FlushDirtyOriginInfosOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
+  AssertIsOnIOThread();
+
+  AUTO_PROFILER_LABEL("FlushDirtyOriginInfosOp::DoDirectoryWork", OTHER);
+
+  if (aQuotaManager.IsStorageInitializedInternal() &&
+      aQuotaManager.IsTemporaryStorageInitializedInternal()) {
+    aQuotaManager.FlushDirtyOriginInfos();
+    mInitialized = true;
+  }
+
+  return NS_OK;
+}
+
+bool FlushDirtyOriginInfosOp::UnwrapResolveValue() {
   AssertIsOnOwningThread();
 
   return mInitialized;
@@ -3212,32 +3261,28 @@ RefPtr<BoolPromise> ClearClientOp::OpenDirectory() {
       /* aInitializeOrigins */ false, DirectoryLockCategory::UninitClients);
 }
 
-void ClearClientOp::DeleteFiles(const ClientMetadata& aClientMetadata) {
+Result<Ok, nsresult> ClearClientOp::DeleteFiles(
+    const ClientMetadata& aClientMetadata) {
   AssertIsOnIOThread();
 
-  QM_TRY(
-      MOZ_TO_RESULT(mQuotaManager->AboutToClearOrigins(
-          PersistenceScope::CreateFromValue(aClientMetadata.mPersistenceType),
-          OriginScope::FromOrigin(aClientMetadata),
-          ClientStorageScope::CreateFromClient(aClientMetadata.mClientType))),
-      QM_VOID);
+  QM_TRY(MOZ_TO_RESULT(mQuotaManager->AboutToClearOrigins(
+      PersistenceScope::CreateFromValue(aClientMetadata.mPersistenceType),
+      OriginScope::FromOrigin(aClientMetadata),
+      ClientStorageScope::CreateFromClient(aClientMetadata.mClientType))));
 
-  QM_TRY_INSPECT(const auto& directory,
-                 mQuotaManager->GetOriginDirectory(aClientMetadata), QM_VOID);
+  QM_TRY_INSPECT(const auto& originDirectory,
+                 mQuotaManager->GetOriginDirectory(aClientMetadata));
 
-  QM_TRY(MOZ_TO_RESULT(directory->Append(
-             Client::TypeToString(aClientMetadata.mClientType))),
-         QM_VOID);
+  QM_TRY_INSPECT(
+      const auto& clientDirectory,
+      CloneFileAndAppend(*originDirectory,
+                         Client::TypeToString(aClientMetadata.mClientType)));
 
   QM_TRY_INSPECT(const bool& exists,
-                 MOZ_TO_RESULT_INVOKE_MEMBER(directory, Exists), QM_VOID);
+                 MOZ_TO_RESULT_INVOKE_MEMBER(clientDirectory, Exists));
   if (!exists) {
-    return;
+    return Ok{};
   }
-
-  QM_TRY(MOZ_TO_RESULT(directory->Remove(true)), QM_VOID);
-
-  mClientMetadataArray.AppendElement(aClientMetadata);
 
   const bool initialized =
       aClientMetadata.mPersistenceType == PERSISTENCE_TYPE_PERSISTENT
@@ -3245,17 +3290,41 @@ void ClearClientOp::DeleteFiles(const ClientMetadata& aClientMetadata) {
                 aClientMetadata.mOrigin)
           : mQuotaManager->IsTemporaryStorageInitializedInternal();
 
-  if (!initialized) {
-    return;
+  // The client's usage is reset once its directory is gone, so the dirty flag
+  // has to be on disk before the removal starts.
+  const bool hasOriginInfo =
+      IsBestEffortPersistenceType(aClientMetadata.mPersistenceType) &&
+      initialized &&
+      mQuotaManager->IsTemporaryOriginInitializedInternal(aClientMetadata);
+
+  WriteLease writeLease;
+  if (hasOriginInfo) {
+    QM_TRY_UNWRAP(writeLease,
+                  mQuotaManager->AcquireWriteLeaseOnIOThread(aClientMetadata));
+  } else if (IsBestEffortPersistenceType(aClientMetadata.mPersistenceType)) {
+    // The origin has no OriginInfo in memory, so the client's usage lives
+    // only in its storage database row. Zero it there before the removal so
+    // a crash in between leaves a row that gets rescanned.
+    mQuotaManager->ResetUsageForClient(aClientMetadata);
   }
 
-  if (aClientMetadata.mPersistenceType != PERSISTENCE_TYPE_PERSISTENT) {
+  QM_TRY(MOZ_TO_RESULT(clientDirectory->Remove(true)));
+
+  mClientMetadataArray.AppendElement(aClientMetadata);
+
+  if (!initialized) {
+    return Ok{};
+  }
+
+  if (hasOriginInfo) {
     mQuotaManager->ResetUsageForClient(aClientMetadata);
   }
 
   mQuotaManager->OriginClearCompleted(
       aClientMetadata,
       ClientStorageScope::CreateFromClient(aClientMetadata.mClientType));
+
+  return Ok{};
 }
 
 nsresult ClearClientOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
@@ -3265,18 +3334,21 @@ nsresult ClearClientOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
   AUTO_PROFILER_LABEL("ClearClientOp::DoDirectoryWork", OTHER);
 
   if (mPersistenceScope.IsNull()) {
+    nsresult firstError = NS_OK;
     for (const PersistenceType type : kAllPersistenceTypes) {
-      DeleteFiles(ClientMetadata(OriginMetadata(mPrincipalMetadata, type),
-                                 mClientType));
+      auto result = DeleteFiles(ClientMetadata(
+          OriginMetadata(mPrincipalMetadata, type), mClientType));
+      if (result.isErr() && NS_SUCCEEDED(firstError)) {
+        firstError = result.unwrapErr();
+      }
     }
-  } else {
-    MOZ_ASSERT(mPersistenceScope.IsValue());
-
-    DeleteFiles(ClientMetadata(
-        OriginMetadata(mPrincipalMetadata, mPersistenceScope.GetValue()),
-        mClientType));
+    return firstError;
   }
 
+  MOZ_ASSERT(mPersistenceScope.IsValue());
+  QM_TRY(DeleteFiles(ClientMetadata(
+      OriginMetadata(mPrincipalMetadata, mPersistenceScope.GetValue()),
+      mClientType)));
   return NS_OK;
 }
 
@@ -3730,6 +3802,7 @@ nsresult PersistOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
               });
 
           metadata.mPersisted = true;
+          metadata.mDirty = true;
           return metadata;
         }
       }
@@ -3765,6 +3838,19 @@ nsresult PersistOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
         // exists and it needs to be updated because the origin directory has
         // been just created.
 
+        aQuotaManager.WithOriginInfo(
+            originMetadata,
+            [dirty = fullOriginMetadata.mDirty](const auto& originInfo) {
+              originInfo->LockedClearCacheRowStale();
+              if (dirty) {
+                originInfo->LockedMarkDirtyOnDisk();
+              }
+            });
+
+        QM_TRY_UNWRAP(
+            const auto writeLease,
+            aQuotaManager.AcquireWriteLeaseOnIOThread(originMetadata));
+
         aQuotaManager.PersistOrigin(originMetadata);
       } else {
         // In this case, we have a temporary origin which hasn't been
@@ -3772,6 +3858,12 @@ nsresult PersistOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
         // origin directory has been just created.
 
         aQuotaManager.InitQuotaForOrigin(fullOriginMetadata);
+
+        // CreateDirectoryMetadata2 already upserted the row.
+        aQuotaManager.WithOriginInfo(originMetadata,
+                                     [](const auto& originInfo) {
+                                       originInfo->LockedClearCacheRowStale();
+                                     });
       }
     }
   } else {
@@ -3803,14 +3895,35 @@ nsresult PersistOp::DoDirectoryWork(QuotaManager& aQuotaManager) {
 
       fullOriginMetadata.mPersisted = true;
 
+      // If the OriginInfo exists it is updated below, so take the lease first
+      // and have the upsert write the row dirty instead of clobbering the
+      // flag the lease just recorded.
+      const bool originInitialized =
+          aQuotaManager.IsTemporaryStorageInitializedInternal() &&
+          aQuotaManager.IsTemporaryOriginInitializedInternal(originMetadata);
+
+      WriteLease writeLease;
+      if (originInitialized) {
+        QM_TRY_UNWRAP(writeLease, aQuotaManager.AcquireWriteLeaseOnIOThread(
+                                      originMetadata));
+        fullOriginMetadata.mDirty = true;
+      }
+
       // Rewrite .metadata-v2 so the persisted flag survives DB loss,
       // and upsert the DB row.
       QM_TRY(MOZ_TO_RESULT(aQuotaManager.CreateDirectoryMetadata2(
           *directory, fullOriginMetadata)));
 
-      // Directory metadata has been successfully updated.
-      // Update OriginInfo too if temporary storage was already initialized.
-      if (aQuotaManager.IsTemporaryStorageInitializedInternal()) {
+      if (originInitialized) {
+        aQuotaManager.WithOriginInfo(
+            originMetadata,
+            [dirty = fullOriginMetadata.mDirty](const auto& originInfo) {
+              originInfo->LockedClearCacheRowStale();
+              if (dirty) {
+                originInfo->LockedMarkDirtyOnDisk();
+              }
+            });
+
         aQuotaManager.PersistOrigin(originMetadata);
       }
     }

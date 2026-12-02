@@ -4,6 +4,7 @@
 
 package mozilla.components.feature.pictureinpicture
 
+import android.util.Rational
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.test.StandardTestDispatcher
 import mozilla.components.browser.state.action.BrowserAction
@@ -13,10 +14,16 @@ import mozilla.components.browser.state.state.createTab
 import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.EngineView
+import mozilla.components.concept.engine.media.PictureInPictureVideoDetails
+import mozilla.components.feature.pictureinpicture.PictureInPictureSessionFeature.Companion.aspectRatioFor
+import mozilla.components.support.base.Component
+import mozilla.components.support.base.facts.Action
+import mozilla.components.support.base.facts.processor.CollectionProcessor
 import mozilla.components.support.test.middleware.CaptureActionsMiddleware
 import mozilla.components.support.test.mock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.never
@@ -42,6 +49,7 @@ class PictureInPictureSessionFeatureTest {
         )
     private var videoGoneCount = 0
     private val returnedTabIds = mutableListOf<String>()
+    private var isAppInForeground = false
     private val feature =
         PictureInPictureSessionFeature(
             store = store,
@@ -50,6 +58,7 @@ class PictureInPictureSessionFeatureTest {
             onVideoGone = { videoGoneCount++ },
             onReturnToTab = { returnedTabIds.add(it) },
             pictureInPictureUseCases = PictureInPictureUseCases(store),
+            isAppInForeground = { isAppInForeground },
         )
 
     @Test
@@ -214,14 +223,75 @@ class PictureInPictureSessionFeatureTest {
         assertEquals(emptyList<String>(), returnedTabIds)
     }
 
+    @Test
+    fun `GIVEN a session is rendered WHEN the activity leaves picture-in-picture mode THEN the expand fact is emitted`() {
+        request("tab")
+        enter("tab", mock())
+        isAppInForeground = true
+        feature.onPictureInPictureModeChanged(true)
+
+        CollectionProcessor.withFactCollection { facts ->
+            feature.onPictureInPictureModeChanged(false)
+
+            assertEquals(1, facts.size)
+            assertEquals(Component.FEATURE_PICTUREINPICTURE, facts[0].component)
+            assertEquals(Action.CLICK, facts[0].action)
+            assertEquals(PictureInPictureFacts.Items.WINDOW, facts[0].item)
+            assertEquals(true, facts[0].metadata?.get(PictureInPictureFacts.MetadataKeys.APP_FOREGROUND))
+        }
+    }
+
+    @Test
+    fun `GIVEN the feature stopped WHEN the activity leaves picture-in-picture mode THEN no fact is emitted`() {
+        request("tab")
+        enter("tab", mock())
+        feature.onPictureInPictureModeChanged(true)
+        feature.stop()
+
+        CollectionProcessor.withFactCollection { facts ->
+            feature.onPictureInPictureModeChanged(false)
+
+            assertTrue(facts.isEmpty())
+        }
+    }
+
     private fun request(tabId: String) {
         store.dispatch(PictureInPictureAction.RequestAction(tabId))
         feature.start()
         testDispatcher.scheduler.advanceUntilIdle()
     }
 
+    @Test
+    fun `GIVEN a video size within the allowed range WHEN aspectRatioFor is called THEN it returns the video ratio`() {
+        assertEquals(Rational(16, 9), aspectRatioFor(1920, 1080))
+        assertEquals(Rational(9, 16), aspectRatioFor(1080, 1920))
+        assertEquals(Rational(1, 1), aspectRatioFor(500, 500))
+    }
+
+    @Test
+    fun `GIVEN a video size at the limits WHEN aspectRatioFor is called THEN it returns the limits`() {
+        assertEquals(Rational(239, 100), aspectRatioFor(2390, 1000))
+        assertEquals(Rational(100, 239), aspectRatioFor(1000, 2390))
+    }
+
+    @Test
+    fun `GIVEN a video wider than allowed WHEN aspectRatioFor is called THEN it returns the maximum ratio`() {
+        assertEquals(Rational(239, 100), aspectRatioFor(4000, 1000))
+    }
+
+    @Test
+    fun `GIVEN a video taller than allowed WHEN aspectRatioFor is called THEN it returns the minimum ratio`() {
+        assertEquals(Rational(100, 239), aspectRatioFor(1000, 4000))
+    }
+
     private fun enter(tabId: String, engineSession: EngineSession) {
-        store.dispatch(PictureInPictureAction.EnterAction(tabId, engineSession))
+        store.dispatch(
+            PictureInPictureAction.EnterAction(
+                tabId,
+                engineSession,
+                PictureInPictureVideoDetails(videoWidth = 1920, videoHeight = 1080),
+            )
+        )
         testDispatcher.scheduler.advanceUntilIdle()
     }
 }

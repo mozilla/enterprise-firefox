@@ -84,6 +84,7 @@ class VpnMenuItemProviderTest {
             expectedItem(
                 badgeTextRes = R.string.preferences_ip_protection_on,
                 badgeState = MenuItemState.ACTIVE,
+                state = MenuItemState.ACTIVE,
             ),
             provider.itemsFlow.value.single(),
         )
@@ -103,7 +104,7 @@ class VpnMenuItemProviderTest {
             val provider = provider(store)
 
             assertEquals(
-                expectedItem(badgeTextRes = R.string.ip_protection_menu_try_vpn_cta, role = Button),
+                expectedItem(badgeTextRes = R.string.ip_protection_menu_try_vpn_cta_2, role = Button),
                 provider.itemsFlow.value.single(),
             )
         }

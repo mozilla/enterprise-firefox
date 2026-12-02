@@ -67,6 +67,8 @@ run-if = [
 
 ["test_clearStoragesForClient.js"]
 
+["test_clearStoragesForClient_originNotInMemory.js"]
+
 ["test_clearStoragesForOriginAttributesPattern.js"]
 
 ["test_clearStoragesForOriginPrefix.js"]
@@ -162,6 +164,8 @@ skip-if = [
 
 ["test_persist_groupLimit.js"]
 
+["test_persist_originNotInMemory.js"]
+
 ["test_quotaClientInteractions.js"]
 
 ["test_quotaUtilsService.js"]
@@ -251,3 +255,6 @@ prefs = ["security.storage.encryption.sqlite.enabled=false"]
 support-files = ["unsetLastAccessTime_profile.zip"]
 
 ["test_validOrigins.js"]
+
+["test_writeLeaseMutations.js"]
+requesttimeoutfactor = 4 # One-minute polling budget plus setup and cleanup.

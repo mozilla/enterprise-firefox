@@ -3,9 +3,6 @@ prefs = [
   # The Create AI Tab menus open a chat in a background tab, which can
   # otherwise take the preloaded new tab page.
   "browser.newtab.preload=false",
-  # head.js sets this only during each test; model requests from the Smart
-  # Window new tab page outside one, as in verify reruns, must stay local too.
-  "browser.smartwindow.endpoint=http://localhost:0/v1",
 ]
 support-files = [
   "head.js",
@@ -34,6 +31,11 @@ support-files = [
 ]
 ["browser_aitab_sidebar.js"]
 support-files = ["!/browser/components/aiwindow/ui/test/browser/head.js"]
+["browser_aitab_table_images.js"]
+support-files = [
+  "!/browser/components/aiwindow/ui/test/browser/test_aitab_table.mjs",
+  "!/browser/components/aiwindow/ui/test/browser/test_aitab_table_page.html",
+]
 ["browser_aitab_tab_menu_triggers.js"]
 support-files = [
   "!/browser/components/aiwindow/ui/test/browser/head.js",

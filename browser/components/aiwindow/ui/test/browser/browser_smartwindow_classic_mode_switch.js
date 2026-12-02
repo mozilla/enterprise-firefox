@@ -16,7 +16,6 @@ add_setup(async function setup() {
     set: [
       ["browser.search.suggest.enabled", false],
       ["browser.urlbar.suggest.searches", false],
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.sidebar.openByDefault", true],
       ["ui.prefersReducedMotion", 1],
     ],
@@ -86,8 +85,7 @@ add_task(async function test_classic_mode_disables_tab_state_events() {
     await promiseNavigateAndLoad(win.gBrowser.selectedBrowser, "about:blank");
 
     await BrowserTestUtils.closeWindow(win);
-    await mockEngineManager.rejectAllRequests();
-    mockEngineManager.cleanupMocks();
+    await mockEngineManager.cleanupMocks();
   }
 });
 

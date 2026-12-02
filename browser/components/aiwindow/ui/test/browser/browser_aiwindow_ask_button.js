@@ -20,7 +20,6 @@ add_setup(async function setup() {
     set: [
       ["browser.search.suggest.enabled", false],
       ["browser.urlbar.suggest.searches", false],
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.firstrun.hasCompleted", true],
     ],
   });
@@ -306,7 +305,6 @@ add_task(async function test_sidebar_close_button() {
     );
   } finally {
     await BrowserTestUtils.closeWindow(win);
-    await mockEngineManager.rejectAllRequests();
-    mockEngineManager.cleanupMocks();
+    await mockEngineManager.cleanupMocks();
   }
 });

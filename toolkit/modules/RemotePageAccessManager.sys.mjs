@@ -98,7 +98,10 @@ export let RemotePageAccessManager = {
       RPMSetPref: ["browser.aboutpdf.promo.dismissed"],
     },
     "about:keyboard": {
-      RPMAddMessageListener: ["CustomKeys:CapturedKey"],
+      RPMAddMessageListener: [
+        "CustomKeys:CapturedKey",
+        "CustomKeys:KeyChanged",
+      ],
       RPMGetFormatURLPref: ["app.support.baseURL"],
       RPMSendAsyncMessage: ["CustomKeys:CaptureKey"],
       RPMSendQuery: [

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #include "MathMLTextRunFactory.h"
 #include "PresShellInlines.h"
@@ -37,6 +38,7 @@
 #include "mozilla/dom/CharacterDataBuffer.h"
 #include "mozilla/dom/PerformanceMainThread.h"
 #include "mozilla/dom/Range.h"
+#include "mozilla/dom/Selection.h"
 #include "mozilla/gfx/2D.h"
 #include "mozilla/intl/Bidi.h"
 #include "mozilla/intl/Segmenter.h"
@@ -1992,6 +1994,44 @@ static nscoord ResolveLetterSpacing(nsIFrame* aFrame,
       [&] { return aFrame->StyleFont()->mSize.ToAppUnits(); });
 }
 
+static bool CanTrimLetterSpacingAtEnd(const nsIFrame* aFrame) {
+  return StaticPrefs::layout_css_letter_spacing_trim_end() &&
+         !aFrame->Style()->IsTextCombined() && !aFrame->IsInSVGTextSubtree();
+}
+
+// Divides letter-spacing between the sides of a character according to the
+// letter-spacing model in use:
+//   0 - Gecko legacy model, spacing added to trailing side of letter
+//   1 - WebKit/Blink-compatible, spacing added to right-hand side
+//   2 - Symmetrical spacing, half added to each side
+// Returns the spacing {before, after} the character in text-run order.
+static std::pair<nscoord, nscoord> SplitLetterSpacing(nscoord aSpacing,
+                                                      bool aIsRTL) {
+  switch (StaticPrefs::layout_css_letter_spacing_model()) {
+    default:  // use Gecko legacy behavior if pref value is unknown
+    case 0:
+      return {0, aSpacing};
+    case 1:
+      if (aIsRTL) {
+        return {aSpacing, 0};
+      }
+      return {0, aSpacing};
+    case 2: {
+      nscoord before = NSToCoordRound(aSpacing * 0.5);
+      return {before, aSpacing - before};
+    }
+  }
+}
+
+// The letter-spacing on the leading side of a hyphen added at a soft break.
+// Together with the spacing on the trailing side of the preceding character it
+// separates the hyphen from that character.
+static nscoord HyphenLeadingLetterSpacing(nsIFrame* aFrame, bool aIsRTL) {
+  return SplitLetterSpacing(ResolveLetterSpacing(aFrame, *aFrame->StyleText()),
+                            aIsRTL)
+      .first;
+}
+
 // This function converts non-coord values (e.g. percentages) to nscoord.
 static nscoord ResolveWordSpacing(nsIFrame* aFrame,
                                   const nsStyleText& aStyleText) {
@@ -2357,7 +2397,8 @@ static already_AddRefed<DrawTarget> CreateReferenceDrawTarget(
 }
 
 static already_AddRefed<gfxTextRun> GetHyphenTextRun(nsTextFrame* aTextFrame,
-                                                     DrawTarget* aDrawTarget) {
+                                                     DrawTarget* aDrawTarget,
+                                                     bool aIsRTL) {
   RefPtr<DrawTarget> dt = aDrawTarget;
   if (!dt) {
     dt = CreateReferenceDrawTarget(aTextFrame);
@@ -2373,9 +2414,10 @@ static already_AddRefed<gfxTextRun> GetHyphenTextRun(nsTextFrame* aTextFrame,
   const auto& hyphenateChar = aTextFrame->StyleText()->mHyphenateCharacter;
   gfx::ShapedTextFlags flags =
       nsLayoutUtils::GetTextRunOrientFlagsForStyle(aTextFrame->Style());
-  // Make the directionality of the hyphen run (in case it is multi-char) match
-  // the text frame.
-  if (aTextFrame->GetWritingMode().IsBidiRTL()) {
+  // Make the directionality of the hyphen run match that of the text run it
+  // follows, which may differ from the frame's direction in bidi text; this
+  // determines which side of its origin the hyphen is drawn on.
+  if (aIsRTL) {
     flags |= gfx::ShapedTextFlags::TEXT_IS_RTL;
   }
   if (hyphenateChar.IsAuto()) {
@@ -4126,6 +4168,21 @@ static bool HasCJKGlyphRun(const gfxTextRun* aTextRun) {
   return false;
 }
 
+bool nsTextFrame::PropertyProvider::CanAddLetterSpacingAfter(
+    uint32_t aSkippedOffset, int32_t aClusterFloor) const {
+  if (!CanAddSpacingAfter(mTextRun, aSkippedOffset,
+                          mTextStyle->NewlineIsSignificant(mFrame))) {
+    return false;
+  }
+  // End of a cluster, not in a ligature: letter-spacing can go after it,
+  // unless the base char of the cluster belongs to a cursive script.
+  gfxSkipCharsIterator iter(mStart);
+  iter.SetSkippedOffset(aSkippedOffset);
+  FindClusterStart(mTextRun, aClusterFloor, &iter);
+  return !intl::UnicodeProperties::IsCursiveScript(
+      mCharacterDataBuffer.ScalarValueAt(iter.GetOriginalOffset()));
+}
+
 bool nsTextFrame::PropertyProvider::GetSpacingInternal(Range aRange,
                                                        Spacing* aSpacing,
                                                        bool aIgnoreTabs) const {
@@ -4146,31 +4203,8 @@ bool nsTextFrame::PropertyProvider::GetSpacingInternal(Range aRange,
   // spacing.
   if (mWordSpacing || mLetterSpacing || mTextAutospace) {
     bool newlineIsSignificant = mTextStyle->NewlineIsSignificant(mFrame);
-    // Which letter-spacing model are we using?
-    //   0 - Gecko legacy model, spacing added to trailing side of letter
-    //   1 - WebKit/Blink-compatible, spacing added to right-hand side
-    //   2 - Symmetrical spacing, half added to each side
-    nscoord before, after;
-    switch (StaticPrefs::layout_css_letter_spacing_model()) {
-      default:  // use Gecko legacy behavior if pref value is unknown
-      case 0:
-        before = 0;
-        after = mLetterSpacing;
-        break;
-      case 1:
-        if (mTextRun->IsRightToLeft()) {
-          before = mLetterSpacing;
-          after = 0;
-        } else {
-          before = 0;
-          after = mLetterSpacing;
-        }
-        break;
-      case 2:
-        before = NSToCoordRound(mLetterSpacing * 0.5);
-        after = mLetterSpacing - before;
-        break;
-    }
+    auto [before, after] =
+        SplitLetterSpacing(mLetterSpacing, mTextRun->IsRightToLeft());
 
     // Find our offset into the original+transformed string
     gfxSkipCharsIterator start(mStart);
@@ -4239,18 +4273,11 @@ bool nsTextFrame::PropertyProvider::GetSpacingInternal(Range aRange,
             !intl::UnicodeProperties::IsCursiveScript(currScalar())) {
           aSpacing[runOffsetInSubstring + i].mBefore += before;
         }
-        if (after != 0 &&
-            CanAddSpacingAfter(mTextRun, run.GetSkippedOffset() + i,
-                               newlineIsSignificant)) {
-          // End of a cluster, not in a ligature: put letter-spacing after it,
-          // unless the base char of the cluster belonged to a cursive script.
-          iter.SetSkippedOffset(run.GetSkippedOffset() + i);
-          FindClusterStart(mTextRun, run.GetOriginalOffset(), &iter);
-          char32_t baseChar =
-              mCharacterDataBuffer.ScalarValueAt(iter.GetOriginalOffset());
-          if (!intl::UnicodeProperties::IsCursiveScript(baseChar)) {
-            aSpacing[runOffsetInSubstring + i].mAfter += after;
-          }
+        // Any letter-spacing after the last character of the line is trimmed.
+        if (after != 0 && run.GetSkippedOffset() + i + 1 != mEndOfLineOffset &&
+            CanAddLetterSpacingAfter(run.GetSkippedOffset() + i,
+                                     run.GetOriginalOffset())) {
+          aSpacing[runOffsetInSubstring + i].mAfter += after;
         }
         if (mWordSpacing && IsCSSWordSpacingSpace(mCharacterDataBuffer,
                                                   i + run.GetOriginalOffset(),
@@ -4431,7 +4458,8 @@ gfxFloat nsTextFrame::PropertyProvider::GetHyphenWidth() const {
     if (hyphenateChar.IsAuto()) {
       mHyphenWidth = GetFontGroup()->GetHyphenWidth(this);
     } else {
-      RefPtr<gfxTextRun> hyphRun = GetHyphenTextRun(mFrame, nullptr);
+      RefPtr<gfxTextRun> hyphRun =
+          GetHyphenTextRun(mFrame, nullptr, mTextRun->IsRightToLeft());
       mHyphenWidth = hyphRun ? hyphRun->GetAdvanceWidth() : 0;
     }
   }
@@ -4543,6 +4571,55 @@ bool nsTextFrame::PropertyProvider::GetSourceText(Range aRange,
   return true;
 }
 
+nscoord nsTextFrame::PropertyProvider::TrimmableLetterSpacingAtEnd() const {
+  if (!mLetterSpacing || !CanTrimLetterSpacingAtEnd(mFrame)) {
+    return 0;
+  }
+  return SplitLetterSpacing(mLetterSpacing, mTextRun->IsRightToLeft()).second;
+}
+
+uint32_t nsTextFrame::PropertyProvider::ExcludeTerminalNewline(
+    uint32_t aEnd) const {
+  if (aEnd > mStart.GetSkippedOffset() &&
+      mTextStyle->NewlineIsSignificant(mFrame) &&
+      mTextRun->CharIsNewline(aEnd - 1)) {
+    return aEnd - 1;
+  }
+  return aEnd;
+}
+
+nscoord nsTextFrame::PropertyProvider::GetTrimmedLetterSpacingAtEnd(
+    uint32_t aEnd) const {
+  const nscoord trimmable = TrimmableLetterSpacingAtEnd();
+  if (!trimmable) {
+    return 0;
+  }
+  aEnd = ExcludeTerminalNewline(aEnd);
+  if (aEnd <= mStart.GetSkippedOffset()) {
+    return 0;
+  }
+  return CanAddLetterSpacingAfter(aEnd - 1, mStart.GetOriginalOffset())
+             ? trimmable
+             : 0;
+}
+
+uint32_t nsTextFrame::PropertyProvider::EndOfTrimmedText() const {
+  nsTextFrame::TrimmedOffsets trimmed =
+      mFrame->GetTrimmedOffsets(mCharacterDataBuffer);
+  gfxSkipCharsIterator end(mStart);
+  end.SetOriginalOffset(trimmed.GetEnd());
+  return end.GetSkippedOffset();
+}
+
+void nsTextFrame::PropertyProvider::InitEndOfLineOffset() {
+  if (!mFrame->HasAnyStateBits(TEXT_END_OF_LINE) ||
+      mFrame->HasAnyStateBits(TEXT_HYPHEN_BREAK) ||
+      !TrimmableLetterSpacingAtEnd()) {
+    return;
+  }
+  mEndOfLineOffset = ExcludeTerminalNewline(EndOfTrimmedText());
+}
+
 void nsTextFrame::PropertyProvider::InitializeForDisplay(bool aTrimAfter) {
   nsTextFrame::TrimmedOffsets trimmed = mFrame->GetTrimmedOffsets(
       mCharacterDataBuffer,
@@ -4553,6 +4630,7 @@ void nsTextFrame::PropertyProvider::InitializeForDisplay(bool aTrimAfter) {
   if (mFrame->HasAnyStateBits(TEXT_START_OF_LINE)) {
     mStartOfLineOffset = mStart.GetSkippedOffset();
   }
+  InitEndOfLineOffset();
   SetupJustificationSpacing(true);
 }
 
@@ -4564,6 +4642,7 @@ void nsTextFrame::PropertyProvider::InitializeForMeasure() {
   if (mFrame->HasAnyStateBits(TEXT_START_OF_LINE)) {
     mStartOfLineOffset = mStart.GetSkippedOffset();
   }
+  InitEndOfLineOffset();
   SetupJustificationSpacing(false);
 }
 
@@ -5327,12 +5406,17 @@ void nsTextFrame::BuildDisplayList(nsDisplayListBuilder* aBuilder,
 }
 
 UniquePtr<SelectionDetails> nsTextFrame::GetSelectionDetails() {
+  return GetSelectionDetails(GetContentLength());
+}
+
+UniquePtr<SelectionDetails> nsTextFrame::GetSelectionDetails(
+    int32_t aContentLength) {
   const nsFrameSelection* frameSelection = GetConstFrameSelection();
   if (frameSelection->IsInTableSelectionMode()) {
     return nullptr;
   }
   UniquePtr<SelectionDetails> details = frameSelection->LookUpSelection(
-      mContent, GetContentOffset(), GetContentLength(),
+      mContent, GetContentOffset(), aContentLength,
       // We don't want to paint text as selected if this is not selectable.
       // Note if this is editable, this is always treated as selectable, i.e.,
       // if `user-select` is specified to `none` so that we never stop painting
@@ -6120,12 +6204,10 @@ static bool ComputeDecorationInset(
   return true;
 }
 
-void nsTextFrame::UnionAdditionalOverflow(nsPresContext* aPresContext,
-                                          nsIFrame* aBlock,
-                                          PropertyProvider& aProvider,
-                                          nsRect* aInkOverflowRect,
-                                          bool aIncludeTextDecorations,
-                                          bool aIncludeShadows) {
+void nsTextFrame::UnionAdditionalOverflow(
+    nsPresContext* aPresContext, nsIFrame* aBlock, PropertyProvider& aProvider,
+    int32_t aContentLength, nsRect* aInkOverflowRect,
+    bool aIncludeTextDecorations, bool aIncludeShadows) {
   const WritingMode wm = GetWritingMode();
   bool verticalRun = mTextRun->IsVertical();
   const gfxFloat appUnitsPerDevUnit = aPresContext->AppUnitsPerDevPixel();
@@ -6312,10 +6394,24 @@ void nsTextFrame::UnionAdditionalOverflow(nsPresContext* aPresContext,
         nsLayoutUtils::GetTextShadowRectsUnion(*aInkOverflowRect, this);
   }
 
-  // When this frame is not selected, the text-decoration area must be in
-  // frame bounds.
-  if (!IsSelected() ||
-      !CombineSelectionUnderlineRect(aPresContext, *aInkOverflowRect)) {
+  // When this frame is not selected by a selection that can draw decorations,
+  // the text-decoration area must be in frame bounds. The cached selection
+  // state can't tell which selections select this frame, so only a cached
+  // "not selected" answers this.
+  const bool isSelected =
+      mContent->IsMaybeSelected() &&
+      !(aContentLength == GetContentLength() &&
+        mIsSelected == SelectionState::NotSelected) &&
+      mContent->IsSelected(
+          mContentOffset, mContentOffset + aContentLength,
+          PresShell()->GetSelectionNodeCache(),
+          [&](const Selection& aSelection) {
+            return SelectionMayDrawDecorations(
+                aSelection.Type(),
+                aSelection.HighlightSelectionData().mHighlightName);
+          });
+  if (!isSelected || !CombineSelectionUnderlineRect(
+                         aPresContext, aContentLength, *aInkOverflowRect)) {
     return;
   }
   AddStateBits(TEXT_SELECTION_UNDERLINE_OVERFLOWED);
@@ -6347,6 +6443,40 @@ static constexpr SelectionTypeMask kSelectionTypesWithDecorations =
     ToSelectionTypeMask(SelectionType::eIMESelectedRawClause) |
     ToSelectionTypeMask(SelectionType::eIMEConvertedClause) |
     ToSelectionTypeMask(SelectionType::eIMESelectedClause);
+
+// The selection types whose decorations come from a pseudo-element style
+// (::selection, ::target-text and ::highlight()).
+static constexpr SelectionTypeMask kSelectionTypesWithPseudoStyle =
+    ToSelectionTypeMask(SelectionType::eNormal) |
+    ToSelectionTypeMask(SelectionType::eTargetText) |
+    ToSelectionTypeMask(SelectionType::eHighlight);
+
+already_AddRefed<ComputedStyle> nsTextFrame::ComputeSelectionPseudoStyle(
+    SelectionType aSelectionType, nsAtom* aHighlightName) {
+  switch (aSelectionType) {
+    case SelectionType::eHighlight:
+      return ComputeHighlightSelectionStyle(aHighlightName);
+    case SelectionType::eTargetText:
+      return ComputeTargetTextStyle();
+    case SelectionType::eNormal: {
+      int16_t unusedFlags = 0;
+      return ComputeSelectionStyle(GetSelectionStatus(&unusedFlags));
+    }
+    default:
+      MOZ_ASSERT_UNREACHABLE("Selection type without a pseudo-element style");
+      return nullptr;
+  }
+}
+
+bool nsTextFrame::SelectionMayDrawDecorations(SelectionType aSelectionType,
+                                              nsAtom* aHighlightName) {
+  if (ToSelectionTypeMask(aSelectionType) & kSelectionTypesWithPseudoStyle) {
+    RefPtr<ComputedStyle> style =
+        ComputeSelectionPseudoStyle(aSelectionType, aHighlightName);
+    return style && style->HasTextDecorationLines();
+  }
+  return ToSelectionTypeMask(aSelectionType) & kSelectionTypesWithDecorations;
+}
 
 /* static */
 gfxFloat nsTextFrame::ComputeSelectionUnderlineHeight(
@@ -6899,7 +7029,8 @@ static void AddHyphenToMetrics(nsTextFrame* aTextFrame, bool aIsRightToLeft,
                                gfxFont::BoundingBoxType aBoundingBoxType,
                                DrawTarget* aDrawTarget) {
   // Fix up metrics to include hyphen
-  RefPtr<gfxTextRun> hyphenTextRun = GetHyphenTextRun(aTextFrame, aDrawTarget);
+  RefPtr<gfxTextRun> hyphenTextRun =
+      GetHyphenTextRun(aTextFrame, aDrawTarget, aIsRightToLeft);
   if (!hyphenTextRun) {
     return;
   }
@@ -6908,6 +7039,13 @@ static void AddHyphenToMetrics(nsTextFrame* aTextFrame, bool aIsRightToLeft,
       hyphenTextRun->MeasureText(aBoundingBoxType, aDrawTarget);
   if (aTextFrame->GetWritingMode().IsLineInverted()) {
     hyphenMetrics.mBoundingBox.y = -hyphenMetrics.mBoundingBox.YMost();
+  }
+  if (nscoord leading =
+          HyphenLeadingLetterSpacing(aTextFrame, aIsRightToLeft)) {
+    hyphenMetrics.mAdvanceWidth += leading;
+    if (!aIsRightToLeft) {
+      hyphenMetrics.mBoundingBox.x += leading;
+    }
   }
   aMetrics->CombineWith(hyphenMetrics, aIsRightToLeft);
 }
@@ -8038,13 +8176,17 @@ void nsTextFrame::DrawTextRun(Range aRange, const gfx::Point& aTextBaselinePt,
     DrawTextRunParams params = aParams;
     params.provider = nullptr;
     params.advanceWidth = nullptr;
-    RefPtr<gfxTextRun> hyphenTextRun = GetHyphenTextRun(this, nullptr);
+    RefPtr<gfxTextRun> hyphenTextRun =
+        GetHyphenTextRun(this, nullptr, mTextRun->IsRightToLeft());
     if (hyphenTextRun) {
       gfx::Point p(aTextBaselinePt);
       bool vertical = GetWritingMode().IsVertical();
       // For right-to-left text runs, the soft-hyphen is positioned at the left
       // of the text.
-      float shift = mTextRun->GetDirection() * (*aParams.advanceWidth);
+      float shift =
+          mTextRun->GetDirection() *
+          (*aParams.advanceWidth +
+           HyphenLeadingLetterSpacing(this, mTextRun->IsRightToLeft()));
       if (vertical) {
         p.y += shift;
       } else {
@@ -8475,6 +8617,7 @@ nsIFrame::ContentOffsets nsTextFrame::GetCharacterOffsetAtFramePointInternal(
 }
 
 bool nsTextFrame::CombineSelectionUnderlineRect(nsPresContext* aPresContext,
+                                                int32_t aContentLength,
                                                 nsRect& aRect) {
   if (aRect.IsEmpty()) {
     return false;
@@ -8510,7 +8653,7 @@ bool nsTextFrame::CombineSelectionUnderlineRect(nsPresContext* aPresContext,
     params.sidewaysLeft = false;
   }
 
-  UniquePtr<SelectionDetails> details = GetSelectionDetails();
+  UniquePtr<SelectionDetails> details = GetSelectionDetails(aContentLength);
   for (SelectionDetails* sd = details.get(); sd; sd = sd->mNext.get()) {
     if (sd->mStart == sd->mEnd ||
         sd->mSelectionType == SelectionType::eInvalid ||
@@ -8523,21 +8666,10 @@ bool nsTextFrame::CombineSelectionUnderlineRect(nsPresContext* aPresContext,
     float relativeSize = 1.f;
     RefPtr<ComputedStyle> style = Style();
 
-    if (sd->mSelectionType == SelectionType::eNormal ||
-        sd->mSelectionType == SelectionType::eTargetText ||
-        sd->mSelectionType == SelectionType::eHighlight) {
-      style = [&]() {
-        if (sd->mSelectionType == SelectionType::eHighlight) {
-          return ComputeHighlightSelectionStyle(
-              sd->mHighlightData.mHighlightName);
-        }
-        if (sd->mSelectionType == SelectionType::eTargetText) {
-          return ComputeTargetTextStyle();
-        }
-        int16_t unusedFlags = 0;
-        const int16_t selectionStatus = GetSelectionStatus(&unusedFlags);
-        return ComputeSelectionStyle(selectionStatus);
-      }();
+    if (ToSelectionTypeMask(sd->mSelectionType) &
+        kSelectionTypesWithPseudoStyle) {
+      style = ComputeSelectionPseudoStyle(sd->mSelectionType,
+                                          sd->mHighlightData.mHighlightName);
       if (!style || !style->HasTextDecorationLines()) {
         continue;
       }
@@ -8696,7 +8828,8 @@ nsTextFrame* nsTextFrame::FindContinuationForOffset(int32_t aOffset) {
 
 void nsTextFrame::SelectionStateChanged(uint32_t aStart, uint32_t aEnd,
                                         bool aSelected,
-                                        SelectionType aSelectionType) {
+                                        SelectionType aSelectionType,
+                                        nsAtom* aHighlightName) {
   NS_ASSERTION(!GetPrevContinuation(),
                "Should only be called for primary frame");
   DEBUG_VERIFY_NOT_DIRTY(GetStateBits());
@@ -8710,6 +8843,16 @@ void nsTextFrame::SelectionStateChanged(uint32_t aStart, uint32_t aEnd,
 
   nsTextFrame* f = FindContinuationForOffset(aStart);
 
+  // Resolved once a continuation needs it, since it may compute a style.
+  Maybe<bool> mayDrawDecorations;
+  auto MayDrawDecorations = [&] {
+    if (mayDrawDecorations.isNothing()) {
+      mayDrawDecorations.emplace(
+          SelectionMayDrawDecorations(aSelectionType, aHighlightName));
+    }
+    return *mayDrawDecorations;
+  };
+
   nsPresContext* presContext = PresContext();
   while (f && f->GetContentOffset() < int32_t(aEnd)) {
     // We may need to reflow to recompute the overflow area for spellchecking or
@@ -8722,7 +8865,9 @@ void nsTextFrame::SelectionStateChanged(uint32_t aStart, uint32_t aEnd,
           f->HasAnyStateBits(TEXT_SELECTION_UNDERLINE_OVERFLOWED);
       nsRect r(nsPoint(), GetSize());
       if (didHaveOverflowingSelection ||
-          (aSelected && f->CombineSelectionUnderlineRect(presContext, r))) {
+          (aSelected && MayDrawDecorations() &&
+           f->CombineSelectionUnderlineRect(presContext, f->GetContentLength(),
+                                            r))) {
         // TODO(emilio): If we allow text to store changes or so, this could use
         // PostRestyleEvent(..., UpdateOverflow);
         presContext->PresShell()->FrameNeedsReflow(f, IntrinsicDirty::None,
@@ -10006,6 +10151,9 @@ void nsTextFrame::AddInlineMinISizeForFlow(gfxContext* aRenderingContext,
   gfxFloat tabWidth = -1;
   const uint32_t start = FindStartAfterSkippingWhitespace(
       &provider, aData, textStyle, &iter, flowEndInTextRun);
+  if (aData->mAtStartOfLine) {
+    provider.SetStartOfLine(iter);
+  }
 
   // text-combine-upright frame is constantly 1em on inline-axis; but if it has
   // a following sibling with the same style, it contributes nothing.
@@ -10110,9 +10258,16 @@ void nsTextFrame::AddInlineMinISizeForFlow(gfxContext* aRenderingContext,
           nscoord wsWidth = NSToCoordCeilClamped(
               textRun->GetAdvanceWidth(Range(trimStart, wordEnd), &provider));
           aData->mTrailingWhitespace = std::max(0, wsWidth);
+          if (trimStart > wordStart) {
+            aData->mTrailingWhitespace = NSCoordSaturatingAdd(
+                aData->mTrailingWhitespace,
+                provider.GetTrimmedLetterSpacingAtEnd(trimStart));
+          }
         }
       } else {
-        aData->mTrailingWhitespace = 0;
+        aData->mTrailingWhitespace =
+            preformattedTab ? 0
+                            : provider.GetTrimmedLetterSpacingAtEnd(wordEnd);
       }
     }
 
@@ -10153,7 +10308,11 @@ void nsTextFrame::AddInlineMinISizeForFlow(gfxContext* aRenderingContext,
       } else if (wordEnd < flowEndInTextRun && hyphenating &&
                  gfxTextRun::IsOptionalHyphenBreak(
                      hyphBuffer[wordEnd - start])) {
-        aData->OptionallyBreak(NSToCoordRound(provider.GetHyphenWidth()));
+        // The last character is not at the end of the line; the hyphen is.
+        aData->mTrailingWhitespace = 0;
+        aData->OptionallyBreak(
+            NSToCoordRound(provider.GetHyphenWidth() -
+                           provider.TrimmableLetterSpacingAtEnd()));
       } else {
         aData->OptionallyBreak();
       }
@@ -10433,9 +10592,16 @@ void nsTextFrame::AddInlinePrefISizeForFlow(gfxContext* aRenderingContext,
           nscoord wsWidth = NSToCoordCeilClamped(
               textRun->GetAdvanceWidth(Range(trimStart, lineEnd), &provider));
           aData->mTrailingWhitespace = std::max(0, wsWidth);
+          if (trimStart > lineStart) {
+            aData->mTrailingWhitespace = NSCoordSaturatingAdd(
+                aData->mTrailingWhitespace,
+                provider.GetTrimmedLetterSpacingAtEnd(trimStart));
+          }
         }
       } else {
-        aData->mTrailingWhitespace = 0;
+        aData->mTrailingWhitespace =
+            preformattedTab ? 0
+                            : provider.GetTrimmedLetterSpacingAtEnd(lineEnd);
       }
     }
     runAdvance = 0;
@@ -11222,16 +11388,34 @@ void nsTextFrame::ReflowText(nsLineLayout& aLineLayout, nscoord aAvailableWidth,
   } else if (!aLineLayout.LineIsBreakable()) {
     suppressBreak = gfxTextRun::eSuppressInitialBreak;
   }
-  uint32_t transformedCharsFit = mTextRun->BreakAndMeasureText(
-      transformedOffset, transformedLength, HasAnyStateBits(TEXT_START_OF_LINE),
-      availWidth, provider, suppressBreak, boundingBoxType, aDrawTarget,
-      textStyle->WordCanWrap(this), textStyle->WhiteSpaceCanWrap(this),
-      isBreakSpaces,
-      // The following are output parameters:
-      canTrimTrailingWhitespace || whitespaceCanHang ? &trimmableWS : nullptr,
-      textMetrics, usedHyphenation, transformedLastBreak,
-      // In/out
-      breakPriority);
+  // If the text ends the line, the letter-spacing after its last character
+  // will be trimmed, so it does not need to fit.
+  nscoord trimmableLetterSpacing = provider.TrimmableLetterSpacingAtEnd();
+  const gfxBreakPriority initialBreakPriority = breakPriority;
+  uint32_t transformedCharsFit;
+  while (true) {
+    transformedCharsFit = mTextRun->BreakAndMeasureText(
+        transformedOffset, transformedLength,
+        HasAnyStateBits(TEXT_START_OF_LINE),
+        availWidth + trimmableLetterSpacing, provider, suppressBreak,
+        boundingBoxType, aDrawTarget, textStyle->WordCanWrap(this),
+        textStyle->WhiteSpaceCanWrap(this), isBreakSpaces,
+        // The following are output parameters:
+        canTrimTrailingWhitespace || whitespaceCanHang ? &trimmableWS : nullptr,
+        textMetrics, usedHyphenation, transformedLastBreak,
+        // In/out
+        breakPriority);
+    // The credit only applies if letter-spacing was actually added after the
+    // last non-whitespace character that fit; if not, measure again without it.
+    if (!trimmableLetterSpacing || transformedCharsFit <= trimmableWS.mCount ||
+        provider.GetTrimmedLetterSpacingAtEnd(
+            transformedOffset + transformedCharsFit - trimmableWS.mCount)) {
+      break;
+    }
+    trimmableLetterSpacing = 0;
+    breakPriority = initialBreakPriority;
+    trimmableWS = gfxTextRun::TrimmableWS();
+  }
   if (!length && !textMetrics.mAscent && !textMetrics.mDescent) {
     // If we're measuring a zero-length piece of text, update
     // the height manually.
@@ -11331,7 +11515,9 @@ void nsTextFrame::ReflowText(nsLineLayout& aLineLayout, nscoord aAvailableWidth,
   if (!brokeText && lastBreak >= 0) {
     // Since everything fit and no break was forced,
     // record the last break opportunity
-    NS_ASSERTION(textMetrics.mAdvanceWidth - trimmableWS.mAdvance <= availWidth,
+    NS_ASSERTION(textMetrics.mAdvanceWidth - trimmableWS.mAdvance -
+                         trimmableLetterSpacing <=
+                     availWidth,
                  "If the text doesn't fit, and we have a break opportunity, "
                  "why didn't MeasureText use it?");
     MOZ_ASSERT(lastBreak >= offset, "Strange break position");
@@ -11501,7 +11687,8 @@ void nsTextFrame::ReflowText(nsLineLayout& aLineLayout, nscoord aAvailableWidth,
   // because we're guaranteed to do it later
   // (see nsLineLayout::RelativePositionFrames)
   UnionAdditionalOverflow(presContext, aLineLayout.LineContainerFrame(),
-                          provider, &aMetrics.InkOverflow(), false, true);
+                          provider, contentLength, &aMetrics.InkOverflow(),
+                          false, true);
 
   /////////////////////////////////////////////////////////////////////
   // Clean up, update state
@@ -11513,7 +11700,11 @@ void nsTextFrame::ReflowText(nsLineLayout& aLineLayout, nscoord aAvailableWidth,
   // at most one space so there's no way for trimmable width from a previous
   // frame to accumulate with trimmable width from this frame.)
   if (transformedCharsFit > 0) {
-    aLineLayout.SetTrimmableISize(NSToCoordFloor(trimmableWS.mAdvance));
+    gfxFloat trimmable = trimmableWS.mAdvance;
+    if (!usedHyphenation && trimmableWS.mCount < transformedCharsFit) {
+      trimmable += trimmableLetterSpacing;
+    }
+    aLineLayout.SetTrimmableISize(NSToCoordFloor(trimmable));
     AddStateBits(TEXT_HAS_NONCOLLAPSED_CHARACTERS);
   }
   bool breakAfter = forceBreakAfter;
@@ -11716,6 +11907,31 @@ nsTextFrame::TrimOutput nsTextFrame::TrimTrailingWhiteSpace(
   return result;
 }
 
+nscoord nsTextFrame::TrimTrailingLetterSpacing(DrawTarget* aDrawTarget) {
+  // Frames that never got a text run have no content, and must not build one.
+  if (!GetTextRun(nsTextFrame::eInflated) || !GetContentLength() ||
+      HasAnyStateBits(TEXT_HYPHEN_BREAK) || !CanTrimLetterSpacingAtEnd(this)) {
+    return 0;
+  }
+
+  const nsStyleText* textStyle = StyleText();
+  if (!ResolveLetterSpacing(this, *textStyle)) {
+    return 0;
+  }
+
+  gfxSkipCharsIterator start =
+      EnsureTextRun(nsTextFrame::eInflated, aDrawTarget);
+  NS_ENSURE_TRUE(mTextRun, 0);
+
+  AddStateBits(TEXT_END_OF_LINE);
+
+  PropertyProvider provider(mTextRun, textStyle, CharacterDataBuffer(), this,
+                            start, GetContentLength(), nullptr, 0,
+                            nsTextFrame::eInflated,
+                            HasAnyStateBits(TEXT_START_OF_LINE));
+  return provider.GetTrimmedLetterSpacingAtEnd(provider.EndOfTrimmedText());
+}
+
 OverflowAreas nsTextFrame::RecomputeOverflow(nsIFrame* aBlockFrame,
                                              bool aIncludeShadows) {
   RemoveProperty(WebRenderTextBounds());
@@ -11747,8 +11963,8 @@ OverflowAreas nsTextFrame::RecomputeOverflow(nsIFrame* aBlockFrame,
   }
   nsRect& vis = result.InkOverflow();
   vis.UnionRect(vis, boundingBox);
-  UnionAdditionalOverflow(PresContext(), aBlockFrame, provider, &vis, true,
-                          aIncludeShadows);
+  UnionAdditionalOverflow(PresContext(), aBlockFrame, provider,
+                          GetContentLength(), &vis, true, aIncludeShadows);
   return result;
 }
 

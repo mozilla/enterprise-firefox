@@ -65,11 +65,7 @@ const { JourneyStore } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/memories/journeys/JourneyStore.sys.mjs"
 );
 
-const {
-  ResumeActivity,
-  _clearDismissedResumeMemoriesForTesting,
-  _resetResumeSectionHiddenForTesting,
-} = ChromeUtils.importESModule(
+const { ResumeActivity } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/ui/modules/ResumeActivity.sys.mjs"
 );
 
@@ -102,7 +98,7 @@ let gIntentEngineStub;
 // Minimal RS records returned by the global getRemoteClient stub.
 // Version numbers must match FEATURE_MAJOR_VERSIONS in models/Utils.sys.mjs.
 const MOCK_RS_RECORDS = [
-  ["chat", 12],
+  ["chat", 13],
   ["title-generation", 2],
   ["tab-group-naming", 2],
   ["conversation-starters-sidebar-system", 1],
@@ -146,7 +142,7 @@ const MOCK_RS_RECORDS = [
       purpose: "chat",
       parameters: {},
       prompts: "Test system prompt.",
-      version: "v12.0",
+      version: "v13.0",
       is_default: true,
     },
     {
@@ -164,7 +160,7 @@ const MOCK_RS_RECORDS = [
       service_type: "ai",
       purpose: "chat",
       parameters: {},
-      version: "v12.0",
+      version: "v13.0",
     },
     {
       kind: "params",
@@ -182,7 +178,7 @@ const MOCK_RS_RECORDS = [
       purpose: "chat",
       parameters: {},
       prompts: "Test system prompt.",
-      version: "v12.0",
+      version: "v13.0",
     },
     {
       kind: "params",
@@ -199,7 +195,7 @@ const MOCK_RS_RECORDS = [
       service_type: "ai",
       purpose: "chat",
       parameters: {},
-      version: "v12.0",
+      version: "v13.0",
     },
     // The relevant-memories module is loaded for the chat model, so it resolves
     // via the "generic" fallback rather than is_default like the v1 records.
@@ -389,8 +385,7 @@ async function withModelChoiceWindow(
     if (win) {
       await BrowserTestUtils.closeWindow(win);
     }
-    await engineManager.rejectAllRequests();
-    engineManager.cleanupMocks();
+    await engineManager.cleanupMocks();
     _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });
     _clearModelsDataCacheForTesting();
     await SpecialPowers.popPrefEnv();
@@ -421,7 +416,6 @@ add_setup(async function () {
 
   await SpecialPowers.pushPrefEnv({
     set: [
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.enabled", true],
       ["browser.smartwindow.firstrun.hasCompleted", true],
       ["browser.smartwindow.chat.interactionCount", 0],
@@ -578,6 +572,27 @@ async function openSharedAIWindow() {
 }
 
 /**
+ * Runs `task` with model requests mocked, then rejects the requests it left
+ * pending. For setup that tests' own MockEngineManagers don't cover, such as
+ * opening the window they share.
+ *
+ * @template T
+ * @param {(mockEngine: MockEngineManager) => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+async function withMockedEngines(task) {
+  const { MockEngineManager } = ChromeUtils.importESModule(
+    "resource://testing-common/AIWindowTestUtils.sys.mjs"
+  );
+  const mockEngine = new MockEngineManager();
+  try {
+    return await task(mockEngine);
+  } finally {
+    await mockEngine.cleanupMocks();
+  }
+}
+
+/**
  * Replaces every tab in the window with a fresh Smart Window full page, so a
  * test starts on a new page and the window only holds the tabs it opens. The
  * replaced tabs skip session history, which the smartbar also offers. Needs
@@ -692,6 +707,16 @@ async function getConversationId(browser) {
 }
 
 /**
+ * Session state such as dismissals is keyed by memory id, so ids that differ
+ * on every call keep it from carrying over to the next test or test-verify run.
+ *
+ * @returns {string}
+ */
+function memoryIdSuffix() {
+  return Services.uuid.generateUUID().toString().slice(1, 9);
+}
+
+/**
  * Stores journeys for the supplied memories and URLs so they are suggested.
  *
  * @param {object} sb - Sinon sandbox, owned and restored by the caller
@@ -725,8 +750,6 @@ async function _stubResumeActivityGenerationCore(
     await JourneyStore.addOrUpdateJourney(journey);
   }
   const suggestSpy = sb.spy(JourneyManager, "suggestJourneysToResume");
-  // Prevent dismissals from leaking between tests.
-  _clearDismissedResumeMemoriesForTesting();
   JourneyManager._setGetConversationsByIdForTesting(async () => []);
   JourneyManager._setLoadPromptForTesting(async () => ({
     prompt: "Test prompt",
@@ -748,7 +771,6 @@ async function _stubResumeActivityGenerationCore(
       JourneyManager._setGetConversationsByIdForTesting(null);
       JourneyManager._setLoadPromptForTesting(null);
       await JourneyStore.clear();
-      _clearDismissedResumeMemoriesForTesting();
       for (const { url } of urls) {
         await PlacesUtils.history.remove(url);
       }
@@ -770,13 +792,14 @@ async function _stubResumeActivityGenerationCore(
  * @param {?string} [options.token]
  */
 async function stubResumeActivityGeneration(sb, { token } = {}) {
+  const suffix = memoryIdSuffix();
   const urls = [1, 2, 3, 4, 5].map(id => ({
     url: `https://example.com/${id}`,
     title: `Example ${id}`,
   }));
   const memories = [
     {
-      id: "memory-1",
+      id: `memory-1-${suffix}`,
       memory_summary: "Research project",
       sensitivity_category: MEMORY_SENSITIVITY_CATEGORY_NOT_SENSITIVE,
       lifetime_accessed_count: 0,
@@ -788,7 +811,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
       },
     },
     {
-      id: "memory-2",
+      id: `memory-2-${suffix}`,
       memory_summary: "Trip planning",
       sensitivity_category: MEMORY_SENSITIVITY_CATEGORY_NOT_SENSITIVE,
       lifetime_accessed_count: 0,
@@ -800,7 +823,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
   ];
   const journeys = [
     {
-      memoryId: "memory-1",
+      memoryId: `memory-1-${suffix}`,
       headline: "Pick up your research",
       status: "Continue reading",
     },
@@ -820,6 +843,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
  * @param {number} memoryCount
  */
 async function stubResumeActivityGenerationPool(sb, memoryCount) {
+  const suffix = memoryIdSuffix();
   const urls = Array.from({ length: memoryCount }, (_, i) => ({
     url: `https://example.com/pool-${i}`,
     title: `Example ${i}`,
@@ -827,7 +851,7 @@ async function stubResumeActivityGenerationPool(sb, memoryCount) {
   // Memory `i` is `i` days old with `i` component summaries, so suggestions
   // keep pool order and each card's telemetry is predictable.
   const memories = urls.map((page, i) => ({
-    id: `pool-memory-${i}`,
+    id: `pool-memory-${i}-${suffix}`,
     memory_summary: `Research topic ${i}`,
     strength: i * 4.25,
     created_at: Date.now() - i * 24 * 60 * 60 * 1000,
