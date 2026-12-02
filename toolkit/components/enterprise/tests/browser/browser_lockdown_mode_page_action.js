@@ -194,6 +194,13 @@ add_task(async function test_subview_content() {
     let subview = tempPanel.querySelector("#panelUI-lockdown-mode");
     Assert.notEqual(subview, null, "Lockdown mode subview should be present");
 
+    Assert.ok(
+      subview
+        .querySelector("#lockdown-mode-details-button")
+        .classList.contains("subviewbutton-nav"),
+      "The details row should be a nav button once the panel is shown"
+    );
+
     Assert.notEqual(
       subview.querySelector("[data-l10n-id='lockdown-mode-popup-header']"),
       null,
