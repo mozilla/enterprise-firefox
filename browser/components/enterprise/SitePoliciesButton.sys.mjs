@@ -5,6 +5,8 @@
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  ContextualIdentityService:
+    "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs",
   createEnterpriseLogger:
     "moz-src:///toolkit/components/enterprise/modules/EnterpriseCommon.sys.mjs",
 });
@@ -23,39 +25,30 @@ const DETAILS_LIST_ID = "lockdown-mode-details-list";
 const POLICY_UPDATES_TOPIC = "EnterprisePolicies:PolicyUpdatesApplied";
 
 /**
- * What the SitePolicies enforcement code looks at for a page.
+ * The state SitePolicies enforcement leaves on the page in a browser.
  *
  * @typedef {object} PageInfo
  * @property {nsIURI|null} siteURI - The site origin of the page's principal,
- *   which JIT and HTTPS-Only enforcement check. Null for non-content pages.
- * @property {nsIURI} documentURI - The document URI, which service worker and
- *   container enforcement check.
+ *   which HTTPS-Only enforcement checks. Null for non-content pages.
+ * @property {string|null} remoteType - The remote type of the page's content
+ *   process, which records whether JIT was disabled for it.
+ * @property {boolean} serviceWorkersDisabled - Whether service workers were
+ *   disabled for the page when it loaded.
  * @property {number} userContextId - The container the page is loaded in.
  */
 
 /**
- * Whether the URI is one that service worker and container enforcement apply
- * to.
- *
- * @param {nsIURI} uri
- * @returns {boolean}
- */
-function isHttpURI(uri) {
-  return uri.schemeIs("http") || uri.schemeIs("https");
-}
-
-/**
  * The SitePolicies protections that can be listed in the details panel, in
- * display order. Protections marked `atLoad` are decided when a page loads,
- * so they are recorded then rather than checked against the current policy.
+ * display order. Each one reads what enforcement applied to the page, except
+ * HTTPS-Only, which is checked on every request and so follows the current
+ * policy.
  *
- * @type {Array<{policy: string, l10nId: string, atLoad: boolean, isApplied: function(PageInfo): boolean}>}
+ * @type {Array<{policy: string, l10nId: string, isApplied: function(PageInfo): boolean}>}
  */
 export const SITE_PROTECTIONS = [
   {
     policy: "HttpsOnly",
     l10nId: "lockdown-mode-protection-https-only",
-    atLoad: false,
     isApplied: page =>
       !!page.siteURI &&
       !Services.policies.isAllowedForURI("http", page.siteURI),
@@ -63,30 +56,24 @@ export const SITE_PROTECTIONS = [
   {
     policy: "DisableServiceWorkers",
     l10nId: "lockdown-mode-protection-disable-service-workers",
-    atLoad: true,
-    isApplied: page =>
-      isHttpURI(page.documentURI) &&
-      !Services.policies.isAllowedForURI("serviceworkers", page.documentURI),
+    isApplied: page => page.serviceWorkersDisabled,
   },
   {
     policy: "Container",
     l10nId: "lockdown-mode-protection-container",
-    atLoad: true,
-    // Tabs only move into the policy container for some navigations.
-    isApplied: page => {
-      if (!isHttpURI(page.documentURI)) {
-        return false;
-      }
-      const container = Services.policies.getContainerForURI(page.documentURI);
-      return container != 0 && container == page.userContextId;
-    },
+    isApplied: page =>
+      page.userContextId != 0 &&
+      lazy.ContextualIdentityService.getPolicyIdentities().some(
+        identity => identity.userContextId == page.userContextId
+      ),
   },
   {
     policy: "DisableJit",
     l10nId: "lockdown-mode-protection-disable-jit",
-    atLoad: true,
     isApplied: page =>
-      !!page.siteURI && !Services.policies.isAllowedForURI("jit", page.siteURI),
+      !!page.remoteType &&
+      (page.remoteType.endsWith("^disableJit=1") ||
+        page.remoteType.endsWith("&disableJit=1")),
   },
 ];
 
@@ -102,13 +89,6 @@ export class SitePoliciesButton {
   #onDetailsCommand = null;
   #onDetailsShowing = null;
   #onPolicyUpdates = null;
-
-  /**
-   * The `atLoad` protections in effect for each browser's current page.
-   *
-   * @type {WeakMap<Element, Set<string>>}
-   */
-  #loadTimeProtections = new WeakMap();
 
   /**
    * @param {Window} window - The chrome window that owns the button.
@@ -148,7 +128,6 @@ export class SitePoliciesButton {
         ) {
           return;
         }
-        this.#recordLoadTimeProtections(browser);
         if (browser == this.#gBrowser.selectedBrowser) {
           this.#update();
         }
@@ -226,7 +205,7 @@ export class SitePoliciesButton {
   }
 
   /**
-   * Describes the page in a browser the way SitePolicies enforcement sees it.
+   * Reads the SitePolicies enforcement state of the page in a browser.
    *
    * @param {Element} browser
    * @returns {PageInfo}
@@ -243,7 +222,9 @@ export class SitePoliciesButton {
     }
     return {
       siteURI,
-      documentURI: browser.currentURI,
+      remoteType: browser.remoteType,
+      serviceWorkersDisabled:
+        !!browser.browsingContext?.serviceWorkersDisabledByPolicy,
       userContextId: principal?.userContextId ?? 0,
     };
   }
@@ -265,39 +246,16 @@ export class SitePoliciesButton {
   }
 
   /**
-   * Records the `atLoad` protections in effect for the page a browser has just
-   * loaded.
-   *
-   * @param {Element} browser
-   */
-  #recordLoadTimeProtections(browser) {
-    const page = SitePoliciesButton.#getPageInfo(browser);
-    this.#loadTimeProtections.set(
-      browser,
-      new Set(
-        SITE_PROTECTIONS.filter(
-          protection =>
-            protection.atLoad && SitePoliciesButton.#isApplied(protection, page)
-        ).map(protection => protection.policy)
-      )
-    );
-  }
-
-  /**
-   * Returns the protections in effect for the page in the selected tab: the
-   * `atLoad` ones recorded when it loaded, and the rest from the current
-   * policy.
+   * Returns the protections in effect for the page in the selected tab.
    *
    * @returns {Array<{policy: string, l10nId: string}>}
    */
   #getAppliedProtections() {
-    const browser = this.#gBrowser.selectedBrowser;
-    const page = SitePoliciesButton.#getPageInfo(browser);
-    const loadTime = this.#loadTimeProtections.get(browser);
+    const page = SitePoliciesButton.#getPageInfo(
+      this.#gBrowser.selectedBrowser
+    );
     return SITE_PROTECTIONS.filter(protection =>
-      protection.atLoad && loadTime
-        ? loadTime.has(protection.policy)
-        : SitePoliciesButton.#isApplied(protection, page)
+      SitePoliciesButton.#isApplied(protection, page)
     );
   }
 
