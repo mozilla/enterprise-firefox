@@ -11,6 +11,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   AMBrowserExtensionsImport: "resource://gre/modules/AddonManager.sys.mjs",
   FormHistory: "resource://gre/modules/FormHistory.sys.mjs",
   LoginHelper: "resource://gre/modules/LoginHelper.sys.mjs",
+  NimbusFeatures: "resource://nimbus/ExperimentAPI.sys.mjs",
   PlacesUIUtils: "moz-src:///browser/components/places/PlacesUIUtils.sys.mjs",
   PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
   Sqlite: "resource://gre/modules/Sqlite.sys.mjs",
@@ -1070,18 +1071,23 @@ class MigrationUtils {
    *                             `AMBrowserExtensionsImport` as the "browser
    *                             identifier" used to match add-ons
    * @param {string[]} extensionIDs a list of extension IDs from another browser
+   * @param {object} [mappedAddons] an already fetched
+   *                                `AddonRepository.getMappedAddons` result
+   *                                for `extensionIDs`, to avoid fetching it
+   *                                again
    * @returns {(lazy.MigrationWizardConstants.PROGRESS_VALUE|string[])[]}
    *   An array whose first element is a `MigrationWizardConstants.PROGRESS_VALUE`
    *   and second element is an array of imported add-on ids.
    */
-  async installExtensionsWrapper(migratorKey, extensionIDs) {
+  async installExtensionsWrapper(migratorKey, extensionIDs, mappedAddons) {
     const totalExtensions = extensionIDs.length;
 
     let importedAddonIDs = [];
     try {
       const result = await lazy.AMBrowserExtensionsImport.stageInstalls(
         migratorKey,
-        extensionIDs
+        extensionIDs,
+        { mappedAddons }
       );
       importedAddonIDs = result.importedAddonIDs;
     } catch (e) {
@@ -1320,6 +1326,37 @@ class MigrationUtils {
         Services.prefs.getIntPref("places.frecency.pages.numSampledVisits")
       )
     );
+  }
+
+  /**
+   * False if this profile should keep the import experience without the
+   * user-facing improvements, such as when it is in a holdback. The
+   * improvements are on by default. It is always true during startup
+   * migrations, which run before Nimbus has loaded its enrollments.
+   *
+   * @type {boolean}
+   */
+  get importImprovementsEnabled() {
+    if (this.isStartupMigration) {
+      return true;
+    }
+    return (
+      lazy.NimbusFeatures.importImprovements.getVariable("enabled") ?? true
+    );
+  }
+
+  /**
+   * Records Nimbus exposure for the import improvements. Do not await this
+   * before importing: it waits for Nimbus, which may never finish loading.
+   *
+   * @returns {Promise<void>}
+   */
+  async recordImportImprovementsExposure() {
+    if (this.isStartupMigration) {
+      return;
+    }
+    await lazy.NimbusFeatures.importImprovements.ready();
+    lazy.NimbusFeatures.importImprovements.recordExposureEvent({ once: true });
   }
 
   /**

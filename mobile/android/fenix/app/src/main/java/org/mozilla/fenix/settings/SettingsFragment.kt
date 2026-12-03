@@ -30,8 +30,8 @@ import androidx.navigation.findNavController
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.R as preferenceR
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.lang.ref.WeakReference
@@ -217,16 +217,8 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
             FxNimbus.features.translations.value().globalSettingsEnabled &&
                 components.core.store.state.translationEngine.isEngineSupported == true
 
-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_page_summaries))?.isVisible =
-            components.settings.shakeToSummarizeFeatureFlagEnabled
-
         findPreference<Preference>(getPreferenceKey(R.string.pref_key_ai_controls))?.isVisible =
             requireComponents.settings.aiControlsFeatureFlagEnabled
-
-        if (requireComponents.settings.accountSettingsNewUi) {
-            findPreference<PreferenceCategory>(getPreferenceKey(R.string.pref_key_account_category))
-                ?.setTitle(R.string.preferences_account_and_sync_settings)
-        }
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -296,7 +288,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
         )
 
         requireView()
-            .findViewById<RecyclerView>(R.id.recycler_view)
+            .findViewById<RecyclerView>(preferenceR.id.recycler_view)
             ?.hideInitialScrollBar(viewLifecycleOwner.lifecycleScope)
 
         args.preferenceToScrollTo?.let {
@@ -372,25 +364,19 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
     @Suppress("LongMethod", "CyclomaticComplexMethod")
     override fun onPreferenceTreeClick(preference: Preference): Boolean {
         // Hide the scrollbar so the animation looks smoother
-        val recyclerView = requireView().findViewById<RecyclerView>(R.id.recycler_view)
+        val recyclerView = requireView().findViewById<RecyclerView>(preferenceR.id.recycler_view)
         recyclerView.isVerticalScrollBarEnabled = false
 
         val directions: NavDirections? =
             when (preference.key) {
                 /* Top level account preferences.
                 Note: Only ONE of these preferences is visible at a time. */
-                resources.getString(R.string.pref_key_sign_in) -> {
-                    SettingsMetrics.signIntoSync.add()
-                    SettingsFragmentDirections.actionSettingsFragmentToTurnOnSyncFragment(
-                        entrypoint = FenixFxAEntryPoint.SettingsMenu
-                    )
-                }
-
                 resources.getString(R.string.pref_key_account) -> {
                     SettingsFragmentDirections.actionSettingsFragmentToAccountSettingsFragment()
                 }
 
-                resources.getString(R.string.pref_key_account_auth_error) -> {
+                resources.getString(R.string.pref_key_account_auth_error),
+                resources.getString(R.string.pref_key_account_error_card_auth) -> {
                     SettingsFragmentDirections.actionSettingsFragmentToAccountProblemFragment(
                         entrypoint = FenixFxAEntryPoint.SettingsMenu
                     )

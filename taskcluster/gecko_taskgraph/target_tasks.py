@@ -59,6 +59,7 @@ UNCOMMON_TRY_TASK_LABELS = [
     r"-artifact[/-]",  # Artifact build test jobs - Bug 1945658
     r"-ccov",
     r"-profiling-",  # talos/raptor profiling jobs are run too often
+    r"-test-verify-path",  # Expensive, bug 2098497
     r"-32-.*-webgpu",  # webgpu gets little benefit from these tests.
     r"-asan-.*-webgpu",
     r"-tsan-.*-webgpu",
@@ -608,11 +609,15 @@ ENTERPRISE_SKIPPED_KINDS = {
     "web-platform-tests",
     "reftest",
     # Fenix only, and enterprise has no Fenix
+    "build-apk",
+    "build-bundle",
+    "build-samples-browser",
     "instrumented-build-apk",
     "generate-baseline-profile-firebase",
     "instrumented-build-macrobenchmark-apk",
     "run-macrobenchmark-firebase",
     "ui-test-apk",
+    "test-components",
 }
 
 # No scopes for proj-autophone workers
@@ -621,9 +626,17 @@ ENTERPRISE_SKIPPED_PROVISIONERS = {"proj-autophone"}
 # They require special hardware and credentials
 ENTERPRISE_SKIPPED_TEST_PLATFORMS = ("windows11-aarch64",)
 
-# Android tasks kept on enterprise; the builds come in as dependencies of their
-# symbol upload. Linters are kept as well, everything else is dropped.
+# Android tasks kept on enterprise. Linters are kept as well, everything else
+# is dropped.
 ENTERPRISE_KEPT_ANDROID_KINDS = {"build", "upload-symbols"}
+
+# Builds forced on enterprise even though they are not flagged with the project
+# in `run_on_projects`. They must be targets themselves: their symbol upload
+# alone does not keep them, as `if_dependencies` pruning removes both.
+ENTERPRISE_FORCED_BUILDS = {
+    "build-android-aarch64/debug",
+    "build-android-x86_64/debug",
+}
 
 
 def is_lint(task):
@@ -698,8 +711,10 @@ def target_tasks_enterprise_firefox_with_tests(
         test_platform = task.attributes.get("test_platform")
 
         # Only keep builds that have been explicitely flagged
-        if task.kind == "build" and not parameters["project"] in task.attributes.get(
-            "run_on_projects"
+        if (
+            task.kind == "build"
+            and task.label not in ENTERPRISE_FORCED_BUILDS
+            and not parameters["project"] in task.attributes.get("run_on_projects")
         ):
             return False
 
@@ -1065,6 +1080,8 @@ def target_tasks_general_perf_testing(full_task_graph, parameters, graph_config)
         attributes = task.attributes
         if attributes.get("unittest_suite") != "raptor":
             return False
+        if attributes.get("ab_profiles"):
+            return False
 
         try_name = attributes.get("raptor_try_name")
 
@@ -1078,8 +1095,12 @@ def target_tasks_general_perf_testing(full_task_graph, parameters, graph_config)
         if "speedometer2" in try_name:
             return False
 
+        # Bug 2077267 - Only runs in the daily mozilla-central crons
+        if "speedometer3-a11y" in try_name:
+            return False
+
         # Bug 1867669 - Temporarily disable all live site tests
-        if "live" in try_name and "sheriffed" not in try_name:
+        if "live" in try_name:
             return False
 
         if "network-bench" in try_name:
@@ -1088,10 +1109,6 @@ def target_tasks_general_perf_testing(full_task_graph, parameters, graph_config)
         # Desktop selection
         if accept_raptor_desktop_build(platform):
             # Select some browsertime tasks as desktop smoke-tests
-            if "responsiveness" in try_name and "chrome" in try_name:
-                # Disabled chrome responsiveness tests temporarily in bug 1898351
-                # due to frequent failures
-                return False
             # Bug 1961141 - Disable unity webgl for chrome windows
             if "chrome-unity-webgl" in try_name and "windows11" in platform:
                 return False
@@ -1236,6 +1253,12 @@ def target_tasks_speedometer_tests(full_task_graph, parameters, graph_config):
             return False
 
         try_name = attributes.get("raptor_try_name")
+        # Bug 2077267 - Run Speedometer 3 with accessibility enabled daily
+        if (
+            "firefox-speedometer3-a11y" in try_name
+            or "speedometer3-a11y-mobile-fenix" in try_name
+        ) and ("shippable" in platform or "nightlyasrelease" in platform):
+            return True
         if accept_raptor_desktop_build(platform):
             if (
                 "browsertime" in try_name
@@ -1458,13 +1481,41 @@ def target_tasks_enterprise_any(
     return [l for l, t in full_task_graph.tasks.items() if filter(t)]
 
 
+def target_tasks_nightly_enterprise_moz(
+    full_task_graph, parameters, graph_config, moz_repack
+):
+    return target_tasks_enterprise_any(
+        full_task_graph, parameters, graph_config, {"moz": moz_repack}
+    )
+
+
 def target_tasks_nightly_enterprise_stage(full_task_graph, parameters, graph_config):
     """
     Select the set of tasks required for a nightly build of firefox enterprise
     Tailored for nightly stage builds to be validated by QA
     """
-    return target_tasks_enterprise_any(
-        full_task_graph, parameters, graph_config, {"moz": ["stageGCP"]}
+    return target_tasks_nightly_enterprise_moz(
+        full_task_graph, parameters, graph_config, ["stageGCP"]
+    )
+
+
+def target_tasks_nightly_enterprise_prod(full_task_graph, parameters, graph_config):
+    """
+    Select the set of tasks required for a nightly build of firefox enterprise
+    Tailored for nightly prod builds
+    """
+    return target_tasks_nightly_enterprise_moz(
+        full_task_graph, parameters, graph_config, ["prodGCP"]
+    )
+
+
+def target_tasks_nightly_enterprise_generic(full_task_graph, parameters, graph_config):
+    """
+    Select the set of tasks required for a nightly build of firefox enterprise
+    Tailored for nightly generic repack builds
+    """
+    return target_tasks_nightly_enterprise_moz(
+        full_task_graph, parameters, graph_config, ["generic"]
     )
 
 
@@ -1482,37 +1533,25 @@ def target_tasks_nightly_enterprise_try(full_task_graph, parameters, graph_confi
     )
 
 
-def target_tasks_nightly_enterprise_prod(full_task_graph, parameters, graph_config):
-    """
-    Select the set of tasks required for a nightly build of firefox enterprise
-    Tailored for nightly prod builds
-    """
-    return target_tasks_enterprise_any(
-        full_task_graph, parameters, graph_config, {"moz": ["prodGCP"]}
-    )
-
-
 @register_target_task("nightly_enterprise")
 def target_tasks_nightly_enterprise(full_task_graph, parameters, graph_config):
-    """
-    Select the set of tasks required for a nightly build of firefox enterprise
-    Tailored for nightly stage builds to be validated by QA
-    """
-    stage = target_tasks_nightly_enterprise_stage(
-        full_task_graph, parameters, graph_config
-    )
-    prod = target_tasks_nightly_enterprise_prod(
-        full_task_graph, parameters, graph_config
-    )
-    # The generic repack is built, but never uploaded nor tagged.
-    generic = [
-        l
-        for l in target_tasks_enterprise_any(
-            full_task_graph, parameters, graph_config, {"moz": ["generic"]}
+    return list(
+        set(
+            target_tasks_nightly_enterprise_stage(
+                full_task_graph, parameters, graph_config
+            )
         )
-        if not full_task_graph[l].kind.startswith("enterprise-oci-")
-    ]
-    return list(set(stage) | set(prod) | set(generic))
+        | set(
+            target_tasks_nightly_enterprise_prod(
+                full_task_graph, parameters, graph_config
+            )
+        )
+        | set(
+            target_tasks_nightly_enterprise_generic(
+                full_task_graph, parameters, graph_config
+            )
+        )
+    )
 
 
 # Run Searchfox analysis once daily.
@@ -1823,6 +1862,10 @@ def target_tasks_daily_beta_perf(full_task_graph, parameters, graph_config):
         if "speedometer2" in try_name:
             return False
 
+        # Bug 2077267 - Only runs in the daily mozilla-central crons
+        if "speedometer3-a11y" in try_name:
+            return False
+
         # Select beta tasks for awsy
         if "awsy" in try_name:
             if accept_awsy_task(try_name, platform):
@@ -1900,6 +1943,10 @@ def target_tasks_weekly_release_perf(full_task_graph, parameters, graph_config):
 
         # Bug 2014270 - Disable speedometer2 on production branches
         if "speedometer2" in try_name:
+            return False
+
+        # Bug 2077267 - Only runs in the daily mozilla-central crons
+        if "speedometer3-a11y" in try_name:
             return False
 
         # Select release tasks for awsy

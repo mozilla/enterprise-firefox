@@ -181,6 +181,11 @@ void MacroAssembler::xor64(const Operand& src, Register64 dest) {
   xorq(src, dest.reg);
 }
 
+void MacroAssembler::andNot64(Register64 lhs, Register64 rhs, Register64 dest) {
+  MOZ_ASSERT(Assembler::HasBMI1());
+  andnq(rhs.reg, lhs.reg, dest.reg);
+}
+
 // ===============================================================
 // Swap instructions
 
@@ -1332,7 +1337,8 @@ void MacroAssemblerX64::fallibleUnboxPtrImpl(const Operand& src, Register dest,
   //
   // Note: src and dest can be the same register.
   ScratchRegisterScope scratch(asMasm());
-  mov(ImmShiftedTag(type), scratch);
+  MOZ_ASSERT(!src.containsReg(scratch));
+  movShiftedTag(type, scratch);
   xorq(src, scratch);
   mov(scratch, dest);
   shrq(Imm32(JSVAL_TAG_SHIFT), scratch);

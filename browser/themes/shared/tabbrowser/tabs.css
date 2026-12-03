@@ -516,7 +516,7 @@ tab-split-view-wrapper[dragtarget] {
           background-repeat: no-repeat;
           width: 480px;
           height: 100%;
-          animation: tab-throbber-animation 1.05s steps(30) infinite;
+          animation: tab-throbber-animation 1s steps(30) infinite;
           -moz-context-properties: fill;
           fill: currentColor;
           opacity: 0.7;
@@ -674,19 +674,12 @@ tab-split-view-wrapper[dragtarget] {
 .tab-icon-overlay {
   position: relative;
   padding: 2px;
-  top: -7px;
+  top: 7px;
   inset-inline-end: -7px;
   z-index: 1; /* Overlay tab title */
 
-  @media -moz-pref("browser.nova.enabled") {
-    top: 7px;
-    &:not([crashed]) {
-      box-shadow: var(--box-shadow-level-1);
-    }
-  }
-
-  #tabbrowser-tabs[orient="vertical"] & {
-    top: 7px;
+  &:not([crashed]) {
+    box-shadow: var(--box-shadow-level-1);
   }
 
   &[crashed] {
@@ -733,11 +726,11 @@ tab-split-view-wrapper[dragtarget] {
         background-image: image(var(--audio-overlay-extra-background)), image(var(--toolbox-background-color-inactive));
         color: var(--toolbox-text-color-inactive);
       }
-      &[selected] {
+      &:is([selected], [multiselected]) {
         background-image: image(var(--audio-overlay-extra-background)), image(var(--tab-background-color-selected)), image(var(--toolbox-background-color));
         color: var(--tab-text-color-selected);
       }
-      &[selected]:-moz-window-inactive {
+      &:is([selected], [multiselected]):-moz-window-inactive {
         background-image:
           image(var(--audio-overlay-extra-background)), image(var(--tab-background-color-selected)), image(var(--toolbox-background-color-inactive));
         color: var(--tab-text-color-selected);
@@ -745,29 +738,21 @@ tab-split-view-wrapper[dragtarget] {
 
       &:hover {
         --audio-overlay-extra-background: var(--button-background-color-ghost-hover);
+        border-color: var(--button-border-color-hover);
         /* In forced-colors, --audio-overlay-extra-background will be opaque,
          * so foreground needs to match that. Same below. */
         /* stylelint-disable-next-line max-nesting-depth */
         @media (forced-colors) {
           color: var(--button-text-color-ghost-hover);
         }
-
-        /* stylelint-disable-next-line max-nesting-depth */
-        @media -moz-pref("browser.nova.enabled") {
-          border-color: var(--button-border-color-hover);
-        }
       }
 
       &:hover:active {
         --audio-overlay-extra-background: var(--button-background-color-ghost-active);
+        border-color: var(--button-border-color-active);
         /* stylelint-disable-next-line max-nesting-depth */
         @media (forced-colors) {
           color: var(--button-text-color-ghost-active);
-        }
-
-        /* stylelint-disable-next-line max-nesting-depth */
-        @media -moz-pref("browser.nova.enabled") {
-          border-color: var(--button-border-color-active);
         }
       }
     }
@@ -840,6 +825,7 @@ tab-split-view-wrapper[dragtarget] {
 
         &:hover {
           --audio-overlay-extra-background: var(--button-background-color-ghost-hover);
+          border-color: var(--button-border-color-hover);
 
           /* In forced-colors, --audio-overlay-extra-background will be opaque,
            * so foreground needs to match that. Same below. */
@@ -847,24 +833,15 @@ tab-split-view-wrapper[dragtarget] {
           @media (forced-colors) {
             color: var(--button-text-color-ghost-hover);
           }
-
-          /* stylelint-disable-next-line max-nesting-depth */
-          @media -moz-pref("browser.nova.enabled") {
-            border-color: var(--button-border-color-hover);
-          }
         }
 
         &:hover:active {
           --audio-overlay-extra-background: var(--button-background-color-ghost-active);
+          border-color: var(--button-border-color-active);
 
           /* stylelint-disable-next-line max-nesting-depth */
           @media (forced-colors) {
             color: var(--button-text-color-ghost-active);
-          }
-
-          /* stylelint-disable-next-line max-nesting-depth */
-          @media -moz-pref("browser.nova.enabled") {
-            border-color: var(--button-border-color-active);
           }
         }
       }
@@ -954,10 +931,6 @@ tab-split-view-wrapper[dragtarget] {
   --button-min-height-small: var(--tab-content-button-size);
   --button-border-radius: var(--tab-border-radius);
 
-  @media not -moz-pref("browser.nova.enabled") {
-    --button-border-radius: var(--border-radius-small);
-  }
-
   @media not -moz-pref("sidebar.visibility", "expand-on-hover") {
     /* We need these rules to apply at all times when the sidebar.visibility
       pref is not set to "expand-on-hover" as opposed to when the "sidebar-expand-on-hover" attribute
@@ -1046,18 +1019,11 @@ tab-split-view-wrapper[dragtarget] {
   }
 }
 
-/* The following rulesets allow showing more of the tab title by shrinking the
- * width of the close button. We don't do this in forced-colors mode since
- * the button has a visible outline shown */
+/* Lengthen the fade at the end of overflowing tab titles on hovered tabs that
+ * show a close button. We don't do this in forced-colors mode since the button
+ * has a visible outline shown */
 @media not (forced-colors) {
   #tabbrowser-tabs[orient="horizontal"] {
-    @media not -moz-pref("browser.nova.enabled") {
-      .tabbrowser-tab:not([labelendaligned], [tab-note], :hover) > .tab-stack > .tab-content > .tab-close-button {
-        padding-inline-start: 0;
-        width: 18px;
-      }
-    }
-
     .tabbrowser-tab[visuallyselected]:not([labelendaligned]):hover,
     &:not([closebuttons="activetab"]) .tabbrowser-tab:not([visuallyselected], [labelendaligned]):hover {
       --tab-label-mask-size: 2em;
@@ -1075,6 +1041,8 @@ tab-split-view-wrapper[dragtarget] {
   outline: var(--tab-border);
   outline-color: var(--tab-border-color);
   outline-offset: var(--tab-outline-offset);
+  border: 1px solid transparent;
+  background-clip: border-box;
 
   .tabbrowser-tab:hover > .tab-stack > &:not([selected], [multiselected]) {
     background-color: var(--tab-background-color-hover);
@@ -1087,18 +1055,13 @@ tab-split-view-wrapper[dragtarget] {
     box-shadow: var(--tab-box-shadow-selected);
   }
 
-  @media -moz-pref("browser.nova.enabled") {
-    border: 1px solid transparent;
-    background-clip: border-box;
-
-    /* The below lines are required for dark, light, and
-      system themes to achieve the gradient border appearance */
-    @media not ((prefers-contrast) or (-moz-native-theme)) {
-      :root[theme-in-app] &:is([selected]:not([multiselected])) {
-        background:
-          var(--tab-border-color-accent) border-box border-area,
-          var(--tab-background-color-selected) padding-box;
-      }
+  /* The below lines are required for dark, light, and
+    system themes to achieve the gradient border appearance */
+  @media not ((prefers-contrast) or (-moz-native-theme)) {
+    :root[theme-in-app] &:is([selected]:not([multiselected])) {
+      background:
+        var(--tab-border-color-accent) border-box border-area,
+        var(--tab-background-color-selected) padding-box;
     }
   }
 
@@ -1515,21 +1478,11 @@ tab-group > tab-split-view-wrapper {
     inset-block-end: calc(var(--tab-group-line-toolbar-border-distance) - var(--tab-margin-block) - var(--split-view-padding-block));
     /* The line is positioned against the stack, whose padding box includes
        --split-view-tab-padding-inline here. */
-    inset-inline: calc(var(--split-view-tab-padding-inline) - var(--tab-margin-overflow-clip));
-
-    @media not -moz-pref("browser.nova.enabled") {
-      inset-inline-start: calc(var(--space-small) * -2 + var(--split-view-tab-padding-inline));
-    }
-    @media -moz-pref("browser.nova.enabled") {
-      inset-inline-end: calc(-1 * var(--tab-margin-overflow-clip));
-    }
+    inset-inline: calc(var(--split-view-tab-padding-inline) - var(--tab-margin-overflow-clip)) calc(-1 * var(--tab-margin-overflow-clip));
   }
 
   &[last-tab-or-split-view] .tabbrowser-tab:last-child .tab-group-line {
-    inset-inline-end: calc(var(--tab-border-radius) / 2 + var(--split-view-tab-padding-inline));
-    @media -moz-pref("browser.nova.enabled") {
-      inset-inline-end: calc(var(--split-view-tab-padding-inline) - var(--tab-margin-overflow-clip));
-    }
+    inset-inline-end: calc(var(--split-view-tab-padding-inline) - var(--tab-margin-overflow-clip));
   }
 
   /* Small-ish subtree, but probably should be removed */
@@ -1669,7 +1622,7 @@ tab-group > tab-split-view-wrapper {
       }
 
       @media (forced-colors) {
-        #tabbrowser-tabs tab-split-view-wrapper[hasactivetab] .tabbrowser-tab:not([selected]) & {
+        #tabbrowser-tabs tab-split-view-wrapper[hasactivetab] .tabbrowser-tab:not([selected], [multiselected]) & {
           color: SelectedItem;
         }
       }
@@ -1803,10 +1756,7 @@ tab-group > tab-split-view-wrapper {
 
   @container vertical-tabs-container (max-width: 210px) {
     grid-template-columns: 1fr;
-
-    @media -moz-pref("browser.nova.enabled") {
-      border-radius: var(--border-radius-large);
-    }
+    border-radius: var(--border-radius-large);
 
     &:not([hasactivetab]) .tabbrowser-tab {
       &:first-child > .tab-stack {
@@ -1824,10 +1774,7 @@ tab-group > tab-split-view-wrapper {
 /* When expand-on-hover is enabled, always stack split-view tabs in a single column */
 :root[sidebar-expand-on-hover] #tabbrowser-tabs[orient="vertical"][expanded] tab-split-view-wrapper {
   grid-template-columns: 1fr;
-
-  @media -moz-pref("browser.nova.enabled") {
-    border-radius: var(--border-radius-large);
-  }
+  border-radius: var(--border-radius-large);
 
   &:not([hasactivetab]) .tabbrowser-tab:first-child > .tab-stack {
     border-block-end: 1px solid var(--toolbarbutton-icon-fill);
@@ -2429,55 +2376,44 @@ tab-group {
 }
 
 .tab-group-editor-panel {
-  --panel-width: 22em;
-  --panel-padding: 0;
+  --panel-width: 24em;
+  --panel-padding: var(--space-large) var(--space-small) 0;
+  --input-background-color: var(--background-color-box);
+  --panel-separator-padding: 0;
+  --panel-menuitem-padding-block: var(--space-xsmall);
   font: menu;
 
-  @media -moz-pref("browser.nova.enabled") {
-    --panel-padding: var(--space-large) var(--space-small) 0;
-    --input-background-color: var(--background-color-box);
-    --panel-separator-padding: 0;
-    --panel-menuitem-padding-block: var(--space-xsmall);
-    --panel-width: 24em;
+  > .panel-header {
+    justify-content: start;
+    text-align: start;
+    min-height: 0;
+    padding-block: var(--space-xsmall) var(--space-medium);
+  }
 
-    > .panel-header {
-      justify-content: start;
-      text-align: start;
-      min-height: 0;
-      padding-block: var(--space-xsmall) var(--space-medium);
-    }
+  /* Clip the header in the edit modal for a11y. */
+  &:not(.tab-group-editor-mode-create) > .panel-header {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 0;
+    height: 0;
+    min-height: 0;
+    pointer-events: none;
+  }
 
-    /* Clip the header in the edit modal for a11y. */
-    &:not(.tab-group-editor-mode-create) > .panel-header {
-      position: absolute;
-      overflow: hidden;
-      clip-path: inset(50%);
-      width: 0;
-      height: 0;
-      min-height: 0;
-      pointer-events: none;
-    }
+  /* Clip the name label in the edit modal for a11y. */
+  &:not(.tab-group-editor-mode-create) > .tab-group-editor-name > label {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
 
-    /* Hide all toolbarseparators except the tab group suggestions one.
-     * Remove this rule and the toolbarseparators post-Nova (Bug 2056954). */
-    toolbarseparator:not(#tab-group-suggestions-separator) {
-      display: none;
-    }
-
-    /* Clip the name label in the edit modal for a11y. */
-    &:not(.tab-group-editor-mode-create) > .tab-group-editor-name > label {
-      position: absolute;
-      overflow: hidden;
-      clip-path: inset(50%);
-      width: 0;
-      height: 0;
-      pointer-events: none;
-    }
-
-    .panel-footer {
-      margin-block-start: var(--space-small);
-      margin-inline: var(--panel-menuitem-margin-inline);
-    }
+  .panel-footer {
+    margin-block-start: var(--space-small);
+    margin-inline: var(--panel-menuitem-margin-inline);
   }
 
   &.tab-group-editor-panel-expanded {
@@ -2494,10 +2430,6 @@ tab-group {
     flex-direction: column;
     margin: var(--panel-menuitem-margin);
 
-    @media not -moz-pref("browser.nova.enabled") {
-      padding-top: var(--panel-menuitem-padding-block);
-    }
-
     > label {
       margin-inline: 0;
       margin-bottom: var(--space-small);
@@ -2510,11 +2442,8 @@ tab-group {
   .tab-group-editor-swatches {
     display: block;
     margin: var(--panel-menuitem-margin);
-    padding-block: var(--panel-menuitem-padding-block);
+    padding-block: 0 var(--space-large);
 
-    @media -moz-pref("browser.nova.enabled") {
-      padding-block: 0 var(--space-large);
-    }
     &::part(inputs) {
       flex-flow: row nowrap;
       justify-content: space-between;
@@ -2523,23 +2452,17 @@ tab-group {
     moz-visual-picker-item {
       --visual-picker-item-border-color: transparent;
       --visual-picker-item-border-width-checked: var(--focus-outline-width);
-      @media -moz-pref("browser.nova.enabled") {
-        --visual-picker-item-border-radius: var(--border-radius-circle);
-      }
+      --visual-picker-item-border-radius: var(--border-radius-circle);
     }
   }
 
   .tab-group-editor-swatch {
     display: block;
     font-size: 0;
-    inline-size: 16px;
-    block-size: 16px;
+    inline-size: 20px;
+    block-size: 20px;
     margin: var(--focus-outline-offset);
     background-color: var(--tabgroup-swatch-color);
-    @media -moz-pref("browser.nova.enabled") {
-      inline-size: 20px;
-      block-size: 20px;
-    }
 
     .tab-group-editor-swatches[disabled] & {
       opacity: 0.5;
@@ -2962,6 +2885,9 @@ tab-group {
   background-position: var(--sidebar-divider-position);
   background-repeat: no-repeat;
   margin-inline: var(--tab-margin-inline-inner);
+  /* Center between the last pinned tab and the first tab, which has extra
+   * padding above it for its close button. */
+  translate: 0 calc((var(--tab-first-padding-block-start) - var(--tab-padding-block-end)) / 2);
   min-height: 2px;
   @media -moz-pref("browser.nova.enabled") {
     min-height: 4px;
@@ -2983,12 +2909,14 @@ tab-group {
 
   #tabbrowser-tabs[expanded] > & {
     background-image: none;
+  }
 
-    /* Expand on hover keeps the full width line, with the hover state on top. */
-    @media -moz-pref("sidebar.visibility", "expand-on-hover") {
-      &:not(:hover) {
-        border-top: var(--tabstrip-inner-border);
-      }
+  @media -moz-pref("sidebar.visibility", "expand-on-hover") {
+    #tabbrowser-tabs[expanded] > &:not(:hover) {
+      background-image: var(--sidebar-divider-image);
+      background-size: var(--sidebar-divider-size-expanded);
+      background-position: var(--sidebar-divider-position-expanded);
+      opacity: var(--opacity-deemphasized-strong);
     }
   }
 }
@@ -3016,36 +2944,13 @@ tab-group {
   }
 
   --tab-height-with-margin-padding: calc(var(--tab-padding-block-start) + var(--tab-padding-block-end) + var(--tab-min-height) + 2 * var(--tab-margin-block));
+  --tab-first-padding-block-start: max(var(--space-xsmall), var(--tab-close-button-overhang));
 
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-content: flex-start;
   grid-gap: var(--space-small);
-
-  &::after {
-    content: "";
-    border-bottom: var(--tabstrip-inner-border);
-    margin-inline: var(--tab-margin-inline-inner);
-  }
-
-  &:not([expanded])::after {
-    margin-inline-end: calc(var(--tab-margin-inline-inner) + var(--tab-collapsed-scrollbar-extra));
-  }
-
-  &:not([overflow])::after {
-    border-color: transparent;
-  }
-
-  @media not -moz-pref("sidebar.visibility", "expand-on-hover") {
-    /* We need these rules to apply at all times when the sidebar.visibility
-    pref is not set to "expand-on-hover" as opposed to when the "sidebar-expand-on-hover" attribute
-    has not been added to root. There are certain scenarios when that attribute is temporarily
-    removed from root such as when toggling the sidebar to expand with the toolbar button. */
-    &:not([expanded])::after {
-      border-color: transparent;
-    }
-  }
 
   .tabbrowser-tab {
     flex: none;
@@ -3064,7 +2969,7 @@ tab-group {
 
     /* prevent the shadow of the close button from being cutoff by the toolbar on the first tab */
     &:nth-child(1 of :not([hidden], [pinned])) {
-      --tab-padding-block-start: max(var(--space-xsmall), var(--tab-close-button-overhang));
+      --tab-padding-block-start: var(--tab-first-padding-block-start);
     }
 
     &:not(tab-split-view-wrapper > .tabbrowser-tab)[height-animating] {
@@ -3121,9 +3026,10 @@ tab-group {
 
     .tab-close-button {
       opacity: 0;
-      width: 15px;
-      height: 15px;
-      padding: 3.5px;
+      /* 16px button with a 12px icon box, matching .tab-icon-overlay. */
+      width: var(--icon-size);
+      height: var(--icon-size);
+      padding: 2px;
       margin: 0;
       /* We want to make this look like the selected tab, but fully opaque. For that,
        * we build a stack of `--lwt-accent-color` (guaranteed opaque), then
@@ -3142,7 +3048,7 @@ tab-group {
       color-scheme: var(--tab-selected-color-scheme);
       color: var(--tab-text-color-selected);
       outline-color: var(--tab-close-button-border-color);
-      box-shadow: var(--tab-box-shadow-selected);
+      box-shadow: var(--box-shadow-level-1);
       border-radius: var(--border-radius-circle);
       display: block;
       position: absolute;
@@ -3154,14 +3060,6 @@ tab-group {
        * foreground needs to match that. Same for the media queries below. */
       @media (forced-colors) {
         color: var(--button-text-color-ghost);
-      }
-
-      /* Nova: 16px button with a 12px icon box, matching .tab-icon-overlay. */
-      @media -moz-pref("browser.nova.enabled") {
-        width: var(--icon-size);
-        height: var(--icon-size);
-        padding: 2px;
-        box-shadow: var(--box-shadow-level-1);
       }
 
       &:-moz-window-inactive {
@@ -3270,7 +3168,7 @@ tab-group {
 
   /* The below lines are required for dark, light, and
       system themes to achieve the gradient border appearance */
-  @media -moz-pref("browser.nova.enabled") and (not ((prefers-contrast) or (-moz-native-theme))) {
+  @media not ((prefers-contrast) or (-moz-native-theme)) {
     :root[theme-in-app] & {
       border: 1px solid transparent;
       background:
@@ -3615,13 +3513,13 @@ toolbar:not(#TabsToolbar) #firefox-view-button {
 }
 
 #tab-group-suggestion-button {
-  --button-border-color-ghost: var(--border-color-selected);
+  @media not (prefers-contrast) {
+    --button-border-color-ghost: var(--border-color-selected);
+  }
   color: var(--color-accent-primary);
   width: auto;
   padding: 0;
-  @media -moz-pref("browser.nova.enabled") {
-    padding-block-start: var(--space-medium);
-  }
+  padding-block-start: var(--space-medium);
 
   &:hover {
     --button-border-color-ghost-hover: var(--border-color-selected);
@@ -3643,7 +3541,9 @@ toolbar:not(#TabsToolbar) #firefox-view-button {
 }
 
 #tab-group-suggestions-message-container {
-  --button-opacity-disabled: 1;
+  @media not (forced-colors) {
+    --button-opacity-disabled: 1;
+  }
   color: inherit;
   font-size: 0.85em;
   margin-bottom: var(--space-medium);
@@ -3656,9 +3556,7 @@ toolbar:not(#TabsToolbar) #firefox-view-button {
 #tab-group-suggestions-container,
 #tab-group-suggestions-optin-container {
   margin: var(--panel-menuitem-margin);
-  @media -moz-pref("browser.nova.enabled") {
-    margin-block-start: var(--space-medium);
-  }
+  margin-block-start: var(--space-medium);
 }
 
 .tab-group-suggestions-loading-header,

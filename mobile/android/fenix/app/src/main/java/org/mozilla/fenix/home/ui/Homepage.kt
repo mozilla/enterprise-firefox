@@ -8,21 +8,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -30,20 +31,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import mozilla.components.compose.base.modifier.thenConditional
@@ -56,12 +65,12 @@ import org.mozilla.fenix.GleanMetrics.History
 import org.mozilla.fenix.GleanMetrics.HomeBookmarks
 import org.mozilla.fenix.GleanMetrics.RecentlyVisitedHomepage
 import org.mozilla.fenix.R
-import org.mozilla.fenix.components.appstate.AppAction
 import org.mozilla.fenix.components.appstate.AppAction.ShortcutAction
 import org.mozilla.fenix.components.appstate.setup.checklist.SetupChecklistState
 import org.mozilla.fenix.components.components
 import org.mozilla.fenix.compose.MessageCard
 import org.mozilla.fenix.compose.home.HomeSectionHeader
+import org.mozilla.fenix.compose.verticalFadingEdges
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.home.bookmarks.Bookmark
 import org.mozilla.fenix.home.bookmarks.interactor.BookmarksInteractor
@@ -120,30 +129,50 @@ private const val POPULAR_SITES_TO_SHOW = 8
  * Top level composable for the homepage.
  *
  * @param state State representing the homepage.
+ * @param middleSearchPinState [MiddleSearchPinState] of the middle search bar, which holds the scroll state of the
+ *   homepage content.
  * @param interactor [HomepageInteractor] for interactions with the homepage UI.
  * @param onCollectionsMigrationCardAction Invoked with the [CollectionsMigrationCardAction] to dispatch.
  * @param onTopSitesItemBound Invoked during the composition of a top site item.
- * @param onMiddleSearchBarVisibilityChanged Invoked when the middle search bar is shown/hidden.
  * @param modifier [Modifier] to be applied to the layout.
+ * @param contentFadeLength Distance over which the scrollable content fades out at its top and bottom edges, or null
+ *   for no fade. Once the middle search bar is pinned, the top fade starts below it.
  */
 @Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod")
 @Composable
 internal fun Homepage(
     state: HomepageState,
+    middleSearchPinState: MiddleSearchPinState,
     interactor: HomepageInteractor,
     onCollectionsMigrationCardAction: (CollectionsMigrationCardAction) -> Unit,
     onTopSitesItemBound: () -> Unit,
-    onMiddleSearchBarVisibilityChanged: (isVisible: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    contentFadeLength: Dp? = null,
 ) {
-    val scrollState = rememberScrollState()
     val browsingModeChanged = interactor::onPrivateModeButtonClicked
     var shortcutsDialogState by remember { mutableStateOf<DialogState>(DialogState.Closed) }
+    val fadeLengthPx = with(LocalDensity.current) { contentFadeLength?.toPx() ?: 0f }
+    val isSearchBarOverlaid by
+        remember(middleSearchPinState, fadeLengthPx) {
+            derivedStateOf { middleSearchPinState.isOverlaid(fadeLengthPx) }
+        }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    LaunchedEffect(state.middleSearchState.isShown) {
+        if (!state.middleSearchState.isShown) {
+            middleSearchPinState.reset()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier =
-                Modifier.fillMaxSize()
+                (contentFadeLength?.let { fadeLength ->
+                        Modifier.verticalFadingEdges(
+                            fadeLength = fadeLength,
+                            topFadeStart = { middleSearchPinState.topFadeStart },
+                        )
+                    } ?: Modifier)
+                    .fillMaxSize()
                     .semantics {
                         testTagsAsResourceId = true
                         testTag = HOMEPAGE
@@ -156,7 +185,7 @@ internal fun Homepage(
                             }
                         }
                     }
-                    .verticalScroll(scrollState),
+                    .verticalScroll(middleSearchPinState.scrollState),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (state is HomepageState.Normal) {
@@ -180,12 +209,6 @@ internal fun Homepage(
                 with(state) {
                     when (this) {
                         is HomepageState.Private -> {
-                            if (middleSearchState.searchBarEnabled) {
-                                LaunchedEffect(middleSearchState.searchBarVisible) {
-                                    onMiddleSearchBarVisibilityChanged(middleSearchState.searchBarVisible)
-                                }
-                            }
-
                             Image(
                                 painter = painterResource(id = iconsR.drawable.mozac_ic_private_mode_circle_fill_72),
                                 contentDescription = null,
@@ -201,8 +224,9 @@ internal fun Homepage(
                             if (middleSearchState.isShown) {
                                 Spacer(Modifier.height(FirefoxTheme.layout.space.static400))
 
-                                SearchBar(
-                                    modifier = Modifier.padding(horizontal = horizontalMargin),
+                                MiddleSearchBar(
+                                    pinState = middleSearchPinState,
+                                    isReplacedByOverlay = isSearchBarOverlaid,
                                     onClick = interactor::onNavigateSearch,
                                 )
 
@@ -217,41 +241,19 @@ internal fun Homepage(
                         is HomepageState.Normal -> {
                             val context = LocalContext.current
 
-                            LaunchedEffect(showLongfoxAnimation) {
-                                if (showLongfoxAnimation) {
-                                    with(context.components) {
-                                        settings.longfoxPeekAnimationShownCount++
-                                        appStore.dispatch(AppAction.UpdateShowFoxPeekAnimation(false))
-                                    }
-                                }
-                            }
+                            if (middleSearchState.isShown) {
+                                MiddleSearchBar(
+                                    pinState = middleSearchPinState,
+                                    isReplacedByOverlay = isSearchBarOverlaid,
+                                    onClick = interactor::onNavigateSearch,
+                                )
 
-                            val longfoxEntryPointShown = longfoxEnabled && showPrivacyReport
-                            LaunchedEffect(longfoxEntryPointShown) {
-                                if (longfoxEntryPointShown) {
-                                    interactor.onLongfoxEntryPointShown()
-                                }
-                            }
-
-                            if (middleSearchState.searchBarEnabled) {
-                                LaunchedEffect(middleSearchState.searchBarVisible) {
-                                    onMiddleSearchBarVisibilityChanged(middleSearchState.searchBarVisible)
-                                }
-
-                                if (middleSearchState.searchBarVisible) {
-                                    SearchBar(
-                                        modifier = Modifier.padding(horizontal = horizontalMargin),
-                                        onClick = interactor::onNavigateSearch,
-                                    )
-
-                                    Spacer(Modifier.height(FirefoxTheme.layout.space.static500))
-                                }
+                                Spacer(Modifier.height(FirefoxTheme.layout.space.static500))
                             }
 
                             if (topSiteState != null) {
                                 TopSitesSection(
                                     state = topSiteState,
-                                    showHeader = showTopSitesHeader,
                                     interactor = interactor,
                                     onTopSitesItemBound = onTopSitesItemBound,
                                     onAddShortcutClicked = {
@@ -269,10 +271,7 @@ internal fun Homepage(
                                 TrackersBlockedCard(
                                     trackersBlockedCount = trackersBlockedCount,
                                     onPrivacyReportTapped = interactor::onPrivacyReportTapped,
-                                    onLongfoxEntryPointClicked = interactor::onLongfoxEntryPointClicked,
                                     modifier = Modifier.padding(top = 16.dp),
-                                    longfoxEnabled = longfoxEnabled,
-                                    showLongfoxAnimation = showLongfoxAnimation,
                                 )
                             }
 
@@ -280,6 +279,13 @@ internal fun Homepage(
                                 SportsWidget(
                                     state = sportsWidgetState,
                                     modifier = Modifier.padding(top = FirefoxTheme.layout.space.static500),
+                                    onRefresh = interactor::onSportsWidgetRefreshClicked,
+                                    onMatchClicked = interactor::onSportsWidgetMatchClicked,
+                                    onMatchesAndResults = interactor::onSportsWidgetMatchesAndResultsClicked,
+                                    onWallpapers = interactor::onSportsWidgetWallpapersClicked,
+                                    onShare = interactor::onSportsWidgetShareClicked,
+                                    onRemove = interactor::onSportsWidgetRemoveClicked,
+                                    onShown = interactor::onSportsWidgetShown,
                                 )
                             }
 
@@ -289,7 +295,6 @@ internal fun Homepage(
                                 RecentTabsSection(
                                     interactor = interactor,
                                     recentTabs = recentTabs,
-                                    reducedTopSpacing = showPrivacyReport && showLongfoxAnimation,
                                 )
 
                                 when (val syncedTabState = recentSyncedTabSectionState) {
@@ -390,6 +395,59 @@ internal fun Homepage(
                 }
             }
         }
+
+        if (state.firstFrameDrawn && state.middleSearchState.isShown && isSearchBarOverlaid) {
+            MiddleSearchBarOverlay(
+                pinState = middleSearchPinState,
+                onClick = interactor::onNavigateSearch,
+            )
+        }
+    }
+}
+
+/**
+ * The middle [SearchBar] laid out in the scrollable homepage content, which reports its position to [pinState].
+ *
+ * @param pinState [MiddleSearchPinState] of the middle search bar.
+ * @param isReplacedByOverlay Whether [MiddleSearchBarOverlay] is drawn in its place, in which case this one is
+ *   invisible and hidden from accessibility services.
+ * @param onClick Invoked when the user clicks on the search bar.
+ */
+@Composable
+private fun MiddleSearchBar(
+    pinState: MiddleSearchPinState,
+    isReplacedByOverlay: Boolean,
+    onClick: () -> Unit,
+) {
+    SearchBar(
+        modifier =
+            Modifier.onPlaced { pinState.onPlaced(it.positionInParent().y.roundToInt(), it.size.height) }
+                .thenConditional(Modifier.alpha(0f).clearAndSetSemantics {}) { isReplacedByOverlay }
+                .padding(horizontal = horizontalMargin),
+        onClick = onClick,
+    )
+}
+
+/**
+ * The middle [SearchBar] drawn over the scrollable homepage content, so that it isn't faded, at the position of
+ * [MiddleSearchBar] until it is pinned to the top.
+ *
+ * @param pinState [MiddleSearchPinState] of the middle search bar.
+ * @param onClick Invoked when the user clicks on the search bar.
+ */
+@Composable
+private fun BoxScope.MiddleSearchBarOverlay(
+    pinState: MiddleSearchPinState,
+    onClick: () -> Unit,
+) {
+    Box(modifier = Modifier.matchParentSize().clipToBounds()) {
+        SearchBar(
+            modifier =
+                Modifier.align(Alignment.TopCenter)
+                    .offset { IntOffset(x = 0, y = pinState.overlayOffset) }
+                    .padding(horizontal = horizontalMargin),
+            onClick = onClick,
+        )
     }
 }
 
@@ -435,29 +493,12 @@ private fun BannerCardSection(
 }
 
 @Composable
-internal fun TopSitesSection(
+private fun TopSitesSection(
     state: TopSiteState,
-    showHeader: Boolean = true,
     interactor: TopSiteInteractor,
     onTopSitesItemBound: () -> Unit,
     onAddShortcutClicked: () -> Unit,
 ) {
-    if (showHeader) {
-        HomeSectionHeader(
-            headerText = stringResource(R.string.homepage_shortcuts_title),
-            modifier = Modifier.padding(horizontal = horizontalMargin),
-            description = stringResource(R.string.homepage_shortcuts_show_all_content_description),
-            onButtonClick =
-                if (state.showShortcutsLibraryButton) {
-                    interactor::onShowAllTopSitesClicked
-                } else {
-                    null
-                },
-        )
-
-        Spacer(Modifier.height(16.dp))
-    }
-
     TopSites(
         state = state,
         interactor = interactor,
@@ -470,10 +511,8 @@ internal fun TopSitesSection(
 private fun RecentTabsSection(
     interactor: RecentTabInteractor,
     recentTabs: List<RecentTab>,
-    reducedTopSpacing: Boolean = false,
 ) {
-    val topSpacing = if (reducedTopSpacing) 16.dp else 40.dp
-    Spacer(modifier = Modifier.height(topSpacing))
+    Spacer(modifier = Modifier.height(40.dp))
 
     Column(modifier = Modifier.padding(horizontal = horizontalMargin)) {
         HomeSectionHeader(headerText = stringResource(R.string.recent_tabs_header_2))
@@ -587,7 +626,6 @@ private fun CollectionsSection(
                 Collections(
                     collections = collectionsState.collections,
                     expandedCollections = collectionsState.expandedCollections,
-                    showAddTabToCollection = collectionsState.showSaveTabsToCollection,
                     interactor = interactor,
                 )
             }
@@ -666,8 +704,6 @@ private fun HomepagePreview() {
                         recentlyVisited = FakeHomepagePreview.recentHistory(),
                         collectionsState = CollectionsState.Gone,
                         showPrivacyReport = true,
-                        longfoxEnabled = false,
-                        showLongfoxAnimation = false,
                         trackersBlockedCount = 754,
                         headerState = HeaderState(showStoriesButton = true),
                         middleSearchState = MiddleSearchState(searchBarVisible = true, searchBarEnabled = false),
@@ -675,12 +711,11 @@ private fun HomepagePreview() {
                         setupChecklistState = null,
                         isSearchInProgress = false,
                         bottomPadding = 68,
-                        showTopSitesHeader = true,
                     ),
                 interactor = FakeHomepagePreview.homepageInteractor,
                 onCollectionsMigrationCardAction = {},
                 onTopSitesItemBound = {},
-                onMiddleSearchBarVisibilityChanged = {},
+                middleSearchPinState = rememberMiddleSearchPinState(),
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -709,8 +744,6 @@ private fun HomepageBannerPreview() {
                         recentlyVisited = FakeHomepagePreview.recentHistory(),
                         collectionsState = CollectionsState.Gone,
                         showPrivacyReport = true,
-                        longfoxEnabled = false,
-                        showLongfoxAnimation = false,
                         trackersBlockedCount = 754,
                         headerState = HeaderState(showStoriesButton = true),
                         middleSearchState = MiddleSearchState(searchBarVisible = true, searchBarEnabled = false),
@@ -718,12 +751,11 @@ private fun HomepageBannerPreview() {
                         setupChecklistState = null,
                         isSearchInProgress = false,
                         bottomPadding = 68,
-                        showTopSitesHeader = true,
                     ),
                 interactor = FakeHomepagePreview.homepageInteractor,
                 onCollectionsMigrationCardAction = {},
                 onTopSitesItemBound = {},
-                onMiddleSearchBarVisibilityChanged = {},
+                middleSearchPinState = rememberMiddleSearchPinState(),
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -743,8 +775,6 @@ private fun HomepagePreviewCollections() {
                         recentlyVisited = FakeHomepagePreview.recentHistory(),
                         collectionsState = FakeHomepagePreview.collectionState(),
                         showPrivacyReport = true,
-                        longfoxEnabled = false,
-                        showLongfoxAnimation = false,
                         trackersBlockedCount = 754,
                         headerState = HeaderState(showStoriesButton = true),
                         middleSearchState = MiddleSearchState(searchBarVisible = true, searchBarEnabled = false),
@@ -752,12 +782,11 @@ private fun HomepagePreviewCollections() {
                         setupChecklistState = null,
                         isSearchInProgress = false,
                         bottomPadding = 68,
-                        showTopSitesHeader = true,
                     ),
                 interactor = FakeHomepagePreview.homepageInteractor,
                 onCollectionsMigrationCardAction = {},
                 onTopSitesItemBound = {},
-                onMiddleSearchBarVisibilityChanged = {},
+                middleSearchPinState = rememberMiddleSearchPinState(),
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -777,8 +806,6 @@ private fun HomepageCollectionsMigrationCardPreview() {
                         recentlyVisited = FakeHomepagePreview.recentHistory(),
                         collectionsState = CollectionsState.MigrationCard,
                         showPrivacyReport = true,
-                        longfoxEnabled = false,
-                        showLongfoxAnimation = false,
                         trackersBlockedCount = 754,
                         headerState = HeaderState(showStoriesButton = true),
                         middleSearchState = MiddleSearchState(searchBarVisible = true, searchBarEnabled = false),
@@ -786,12 +813,11 @@ private fun HomepageCollectionsMigrationCardPreview() {
                         setupChecklistState = null,
                         isSearchInProgress = false,
                         bottomPadding = 68,
-                        showTopSitesHeader = true,
                     ),
                 interactor = FakeHomepagePreview.homepageInteractor,
                 onCollectionsMigrationCardAction = {},
                 onTopSitesItemBound = {},
-                onMiddleSearchBarVisibilityChanged = {},
+                middleSearchPinState = rememberMiddleSearchPinState(),
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -815,20 +841,17 @@ private fun MinimalHomepagePreview() {
                             ),
                         collectionsState = CollectionsState.Gone,
                         showPrivacyReport = true,
-                        longfoxEnabled = false,
-                        showLongfoxAnimation = false,
                         trackersBlockedCount = 754,
                         headerState = HeaderState(showStoriesButton = true),
                         firstFrameDrawn = true,
                         setupChecklistState = null,
                         isSearchInProgress = false,
                         bottomPadding = 68,
-                        showTopSitesHeader = true,
                     ),
                 interactor = FakeHomepagePreview.homepageInteractor,
                 onCollectionsMigrationCardAction = {},
                 onTopSitesItemBound = {},
-                onMiddleSearchBarVisibilityChanged = {},
+                middleSearchPinState = rememberMiddleSearchPinState(),
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -849,7 +872,7 @@ private fun PrivateHomepagePreview() {
             interactor = FakeHomepagePreview.homepageInteractor,
             onCollectionsMigrationCardAction = {},
             onTopSitesItemBound = {},
-            onMiddleSearchBarVisibilityChanged = {},
+            middleSearchPinState = rememberMiddleSearchPinState(),
             modifier = Modifier.fillMaxSize(),
         )
     }

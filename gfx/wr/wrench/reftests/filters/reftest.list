@@ -9,6 +9,7 @@ scale(*) fuzzy(2,10000) == svgfe-opacity.yaml svgfe-opacity-ref.yaml
 fuzzy(12,10000) == svgfe-subregion-bigger.yaml svgfe-subregion-bigger-ref.yaml
 scale(*) fuzzy(12,10000) == svgfe-subregion-offset-stacking-context.yaml svgfe-subregion-offset-stacking-context-ref.yaml
 == svgfe-backdrop-scaled-refframe.yaml svgfe-backdrop-scaled-refframe-ref.yaml
+== svgfe-offset-reflected.yaml svgfe-offset-reflected-ref.yaml
 scale(*) == filter-grayscale.yaml filter-grayscale-ref.yaml
 platform(linux,mac) == draw_calls(7) color_targets(7) alpha_targets(0) filter-blur.yaml filter-blur.png
 platform(linux,mac) == filter-blur-downscale-fractional.yaml filter-blur-downscale-fractional.png
@@ -69,6 +70,7 @@ scale(*) == filter-blur-scaled.yaml filter-blur-scaled-ref.yaml
 skip_on(android,device) skip_on(win) fuzzy(1,104) fuzzy-if(platform(swgl),4,18484) == filter-blur-scaled-xonly.yaml filter-blur-scaled-xonly.png  # fails on  Pixel2
 scale(*) == svg-filter-flood.yaml svg-filter-flood-ref.yaml
 scale(*) == backdrop-filter-basic.yaml backdrop-filter-basic-ref.yaml
+== backdrop-filter-max-per-root.yaml backdrop-filter-max-per-root-ref.yaml
 platform(linux,mac) == backdrop-filter-perspective.yaml backdrop-filter-perspective.png
 scale(*) == backdrop-filter-on-child-surface.yaml backdrop-filter-on-child-surface-ref.yaml
 scale(*) == backdrop-filter-clip-mask.yaml backdrop-filter-clip-mask-ref.yaml
@@ -87,6 +89,9 @@ scale(*) == backdrop-filter-nested.yaml blank.yaml		# just don't crash
 == backdrop-filter-many-in-blurred-parent.yaml backdrop-filter-many-in-blurred-parent-ref.yaml
 platform(linux,mac) == backdrop-filter-transformed-filter.yaml backdrop-filter-transformed-filter.png
 == backdrop-filter-in-clip-surface.yaml backdrop-filter-in-clip-surface-ref.yaml
+== backdrop-filter-in-clip-surface-content.yaml backdrop-filter-in-clip-surface-content-ref.yaml
+== backdrop-filter-in-image-mask.yaml backdrop-filter-in-image-mask-ref.yaml
+== backdrop-filter-in-backface-hidden.yaml backdrop-filter-in-backface-hidden-ref.yaml
 skip_on(android,device) == filter-mix-blend-scaling.yaml filter-mix-blend-scaling-ref.yaml
 platform(linux) == blend-clipped-raster-root.yaml blend-clipped-raster-root.png
 scale(*) == drop-shadow-inverse-scale.yaml blank.yaml

@@ -50,14 +50,14 @@
   --urlbarview-favicon-margin-start: calc((var(--urlbarview-rich-search-suggestion-icon-size) - var(--urlbarview-favicon-size)) / 2);
   --urlbarview-favicon-margin-end: calc(var(--urlbarview-icon-margin-end-base) + var(--urlbarview-favicon-margin-start));
 
-  --urlbarview-favicon-mask-size: 24px;
+  --urlbarview-favicon-mask-size: var(--size-item-medium);
   --urlbarview-favicon-mask-position: calc((var(--urlbarview-favicon-size) - var(--urlbarview-favicon-mask-size)) / 2);
 
   /* The flex-basis of the URL and no-wrap are set such that the title can take up
      most of the space but the URL will remain at least partially visible. */
   --urlbarview-url-flex-basis: 30%;
 
-  --urlbarview-result-button-size: 24px;
+  --urlbarview-result-button-size: var(--size-item-medium);
   --urlbarview-result-button-background-opacity: 60%;
   --urlbarview-result-button-selected-color: var(--toolbar-field-text-color-focus);
   --urlbarview-result-button-selected-background-color: color-mix(
@@ -97,6 +97,8 @@
 
   @media (prefers-contrast) {
     --urlbarview-result-button-background-opacity: 100%;
+    /* Deliberate high contrast styling: secondary text takes the row's own color. */
+    /* stylelint-disable-next-line stylelint-plugin-mozilla/no-unguarded-high-contrast-token-overrides */
     --urlbarview-text-color-secondary: currentColor;
 
     /* Align the result buttons with the toolbar buttons by borrowing the
@@ -486,11 +488,6 @@
     }
   }
 
-  .urlbarView-row:is([row-selectable]:hover, [selected]) > &:not(:hover, [aria-expanded="true"]) {
-    color: var(--urlbarview-result-button-selected-color);
-    background-color: var(--urlbarview-result-button-selected-background-color);
-  }
-
   &:is(:hover, [aria-expanded="true"]) {
     color: var(--urlbarview-result-button-hover-color);
     background-color: var(--urlbarview-result-button-hover-background-color);
@@ -508,23 +505,9 @@
   background-color: var(--button-background-color);
   color: var(--button-text-color);
 
-  .urlbarView-results:not([disable-resultmenu-autohide])
-    > .urlbarView-row:not(:hover, [selected], [descendant-selected])
-    > .urlbarView-row-buttons
-    > &:not([aria-expanded="true"]):first-child:empty {
-    /* The realtime suggestions' style will be broken if the width will be
-       changed by hover. Thus we use the visibility instead of display to keep
-       the element size */
-    visibility: hidden;
-
-    .urlbarView-row:not([dynamicType^="realtime-"]) > .urlbarView-row-buttons > & {
-      display: none;
-    }
-  }
-
   /* Keep the button that opened the menu hovered, so that it doesn't disappear
      or flicker before the menu sets aria-expanded on it. */
-  .urlbarView-row[menu-trigger] > .urlbarView-row-buttons > & {
+  .urlbarView-row[menu-trigger] > .urlbarView-row-buttons > &:hover {
     pointer-events: auto;
   }
 
@@ -568,7 +551,7 @@
   font-size: 0.93em;
   font-weight: var(--font-weight-semibold);
   background-clip: padding-box;
-  min-height: 16px;
+  min-height: var(--size-item-small);
   min-width: 6em;
   text-align: center;
   flex-basis: initial;
@@ -723,8 +706,6 @@
 
   .urlbarView-row:not([has-url], [has-action], [restyled-search], [show-action-text]) &,
   .urlbarView:not([action-override]) .urlbarView-row[type="switchtab"] &,
-  .urlbarView-row[type="remotetab"]:not([selected], :hover) &,
-  .urlbarView-row:is([type="search"], [type="rich-search"], [restyled-search]):not([selected], :hover, [show-action-text]) &,
   .urlbarView-row[type="clipboard"] &,
   .urlbarView-title:empty + .urlbarView-tags:empty + & {
     &::before {
@@ -801,10 +782,7 @@
   }
 
   .urlbarView-row:not([has-action], [show-action-text], [restyled-search], [show-action-text]) &,
-  .urlbarView[action-override] .urlbarView-row[type="switchtab"] &,
-  .urlbarView-row[type="remotetab"]:is([selected], :hover) &,
-  .urlbarView-row:is([type="search"], [type="rich-search"], [restyled-search]):not([selected], :hover, [show-action-text]) &,
-  .urlbarView-row[sponsored]:is([selected], :hover) & {
+  .urlbarView[action-override] .urlbarView-row[type="switchtab"] & {
     /* Use visibility:collapse instead of display:none since the latter can confuse
        the overflow state of these elements when their content changes while
        they're hidden (bug 1549787). */
@@ -866,8 +844,6 @@
 
   .urlbarView-row:not([has-url]) &,
   .urlbarView:not([action-override]) .urlbarView-row[type="switchtab"] &,
-  .urlbarView-row[type="remotetab"]:not([selected], :hover) &,
-  .urlbarView-row[sponsored]:not([selected], :hover) &,
   .urlbarView-row[restyled-search] & {
     visibility: collapse;
   }
@@ -902,7 +878,6 @@
   }
 
   .urlbarView-row:not([has-explanation]) &,
-  .urlbarView-row[has-explanation]:not([selected], :hover) &,
   .urlbarView:not([action-override]) .urlbarView-row[type="switchtab"] & {
     visibility: collapse;
   }
@@ -1083,10 +1058,6 @@
     color: var(--urlbar-box-text-color-focus);
     border-radius: var(--urlbarview-top-pick-icon-border-radius);
   }
-
-  &:is([selected], :hover) > .urlbarView-row-inner > .urlbarView-favicon {
-    background-color: var(--urlbarview-result-button-selected-background-color);
-  }
 }
 
 .urlbarView-row[type$="_important_dates"] {
@@ -1095,7 +1066,6 @@
   --urlbarview-icon-border-radius: 0;
 }
 
-.urlbarView-row[dynamicType="weather"],
 .urlbarView-row[type="weather"] {
   /* Use the colors in the icon SVG files except in HCM and when the row is
      selected. Note that the SVG uses light or dark colors as appropriate. */
@@ -1106,11 +1076,7 @@
   }
 
   /* Map AccuWeather icon IDs to our icons. These IDs come straight from the
-     AccuWeather API response via Merino. These rules apply to both the older
-     weather UI treatments ("simpler" and "full", which use a dynamic result)
-     and the new treatment ("simplest", which is a standard rich suggestion). */
-  /* prettier-ignore */
-  > .urlbarView-row-inner > .urlbarView-dynamic-weather-currentConditions > .urlbarView-dynamic-weather-currentTemperature > .urlbarView-dynamic-weather-weatherIcon,
+     AccuWeather API response via Merino. */
   > .urlbarView-row-inner > .urlbarView-favicon {
     /* icon-variation="1" is "Sunny", which we'll use as the default to ensure an
        image is always visible. We don't expect AccuWeather to ever include an
@@ -1496,8 +1462,8 @@
       }
 
       > .urlbarView-realtime-image {
-        width: 20px;
-        height: 20px;
+        width: var(--icon-size-medium);
+        height: var(--icon-size-medium);
       }
     }
   }
@@ -1545,7 +1511,7 @@
 /* Yelp realtime suggestions specific */
 
 .urlbarView-row[dynamicType="realtime-yelpRealtime"] > .urlbarView-realtime-root > .urlbarView-realtime-item {
-  --star-size: 12px;
+  --star-size: var(--icon-size-xsmall);
 
   > .urlbarView-realtime-image-container > .urlbarView-realtime-image {
     width: var(--urlbarview-top-pick-icon-size);
@@ -1929,8 +1895,7 @@
       color: var(--text-color-deemphasized);
     }
 
-    .urlbarView-row[sponsored] &,
-    .urlbarView-row:not([selected], :hover) & {
+    .urlbarView-row[sponsored] & {
       display: none;
     }
   }
@@ -1941,8 +1906,7 @@
     line-height: inherit;
     text-wrap: nowrap;
 
-    .urlbarView-row[sponsored] &,
-    .urlbarView-row:not([selected], :hover) & {
+    .urlbarView-row[sponsored] & {
       display: none;
     }
   }
@@ -1951,8 +1915,10 @@
 /* search bar popup */
 
 #PopupSearchAutoComplete {
-  --panel-text-color: var(--toolbar-field-text-color-focus);
-  --panel-background-color: var(--toolbar-field-background-color-focus);
+  @media not (forced-colors) {
+    --panel-text-color: var(--toolbar-field-text-color-focus);
+    --panel-background-color: var(--toolbar-field-background-color-focus);
+  }
   --panel-border-color: inherit;
 
   > richlistbox > richlistitem {
@@ -2029,10 +1995,54 @@
 }
 
 .urlbarView-tail150-canvas {
-  width: 400px;
-  height: 400px;
+  width: var(--size-layout-large);
+  height: var(--size-layout-large);
   border: 2px solid var(--urlbarview-tail150-overlay-color);
   border-radius: var(--toolbarbutton-border-radius);
   margin-block-start: var(--urlbar-padding-block);
   background: var(--urlbarview-tail150-canvas-background);
+}
+
+.urlbarView-row:is([selected], :hover, [menu-trigger]) {
+  &:is([type="remotetab"], [sponsored]) .urlbarView-action {
+    visibility: collapse;
+  }
+
+  &[type$="_amo"] > .urlbarView-row-inner > .urlbarView-favicon {
+    background-color: var(--urlbarview-result-button-selected-background-color);
+  }
+}
+
+.urlbarView-row:not([selected], :hover, [menu-trigger]) {
+  .urlbarView-results:not([disable-resultmenu-autohide])
+    > &:not([descendant-selected])
+    > .urlbarView-row-buttons
+    > .urlbarView-button-result-menu:not([aria-expanded="true"]):first-child:empty {
+    /* The realtime suggestions' style will be broken if the width will be
+       changed by hover. Thus we use the visibility instead of display to keep
+       the element size */
+    visibility: hidden;
+
+    .urlbarView-row:not([dynamicType^="realtime-"]) > .urlbarView-row-buttons > & {
+      display: none;
+    }
+  }
+
+  &[type="remotetab"] .urlbarView-title-separator,
+  &:is([type="search"], [type="rich-search"], [restyled-search]):not([show-action-text]) .urlbarView-title-separator {
+    &::before {
+      content: var(--urlbarview-separator-char-hidden);
+      margin: 0;
+    }
+  }
+
+  &:is([type="search"], [type="rich-search"], [restyled-search]):not([show-action-text]) .urlbarView-action,
+  &:is([type="remotetab"], [sponsored]) .urlbarView-url,
+  &[has-explanation] .urlbarView-explanation {
+    visibility: collapse;
+  }
+
+  &.with-bottom-url :is(.urlbarView-bottom-separator, .urlbarView-url) {
+    display: none;
+  }
 }

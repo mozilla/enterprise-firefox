@@ -51,29 +51,14 @@ xpcshell:
     description: "xpcshell test run"
     treeherder-symbol: X(X)
     variants:
-        - conditioned_profile
         - no-fission
         - msix
         - geckoview-isolated-process
         - inc-origin-init
         - privatebrowsing
-    instance-size:
-        by-variant:
-            conditioned_profile:
-                by-test-platform:
-                    linux.*: large-legacy
-                    default: large
-            default: highcpu
+    instance-size: highcpu
     run-on-projects:
         by-variant:
-            conditioned_profile:
-                by-test-platform:
-                    .*-artifact.*: []
-                    .*-asan.*: []
-                    .*-ccov.*: []
-                    linux2404-64.*/opt: ['trunk']
-                    windows11-64.*/opt: ['trunk']
-                    default: []
             no-fission:
                 by-test-platform:
                     linux2404-64.*: ['mozilla-central']
@@ -92,7 +77,9 @@ xpcshell:
             default:
                 by-test-platform:
                     android.*: built-projects
-                    .*-wayland.*: []
+                    linux.*-wayland/debug: ['autoland', 'mozilla-central']
+                    linux.*-wayland/opt: ['autoland']
+                    linux.*-wayland-shippable/opt: ['mozilla-central']
                     windows.*-asan/opt: []  # No XPCShell on ASAN yet
                     default: built-projects
     chunks: dynamic
@@ -114,11 +101,12 @@ xpcshell:
             linux2404-64-asan/opt: 2
             linux2404-64-ccov/opt: 4
             linux2404-64-tsan/opt: 3
-            linux2404-64/debug: 2
+            linux2404-64(-artifact)?/debug: 2
             linux2204-64-wayland/debug: 2
             macosx1015-64.*: 6
             macosx1470-64/debug: 6
             macosx1470-64.*/opt: 4
+            macosx1500-.*/debug: 2
             windows.*/debug: 2
             windows11-64-(24h2|25h2)-asan/opt: 2
             windows11-64-(24h2|25h2)-ccov/opt: 3
@@ -126,7 +114,6 @@ xpcshell:
     max-run-time:
         by-variant:
             msix: 7200
-            conditioned_profile: 7200
             default:
                 by-test-platform:
                     .*-ccov.*: 7200
@@ -139,7 +126,6 @@ xpcshell:
                 by-test-platform:
                     linux.*: 2
                     default: default
-            geckoview-isolated-process: 2
             default:
                 by-test-platform:
                     windows.*-asan.*: 3

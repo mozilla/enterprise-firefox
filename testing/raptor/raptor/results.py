@@ -14,7 +14,9 @@ from abc import ABCMeta, abstractmethod
 from collections.abc import Iterable
 from pathlib import Path
 
+from base_python_support import test_platform_from_label
 from logger.logger import RaptorLogger
+from mozperfcommon.detect import XtremeRegression
 from output import BrowsertimeOutput, RaptorOutput
 from utils import flatten
 
@@ -54,6 +56,7 @@ class PerftestResultsHandler(metaclass=ABCMeta):
         samply_profile=False,
         perf_profile=False,
         extra_summary_methods=[],
+        perfherder_extra_options=[],
         **kwargs,
     ):
         self.gecko_profile = gecko_profile
@@ -77,6 +80,8 @@ class PerftestResultsHandler(metaclass=ABCMeta):
         self.perf_profile = perf_profile
         self.existing_results = None
         self.extra_summary_methods = extra_summary_methods
+        self.xtreme_regressions = []
+        self.perfherder_extra_options = perfherder_extra_options
 
     @abstractmethod
     def add(self, new_result_json):
@@ -127,6 +132,7 @@ class PerftestResultsHandler(metaclass=ABCMeta):
                     raise Exception(
                         f"Unknown test modifier {name} was provided as an extra option"
                     )
+        extra_options.extend(self.perfherder_extra_options)
 
         # Bug 1770225: Make this more dynamic, this will fail us again in the future
         self._clean_up_browser_options(extra_options=extra_options)
@@ -249,6 +255,36 @@ class PerftestResultsHandler(metaclass=ABCMeta):
             LOG.info(str(e))
             return False
         return True
+
+    def _detect_xtreme_regressions(self, output, output_perfdata):
+        """Detect any extreme regressions here."""
+        platform = test_platform_from_label(os.environ.get("RAPTOR_TASK_LABEL", ""))
+        repository = (
+            os.environ.get("GECKO_HEAD_REPOSITORY", "").rstrip("/").rsplit("/", 1)[-1]
+        )
+        if (
+            not platform
+            or repository != "autoland"
+            or not output_perfdata
+            or not output.summarized_results
+        ):
+            LOG.info("Skipping the extreme regression detection")
+            return
+
+        try:
+            results = XtremeRegression(platform, revision_repository=repository).detect(
+                output.summarized_results
+            )
+            detections = [
+                result for result in results if result.get("exceeds_variance")
+            ]
+        except Exception as e:
+            LOG.warning(f"Error while detecting extreme regressions: {e}")
+            return
+
+        for detection in detections:
+            LOG.warning(f"Extreme regression detected: {detection}")
+        self.xtreme_regressions.extend(detections)
 
     @abstractmethod
     def summarize_and_output(self, test_config, tests, test_names):
@@ -781,6 +817,7 @@ class BrowsertimeResultsHandler(PerftestResultsHandler):
                     raw_result,
                     conversion=conversion,
                     last_result=last_result,
+                    raw_results=raw_btresults,
                 )
             elif any(raw_result["extras"]):
                 # Each entry here is a separate cold pageload iteration
@@ -834,7 +871,8 @@ class BrowsertimeResultsHandler(PerftestResultsHandler):
                     "support_class instead of the results.py/output.py parsing."
                 )
 
-            _extract_android_power_vals()
+            if "powerUsage" not in bt_result["measurements"]:
+                _extract_android_power_vals()
 
             results.append(bt_result)
 
@@ -1198,6 +1236,8 @@ class BrowsertimeResultsHandler(PerftestResultsHandler):
         validate_success = True
         if not self.gecko_profile:
             validate_success = self._validate_treeherder_data(output, out_perfdata)
+            if validate_success and not run_local:
+                self._detect_xtreme_regressions(output, out_perfdata)
 
         if len(video_jobs) > 0:
             # The video list and application metadata (browser name and

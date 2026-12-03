@@ -4,6 +4,10 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
+/**
+ * @import { PipelineOptions } from "chrome://global/content/ml/EngineProcess.sys.mjs"
+ */
+
 import {
   getRemoteRecords,
   selectMainConfig,
@@ -31,23 +35,14 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
  * @typedef {import("moz-src:///browser/components/aiwindow/models/Utils.sys.mjs").InferenceParams} InferenceParams
  */
 
-const lazy = {};
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
   getSmartPageName:
     "chrome://browser/content/aiwindow/modules/TrustedInternalURLs.mjs",
   MonitorUIUtils:
     "moz-src:///browser/components/aiwindow/ui/modules/MonitorUIUtils.sys.mjs",
+  aitabEnabled: { pref: "browser.smartwindow.aitab.enabled" },
+  agentEnabled: { pref: "browser.smartwindow.agent.enabled" },
 });
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "aitabEnabled",
-  "browser.smartwindow.aitab.enabled"
-);
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "agentEnabled",
-  "browser.smartwindow.agent.enabled"
-);
 
 const CUSTOM_PROMPTS_PREF = "browser.smartwindow.customPrompts";
 const MODEL_CHOICE_PREF = "browser.smartwindow.firstrun.modelChoice";
@@ -557,6 +552,10 @@ async function resolveInferenceModel(feature, config, opts = {}) {
  *
  * @param {string} feature
  * @param {object} [opts]
+ * @param {Partial<PipelineOptions>} [opts.onDeviceOptions] - Runs on device
+ *   with llama.cpp instead of the cloud endpoint.
+ * @param {AbortSignal} [opts.signal] - Abandons creating the engine, for
+ *   example when the window that asked for it closes
  * @returns {Promise<{engine: openAIEngine, parameters: inferenceParams}>}
  */
 export async function buildEngineForFeature(feature, opts = {}) {
@@ -591,6 +590,8 @@ export async function buildEngineForFeature(feature, opts = {}) {
     feature,
     baseURL,
     apiKey,
+    onDeviceOptions: opts.onDeviceOptions,
+    signal: opts.signal,
   });
 
   return { engine, parameters };

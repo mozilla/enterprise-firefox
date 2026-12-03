@@ -24,6 +24,8 @@
 #include "jit/VMFunctions.h"
 #include "js/Exception.h"
 #include "js/friend/DumpFunctions.h"  // js::DumpObject, js::DumpValue
+#include "vm/Activation.h"
+#include "vm/FrameIter.h"
 #include "vm/Interpreter.h"
 #include "vm/JSContext.h"
 #include "vm/JSFunction.h"
@@ -38,9 +40,14 @@
 #include "debugger/DebugAPI-inl.h"
 #include "jit/JitFrames-inl.h"
 #include "jit/JSJitFrameIter-inl.h"
+#include "jit/VMFunctionList-inl.h"
 #include "vm/GeckoProfiler-inl.h"
 #include "vm/JSScript-inl.h"
 #include "vm/Probes-inl.h"
+
+#ifdef JS_HW_SHADOW_STACK
+#  include "util/HardwareShadowStack.h"
+#endif
 
 namespace js {
 namespace jit {
@@ -83,20 +90,6 @@ static uint32_t NumArgAndLocalSlots(const InlineFrameIterator& frame) {
   JSScript* script = frame.script();
   return CountArgSlots(script, frame.maybeCalleeTemplate()) + script->nfixed();
 }
-
-#ifdef JS_HW_SHADOW_STACK
-// Advance the tracked shadow stack pointer by one entry if it matches the
-// native JIT frame. This ensures that we unwind the shadow stack only for
-// native stack frames corresponding to real calls.
-static void MaybeUnwindShadowStackEntry(CommonFrameLayout* frame,
-                                        ResumeFromException* rfe) {
-  if (rfe->shadowStackPointer &&
-      *rfe->shadowStackPointer ==
-          reinterpret_cast<uintptr_t>(frame->returnAddress())) {
-    rfe->shadowStackPointer++;
-  }
-}
-#endif
 
 static TrampolineNative TrampolineNativeForFrame(
     JSRuntime* rt, TrampolineNativeFrameLayout* layout) {
@@ -759,6 +752,9 @@ void HandleException(ResumeFromException* rfe) {
   });
 
   rfe->kind = ExceptionResumeKind::EntryFrame;
+#ifdef JS_HW_SHADOW_STACK
+  rfe->shadowStackSwitchPointer = nullptr;
+#endif
 
   JitSpew(JitSpew_IonInvalidate, "handling exception");
 
@@ -784,20 +780,24 @@ void HandleException(ResumeFromException* rfe) {
     keepAlive = activation->wasmExitInstance()->object();
   }
 
-  JitFrameIter iter(activation, /* mustUnwindActivation = */ true);
+  uintptr_t* shadowStackPointer = nullptr;
+#ifdef JS_HW_SHADOW_STACK
+  shadowStackPointer = rfe->shadowStackPointer;
+#endif
+  JitFrameIter iter(activation, /* mustUnwindActivation = */ true,
+                    shadowStackPointer);
 
 #ifdef JS_HW_SHADOW_STACK
-  if (rfe->shadowStackPointer && iter.isJSJit() &&
-      iter.asJSJit().isUnwoundJitExit()) {
-    uintptr_t returnAddress =
-        reinterpret_cast<uintptr_t>(iter.asJSJit().current()->returnAddress());
-    if (*rfe->shadowStackPointer != returnAddress) {
-      // An already-unwound frame can leave one extra shadow stack entry, for
-      // example when DebugEpilogue discards its VM exit frame.
-      MOZ_RELEASE_ASSERT(rfe->shadowStackPointer[1] == returnAddress);
-      rfe->shadowStackPointer++;
-    }
-  }
+  auto syncShadowStackPointer = mozilla::MakeScopeExit([&] {
+    rfe->shadowStackPointer = iter.shadowStackPointer();
+    // We expect to require switching shadow stacks only when resuming in a Wasm
+    // catch handler, and the shadow stack we switch to must have a valid
+    // restore token.
+    MOZ_ASSERT_IF(rfe->shadowStackSwitchPointer,
+                  rfe->kind == ExceptionResumeKind::WasmCatch);
+    MOZ_ASSERT_IF(rfe->shadowStackSwitchPointer,
+                  CanSwitchToShadowStack(rfe->shadowStackSwitchPointer));
+  });
 #endif
 
   CommonFrameLayout* prevJitFrame = nullptr;
@@ -896,13 +896,6 @@ void HandleException(ResumeFromException* rfe) {
 
     prevJitFrame = frame.current();
     ++iter;
-#ifdef JS_HW_SHADOW_STACK
-    if (!iter.done()) {
-      // Unwind the topmost entry on the shadow stack if it corresponds to the
-      // native-stack frame we just processed.
-      MaybeUnwindShadowStackEntry(prevJitFrame, rfe);
-    }
-#endif
   }
 
   // Return to C++ code by returning to the activation's JS or Wasm entry frame.
@@ -1558,13 +1551,9 @@ void TraceJitFrames(JSTracer* trc, JitActivation* activation) {
           // the stack will be traced below.
           wasmFrameIter.contStack()->traceFields(trc);
         }
-        // Trace the initial function's instance, which the base-frame stub
-        // stashed in the crossed base frame; no stack map covers it, and a
-        // return_call may have collapsed the frame that otherwise held it.
-        if (wasm::Instance* contBaseInstance =
-                wasmFrameIter.contBaseInstance()) {
-          wasm::TraceInstanceEdge(trc, contBaseInstance,
-                                  "cont base frame instance");
+        // A stack whose only frame was torn down has no frame to visit.
+        if (wasm::ContStack* unwound = wasmFrameIter.unwoundContStack()) {
+          unwound->traceFields(trc);
         }
       }
 #endif
@@ -1907,6 +1896,7 @@ bool SnapshotIterator::allocationReadable(const RValueAllocation& alloc,
     case RValueAllocation::CST_NULL:
     case RValueAllocation::INTPTR_CST:
     case RValueAllocation::INT64_CST:
+    case RValueAllocation::NURSERY_OBJECT:
       return true;
 
     default:
@@ -1925,6 +1915,9 @@ Value SnapshotIterator::allocationValue(const RValueAllocation& alloc,
 
     case RValueAllocation::CST_NULL:
       return NullValue();
+
+    case RValueAllocation::NURSERY_OBJECT:
+      return ObjectValue(*ionScript_->getNurseryObject(alloc.index()));
 
     case RValueAllocation::DOUBLE_REG:
       return DoubleValue(fromRegister<double>(alloc.fpuReg()));
@@ -2196,8 +2189,8 @@ void SnapshotIterator::writeAllocationValuePayload(
 
   switch (alloc.mode()) {
     case RValueAllocation::CONSTANT:
-      ionScript_->getConstant(alloc.index()) = v;
-      break;
+    case RValueAllocation::NURSERY_OBJECT:
+      MOZ_CRASH("Constants and nursery objects are traced by the IonScript");
 
     case RValueAllocation::CST_UNDEFINED:
     case RValueAllocation::CST_NULL:
@@ -2278,6 +2271,12 @@ void SnapshotIterator::writeAllocationValuePayload(
 void SnapshotIterator::traceAllocation(JSTracer* trc) {
   RValueAllocation alloc = readAllocation();
   if (!allocationReadable(alloc, ReadMethod::AlwaysDefault)) {
+    return;
+  }
+
+  // Constants and nursery objects are traced by the IonScript.
+  if (alloc.mode() == RValueAllocation::CONSTANT ||
+      alloc.mode() == RValueAllocation::NURSERY_OBJECT) {
     return;
   }
 
@@ -2751,7 +2750,7 @@ template <typename T>
 T MachineState::read(FloatRegister reg) const {
   MOZ_RELEASE_ASSERT(reg.size() == sizeof(T));
 
-#if !defined(JS_CODEGEN_NONE) && !defined(JS_CODEGEN_WASM32)
+#if !defined(JS_CODEGEN_NONE)
   if (state_.is<BailoutState>()) {
     uint32_t offset = reg.getRegisterDumpOffsetInBytes();
     MOZ_RELEASE_ASSERT((offset % sizeof(T)) == 0);
@@ -2904,6 +2903,115 @@ void InvalidationBailoutStack::checkInvariants() const {
   MOZ_ASSERT(rawBase <= osiPoint && osiPoint <= rawLimit);
 #endif
 }
+
+#ifdef DEBUG
+// Baseline call ICs switch to the callee's realm before calling
+// CreateThisFromIC{WithAllocSite}. The callee is the first argument and is
+// traced by TraceJitExitFrame.
+static Realm* MaybeCreateThisCalleeRealm(ExitFrameLayout* exitFrame) {
+  static_assert(std::is_same_v<decltype(&CreateThisFromIC),
+                               bool (*)(JSContext*, HandleObject, HandleObject,
+                                        Value*, uint32_t, MutableHandleValue)>);
+  static_assert(std::is_same_v<decltype(&CreateThisFromICWithAllocSite),
+                               bool (*)(JSContext*, HandleObject, HandleObject,
+                                        gc::AllocSite*, Value*, uint32_t,
+                                        MutableHandleValue)>);
+
+  VMFunctionId id = exitFrame->footer()->functionId();
+  if (id != VMFunctionId::CreateThisFromIC &&
+      id != VMFunctionId::CreateThisFromICWithAllocSite) {
+    return nullptr;
+  }
+
+  const VMFunctionData& f = GetVMFunction(id);
+  MOZ_ASSERT(f.explicitArgs >= 1);
+  MOZ_ASSERT(f.argRootType(0) == VMFunctionData::RootObject);
+
+  JSObject* callee = *reinterpret_cast<JSObject**>(exitFrame->argBase());
+  MOZ_ASSERT(callee->is<JSFunction>());
+  MOZ_ASSERT(callee->as<JSFunction>().isConstructor());
+  return callee->as<JSFunction>().realm();
+}
+
+static bool JitActivationHasFrameInRealm(JitActivation* activation,
+                                         Realm* realm) {
+  for (JitFrameIter iter(activation); !iter.done(); ++iter) {
+    Realm* frameRealm = nullptr;
+    if (iter.isWasm()) {
+      // The exit stub's frame is skipped by the iterator, so check the
+      // instance owning it too, see TraceJitFrames.
+      if (wasm::Instance* instance = iter.asWasm().exitInstance()) {
+        if (instance->realm() == realm) {
+          return true;
+        }
+      }
+#  ifdef ENABLE_WASM_JSPI
+      // A return_call_indirect signature mismatch in a continuation's entry
+      // function can tear down its frame. The base frame's instance is then
+      // traced instead, see TraceJitFrames.
+      auto baseInRealm = [realm](wasm::ContStack* stack) {
+        return stack && stack->baseInstance() &&
+               stack->baseInstance()->realm() == realm;
+      };
+      if ((iter.asWasm().currentFrameStackSwitched() &&
+           baseInRealm(iter.asWasm().contStack())) ||
+          baseInRealm(iter.asWasm().unwoundContStack())) {
+        return true;
+      }
+#  endif
+      frameRealm = iter.realm();
+    } else {
+      const JSJitFrameIter& frame = iter.asJSJit();
+      if (frame.isScripted() || frame.isTrampolineNative()) {
+        frameRealm = iter.realm();
+      } else if (frame.isExitFrameLayout<NativeExitFrameLayout>()) {
+        auto* layout = frame.exitFrame()->as<NativeExitFrameLayout>();
+        frameRealm = (*layout->savedCallee())->nonCCWRealm();
+      } else if (frame.isExitFrameLayout<IonOOLNativeExitFrameLayout>()) {
+        auto* layout = frame.exitFrame()->as<IonOOLNativeExitFrameLayout>();
+        frameRealm = (*layout->savedCallee())->nonCCWRealm();
+      } else if (frame.isExitFrameLayout<CalledFromJitExitFrameLayout>()) {
+        auto* layout = frame.exitFrame()->as<CalledFromJitExitFrameLayout>();
+        CalleeToken token = layout->jsFrame()->calleeToken();
+        frameRealm = CalleeTokenIsFunction(token)
+                         ? CalleeTokenToFunction(token)->realm()
+                         : CalleeTokenToScript(token)->realm();
+      } else if (frame.isExitFrame() && frame.exitFrame()->isWrapperExit()) {
+        frameRealm = MaybeCreateThisCalleeRealm(frame.exitFrame());
+      }
+    }
+    if (frameRealm == realm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void AssertCurrentRealmIsOnStack(JSContext* cx) {
+  // When JIT code calls a function in a different realm within the same
+  // compartment, we set cx->realm_ to the callee's realm without marking this
+  // realm as entered. This is safe because we assume the realm will be kept
+  // alive by the callee frame's script or Wasm instance.
+  // See Realm::enterRealmDepthIgnoringJit_.
+  //
+  // This function checks that assumption at the start of GC: if the context's
+  // current realm wasn't entered, there must be a frame on the stack in that
+  // realm to ensure the realm is kept alive.
+
+  Realm* realm = cx->realm();
+  if (!realm || realm->hasBeenEnteredIgnoringJit()) {
+    return;
+  }
+
+  for (JitActivationIterator iter(cx); !iter.done(); ++iter) {
+    if (JitActivationHasFrameInRealm(iter->asJit(), realm)) {
+      return;
+    }
+  }
+
+  MOZ_CRASH("Realm set by JIT code without a frame in that realm");
+}
+#endif
 
 void AssertJitStackInvariants(JSContext* cx) {
   for (JitActivationIterator activations(cx); !activations.done();

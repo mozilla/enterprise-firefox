@@ -34,6 +34,7 @@ class InterpreterFrame;
 class LexicalScope;
 class ClassBodyScope;
 class MapObject;
+class ModuleObject;
 class NativeObject;
 class PlainObject;
 class PropertyName;
@@ -408,6 +409,12 @@ bool OperatorIn(JSContext* cx, HandleValue key, HandleObject obj, bool* out);
 [[nodiscard]] bool GetIntrinsicValue(JSContext* cx, Handle<PropertyName*> name,
                                      MutableHandleValue rval);
 
+[[nodiscard]] bool GetWasmMutableGlobalValue(JSContext* cx,
+                                             HandleObject environment,
+                                             uint32_t slot,
+                                             Handle<PropertyName*> name,
+                                             MutableHandleValue rval);
+
 [[nodiscard]] bool CreateThisFromIC(JSContext* cx, HandleObject callee,
                                     HandleObject newTarget, Value* argv,
                                     uint32_t argc, MutableHandleValue rval);
@@ -442,8 +449,10 @@ JSObject* WrapObjectPure(JSContext* cx, JSObject* obj);
 void FrameIsDebuggeeCheck(BaselineFrame* frame);
 
 JSObject* CreateGeneratorFromFrame(JSContext* cx, BaselineFrame* frame);
-JSObject* CreateGenerator(JSContext* cx, HandleFunction, HandleScript,
-                          HandleObject, HandleObject);
+JSObject* CreateGenerator(JSContext* cx, HandleFunction, HandleObject,
+                          HandleValue);
+JSObject* CreateModuleGenerator(JSContext* cx, Handle<ModuleObject*>,
+                                HandleObject);
 
 // Resume a generator whose callee has too many formals to push them in JIT
 // code.

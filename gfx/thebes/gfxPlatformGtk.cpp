@@ -225,6 +225,13 @@ void gfxPlatformGtk::InitDmabufConfig() {
       feature.ForceDisable(FeatureStatus::Failed, "Failed to configure",
                            failureId);
     }
+    status = nsIGfxInfo::FEATURE_STATUS_UNKNOWN;
+    gfxVars::SetUseDMABufYUVDirectComposition(
+        NS_SUCCEEDED(gfxInfo->GetFeatureStatus(
+            nsIGfxInfo::FEATURE_DMABUF_YUV_DIRECT_COMPOSITION, failureId,
+            &status)) &&
+        status == nsIGfxInfo::FEATURE_STATUS_OK);
+
     // Make sure we have DMABuf formats available.
     (void)GetGlobalDMABufFormats();
   }
@@ -643,6 +650,13 @@ bool gfxPlatformGtk::CheckVariationFontSupport() {
   FT_Int major, minor, patch;
   FT_Library_Version(Factory::GetFTLibrary(), &major, &minor, &patch);
   return major * 1000000 + minor * 1000 + patch >= 2007001;
+}
+
+bool gfxPlatformGtk::CheckAvar2Support() {
+  // FreeType applies avar v2 since 2.13.0.
+  FT_Int major, minor, patch;
+  FT_Library_Version(Factory::GetFTLibrary(), &major, &minor, &patch);
+  return major * 1000000 + minor * 1000 + patch >= 2013000;
 }
 
 #ifdef MOZ_X11

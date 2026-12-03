@@ -249,16 +249,10 @@ bool nsCSPParser::subPath(nsCSPHostSrc* aCspHost) {
   // is longer than 512 characters, or also to avoid endless loops
   // in case we are parsing unrecognized characters in the following loop.
   uint32_t charCounter = 0;
-  nsString pctDecodedSubPath;
 
   while (!atEndOfPath()) {
     if (peek(SLASH)) {
-      // before appendig any additional portion of a subpath we have to
-      // pct-decode that portion of the subpath. atValidPathChar() already
-      // verified a correct pct-encoding, now we can safely decode and append
-      // the decoded-sub path.
-      CSP_PercentDecodeStr(mCurValue, pctDecodedSubPath);
-      aCspHost->appendPath(pctDecodedSubPath);
+      aCspHost->appendPath(mCurValue);
       // Resetting current value since we are appending parts of the path
       // to aCspHost, e.g; "http://www.example.com/path1/path2" then the
       // first part is "/path1", second part "/path2"
@@ -281,11 +275,7 @@ bool nsCSPParser::subPath(nsCSPHostSrc* aCspHost) {
       return false;
     }
   }
-  // before appendig any additional portion of a subpath we have to pct-decode
-  // that portion of the subpath. atValidPathChar() already verified a correct
-  // pct-encoding, now we can safely decode and append the decoded-sub path.
-  CSP_PercentDecodeStr(mCurValue, pctDecodedSubPath);
-  aCspHost->appendPath(pctDecodedSubPath);
+  aCspHost->appendPath(mCurValue);
   resetCurValue();
   return true;
 }
@@ -431,7 +421,10 @@ nsCSPBaseSrc* nsCSPParser::keywordSource() {
     return new nsCSPKeywordSrc(CSP_UTF16KeywordToEnum(mCurToken));
   }
 
-  if (CSP_IsKeyword(mCurToken, CSP_STRICT_DYNAMIC)) {
+  // 'strict-dynamic' and 'strict-dynamic-url' only apply to script directives.
+  // See "Usage of 'strict-dynamic'" in
+  // https://github.com/w3c/webappsec-csp/pull/784
+  auto warnIfNotScriptDirective = [this](const nsAString& aKeyword) {
     if (!CSP_IsDirective(mCurDir[0],
                          nsIContentSecurityPolicy::SCRIPT_SRC_DIRECTIVE) &&
         !CSP_IsDirective(mCurDir[0],
@@ -440,12 +433,21 @@ nsCSPBaseSrc* nsCSPParser::keywordSource() {
                          nsIContentSecurityPolicy::SCRIPT_SRC_ATTR_DIRECTIVE) &&
         !CSP_IsDirective(mCurDir[0],
                          nsIContentSecurityPolicy::DEFAULT_SRC_DIRECTIVE)) {
-      AutoTArray<nsString, 1> params = {u"strict-dynamic"_ns};
+      AutoTArray<nsString, 1> params = {nsString(aKeyword)};
       logWarningErrorToConsole(nsIScriptError::warningFlag,
                                "ignoringStrictDynamic", params);
     }
+  };
 
+  if (CSP_IsKeyword(mCurToken, CSP_STRICT_DYNAMIC)) {
+    warnIfNotScriptDirective(u"strict-dynamic"_ns);
     mStrictDynamic = true;
+    return new nsCSPKeywordSrc(CSP_UTF16KeywordToEnum(mCurToken));
+  }
+
+  if (StaticPrefs::security_csp_strict_dynamic_url_enabled() &&
+      CSP_IsKeyword(mCurToken, CSP_STRICT_DYNAMIC_URL)) {
+    warnIfNotScriptDirective(u"strict-dynamic-url"_ns);
     return new nsCSPKeywordSrc(CSP_UTF16KeywordToEnum(mCurToken));
   }
 

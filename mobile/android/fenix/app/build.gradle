@@ -263,14 +263,6 @@ android {
         }
     }
 
-    lint {
-        lintConfig = file("../../shared-lint.xml")
-        baseline = file("lint-baseline.xml")
-        sarifReport = true
-        sarifOutput = file("../build/reports/lint/lint-report.sarif.json")
-        abortOnError = false
-    }
-
     // Exclude native libraries for unsupported architectures from third-party dependencies
     packaging {
         jniLibs {
@@ -450,7 +442,6 @@ ext {
     // Enable expiration by major version.
     gleanExpireByVersion = Config.majorVersion(project)
     gleanNamespace = "mozilla.telemetry.glean"
-    gleanPythonEnvDir = gradle.mozconfig.substs.GRADLE_GLEAN_PARSER_VENV
     gleanYamlFiles = GleanIndex.getGleanYamlFiles(project)
 }
 apply plugin: "org.mozilla.telemetry.glean-gradle-plugin"
@@ -481,18 +472,15 @@ nimbus {
 }
 
 dependencies {
-    implementation project('longfox')
     implementation project(':components:browser-engine-gecko')
     implementation project(':components:compose-awesomebar')
     implementation project(':components:compose-base')
     implementation project(':components:compose-browser-toolbar')
-    implementation project(':components:compose-cfr')
     implementation project(':components:compose-draggable')
     implementation project(':components:compose-menu')
     implementation project(':components:concept-awesomebar')
     implementation project(':components:concept-base')
     implementation project(':components:concept-engine')
-    implementation project(':components:concept-menu')
     implementation project(':components:concept-push')
     implementation project(':components:concept-storage')
     implementation project(':components:concept-sync')
@@ -501,7 +489,6 @@ dependencies {
     implementation project(':components:browser-domains')
     implementation project(':components:browser-errorpages')
     implementation project(':components:browser-icons')
-    implementation project(':components:browser-menu')
     implementation project(':components:browser-session-storage')
     implementation project(':components:browser-state')
     implementation project(':components:browser-storage-sync')
@@ -845,8 +832,7 @@ mozilla {
     ktfmtSourcePaths = ["src/**/*.kt", "!**/build/**/*.kt"]
     detektSourcePaths = [
         "**/src/**/*.kt",
-        "!**/build/**", "!**/resources/**", "!**/tmp/**",
-        "!**/longfox/**"
+        "!**/build/**", "!**/resources/**", "!**/tmp/**"
     ]
     detektConfig = "$projectDir/../config/detekt.yml"
     detektBaseline = "$projectDir/../config/detekt-baseline.xml"

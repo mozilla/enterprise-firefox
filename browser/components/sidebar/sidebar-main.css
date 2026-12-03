@@ -70,13 +70,15 @@
   background-repeat: no-repeat;
   margin-inline: var(--tab-margin-inline-inner);
   margin-block-end: var(--space-small);
-  min-height: 2px;
-  @media -moz-pref("browser.nova.enabled") {
-    min-height: 4px;
-  }
+  min-height: 4px;
 
   :host(:not([expanded])) & {
     margin-inline-end: calc(var(--tab-margin-inline-inner) + var(--tab-collapsed-scrollbar-extra, 0px));
+  }
+
+  /* Expand on hover manages the tools height itself, so this is only a divider. */
+  @media -moz-pref("sidebar.visibility", "expand-on-hover") {
+    pointer-events: none;
   }
 
   &:hover {
@@ -84,8 +86,22 @@
     border-radius: var(--border-radius-medium);
   }
 
-  :host([tabs-overflow]:not([expanded])) &:not(:hover) {
-    background-image: var(--sidebar-divider-image);
+  :host([tabs-overflow]) & {
+    /* Match the space below, which includes the tool buttons' outer padding. */
+    margin-block-start: calc(var(--space-small) * 2);
+
+    &:not(:hover) {
+      background-image: var(--sidebar-divider-image);
+    }
+  }
+
+  :host([tabs-overflow][expanded]) &:not(:hover) {
+    opacity: var(--opacity-deemphasized-strong);
+  }
+
+  :host([expanded]) & {
+    background-size: var(--sidebar-divider-size-expanded);
+    background-position: var(--sidebar-divider-position-expanded);
   }
 }
 
@@ -104,7 +120,8 @@
   min-width: 0;
 
   > moz-button {
-    --button-icon-fill: var(--toolbarbutton-icon-fill);
+    /* Keep the launcher's size rather than the toolbar variant's tab height. */
+    --button-size-icon: inherit;
     --button-attention-dot-color: light-dark(#53b93a, #73d25d);
   }
 
@@ -122,7 +139,7 @@
     &:first-of-type {
       --button-outer-padding-block-start: var(--space-small);
 
-      @media -moz-pref("browser.nova.enabled") and (not -moz-pref("sidebar.verticalTabs")) {
+      @media not -moz-pref("sidebar.verticalTabs") {
         --button-outer-padding-block-start: 4px;
       }
     }
@@ -130,7 +147,7 @@
     &:last-of-type {
       --button-outer-padding-block-end: var(--space-small);
 
-      @media -moz-pref("browser.nova.enabled") and (not -moz-pref("sidebar.verticalTabs")) {
+      @media not -moz-pref("sidebar.verticalTabs") {
         --button-outer-padding-block-end: 4px;
       }
     }
@@ -152,21 +169,9 @@
     flex-direction: row;
     justify-content: flex-start;
     align-content: flex-start;
-    gap: var(--space-xxsmall);
+    gap: 12.5px;
     padding-inline: var(--space-medium);
     padding-block-end: var(--space-small);
-
-    @media -moz-pref("browser.nova.enabled") {
-      gap: 12.5px;
-    }
-
-    @media -moz-pref("sidebar.visibility", "expand-on-hover") {
-      /* We need these rules to apply at all times when the sidebar.visibility
-      pref is set to "expand-on-hover" as opposed to when the "sidebar-expand-on-hover" attribute
-      has not been added to root. There are certain scenarios when that attribute is temporarily
-      removed from root such as when toggling the sidebar to expand with the toolbar button. */
-      margin-block-start: var(--space-small);
-    }
 
     .tools-overflow {
       width: unset;
@@ -174,6 +179,11 @@
 
     &[overflowing="true"] {
       padding-inline-end: 0;
+      flex-wrap: nowrap;
+    }
+
+    /* Keep the tools to one row so the tabs don't move as the launcher expands. */
+    @media -moz-pref("sidebar.visibility", "expand-on-hover") {
       flex-wrap: nowrap;
     }
   }
@@ -200,7 +210,6 @@
     removed from root such as when toggling the sidebar to expand with the toolbar button. */
     :host(:not([expanded])) & {
       grid-template-rows: 1fr;
-      padding-block-end: var(--space-small);
     }
   }
 }

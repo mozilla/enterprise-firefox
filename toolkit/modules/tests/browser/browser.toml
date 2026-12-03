@@ -20,6 +20,8 @@ tags = "bleedover"
 
 ["browser_EyeDropper_cancel.js"]
 
+["browser_EyeDropper_resize.js"]
+
 ["browser_Finder.js"]
 
 ["browser_FinderHighlighter.js"]
@@ -55,6 +57,8 @@ skip-if = [
 ["browser_Geometry.js"]
 
 ["browser_InlineSpellChecker.js"]
+
+["browser_ShortcutUtils_hasShortcut.js"]
 
 ["browser_ShortcutUtils_modifierOrder.js"]
 run-if = [

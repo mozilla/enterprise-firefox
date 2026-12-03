@@ -2768,6 +2768,14 @@ bool MacroAssembler::convertUInt64ToDoubleNeedsTemp() { return false; }
 CodeOffset MacroAssembler::call(Label* label) { return BranchAndLink(label); }
 
 CodeOffset MacroAssembler::call(Register reg) {
+  // A call through t0 pops the return-address stack (see CallTempReg0 in
+  // Register-riscv64.h), so it goes through CallReg instead.
+  if (reg == t0) {
+    UseScratchRegisterScope temps(this);
+    temps.Acquire(CallReg);
+    movePtr(reg, CallReg);
+    return call(CallReg);
+  }
   jalr(reg);
   return CodeOffset(currentOffset());
 }
@@ -3501,11 +3509,7 @@ void MacroAssembler::atomicFetchOp(Scalar::Type type, Synchronization sync,
 // ========================================================================
 // JS atomic operations.
 
-void MacroAssembler::atomicPause() {
-  // `pause` hint defined in Zihintpause extension.
-  // It is encoded as `fence w, 0`.
-  fence(0b0001, 0b0000);
-}
+void MacroAssembler::atomicPause() { pause(); }
 
 // ===============================================================
 // Branch functions

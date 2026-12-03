@@ -27,7 +27,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +49,7 @@ import mozilla.components.compose.base.button.TextButton
 import mozilla.components.compose.base.theme.PreviewThemeProvider
 import mozilla.components.compose.base.theme.Theme
 import org.mozilla.fenix.R
+import org.mozilla.fenix.compose.rememberModalSheetState
 import org.mozilla.fenix.ipprotection.helpers.formatPromoDate
 import org.mozilla.fenix.ipprotection.store.IPProtectionPromptState
 import org.mozilla.fenix.ipprotection.store.IPProtectionPromptState.PromptDetails
@@ -82,7 +82,7 @@ fun IPProtectionBottomSheet(
     onGetStartedClicked: () -> Unit,
     onNotNowClicked: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalSheetState(skipPartiallyExpanded = true)
 
     LaunchedEffect(Unit) {
         sheetState.show()
@@ -169,6 +169,12 @@ private fun BottomSheetContent(
                             maxGib = details.dataLimitGigabytes,
                             onLearnMoreClicked = onLearnMoreClicked,
                         )
+                    is PromptDetails.GpiPrompt ->
+                        IPProtectionGpiContent(
+                            gpiMaxGigabytes = details.gpiMaxGigabytes,
+                            fxaMaxGigabytes = details.fxaMaxGigabytes,
+                            onLearnMoreClicked = onLearnMoreClicked,
+                        )
                 }
             }
         }
@@ -234,6 +240,35 @@ private fun IPProtectionContent(
                 id = R.string.ip_protection_onboarding_body,
                 learnMoreText,
                 maxGib,
+            ),
+        linkTextStates =
+            listOf(
+                LinkTextState(
+                    text = learnMoreText,
+                    url = "",
+                    onClick = { onLearnMoreClicked() },
+                )
+            ),
+        style = FirefoxTheme.typography.body2.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+        linkTextDecoration = TextDecoration.Underline,
+    )
+}
+
+/** Content to show when we are showing the prompt for a user with no Firefox account. */
+@Composable
+private fun IPProtectionGpiContent(
+    gpiMaxGigabytes: Int,
+    fxaMaxGigabytes: Int,
+    onLearnMoreClicked: () -> Unit,
+) {
+    val learnMoreText = stringResource(R.string.ip_protection_onboarding_body_link_promo)
+    LinkText(
+        text =
+            stringResource(
+                id = R.string.ip_protection_onboarding_body_no_fxa,
+                gpiMaxGigabytes,
+                fxaMaxGigabytes,
+                learnMoreText,
             ),
         linkTextStates =
             listOf(
@@ -334,6 +369,27 @@ private fun IPProtectionPromoBottomSheetPreview(@PreviewParameter(PreviewThemePr
     FirefoxTheme(theme = theme) {
         IPProtectionBottomSheet(
             state = IPProtectionPromptState(PromptDetails.UnlimitedDataPromo(LocalDate.parse("2026-06-09"))),
+            onDismiss = {},
+            onDismissRequest = {},
+            onGetStartedClicked = {},
+            onLearnMoreClicked = {},
+            onNotNowClicked = {},
+        )
+    }
+}
+
+@FlexibleWindowPreview
+@Composable
+private fun IPProtectionNonFxaBottomSheetPreview(@PreviewParameter(PreviewThemeProvider::class) theme: Theme) {
+    FirefoxTheme(theme = theme) {
+        IPProtectionBottomSheet(
+            state =
+                IPProtectionPromptState(
+                    PromptDetails.GpiPrompt(
+                        gpiMaxGigabytes = 5,
+                        fxaMaxGigabytes = 50,
+                    )
+                ),
             onDismiss = {},
             onDismissRequest = {},
             onGetStartedClicked = {},

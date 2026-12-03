@@ -454,6 +454,9 @@ void NativeLayerRootWayland::SetLayers(
     layer->MarkClear();
     newLayers.AppendElement(std::move(layer));
   }
+  for (const RefPtr<NativeLayerWayland>& layer : mRemovedSublayers) {
+    layer->MarkClear();
+  }
 
   if (newLayers == mSublayers) {
     return;
@@ -473,6 +476,12 @@ void NativeLayerRootWayland::SetLayers(
     layer->MarkAdded();
   }
 
+  // Layers added back before their deferred unmap are restored.
+  mRemovedSublayers.RemoveElementsBy([](const auto& aLayer) {
+    MOZ_DIAGNOSTIC_ASSERT(!aLayer->IsRemoved());
+    return aLayer->IsNew();
+  });
+
   for (const RefPtr<NativeLayerWayland>& layer : mSublayers) {
     if (layer->IsRemoved()) {
       LOG("  Unmap removed child layer [%p]", layer.get());
@@ -487,6 +496,11 @@ void NativeLayerRootWayland::SetLayers(
   if (mRootSurface->IsMapped()) {
     for (const RefPtr<NativeLayerWayland>& layer : newLayers) {
       if (layer->IsNew()) {
+        if (layer->IsMapped()) {
+          LOG("  Restore removed child layer [%p]", layer.get());
+          layer->MapRestored();
+          continue;
+        }
         LOG("  Map new child layer [%p]", layer.get());
         if (!layer->Map(lock)) {
           continue;
@@ -1048,7 +1062,7 @@ bool NativeLayerWayland::Map(WaylandSurfaceLock& aParentWaylandSurfaceLock) {
   }
   mSurface->DisableUserInputLocked(surfaceLock);
 
-  auto* parentSurface = aParentWaylandSurfaceLock.GetWaylandSurface();
+  auto* parentSurface = aParentWaylandSurfaceLock.GetSurface();
   if (parentSurface->IsCoordinatesScaleLocked(aParentWaylandSurfaceLock)) {
     mSurface->SetCoordinatesScaleLocked(surfaceLock,
                                         parentSurface->GetCoordinatesScale());
@@ -1079,6 +1093,14 @@ bool NativeLayerWayland::Map(WaylandSurfaceLock& aParentWaylandSurfaceLock) {
   mState.mMutatedPlacement = true;
   mState.mIsRendered = false;
   return true;
+}
+
+void NativeLayerWayland::MapRestored() {
+  // Map may still be pending for non-opaque layers, Unmap must not be.
+  MOZ_DIAGNOSTIC_ASSERT(mNeedsMainThreadUpdate != MainThreadUpdate::Unmap);
+  mState.mMutatedStackingOrder = true;
+  mState.mMutatedVisibility = true;
+  mState.mMutatedPlacement = true;
 }
 
 void NativeLayerWayland::SetColorProperties(
@@ -1320,7 +1342,7 @@ void NativeLayerWaylandExternal::PurgeBorrowedBuffers(
     const widget::WaylandSurfaceLock& aSurfaceLock, bool aForce) {
   LOG("NativeLayerWaylandExternal::PurgeBorrowedBuffers() force %d", aForce);
   if (aForce) {
-    MOZ_DIAGNOSTIC_ASSERT(!aSurfaceLock.GetWaylandSurface()->IsMapped(),
+    MOZ_DIAGNOSTIC_ASSERT(!aSurfaceLock.GetSurface()->IsMapped(),
                           "We're supposed to be unmapped!");
     mExternalBuffers.Clear();
     return;
@@ -1442,8 +1464,11 @@ void NativeLayerWaylandExternal::AttachExternalImage(
     surface->DisableRecycle();
   }
 
+  // ConvertHLGToPQ() handles P010 surfaces only, other formats are sent
+  // as they are.
   bool needsHGLConversion =
       (mIsHDR && surface->GetTransferFunction() == gfx::TransferFunction::HLG &&
+       surface->GetFormat() == gfx::SurfaceFormat::P010 &&
        !WaylandDisplayGet()->IsTFSupported(
            WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_HLG));
   if (needsHGLConversion) {

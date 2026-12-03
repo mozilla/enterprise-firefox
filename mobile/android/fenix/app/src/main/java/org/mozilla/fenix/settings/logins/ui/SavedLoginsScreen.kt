@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -248,7 +247,6 @@ private fun EmptyList(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongMethod", "CognitiveComplexMethod")
 private fun LoginsListTopBar(
@@ -414,18 +412,12 @@ private fun LoginListSortMenu(
         menuItems =
             listOf(
                 MenuItem.CheckableItem(
-                    text =
-                        mozilla.components.compose.base.text.Text.Resource(
-                            R.string.saved_logins_sort_strategy_alphabetically
-                        ),
+                    text = Text.Resource(R.string.saved_logins_sort_strategy_alphabetically),
                     onClick = { store.dispatch(LoginsListSortMenuAction.OrderByNameClicked) },
                     isChecked = sortOrder == LoginsSortOrder.Alphabetical,
                 ),
                 MenuItem.CheckableItem(
-                    text =
-                        mozilla.components.compose.base.text.Text.Resource(
-                            R.string.saved_logins_sort_strategy_last_used
-                        ),
+                    text = Text.Resource(R.string.saved_logins_sort_strategy_last_used),
                     onClick = { store.dispatch(LoginsListSortMenuAction.OrderByLastUsedClicked) },
                     isChecked = sortOrder == LoginsSortOrder.LastUsed,
                 ),

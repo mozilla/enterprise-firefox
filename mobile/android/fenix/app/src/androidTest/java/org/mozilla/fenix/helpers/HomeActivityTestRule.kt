@@ -69,18 +69,20 @@ class HomeActivityTestRule(
         isTermsOfServiceAccepted: Boolean = true,
         openLinksInExternalApp: OpenLinksInApp = getOpenLinksInApp(settings),
         hasSeenShakeToSummarizeToolbarCfr: Boolean = true,
-        shakeToSummarizeFeatureFlagEnabled: Boolean = settings.shakeToSummarizeFeatureFlagEnabled,
         shouldUseExpandedToolbar: Boolean = false,
         isTabStripEnabled: Boolean = false,
         nativeShareSheetEnabled: Boolean = false,
         showVoiceSearchInDisplayToolbar: Boolean = false,
         isHomepageTrendingRecentSearchEnabled: Boolean = false,
+        isHomepageCustomizationEnabled: Boolean = false,
         isCollectionsToTabGroupsMigrationEnabled: Boolean = false,
         isCollectionsUiHidden: Boolean = false,
         isGoogleLensIntegrationEnabled: Boolean = true,
         isGoogleLensIntegrationUserEnabled: Boolean = true,
         isFxSuggestEnabled: Boolean = true,
         showAddressBarInFocusMode: Boolean = false,
+        isTrendingSearchSuggestionsEnabled: Boolean = settings.trendingSearchSuggestionsEnabled,
+        shouldShowSearchSuggestionsInPrivate: Boolean = settings.shouldShowSearchSuggestionsInPrivate,
         crashReportOption: CrashReportOption = settings.crashReportOption(),
     ) : this(initialTouchMode, launchActivity, skipOnboarding) {
         this.isHomepageAsNewTabEnabled = isHomepageAsNewTabEnabled
@@ -101,18 +103,20 @@ class HomeActivityTestRule(
         this.isTermsOfServiceAccepted = isTermsOfServiceAccepted
         this.openLinksInExternalApp = openLinksInExternalApp
         this.hasSeenShakeToSummarizeToolbarCfr = hasSeenShakeToSummarizeToolbarCfr
-        this.shakeToSummarizeFeatureFlagEnabled = shakeToSummarizeFeatureFlagEnabled
         this.shouldUseExpandedToolbar = shouldUseExpandedToolbar
         this.isTabStripEnabled = isTabStripEnabled
         this.nativeShareSheetEnabled = nativeShareSheetEnabled
         this.showVoiceSearchInDisplayToolbar = showVoiceSearchInDisplayToolbar
         this.isHomepageTrendingRecentSearchEnabled = isHomepageTrendingRecentSearchEnabled
+        this.isHomepageCustomizationEnabled = isHomepageCustomizationEnabled
         this.isCollectionsToTabGroupsMigrationEnabled = isCollectionsToTabGroupsMigrationEnabled
         this.isCollectionsUiHidden = isCollectionsUiHidden
         this.isGoogleLensIntegrationEnabled = isGoogleLensIntegrationEnabled
         this.isGoogleLensIntegrationUserEnabled = isGoogleLensIntegrationUserEnabled
         this.isFxSuggestEnabled = isFxSuggestEnabled
         this.showAddressBarInFocusMode = showAddressBarInFocusMode
+        this.isTrendingSearchSuggestionsEnabled = isTrendingSearchSuggestionsEnabled
+        this.shouldShowSearchSuggestionsInPrivate = shouldShowSearchSuggestionsInPrivate
         this.crashReportOption = crashReportOption
     }
 
@@ -226,18 +230,20 @@ internal constructor(
         openLinksInExternalApp: OpenLinksInApp = getOpenLinksInApp(settings),
         tabManagerOpeningAnimationEnabled: Boolean = false,
         hasSeenShakeToSummarizeToolbarCfr: Boolean = true,
-        shakeToSummarizeFeatureFlagEnabled: Boolean = settings.shakeToSummarizeFeatureFlagEnabled,
         shouldUseExpandedToolbar: Boolean = false,
         isTabStripEnabled: Boolean = false,
         nativeShareSheetEnabled: Boolean = false,
         showVoiceSearchInDisplayToolbar: Boolean = false,
         isHomepageTrendingRecentSearchEnabled: Boolean = false,
+        isHomepageCustomizationEnabled: Boolean = false,
         isCollectionsToTabGroupsMigrationEnabled: Boolean = false,
         isCollectionsUiHidden: Boolean = false,
         isGoogleLensIntegrationEnabled: Boolean = true,
         isGoogleLensIntegrationUserEnabled: Boolean = true,
         isFxSuggestEnabled: Boolean = true,
         showAddressBarInFocusMode: Boolean = false,
+        isTrendingSearchSuggestionsEnabled: Boolean = settings.trendingSearchSuggestionsEnabled,
+        shouldShowSearchSuggestionsInPrivate: Boolean = settings.shouldShowSearchSuggestionsInPrivate,
         crashReportOption: CrashReportOption = settings.crashReportOption(),
     ) : this(initialTouchMode, launchActivity, skipOnboarding) {
         this.isHomepageAsNewTabEnabled = isHomepageAsNewTabEnabled
@@ -260,18 +266,20 @@ internal constructor(
         this.openLinksInExternalApp = openLinksInExternalApp
         this.tabManagerOpeningAnimationEnabled = tabManagerOpeningAnimationEnabled
         this.hasSeenShakeToSummarizeToolbarCfr = hasSeenShakeToSummarizeToolbarCfr
-        this.shakeToSummarizeFeatureFlagEnabled = shakeToSummarizeFeatureFlagEnabled
         this.shouldUseExpandedToolbar = shouldUseExpandedToolbar
         this.isTabStripEnabled = isTabStripEnabled
         this.nativeShareSheetEnabled = nativeShareSheetEnabled
         this.showVoiceSearchInDisplayToolbar = showVoiceSearchInDisplayToolbar
         this.isHomepageTrendingRecentSearchEnabled = isHomepageTrendingRecentSearchEnabled
+        this.isHomepageCustomizationEnabled = isHomepageCustomizationEnabled
         this.isCollectionsToTabGroupsMigrationEnabled = isCollectionsToTabGroupsMigrationEnabled
         this.isCollectionsUiHidden = isCollectionsUiHidden
         this.isGoogleLensIntegrationEnabled = isGoogleLensIntegrationEnabled
         this.isGoogleLensIntegrationUserEnabled = isGoogleLensIntegrationUserEnabled
         this.isFxSuggestEnabled = isFxSuggestEnabled
         this.showAddressBarInFocusMode = showAddressBarInFocusMode
+        this.isTrendingSearchSuggestionsEnabled = isTrendingSearchSuggestionsEnabled
+        this.shouldShowSearchSuggestionsInPrivate = shouldShowSearchSuggestionsInPrivate
         this.crashReportOption = crashReportOption
     }
 
@@ -346,6 +354,7 @@ internal constructor(
         hasSeenShakeToSummarizeToolbarCfr = settings.shakeToSummarizeToolbarCfrShown
         nativeShareSheetEnabled = settings.nativeShareSheetEnabled
         isHomepageTrendingRecentSearchEnabled = settings.enableHomepageTrendingRecentSearch
+        isHomepageCustomizationEnabled = settings.enableHomepageCustomization
         isCollectionsToTabGroupsMigrationEnabled = settings.migrateCollectionsToTabGroupsEnabled
         isCollectionsUiHidden = settings.hideCollectionsUi
         isTabStripEnabled = settings.isTabStripEnabled
@@ -353,6 +362,8 @@ internal constructor(
         isGoogleLensIntegrationUserEnabled = settings.googleLensIntegrationUserEnabled
         isFxSuggestEnabled = settings.enableFxSuggest
         showAddressBarInFocusMode = settings.showAddressBarInFocusMode
+        isTrendingSearchSuggestionsEnabled = settings.trendingSearchSuggestionsEnabled
+        shouldShowSearchSuggestionsInPrivate = settings.shouldShowSearchSuggestionsInPrivate
         crashReportOption = settings.crashReportOption()
     }
 

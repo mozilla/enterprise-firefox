@@ -135,6 +135,11 @@
         <item name="mozacPromptLoginEditTextCursorColor">@color/prompt_login_edit_text_cursor_color_normal_theme</item>
         <item name="awesomeBarIndicatorColor">@color/search_suggestion_indicator_icon_color_normal_theme</item>
         <item name="awesomeBarIndicatorBookmarkColor">@color/search_suggestion_indicator_icon_bookmark_color_normal_theme</item>
+        <item name="customizeMenuBannerShadowColor">@color/customize_menu_banner_shadow_normal_theme</item>
+        <item name="customizeMenuBannerScreenColor">@color/customize_menu_banner_screen_normal_theme</item>
+        <item name="customizeMenuBannerNotchColor">@color/customize_menu_banner_notch_normal_theme</item>
+        <item name="customizeMenuBannerCardColor">@color/customize_menu_banner_card_normal_theme</item>
+        <item name="customizeMenuBannerPanelColor">@color/customize_menu_banner_panel_normal_theme</item>
 
         <!-- Shared widget colors -->
         <item name="mozac_primary_text_color">@color/fx_mobile_on_surface</item>
@@ -214,7 +219,6 @@
         <item name="colorOnSuccessContainer">@color/fx_mobile_oled_on_success_container</item>
         <item name="colorWarningContainer">@color/fx_mobile_oled_warning_container</item>
         <item name="colorOnWarningContainer">@color/fx_mobile_oled_on_warning_container</item>
-        <item name="colorOutline">@color/fx_mobile_oled_outline</item>
         <item name="colorOutlineVariant">@color/fx_mobile_oled_outline_variant</item>
         <item name="colorSurfaceBright">@color/fx_mobile_oled_surface_bright</item>
         <item name="colorSurfaceDim">@color/fx_mobile_oled_surface_dim</item>
@@ -461,6 +465,11 @@
         <item name="mozacPromptLoginEditTextCursorColor">@color/prompt_login_edit_text_cursor_color_private_theme</item>
         <item name="awesomeBarIndicatorColor">@color/photonGreen60</item>
         <item name="awesomeBarIndicatorBookmarkColor">@color/photonBlue40</item>
+        <item name="customizeMenuBannerShadowColor">@color/customize_menu_banner_shadow_dark_theme</item>
+        <item name="customizeMenuBannerScreenColor">@color/customize_menu_banner_screen_dark_theme</item>
+        <item name="customizeMenuBannerNotchColor">@color/customize_menu_banner_notch_dark_theme</item>
+        <item name="customizeMenuBannerCardColor">@color/customize_menu_banner_card_dark_theme</item>
+        <item name="customizeMenuBannerPanelColor">@android:color/transparent</item>
 
         <!-- Shared widget colors -->
         <item name="mozac_primary_text_color">@color/fx_mobile_private_on_surface</item>
@@ -484,13 +493,6 @@
         <item name="mozac_ic_lock_slash_fill_critical">?attr/colorError</item>
 
         <item name="tabCounterTintColor">?attr/colorOnSurface</item>
-    </style>
-
-    <style name="Mozac.Browser.Menu" parent="" tools:ignore="UnusedResources">
-        <item name="cardBackgroundColor">?attr/layer2</item>
-    </style>
-    <style name="Mozac.Browser.Menu2" parent="" tools:ignore="UnusedResources">
-        <item name="cardBackgroundColor">?attr/layer2</item>
     </style>
 
     <style name="PrivateTheme" parent="PrivateThemeBase">
@@ -654,7 +656,6 @@
         <item name="android:drawablePadding">8dp</item>
     </style>
 
-    <style name="CreateCollectionDialogStyle" parent="DialogStyleBase"/>
     <style name="CreateShortcutDialogStyle" parent="DialogStyleBase"/>
     <style name="ResearchSurfaceDialogStyle" parent="NormalThemeBase">
         <item name="android:navigationBarColor">@android:color/transparent</item>

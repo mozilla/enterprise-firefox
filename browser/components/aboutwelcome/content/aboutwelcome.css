@@ -1458,7 +1458,7 @@ html {
   --mr-smart-window-background-gradient: radial-gradient(190% 105% at 50% 90%, light-dark(#FDF3F2, #4E243F) 0%, light-dark(#ECE4FB, #311764) 100%);
   --mr-screen-background-color: light-dark(var(--color-gray-0), var(--color-gray-70));
   --single-select-border-color: var(--color-gray-60);
-  --single-select-hover-color: light-dark(var(--color-gray-20), var(--color-gray-70));
+  --single-select-hover-color: light-dark(var(--color-violet-desaturated-10, var(--color-gray-20)), var(--color-violet-desaturated-70, var(--color-gray-70)));
   --carousel-peek-card-width: 348px;
   --carousel-peek-card-height: 190px;
   --carousel-peek-card-button-size: 11px;
@@ -1501,6 +1501,7 @@ html {
   --multi-select-notice-background-color: light-dark(color-mix(in srgb, var(--color-violet-10) 40%, transparent), color-mix(in srgb, var(--color-violet-80) 30%, transparent));
   --multi-select-notice-border-color: light-dark(color-mix(in srgb, var(--color-violet-70) 15%, transparent), color-mix(in srgb, var(--color-violet-30) 10%, transparent));
   --multi-select-notice-icon-color: light-dark(var(--color-violet-70), var(--color-violet-30));
+  --single-select-notice-icon-background-color: var(--background-color-information);
   --onboarding-dark-backdrop-color: #210340;
   --center-large-glow-color: light-dark(var(--color-white), var(--onboarding-dark-backdrop-color));
   font-family: system-ui;
@@ -1510,7 +1511,7 @@ html {
   height: 100vh;
   --transition: 0.6s opacity, 0.6s scale, 0.6s rotate, 0.6s translate;
 }
-@media (forced-colors: active) {
+@media (forced-colors) {
   .onboardingContainer {
     --picker-background-color: ButtonFace;
     --picker-hover-background-color: SelectedItemText;
@@ -1525,6 +1526,7 @@ html {
     --multi-select-notice-background-color: ButtonFace;
     --multi-select-notice-border-color: ButtonText;
     --multi-select-notice-icon-color: ButtonText;
+    --single-select-notice-icon-background-color: ButtonFace;
   }
 }
 @media (prefers-contrast) {
@@ -1745,6 +1747,7 @@ html {
   --entrance-scale: 1;
   --entrance-duration: var(--corner-image-entrance-duration, 0.6s);
   --entrance-delay: var(--corner-image-entrance-delay, 0s);
+  /* these classes are used in animations with translate, so we need non-logical inset properties */
 }
 @media (prefers-reduced-motion: no-preference) {
   .onboardingContainer:has([pos=center-large][fullscreen]) .corner-image-container .corner-image {
@@ -1867,6 +1870,7 @@ html {
 }
 .onboardingContainer .section-main:has(> .corner-image-container) > .corner-image-container .corner-image {
   position: absolute;
+  /* these classes are used in animations with translate, so we need non-logical inset properties */
 }
 .onboardingContainer .section-main:has(> .corner-image-container) > .corner-image-container .corner-image.bottom-left {
   bottom: 0;
@@ -1922,6 +1926,25 @@ html {
 .onboardingContainer .screen.TOU_ONBOARDING_LOADING .main-content {
   border-radius: 0;
 }
+.onboardingContainer .screen.AW_AI_KILLSWITCH .tiles-single-select-section .select-item {
+  max-width: var(--size-layout-medium);
+  padding: var(--space-large) var(--space-small);
+}
+.onboardingContainer .screen.AW_AI_KILLSWITCH .tiles-single-select-section .select-item .label-text {
+  font-size: var(--font-size-heading-medium);
+}
+.onboardingContainer .screen.AW_AI_KILLSWITCH .tiles-single-select-section .select-item .body-text {
+  margin-block: 0;
+}
+.onboardingContainer .screen.AW_AI_KILLSWITCH .tiles-single-select-section .select-item:hover {
+  background-color: light-dark(var(--color-violet-desaturated-10), var(--color-violet-desaturated-70));
+}
+.onboardingContainer .screen.AW_AI_KILLSWITCH .single-select-notice-region {
+  max-width: var(--size-layout-xlarge);
+}
+.onboardingContainer .screen.AW_MODEL_CHOICE .tiles-single-select-section .select-item {
+  max-width: var(--size-layout-xsmall);
+}
 .onboardingContainer .screen {
   display: flex;
   position: relative;
@@ -1932,23 +1955,33 @@ html {
 }
 .onboardingContainer .screen.light-text {
   --text-color: var(--color-violet-desaturated-0, rgb(251, 251, 254));
-  --button-text-color-primary: #252428;
-  --button-text-color-primary-hover: #252428;
-  --button-background-color-primary: #D4C1FF;
-  --button-background-color-primary-hover: #B89CFF;
-  --button-background-color-primary-active: #9871FF;
-  --button-text-color: var(--text-color);
 }
-.onboardingContainer .screen.dark-text {
-  --text-color: var(--color-violet-desaturated-90, rgb(21, 20, 26));
-  --button-text-color-primary: #FFF;
-  --button-text-color-primary-hover: #FFF;
-  --button-background-color-primary: #764EDD;
-  --button-background-color-primary-hover: #5939A8;
-  --button-background-color-primary-active: #3E2976;
-  --button-border-color-primary: transparent;
-  --button-border-color-primary-hover: transparent;
-  --button-text-color: var(--text-color);
+@media not (forced-colors) {
+  .onboardingContainer .screen.light-text {
+    --button-text-color-primary: #252428;
+    --button-text-color-primary-hover: #252428;
+    --button-background-color-primary: #D4C1FF;
+    --button-background-color-primary-hover: #B89CFF;
+    --button-background-color-primary-active: #9871FF;
+    --button-text-color: var(--text-color);
+  }
+}
+@media not (prefers-contrast) {
+  .onboardingContainer .screen.dark-text {
+    --text-color: var(--color-violet-desaturated-90, rgb(21, 20, 26));
+  }
+}
+@media not (forced-colors) {
+  .onboardingContainer .screen.dark-text {
+    --button-text-color-primary: #FFF;
+    --button-text-color-primary-hover: #FFF;
+    --button-background-color-primary: #764EDD;
+    --button-background-color-primary-hover: #5939A8;
+    --button-background-color-primary-active: #3E2976;
+    --button-border-color-primary: transparent;
+    --button-border-color-primary-hover: transparent;
+    --button-text-color: var(--text-color);
+  }
 }
 .onboardingContainer .screen:dir(rtl) {
   transform: rotateY(180deg);
@@ -1986,9 +2019,13 @@ html {
   .onboardingContainer .screen[pos=center].PRIVATE_WINDOW_BASICS_SCREEN .main-content {
     background: var(--color-violet-desaturated-70);
   }
+}
+@media (not (prefers-contrast)) and (-moz-pref("browser.privateWindowRedesign.enabled")) and (not (forced-colors)) {
   .onboardingContainer .screen[pos=center].PRIVATE_WINDOW_BASICS_SCREEN .main-content .additional-cta.cta-link {
     --link-color: var(--color-violet-10);
   }
+}
+@media (not (prefers-contrast)) and (-moz-pref("browser.privateWindowRedesign.enabled")) {
   .onboardingContainer .screen[pos=center].PRIVATE_WINDOW_BASICS_SCREEN.zap-border .main-content {
     background: linear-gradient(95.54deg, #B89CFF 20.68%, #764EDD 79.34%) border-box border-area, image(var(--color-violet-desaturated-70)) padding-box;
     border: 1px solid transparent;
@@ -2501,6 +2538,7 @@ html {
 @container card-stack (width <= 520px) {
   .onboardingContainer .screen[pos=card-stack] .section-secondary.card-stack-image-banner {
     background: var(--card-stack-bkg-small);
+    border-end-start-radius: 0;
   }
 }
 @container card-stack (width <= 640px) {
@@ -4289,7 +4327,7 @@ html {
   top: calc(100% - 0.15em);
   width: 100%;
   height: 0.3em;
-  left: 0;
+  inset-inline-start: 0;
   z-index: -1;
   transform: scaleY(3);
 }
@@ -4314,6 +4352,48 @@ html {
   flex-direction: column;
   align-items: center;
   margin: 10px auto;
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice-region {
+  width: 100%;
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice-region:not(:empty) {
+  margin-block-start: var(--space-large);
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--card-border-color);
+  border-radius: var(--border-radius-medium);
+  background-color: var(--background-color-box);
+  text-align: start;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .onboardingContainer .tiles-single-select-container .single-select-notice {
+    animation: fadein 0.2s;
+  }
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice-icon-wrapper {
+  flex: 0 0 auto;
+  padding: var(--space-medium);
+  border-inline-end: 1px solid var(--card-border-color);
+  background-color: var(--single-select-notice-icon-background-color);
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice-icon {
+  display: block;
+  width: var(--size-item-small);
+  height: var(--size-item-small);
+  -moz-context-properties: fill;
+  fill: var(--multi-select-notice-icon-color);
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice .link-paragraph {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: var(--space-medium) var(--space-large);
+  font-size: var(--font-size-root);
+  color: var(--text-color);
+}
+.onboardingContainer .tiles-single-select-container .single-select-notice .link-paragraph .text-link {
+  color: var(--multi-select-notice-icon-color);
 }
 .onboardingContainer .tiles-single-select-container.carousel {
   --space-xxsmall: 2px;
@@ -4361,7 +4441,7 @@ html {
     --segmented-control-border-color: light-dark(#C7C6CB, #515054);
   }
 }
-@media (forced-colors: active) {
+@media (forced-colors) {
   .onboardingContainer .carousel-nav {
     --button-background-color-primary: ButtonText;
     --button-text-color-primary: ButtonFace;
@@ -4430,14 +4510,14 @@ html {
   color: white;
   padding: var(--space-xxsmall) var(--space-small);
   position: absolute;
-  right: 1px;
+  inset-inline-end: 1px;
   top: -10px;
   line-height: 1;
 }
 @media (-moz-pref("browser.nova.enabled")) {
   .onboardingContainer .tiles-single-select-section.single-select .select-item .flair, .onboardingContainer .tiles-single-select-section.theme .select-item .flair {
     border-radius: var(--border-radius-xlarge);
-    right: 10px;
+    inset-inline-end: 10px;
     top: -12px;
     align-content: center;
   }
@@ -4447,7 +4527,7 @@ html {
   background-color: var(--button-background-color-primary);
   color: var(--button-text-color-primary);
   position: relative;
-  right: unset;
+  inset-inline-end: unset;
   top: unset;
   line-height: 0.75;
   width: 100%;
@@ -4483,6 +4563,7 @@ html {
 }
 .onboardingContainer .tiles-single-select-section.single-select .select-item .icon, .onboardingContainer .tiles-single-select-section.theme .select-item .icon {
   outline: none;
+  -moz-context-properties: fill;
 }
 .onboardingContainer .tiles-single-select-section.single-select .select-item .text, .onboardingContainer .tiles-single-select-section.theme .select-item .text {
   margin-block: var(--space-small);
@@ -4849,7 +4930,7 @@ html {
     color: light-dark(#5B5B66, #CFCFD8);
   }
 }
-@media (forced-colors: active) {
+@media (forced-colors) {
   .onboardingContainer .multi-select-container.select-card .checkbox-container.multi-select-item {
     background-color: ButtonFace;
     border-color: ButtonText;
@@ -4865,7 +4946,7 @@ html {
   margin-inline: 0;
   padding: var(--space-xlarge);
 }
-@media (forced-colors: active) {
+@media (forced-colors) {
   .onboardingContainer .multi-select-container.grouped-card {
     background-color: ButtonFace;
     border-color: ButtonText;
@@ -5378,8 +5459,7 @@ html {
   position: absolute;
   z-index: 2;
   top: 0;
-  left: auto;
-  right: 0;
+  inset-inline: auto 0;
   box-sizing: border-box;
   padding: 0;
   margin: var(--space-large);

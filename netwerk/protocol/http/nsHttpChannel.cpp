@@ -2683,7 +2683,8 @@ NS_IMETHODIMP nsHttpChannel::GetHttpProxyResponseHeader(
   return NS_ERROR_NOT_AVAILABLE;
 }
 
-nsresult nsHttpChannel::ProcessFailedProxyConnect(uint32_t httpStatus) {
+nsresult nsHttpChannel::ProcessFailedProxyConnect(uint32_t httpStatus,
+                                                  nsresult aStatus) {
   // Failure to set up a proxy tunnel via CONNECT means one of the following:
   // 1) Proxy wants authorization, or forbids.
   // 2) DNS at proxy couldn't resolve target URL.
@@ -2697,7 +2698,8 @@ nsresult nsHttpChannel::ProcessFailedProxyConnect(uint32_t httpStatus) {
 
   MOZ_ASSERT(mConnectionInfo->UsingConnect(),
              "proxy connect failed but not using CONNECT?");
-  nsresult rv = HttpProxyResponseToErrorCode(httpStatus);
+  nsresult rv =
+      NS_FAILED(aStatus) ? aStatus : HttpProxyResponseToErrorCode(httpStatus);
   LOG(("Cancelling failed proxy CONNECT [this=%p httpStatus=%u]\n", this,
        httpStatus));
 
@@ -3499,9 +3501,12 @@ nsresult nsHttpChannel::ContinueProcessResponse3(nsresult rv) {
         LOG(("ProcessAuthentication failed [rv=%" PRIx32 "]\n",
              static_cast<uint32_t>(rv)));
         if (mTransaction && mTransaction->ProxyConnectFailed()) {
-          return ProcessFailedProxyConnect(httpStatus);
+          return ProcessFailedProxyConnect(
+              httpStatus,
+              rv == NS_ERROR_HTTP_AUTH_SCHEME_DISABLED ? rv : NS_OK);
         }
         if (rv == NS_ERROR_BASIC_HTTP_AUTH_DISABLED ||
+            rv == NS_ERROR_HTTP_AUTH_SCHEME_DISABLED ||
             rv == NS_ERROR_NET_BODY_NOT_REPLAYABLE) {
           mStatus = rv;
         }
@@ -3591,10 +3596,6 @@ nsresult nsHttpChannel::ContinueProcessResponseAfterNotModified(nsresult aRv) {
 }
 
 static void ReportHttpResponseVersion(HttpVersion version) {
-  if (Telemetry::CanRecordPrereleaseData()) {
-    glean::http::response_version.AccumulateSingleSample(
-        static_cast<uint32_t>(version));
-  }
   mozilla::glean::networking::http_response_version
       .Get(HttpVersionToTelemetryLabel(version))
       .Add(1);
@@ -5723,7 +5724,7 @@ nsresult nsHttpChannel::OnCacheEntryAvailableInternal(nsICacheEntry* entry,
 
   if (mCanceled) {
     LOG(("channel was canceled [this=%p status=%" PRIx32 "]\n", this,
-         static_cast<uint32_t>(static_cast<nsresult>(mStatus))));
+         static_cast<uint32_t>(mStatus.load())));
     return mStatus;
   }
 
@@ -6176,7 +6177,7 @@ void nsHttpChannel::CloseCacheEntry(bool doomOnFailure) {
 
   LOG(("nsHttpChannel::CloseCacheEntry [this=%p] mStatus=%" PRIx32
        " CacheEntryIsWriteOnly=%x",
-       this, static_cast<uint32_t>(static_cast<nsresult>(mStatus)),
+       this, static_cast<uint32_t>(mStatus.load()),
        LoadCacheEntryIsWriteOnly()));
 
   // If we have begun to create or replace a cache entry, and that cache
@@ -8679,25 +8680,9 @@ nsHttpChannel::SetChannelIsForDownload(bool aChannelIsForDownload) {
   return HttpBaseChannel::SetChannelIsForDownload(aChannelIsForDownload);
 }
 
-base::ProcessId nsHttpChannel::ProcessId() {
-  nsCOMPtr<nsIParentChannel> parentChannel;
-  NS_QueryNotificationCallbacks(this, parentChannel);
-  if (RefPtr<HttpChannelParent> httpParent = do_QueryObject(parentChannel)) {
-    return httpParent->OtherPid();
-  }
-  if (RefPtr<DocumentLoadListener> docParent = do_QueryObject(parentChannel)) {
-    return docParent->OtherPid();
-  }
-  return base::GetCurrentProcId();
-}
-
 auto nsHttpChannel::AttachStreamFilter() -> RefPtr<ChildEndpointPromise> {
   LOG(("nsHttpChannel::AttachStreamFilter [this=%p]", this));
   MOZ_ASSERT(!LoadOnStartRequestCalled());
-
-  if (!ProcessId()) {
-    return ChildEndpointPromise::CreateAndReject(false, __func__);
-  }
 
   nsCOMPtr<nsIParentChannel> parentChannel;
   NS_QueryNotificationCallbacks(this, parentChannel);
@@ -8708,6 +8693,9 @@ auto nsHttpChannel::AttachStreamFilter() -> RefPtr<ChildEndpointPromise> {
   // here until CallOnStartRequest, and attach the StreamFilter before the
   // multipart handler (in the parent process!) if applicable.
   if (RefPtr<DocumentLoadListener> docParent = do_QueryObject(parentChannel)) {
+    if (!docParent->GetContentParent()) {
+      return ChildEndpointPromise::CreateAndReject(false, __func__);
+    }
     StreamFilterRequest* request = mStreamFilterRequests.AppendElement();
     request->mPromise = new ChildEndpointPromise::Private(__func__);
     return request->mPromise;
@@ -8856,7 +8844,7 @@ nsHttpChannel::OnProxyAvailable(nsICancelable* request, nsIChannel* channel,
   LOG(("nsHttpChannel::OnProxyAvailable [this=%p pi=%p status=%" PRIx32
        " mStatus=%" PRIx32 "]\n",
        this, pi, static_cast<uint32_t>(status),
-       static_cast<uint32_t>(static_cast<nsresult>(mStatus))));
+       static_cast<uint32_t>(mStatus.load())));
   mProxyRequest = nullptr;
 
   nsresult rv;
@@ -9435,7 +9423,7 @@ nsHttpChannel::OnStartRequest(nsIRequest* request) {
 
   LOG(("nsHttpChannel::OnStartRequest [this=%p request=%p status=%" PRIx32
        "]\n",
-       this, request, static_cast<uint32_t>(static_cast<nsresult>(mStatus))));
+       this, request, static_cast<uint32_t>(mStatus.load())));
 
   RecordOnStartTelemetry(mStatus, IsNavigation());
 
@@ -10365,7 +10353,7 @@ nsHttpChannel::OnStopRequest(nsIRequest* request, nsresult status) {
     // keep the connection around after the transaction is finished.
     //
     LOG(("  mAuthRetryPending=%d, status=%" PRIx32 ", sticky conn cap=%d",
-         static_cast<bool>(mAuthRetryPending), static_cast<uint32_t>(status),
+         mAuthRetryPending.load(), static_cast<uint32_t>(status),
          mCaps & NS_HTTP_STICKY_CONNECTION));
     // We must check caps for stickinness also on the transaction because it
     // might have been updated by the transaction itself during inspection of

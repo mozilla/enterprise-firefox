@@ -20,8 +20,8 @@
  */
 
 /**
- * pdfjsVersion = 7.0.182
- * pdfjsBuild = fc0822a07
+ * pdfjsVersion = 7.0.306
+ * pdfjsBuild = 99b87c5d5
  */
 
 ;// ./web/ui_utils.js
@@ -577,9 +577,6 @@ const defaultOptions = new Map([["allowedGlobalEvents", {
 }], ["cursorToolOnLoad", {
   value: 0,
   kind: OptionKind.VIEWER + OptionKind.PREFERENCE
-}], ["debuggerSrc", {
-  value: "./debugger.mjs",
-  kind: OptionKind.VIEWER
 }], ...[], ["defaultZoomDelay", {
   value: 400,
   kind: OptionKind.VIEWER + OptionKind.PREFERENCE
@@ -676,9 +673,6 @@ const defaultOptions = new Map([["allowedGlobalEvents", {
 }], ["maxCanvasPixels", {
   value: 2 ** 25,
   kind: OptionKind.VIEWER
-}], ["minDurationToUpdateCanvas", {
-  value: 500,
-  kind: OptionKind.VIEWER
 }], ["forcePageColors", {
   value: false,
   kind: OptionKind.VIEWER + OptionKind.PREFERENCE
@@ -723,6 +717,9 @@ const defaultOptions = new Map([["allowedGlobalEvents", {
   kind: OptionKind.API
 }], ["cMapUrl", {
   value: "resource://pdf.js/web/cmaps/",
+  kind: OptionKind.API
+}], ["debugTextLayerFonts", {
+  value: false,
   kind: OptionKind.API
 }], ["disableAutoFetch", {
   value: false,
@@ -909,7 +906,7 @@ const {
 } = globalThis.pdfjsLib;
 
 ;// ./web/internal_evt.js
-const INTERNAL_EVT = "52701818-7260-4765-9637-e6d452533ca0";
+const INTERNAL_EVT = "c639b429-c0f5-4a18-ab3c-ff407d4a5610";
 const internalOpt = Object.freeze({
   internal: INTERNAL_EVT
 });
@@ -5958,7 +5955,7 @@ class PDFFindController {
     }
     let deferred = Promise.resolve();
     const textOptions = {
-      disableNormalization: true
+      enableNormalization: false
     };
     const pdfDoc = this._pdfDocument;
     for (let i = 0, ii = this._linkService.pagesCount; i < ii; i++) {
@@ -7097,6 +7094,9 @@ class PDFOutlineViewer extends BaseTreeViewer {
     eventBus.on("pagechanging", evt => {
       this._currentPageNumber = evt.pageNumber;
     }, internalOpt);
+    eventBus.on("pagesedited", evt => {
+      this._pageNumberToDestHashCapability = null;
+    }, internalOpt);
     eventBus.on("pagesloaded", evt => {
       this._isPagesLoaded = !!evt.pagesCount;
       this._currentOutlineItemCapability?.resolve(this._isPagesLoaded);
@@ -7279,7 +7279,7 @@ class PDFOutlineViewer extends BaseTreeViewer {
     if (!this._outline || !this._pdfDocument) {
       return;
     }
-    const pageNumberToDestHash = await this._getPageNumberToDestHash(this._pdfDocument);
+    const pageNumberToDestHash = await this.#getPageNumberToDestHash(this._pdfDocument);
     if (!pageNumberToDestHash) {
       return;
     }
@@ -7300,11 +7300,11 @@ class PDFOutlineViewer extends BaseTreeViewer {
       break;
     }
   }
-  async _getPageNumberToDestHash(pdfDocument) {
+  async #getPageNumberToDestHash(pdfDocument) {
     if (this._pageNumberToDestHashCapability) {
       return this._pageNumberToDestHashCapability.promise;
     }
-    this._pageNumberToDestHashCapability = createPromiseCapability();
+    const capability = this._pageNumberToDestHashCapability = createPromiseCapability();
     const pageNumberToDestHash = new Map(),
       pageNumberNesting = new Map();
     const queue = [{
@@ -7321,8 +7321,9 @@ class PDFOutlineViewer extends BaseTreeViewer {
         let explicitDest, pageNumber;
         if (typeof dest === "string") {
           explicitDest = await pdfDocument.getDestination(dest);
-          if (pdfDocument !== this._pdfDocument) {
-            return null;
+          if (capability !== this._pageNumberToDestHashCapability || pdfDocument !== this._pdfDocument) {
+            capability.resolve(null);
+            return capability.promise;
           }
         } else {
           explicitDest = dest;
@@ -7331,6 +7332,15 @@ class PDFOutlineViewer extends BaseTreeViewer {
           const [destRef] = explicitDest;
           if (destRef && typeof destRef === "object") {
             pageNumber = pdfDocument.cachedPageNumber(destRef);
+            if (!pageNumber) {
+              try {
+                pageNumber = (await pdfDocument.getPageIndex(destRef)) + 1;
+              } catch {}
+              if (capability !== this._pageNumberToDestHashCapability || pdfDocument !== this._pdfDocument) {
+                capability.resolve(null);
+                return capability.promise;
+              }
+            }
           } else if (Number.isInteger(destRef)) {
             pageNumber = destRef + 1;
           }
@@ -7348,8 +7358,8 @@ class PDFOutlineViewer extends BaseTreeViewer {
         }
       }
     }
-    this._pageNumberToDestHashCapability.resolve(pageNumberToDestHash.size > 0 ? pageNumberToDestHash : null);
-    return this._pageNumberToDestHashCapability.promise;
+    capability.resolve(pageNumberToDestHash.size > 0 ? pageNumberToDestHash : null);
+    return capability.promise;
   }
 }
 
@@ -8370,7 +8380,11 @@ class PDFScriptingManager {
             break;
           }
           if (command === "print") {
-            await pdfViewer.pagesPromise;
+            try {
+              await pdfViewer.pagesPromise;
+            } catch {
+              break;
+            }
           }
           this.#eventBus.dispatch(command === "print" ? "print" : "download", {
             source: this
@@ -11175,7 +11189,6 @@ class BasePDFPageView extends RenderableView {
     this.enableOptimizedPartialRendering = options.enableOptimizedPartialRendering ?? false;
     this.enableSelectionRendering = options.enableSelectionRendering !== false && FeatureTest.isBackdropFilterSupported;
     this.imagesRightClickMinSize = options.imagesRightClickMinSize ?? -1;
-    this.minDurationToUpdateCanvas = options.minDurationToUpdateCanvas ?? 500;
   }
   get renderingState() {
     return this.#renderingState;
@@ -11212,6 +11225,9 @@ class BasePDFPageView extends RenderableView {
         break;
     }
   }
+  get _minDurationToUpdateCanvas() {
+    return shadow(this, "_minDurationToUpdateCanvas", globalThis.StepperManager?.enabled ? 0 : 500);
+  }
   _createCanvas(onShow, hideUntilComplete = false) {
     const {
       pageColors
@@ -11223,8 +11239,8 @@ class BasePDFPageView extends RenderableView {
     this.#showCanvas = isLastShow => {
       if (updateOnFirstShow) {
         let tempCanvas = this.#tempCanvas;
-        if (!isLastShow && this.minDurationToUpdateCanvas > 0 && !this.renderTask?.isWorkerRendering) {
-          if (Date.now() - this.#startTime < this.minDurationToUpdateCanvas) {
+        if (!isLastShow && !this.renderTask?.isWorkerRendering && this._minDurationToUpdateCanvas > 0) {
+          if (Date.now() - this.#startTime < this._minDurationToUpdateCanvas) {
             return;
           }
           if (!tempCanvas) {
@@ -11896,18 +11912,21 @@ class StructTreeLayerBuilder {
     img.setAttribute("role", "img");
     img.setAttribute("aria-label", removeNullCharacters(alt));
     const {
+      pageWidth,
       pageHeight,
       pageX,
       pageY
     } = this.#rawDims;
-    const calc = "calc(var(--total-scale-factor) *";
+    const [left, bottom, right, top] = bbox;
+    const xPercent = 100 / pageWidth,
+      yPercent = 100 / pageHeight;
     const {
       style
     } = img;
-    style.width = `${calc}${bbox[2] - bbox[0]}px)`;
-    style.height = `${calc}${bbox[3] - bbox[1]}px)`;
-    style.left = `${calc}${bbox[0] - pageX}px)`;
-    style.top = `${calc}${pageHeight - bbox[3] + pageY}px)`;
+    style.width = `${(right - left) * xPercent}%`;
+    style.height = `${(top - bottom) * yPercent}%`;
+    style.left = `${(left - pageX) * xPercent}%`;
+    style.top = `${(pageY + pageHeight - top) * yPercent}%`;
     return true;
   }
   updateTextLayer() {
@@ -12462,6 +12481,9 @@ class TextLayerBuilder {
     this.div = document.createElement("div");
     this.div.tabIndex = 0;
     this.div.className = "textLayer";
+    if (pdfPage.loadingParams.debugTextLayerFonts) {
+      this.div.classList.add("debugFonts");
+    }
   }
   async render({
     viewport,
@@ -12478,8 +12500,7 @@ class TextLayerBuilder {
     this.cancel();
     this.#textLayer = new TextLayer({
       textContentSource: this.pdfPage.streamTextContent(textContentParams || {
-        includeMarkedContent: true,
-        disableNormalization: true
+        enableNormalization: false
       }),
       images,
       container: this.div,
@@ -12722,7 +12743,6 @@ class PDFPageView extends BasePDFPageView {
       pagesColors: this.pageColors,
       renderingQueue: this.renderingQueue,
       enableOptimizedPartialRendering: this.enableOptimizedPartialRendering,
-      minDurationToUpdateCanvas: this.minDurationToUpdateCanvas,
       defaultViewport: this.viewport,
       id,
       layerProperties: this.#layerProperties,
@@ -13555,7 +13575,6 @@ class PDFViewer {
   #enableAutoLinking = true;
   #abortSignal = null;
   #eventAC = null;
-  #minDurationToUpdateCanvas = 0;
   #mlManager = null;
   #panPosition = [NaN, NaN];
   #printingAllowed = true;
@@ -13577,7 +13596,7 @@ class PDFViewer {
   #savedPageViews = null;
   #deletedPageNumbers = null;
   constructor(options) {
-    const viewerVersion = "7.0.182";
+    const viewerVersion = "7.0.306";
     if (version !== viewerVersion) {
       throw new Error(`The API version "${version}" does not match the Viewer version "${viewerVersion}".`);
     }
@@ -13619,7 +13638,6 @@ class PDFViewer {
     this.#mlManager = options.mlManager || null;
     this.#supportsPinchToZoom = options.supportsPinchToZoom !== false;
     this.#enableAutoLinking = options.enableAutoLinking !== false;
-    this.#minDurationToUpdateCanvas = options.minDurationToUpdateCanvas ?? 500;
     this.renderingQueue = options.renderingQueue;
     const {
       abortSignal
@@ -13953,6 +13971,7 @@ class PDFViewer {
       this.eventBus.dispatch("pagesdestroy", {
         source: this
       });
+      this._pagesCapability.reject(new AbortException("Document was closed."));
       this._cancelRendering();
       this._resetView();
       this.findController?.setDocument(null);
@@ -14092,7 +14111,6 @@ class PDFViewer {
           l10n: this.l10n,
           layerProperties: this._layerProperties,
           enableAutoLinking: this.#enableAutoLinking,
-          minDurationToUpdateCanvas: this.#minDurationToUpdateCanvas,
           commentManager: this.#commentManager,
           abortSignal: this.#abortSignal
         });
@@ -14146,6 +14164,9 @@ class PDFViewer {
               this._pagesCapability.resolve();
             }
           }, reason => {
+            if (pdfDocument !== this.pdfDocument) {
+              return;
+            }
             console.error(`Unable to get page ${pageNum} to initialize viewer`, reason);
             if (--getPagesLeft === 0) {
               this._pagesCapability.resolve();
@@ -14153,6 +14174,9 @@ class PDFViewer {
           });
           if (pageNum % PagesCountLimit.PAUSE_EAGER_PAGE_INIT === 0) {
             await promise;
+            if (pdfDocument !== this.pdfDocument) {
+              break;
+            }
           }
         }
       });
@@ -14170,6 +14194,9 @@ class PDFViewer {
         }
       });
     }).catch(reason => {
+      if (pdfDocument !== this.pdfDocument) {
+        return;
+      }
       console.error("Unable to initialize viewer", reason);
       this._pagesCapability.reject(reason);
     });
@@ -14811,18 +14838,27 @@ class PDFViewer {
     for (const pageView of this._pages) {
       pageView.cancelRendering();
     }
+    for (const pageView of this.#savedPageViews ?? []) {
+      pageView.cancelRendering();
+    }
   }
   async #ensurePdfPageLoaded(pageView) {
     if (pageView.pdfPage) {
       return pageView.pdfPage;
     }
+    const {
+      pdfDocument
+    } = this;
     try {
-      const pdfPage = await this.pdfDocument.getPage(pageView.id);
+      const pdfPage = await pdfDocument.getPage(pageView.id);
       if (!pageView.pdfPage) {
         pageView.setPdfPage(pdfPage);
       }
       return pdfPage;
     } catch (reason) {
+      if (pdfDocument !== this.pdfDocument) {
+        return null;
+      }
       console.error("Unable to get page for page view", reason);
       return null;
     }
@@ -14848,8 +14884,10 @@ class PDFViewer {
     const ignoreDetailViews = this.#scaleTimeoutId !== null || this.#scrollTimeoutId !== null && visiblePages.views.some(page => page.detailView?.renderingCancelled);
     const pageView = this.renderingQueue.getHighestPriority(visiblePages, this._pages, scrollAhead, preRenderExtra, ignoreDetailViews);
     if (pageView) {
-      this.#ensurePdfPageLoaded(pageView).then(() => {
-        this.renderingQueue.renderView(pageView);
+      this.#ensurePdfPageLoaded(pageView).then(pdfPage => {
+        if (pdfPage !== null) {
+          this.renderingQueue.renderView(pageView);
+        }
       });
       return true;
     }
@@ -17819,6 +17857,7 @@ const PDFViewerApplication = {
   _preloadedIcons: null,
   async initialize(appConfig) {
     this.appConfig = appConfig;
+    this._preloadIcons();
     try {
       await this.preferences.initializedPromise;
     } catch (ex) {
@@ -17857,28 +17896,25 @@ const PDFViewerApplication = {
     this._initializedCapability.settled = true;
     this._initializedCapability.resolve();
   },
+  _preloadIcons() {
+    if (!this._preloadedIcons) {
+      this._preloadedIcons = [];
+      window.requestIdleCallback(() => {
+        const path = AppOptions.get("imageResourcesPath");
+        for (const name of ["toolbarButton-print.svg", "toolbarButton-download.svg", "toolbarButton-presentationMode.svg", "toolbarButton-bookmark.svg", "secondaryToolbarButton-firstPage.svg", "secondaryToolbarButton-lastPage.svg", "secondaryToolbarButton-rotateCw.svg", "secondaryToolbarButton-rotateCcw.svg", "secondaryToolbarButton-selectTool.svg", "secondaryToolbarButton-handTool.svg", "secondaryToolbarButton-scrollPage.svg", "secondaryToolbarButton-scrollVertical.svg", "secondaryToolbarButton-scrollHorizontal.svg", "secondaryToolbarButton-scrollWrapped.svg", "secondaryToolbarButton-spreadNone.svg", "secondaryToolbarButton-spreadOdd.svg", "secondaryToolbarButton-spreadEven.svg", "secondaryToolbarButton-documentProperties.svg", "pages_viewButton.svg", "pages_viewArrow.svg", "checkmark.svg", "toolbarButton-viewOutline.svg", "toolbarButton-viewAttachments.svg", "toolbarButton-viewLayers.svg", "pages_closeButton.svg", "altText_spinner.svg", "altText_done.svg"]) {
+          const image = new Image();
+          image.src = path + name;
+          this._preloadedIcons.push(image);
+        }
+      });
+    }
+  },
   async _parseHashParams() {
     const hash = document.location.hash.substring(1);
     if (!hash) {
       return;
     }
-    const {
-        mainContainer,
-        viewerContainer
-      } = this.appConfig,
-      params = parseQueryString(hash);
-    const loadPDFBug = async () => {
-      if (this._PDFBug) {
-        return;
-      }
-      const {
-        PDFBug
-      } = await import(
-      /*webpackIgnore: true*/
-      /*@vite-ignore*/
-      AppOptions.get("debuggerSrc"));
-      this._PDFBug = PDFBug;
-    };
+    const params = parseQueryString(hash);
     if (params.get("disableworker") === "true") {
       try {
         GlobalWorkerOptions.workerSrc ||= AppOptions.get("workerSrc");
@@ -17897,34 +17933,29 @@ const PDFViewerApplication = {
           AppOptions.set("textLayerMode", TextLayerMode.DISABLE);
           break;
         case "visible":
-        case "shadow":
-        case "hover":
-          viewerContainer.classList.add(`textLayer-${params.get("textlayer")}`);
-          try {
-            await loadPDFBug();
-            this._PDFBug.loadCSS();
-          } catch (ex) {
-            console.error("_parseHashParams:", ex);
-          }
+          AppOptions.set("debugTextLayerFonts", true);
           break;
       }
     }
     if (params.has("pdfbug")) {
+      const debuggerSrc = "./debugger.mjs";
       const enabled = params.get("pdfbug").split(",");
       try {
-        await loadPDFBug();
-        this._PDFBug.init(mainContainer, enabled);
+        const {
+          PDFBug
+        } = await import(
+        /*webpackIgnore: true*/
+        /*@vite-ignore*/
+        debuggerSrc);
+        PDFBug.init(this.appConfig.mainContainer, enabled);
+        this._PDFBug = PDFBug;
       } catch (ex) {
         console.error("_parseHashParams:", ex);
       }
-      const debugOpts = {
+      AppOptions.setAll({
         pdfBug: true,
         fontExtraProperties: true
-      };
-      if (globalThis.StepperManager?.enabled) {
-        debugOpts.minDurationToUpdateCanvas = 0;
-      }
-      AppOptions.setAll(debugOpts);
+      });
     }
     const opts = {
       disableAutoFetch: x => x === "true",
@@ -18134,8 +18165,7 @@ const PDFViewerApplication = {
       mlManager,
       abortSignal,
       supportsPinchToZoom: this.supportsPinchToZoom,
-      enableAutoLinking: AppOptions.get("enableAutoLinking"),
-      minDurationToUpdateCanvas: AppOptions.get("minDurationToUpdateCanvas")
+      enableAutoLinking: AppOptions.get("enableAutoLinking")
     });
     renderingQueue.setViewer(pdfViewer);
     linkService.setViewer(pdfViewer);
@@ -18804,6 +18834,9 @@ const PDFViewerApplication = {
         pdfViewer.currentScaleValue = pdfViewer.currentScaleValue;
         this.setInitialView(hash);
       }).catch(() => {
+        if (pdfDocument !== this.pdfDocument) {
+          return;
+        }
         this.setInitialView();
       }).then(() => {
         pdfViewer.update();
@@ -18813,6 +18846,9 @@ const PDFViewerApplication = {
       this._unblockDocumentLoadEvent();
       this._initializeAutoPrint(pdfDocument, openActionPromise);
     }, reason => {
+      if (pdfDocument !== this.pdfDocument) {
+        return;
+      }
       this._documentError("pdfjs-loading-error", {
         message: reason.message
       });
@@ -18869,17 +18905,6 @@ const PDFViewerApplication = {
             optionalContentConfig,
             pdfDocument
           });
-        });
-      }
-      if (!this._preloadedIcons) {
-        this._preloadedIcons = [];
-        window.requestIdleCallback(() => {
-          const path = AppOptions.get("imageResourcesPath");
-          for (const name of ["toolbarButton-print.svg", "toolbarButton-download.svg", "toolbarButton-presentationMode.svg", "toolbarButton-bookmark.svg", "secondaryToolbarButton-firstPage.svg", "secondaryToolbarButton-lastPage.svg", "secondaryToolbarButton-rotateCw.svg", "secondaryToolbarButton-rotateCcw.svg", "secondaryToolbarButton-selectTool.svg", "secondaryToolbarButton-handTool.svg", "secondaryToolbarButton-scrollPage.svg", "secondaryToolbarButton-scrollVertical.svg", "secondaryToolbarButton-scrollHorizontal.svg", "secondaryToolbarButton-scrollWrapped.svg", "secondaryToolbarButton-spreadNone.svg", "secondaryToolbarButton-spreadOdd.svg", "secondaryToolbarButton-spreadEven.svg", "secondaryToolbarButton-documentProperties.svg", "pages_viewButton.svg", "pages_viewArrow.svg", "checkmark.svg", "toolbarButton-viewOutline.svg", "toolbarButton-viewAttachments.svg", "toolbarButton-viewLayers.svg", "pages_closeButton.svg", "altText_spinner.svg", "altText_done.svg"]) {
-            const image = new Image();
-            image.src = path + name;
-            this._preloadedIcons.push(image);
-          }
         });
       }
     });

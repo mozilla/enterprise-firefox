@@ -39,9 +39,9 @@ import {
 import { embeddingsGeneratorFactory } from "chrome://global/content/ml/EmbeddingsGenerator.sys.mjs";
 import { SmartTabGroupingManager } from "moz-src:///browser/components/tabbrowser/SmartTabGrouping.sys.mjs";
 import { UI_TYPES } from "moz-src:///browser/components/aiwindow/ui/modules/ToolUI.sys.mjs";
+import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
-const lazy = {};
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
   AIWindow:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
@@ -54,6 +54,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
   MemoriesManager:
     "moz-src:///browser/components/aiwindow/models/memories/MemoriesManager.sys.mjs",
+  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
   SessionStore:
     "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
   SmartWindowNavigationInfo:
@@ -63,14 +64,12 @@ ChromeUtils.defineESModuleGetters(lazy, {
   // @todo Bug 2009194
   // PageDataService:
   //   "moz-src:///browser/components/pagedata/PageDataService.sys.mjs",
+  console: () =>
+    console.createInstance({
+      logModule: "Conversation",
+      maxLogLevelPref: "browser.smartwindow.conversation.logLevel",
+    }),
 });
-
-ChromeUtils.defineLazyGetter(lazy, "console", () =>
-  console.createInstance({
-    logModule: "Conversation",
-    maxLogLevelPref: "browser.smartwindow.conversation.logLevel",
-  })
-);
 
 // Important! Changing or removing this value requires a security review.
 //
@@ -99,8 +98,8 @@ function getEmbeddingsGenerator() {
   return _embeddingsGenerator;
 }
 
-async function embedTexts(texts) {
-  const result = await getEmbeddingsGenerator().embedMany(texts);
+async function embedTexts(texts, options) {
+  const result = await getEmbeddingsGenerator().embedMany(texts, options);
   return result.output || result;
 }
 
@@ -161,13 +160,6 @@ export const SEARCH_QUERY_APIKEY_PREF =
 // The two paths return different shapes and so need different tool configs.
 export const SEARCH_THE_WEB_FAST_PREF = "browser.smartwindow.searchTheWebFast";
 
-// When true, search_the_web asks Exa's /answers service for a written answer
-// and its citations in a single call. Takes precedence over
-// SEARCH_THE_WEB_FAST_PREF, which only selects between the other two paths, but
-// is ignored on a custom endpoint — see selectSearchTheWebPath.
-export const SEARCH_THE_WEB_ANSWERS_PREF =
-  "browser.smartwindow.searchTheWebAnswers";
-
 /**
  * The paths search_the_web can take. Each returns a different shape, so the
  * tool config offered to the model has to match the one that will run.
@@ -175,29 +167,18 @@ export const SEARCH_THE_WEB_ANSWERS_PREF =
  * @enum {string}
  */
 export const SEARCH_THE_WEB_PATH = Object.freeze({
-  ANSWERS: "answers",
   FAST: "fast",
   GROUNDED: "grounded",
 });
 
 /**
  * Which path search_the_web takes for the current profile. The single source of
- * truth for the precedence: SearchWorkflow dispatches on it and Chat picks the
+ * truth for the selection: SearchWorkflow dispatches on it and Chat picks the
  * matching tool config from it, so the two cannot drift apart.
  *
- * The answers path is only available on Mozilla MLPA endpoint - custom endpoints
- * must use search_the_web_fast or grounded
- *
- * @param {ChatConversation} conversation
  * @returns {SEARCH_THE_WEB_PATH}
  */
-export function selectSearchTheWebPath(conversation) {
-  if (
-    Services.prefs.getBoolPref(SEARCH_THE_WEB_ANSWERS_PREF, false) &&
-    conversation.engine?.isDefaultEndpoint
-  ) {
-    return SEARCH_THE_WEB_PATH.ANSWERS;
-  }
+export function selectSearchTheWebPath() {
   return Services.prefs.getBoolPref(SEARCH_THE_WEB_FAST_PREF, true)
     ? SEARCH_THE_WEB_PATH.FAST
     : SEARCH_THE_WEB_PATH.GROUNDED;
@@ -298,34 +279,6 @@ const SEARCH_THE_WEB_TOOL_CONFIG = {
   },
 };
 
-export const SEARCH_THE_WEB_ANSWERS_DESCRIPTION =
-  "Answer a question using the web. Searches and reads web content in the " +
-  "background and returns an answer together with the URLs it cites. Use this " +
-  "whenever the user asks an informational question that needs fresh or " +
-  "external knowledge. Pass a clear, self-contained query; you may rewrite the " +
-  "user's phrasing (for example resolve 'near me' to a place).";
-
-// Answers-path variant. No `context` parameter: only the query is sent to the
-// /answers service.
-export const SEARCH_THE_WEB_TOOL_CONFIG_ANSWERS = {
-  type: "function",
-  function: {
-    name: SEARCH_THE_WEB,
-    description: SEARCH_THE_WEB_ANSWERS_DESCRIPTION,
-    parameters: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description:
-            "The self-contained question or query to answer from the web.",
-        },
-      },
-      required: ["query"],
-    },
-  },
-};
-
 // Fast-path variant. No `context` parameter: the fast path has no sub-agent
 // prompt to feed it.
 export const SEARCH_THE_WEB_TOOL_CONFIG_FAST = {
@@ -351,13 +304,10 @@ export const SEARCH_THE_WEB_TOOL_CONFIG_FAST = {
  * The search_the_web config for the path that will run, or null for the
  * grounded path, whose config is the one already in `toolsConfig`.
  *
- * @param {ChatConversation} conversation
  * @returns {object|null}
  */
-export function searchTheWebToolConfig(conversation) {
-  switch (selectSearchTheWebPath(conversation)) {
-    case SEARCH_THE_WEB_PATH.ANSWERS:
-      return SEARCH_THE_WEB_TOOL_CONFIG_ANSWERS;
+export function searchTheWebToolConfig() {
+  switch (selectSearchTheWebPath()) {
     case SEARCH_THE_WEB_PATH.FAST:
       return SEARCH_THE_WEB_TOOL_CONFIG_FAST;
     default:
@@ -376,7 +326,10 @@ export const toolsConfig = [
         `recently viewed. If 'topic' is specified, ` +
         "the tabs whose titles are most similar to the " +
         "topic are returned instead, ordered by similarity. " +
-        "Tabs sharing a `windowId` are in the same browser window.",
+        "Tabs sharing a `windowId` are in the same browser window. " +
+        "`tabs` leaves out some open tabs (such as new tab and internal pages) " +
+        "and is capped, so to answer how many tabs are open use `totalTabCount` " +
+        "and the per-window `tabCount` in `windows`, never the length of `tabs`.",
       parameters: {
         type: "object",
         properties: {
@@ -684,6 +637,52 @@ export function getTabList(amount = MAX_TABS) {
 }
 
 /**
+ * Counts the open tabs in every non-private browser window, including tabs
+ * getTabList never describes. Only counts leave this function, so windows whose
+ * tabs are not listed expose nothing beyond their size.
+ *
+ * @returns {Array<WindowTabCount>}
+ */
+function getWindowTabCounts() {
+  /** @type {Array<WindowTabCount>} */
+  const windows = [];
+
+  for (const win of lazy.BrowserWindowTracker.orderedWindows) {
+    if (
+      win.closed ||
+      !win.gBrowser ||
+      !win.toolbar.visible ||
+      win.document.documentElement.hasAttribute("taskbartab") ||
+      lazy.PrivateBrowsingUtils.isWindowPrivate(win)
+    ) {
+      continue;
+    }
+
+    windows.push({
+      windowId: lazy.SessionStore.getWindowId(win),
+      isSmartWindow: lazy.AIWindow.isAIWindowActive(win),
+      tabCount: win.gBrowser.nonHiddenTabs.length,
+    });
+  }
+
+  return windows;
+}
+
+/**
+ * @typedef {object} WindowTabCount
+ * @property {string|null} windowId - SessionStore ID of the browser window.
+ * @property {boolean} isSmartWindow - Whether the window is a Smart Window.
+ * @property {number} tabCount - Number of open tabs in the window.
+ */
+
+/**
+ * @typedef {object} OpenTabsResult
+ * @property {number} totalTabCount - Open tabs across all windows in `windows`.
+ * @property {Array<WindowTabCount>} windows - Tab count of each open window.
+ * @property {Array<TabInfo>} tabs - Tabs described to the model.
+ */
+
+/**
  * Metadata about a Tab used in chat conversations.
  *
  * @typedef {object} TabInfo
@@ -703,7 +702,7 @@ export function getTabList(amount = MAX_TABS) {
  * @param {string} [toolParams.topic] - Optional. If specified, tabs are ranked by
  *   similarity between the topic and each tab's title.
  * @param {ChatConversation} conversation
- * @returns {Promise<Array<TabInfo>>}
+ * @returns {Promise<OpenTabsResult>}
  */
 export async function getOpenTabs({ topic = "" } = {}, conversation) {
   // No security check needed. The security checks prevent data exfiltration,
@@ -720,7 +719,9 @@ export async function getOpenTabs({ topic = "" } = {}, conversation) {
         SmartTabGroupingManager.preprocessText(t.title || "")
       );
       const [topicEmbedding, ...titleEmbeddings] =
-        await _embeddingFunctions.embedTexts([topic, ...titles]);
+        await _embeddingFunctions.embedTexts([topic, ...titles], {
+          purpose: "tool-open-tabs:index-and-query",
+        });
 
       const topicTokens = new Set(tokenizer.tokenize(topic));
 
@@ -752,6 +753,7 @@ export async function getOpenTabs({ topic = "" } = {}, conversation) {
   }
 
   const recentTabs = tabs.slice(0, MAX_TABS);
+  const windows = getWindowTabCounts();
 
   // Tab titles are truncated to 100 characters and therefore not expected to
   // contain enough untrusted data for a prompt injection attack.
@@ -766,7 +768,11 @@ export async function getOpenTabs({ topic = "" } = {}, conversation) {
     `Tool:get_open_tabs(${recentTabs.length})`
   );
 
-  return recentTabs;
+  return {
+    totalTabCount: windows.reduce((sum, w) => sum + w.tabCount, 0),
+    windows,
+    tabs: recentTabs,
+  };
 }
 
 /**
@@ -809,6 +815,16 @@ export async function searchBrowsingHistory(toolParams, conversation) {
   });
 
   conversation.addSeenUrls(result.results.map(({ url }) => url));
+  // An about: URL in a tool result gets no URL token on its own, and a model
+  // that sees a bare about:smartpage URL can make up a token for it, which
+  // leaves the link in its reply empty. Register the token, as createAITab
+  // does, so the model gets a token it can echo.
+  const smartPagePrefix = lazy.AITab.buildViewerURL("");
+  for (const { url } of result.results) {
+    if (url.startsWith(smartPagePrefix)) {
+      conversation.convertUrlToToken(url);
+    }
+  }
   // Set history result on convsersation so it can be
   // sent to the content page.
   conversation.addHistoryResults(
@@ -860,10 +876,28 @@ export class RunSearch {
   /**
    * @param {object} [toolParams]
    * @param {BrowsingContext} browsingContext
-   * @param {ChatConversation} conversation
+   * @param {ChatConversation} [conversation] - Its last user message is the
+   *   query when toolParams has none, and a conversation without one gets an
+   *   error. Only when no conversation is passed is the most recent stored
+   *   user message used instead.
+   * @param {nsISearchEngine} [engine] - The default search engine, already
+   *   looked up. Passing it means performSearch awaits nothing before it
+   *   navigates; without it, performSearch looks the engine up.
+   * @param {AbortSignal} [signal] - The chat response's signal. Stopping the
+   *   response before the chat's tab is selected cancels the search. Once the
+   *   tab is selected the search finishes, including while a full-page chat
+   *   moves to the sidebar.
    * @returns {Promise<string>}
+   * @throws {DOMException} The signal's AbortError when the response was
+   *   stopped before the chat's tab was selected.
    */
-  static async runSearch(toolParams, browsingContext, conversation) {
+  static async runSearch(
+    toolParams,
+    browsingContext,
+    conversation,
+    engine,
+    signal
+  ) {
     // No security check, always allowed because we assume that the search
     // provider is trusted.
 
@@ -872,14 +906,25 @@ export class RunSearch {
     if (toolParams.query) {
       query = toolParams.query;
     } else {
-      const recentUserMessages = await ChatStore.getMostRecentMessages(
-        MESSAGE_ROLE.USER,
-        1
-      );
-      if (!recentUserMessages.length) {
-        return "Error: no user messages stored to user as the search query.";
+      // Stored messages span every chat, so read them only when no
+      // conversation was passed to take the user's message from.
+      let userMessage;
+      if (conversation) {
+        userMessage = conversation.messages?.findLast(
+          m => m.role === MESSAGE_ROLE.USER
+        );
+      } else {
+        [userMessage] = await ChatStore.getMostRecentMessages(
+          MESSAGE_ROLE.USER,
+          1
+        );
+        // Stopping during the read cancels the search before the tab is touched.
+        signal?.throwIfAborted();
       }
-      query = recentUserMessages[0].content.body;
+      if (!userMessage) {
+        return "Error: no user messages stored to use as the search query.";
+      }
+      query = userMessage.content.body;
     }
 
     if (!query || typeof query !== "string" || !query.trim()) {
@@ -900,6 +945,12 @@ export class RunSearch {
     let targetTab =
       originalBrowser && win.gBrowser?.getTabForBrowser(originalBrowser);
 
+    // Checked before the tab switch and the move to the sidebar, and not
+    // after: a chat moved to the sidebar must finish its search, or it is left
+    // open in both the full page and the sidebar. The navigation also aborts a
+    // full-page chat's signal, so later aborts do not mean the user stopped.
+    signal?.throwIfAborted();
+
     if (targetTab) {
       // Switch to the original tab if it's different from currently selected
       RunSearch.#ensureTabSelected(targetTab);
@@ -919,7 +970,12 @@ export class RunSearch {
 
     let result;
     try {
-      await RunSearch.#performSearchAndWait(win, originalBrowser, query.trim());
+      await RunSearch.#performSearchAndWait(
+        win,
+        originalBrowser,
+        query.trim(),
+        engine
+      );
       result = RunSearch.#extractSerpContent(originalBrowser, conversation);
     } catch (e) {
       console.error("[RunSearch] search failed:", e);
@@ -983,8 +1039,10 @@ export class RunSearch {
    * @param {Window} win
    * @param {XULElement} browser
    * @param {string} query
+   * @param {nsISearchEngine} [engine] - The engine to search with, passed
+   *   through to performSearch.
    */
-  static async #performSearchAndWait(win, browser, query) {
+  static async #performSearchAndWait(win, browser, query, engine) {
     const navigationPromise = new Promise((resolve, reject) => {
       const timeout = lazy.setTimeout(() => {
         win.gBrowser.removeProgressListener(listener);
@@ -1016,7 +1074,7 @@ export class RunSearch {
       win.gBrowser.addProgressListener(listener);
     });
 
-    await lazy.AIWindow.performSearch(query, win);
+    await lazy.AIWindow.performSearch(query, win, engine);
     await navigationPromise;
     await lazy.AIWindow.focusSidebar(win);
 
@@ -1138,6 +1196,8 @@ export class GetPageContent {
    * extracted text on success and a sentence explaining what went wrong
    * otherwise, so `ok` is the only way to tell the two apart: callers that
    * feed this to a model must not let a failure reach it as page text.
+   * `accessDenied` is set on a failure that the conversation's security
+   * properties refused, as opposed to a page that could not be read.
    *
    * @param {object} toolParams
    * @param {string[]} toolParams.url_list
@@ -1145,7 +1205,8 @@ export class GetPageContent {
    *   (and tears down any headless browser) when it aborts.
    * @param {number} [toolParams.settleDelayMs] - Extra wait for headless loads.
    * @param {ChatConversation} conversation
-   * @returns {Promise<Array<{url: ?string, ok: boolean, content: string}>>}
+   * @returns {Promise<Array<{url: ?string, ok: boolean, content: string,
+   *   accessDenied?: true}>>}
    */
   static async getPageContent(
     { url_list, signal, settleDelayMs },
@@ -1187,7 +1248,7 @@ export class GetPageContent {
         }
         const startTime = ChromeUtils.now();
         try {
-          const { ok, content } =
+          const { ok, content, accessDenied } =
             await GetPageContent.#getPageContentsForSingleURL(
               url,
               mentionedUrls,
@@ -1200,7 +1261,9 @@ export class GetPageContent {
             { startTime },
             `Tool:get_page_content(${url})`
           );
-          return { url, ok, content };
+          return accessDenied
+            ? { url, ok, content, accessDenied }
+            : { url, ok, content };
         } catch (error) {
           if (signal?.aborted) {
             return {
@@ -1313,7 +1376,7 @@ export class GetPageContent {
    *   headless browser) when it aborts.
    * @param {number} [settleDelayMs] - Extra wait for headless loads.
    *
-   * @returns {Promise<{ok: boolean, content: string}>}
+   * @returns {Promise<{ok: boolean, content: string, accessDenied?: true}>}
    *   ok is false when content is a failure description rather than page text.
    */
   static async #getPageContentsForSingleURL(
@@ -1386,6 +1449,7 @@ export class GetPageContent {
       }
       return {
         ok: false,
+        accessDenied: true,
         content:
           `Access is not allowed for ${url} because of untrusted and private content ` +
           "in the conversation.",
@@ -1562,9 +1626,9 @@ export async function addMemory(
  * @param {ChatConversation} conversation - The chat that asked for the page.
  * @param {boolean} isModification - Whether `result` revises a stored page.
  * @returns {Promise<{uuid: string, convId: string, toolConvId: ?string,
- *   slug: string, version: number, title: string, createdAt: number,
- *   updatedAt: number, context: AITabContext, components: AITabResult,
- *   localState: ?object}>}
+ *   slug: string, version: number, pageType: number, title: string,
+ *   createdAt: number, updatedAt: number, context: AITabContext,
+ *   components: AITabResult, localState: ?object}>}
  *   The row that was written: `uuid` identifies this one version, `slug` the
  *   page across every version of it.
  */
@@ -1573,11 +1637,12 @@ async function persistAITabPage(
   conversation,
   isModification
 ) {
-  const { context, convId, toolConvId, ...pageMetadata } = metadata;
+  const { context, convId, pageType, toolConvId, ...pageMetadata } = metadata;
   const page = {
     convId: convId ?? conversation.id,
     toolConvId,
     slug: metadata.id,
+    pageType,
     title: metadata.title,
     context,
     components: { metadata: pageMetadata, surface },
@@ -1627,6 +1692,8 @@ const AITAB_ERROR_GUIDANCE = Object.freeze({
     "Call the tool again with the pages or content to build from, or ask the user what the page should be about.",
   nothing_to_change:
     "Call the tool again with modify_instructions describing the change, or ask the user what they would like changed.",
+  page_not_editable:
+    "Tell the user this page cannot be edited, and offer to generate a new page from the same sources instead. Do not try to modify it again.",
   page_not_found:
     "Use the slug from an earlier successful page result in this conversation. If there is none, do not guess; create a new page instead or ask the user which page they mean.",
   conversation_unavailable:
@@ -1635,6 +1702,8 @@ const AITAB_ERROR_GUIDANCE = Object.freeze({
     "Tell the user this page has reached its edit limit, and offer to generate a new page instead. Do not try to modify it again.",
   pages_unreadable:
     "Tell the user the pages could not be read and suggest trying different pages. Do not retry with the same pages.",
+  pages_access_denied:
+    "Tell the user the pages were blocked to protect their private data.",
   canceled:
     "The user canceled page generation. Do not try again unless they ask.",
 });
@@ -1660,6 +1729,9 @@ export function isAITabModification(modify_slug) {
  * @param {string} [toolParams.modify_instructions]
  * @param {ChatConversation} conversation
  * @param {AbortSignal} [signal] - Cancels in-flight page extractions.
+ * @param {object} [options]
+ * @param {number} [options.pageType] - One of AITAB_PAGE_TYPES for a new
+ *   page; a modification keeps the type of the page it modifies.
  * @returns {Promise<
  *   {success: true,
  *    toolResult: {message: string, page: {slug: string}},
@@ -1672,7 +1744,8 @@ export function isAITabModification(modify_slug) {
 export async function createAITab(
   { url_list, focus, raw_content, modify_slug, modify_instructions },
   conversation,
-  signal
+  signal,
+  { pageType } = {}
 ) {
   lazy.console.log(
     "[Tool] aiTab",
@@ -1697,6 +1770,7 @@ export async function createAITab(
       rawContent: raw_content,
       modifySlug: modify_slug,
       modifyInstructions: modify_instructions,
+      pageType,
       howInitiated: getAITabInitiator(conversation, isModification),
       signal,
     },
@@ -1705,9 +1779,15 @@ export async function createAITab(
   if (result.error) {
     const guidance =
       AITAB_ERROR_GUIDANCE[result.code] ?? INTERNAL_ERROR_GUIDANCE;
+    // The page's type rules out any modification, so there is no "could not
+    // be updated" to report: the request itself was never possible.
+    const message =
+      result.code == "page_not_editable"
+        ? result.error
+        : `The page could not be ${action}: ${result.error}`;
     return {
       success: false,
-      toolResult: `The page could not be ${action}: ${result.error}. ${guidance}`,
+      toolResult: `${message}. ${guidance}`,
     };
   }
 
@@ -1724,6 +1804,25 @@ export async function createAITab(
     };
   }
 
+  const deniedNote = result.deniedUrls?.length
+    ? " Access to some URLs was blocked."
+    : "";
+
+  // If the thumbnail isn't cached, capture can make an anonymous,
+  // externally visible request even when both privateData and
+  // untrustedInput are set. The model chooses whether to include an image.
+  // Capture requires an exact match to an HTTP(S) og:image URL Firefox
+  // already recorded for one of this AITab's sources, so the model cannot
+  // rewrite the request URL.
+  if (!signal?.aborted) {
+    lazy.AITab.capturePageThumbnails(
+      result.surface,
+      result.metadata.context.urlsUsed
+    ).catch(error =>
+      lazy.console.warn("[Tool] Could not prepare Smart Page thumbnails", error)
+    );
+  }
+
   // slug addresses the page in its URL and is shared by every version, and
   // is what modify_slug takes to revise this page on a later turn. Lets a
   // later turn find this page from the conversation's tool messages.
@@ -1732,7 +1831,7 @@ export async function createAITab(
   if (isModification) {
     return {
       success: true,
-      toolResult: { message: "The page was modified.", page },
+      toolResult: { message: `The page was modified.${deniedNote}`, page },
     };
   }
 
@@ -1756,7 +1855,7 @@ export async function createAITab(
   return {
     success: true,
     toolResult: {
-      message: `The page was created. Link the user to it as [${title}](§url_token: ${token}§).`,
+      message: `The page was created. Link the user to it as [${title}](§url_token: ${token}§).${deniedNote}`,
       page,
     },
     uiData: {

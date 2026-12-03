@@ -84,6 +84,9 @@ use style::invalidation::element::relative_selector::{
     DomMutationOperation, RelativeSelectorDependencyCollector, RelativeSelectorInvalidator,
 };
 use style::invalidation::element::restyle_hints::RestyleHint;
+use style::invalidation::element::state_and_attributes::{
+    invalidated_sibling_subtree, propagate_dirty_bit_up_to,
+};
 use style::invalidation::stylesheets::RuleChangeKind;
 use style::logical_geometry::{LogicalAxis, PhysicalAxis, PhysicalSide, WritingMode};
 use style::media_queries::MediaList;
@@ -152,7 +155,7 @@ use style::values::computed::position::{AnchorFunction, PositionArea};
 use style::values::computed::{self, ContentVisibility, Context, ToComputedValue};
 use style::values::distance::{ComputeSquaredDistance, SquaredDistance};
 use style::values::generics::Optional;
-use style::values::generics::color::ColorMixFlags;
+use style::values::generics::color::ColorMixKind;
 use style::values::generics::easing::BeforeFlag;
 use style::values::generics::font::{FeatureTagValue, VariationValue};
 use style::values::generics::length::GenericAnchorSizeFunction;
@@ -2974,7 +2977,6 @@ where
                 &s.conditions,
                 id,
                 &element,
-                selector.is_part(),
                 &s.subject_map,
                 ctx,
             );
@@ -3183,9 +3185,8 @@ pub unsafe extern "C" fn Servo_SelectorList_QueryAllWithScope(
     let quirks_mode = root.owner_doc().quirks_mode();
     let (selectors, scopes) = desugared_selector_list_with_scope(quirks_mode, rules, scope_rules);
     // This replicates the slow path of `querySelectorAll`.
-    // TODO(dshin): A tigher integration could be nicer - but it'd be for
-    // a very specific (DevTools-only) use case, since normal `querySelectorAll`
-    // JS calls can't use @scope.
+    // TODO(dshin): A tighter integration could be nicer - but it'd be for a very specific
+    // (DevTools-only) use case, since normal `querySelectorAll` JS calls can't use @scope.
     let mut selector_caches = SelectorCaches::default();
     let mut ctx = MatchingContext::new(
         MatchingMode::Normal,
@@ -3201,7 +3202,6 @@ pub unsafe extern "C" fn Servo_SelectorList_QueryAllWithScope(
         None => root.as_shadow_root().map(|root| root.host().opaque()),
     };
     let mut result: SmallVec<[GeckoElement; 128]> = Default::default();
-    let may_match_shadow_host_for_part = selectors.slice().iter().any(|s| s.is_part());
     for node in root.dom_descendants() {
         let Some(element) = node.as_element() else {
             continue;
@@ -3214,7 +3214,6 @@ pub unsafe extern "C" fn Servo_SelectorList_QueryAllWithScope(
                     &s.conditions,
                     id,
                     &element,
-                    may_match_shadow_host_for_part,
                     &s.subject_map,
                     &mut ctx,
                 );
@@ -3603,7 +3602,7 @@ pub extern "C" fn Servo_ContainerRule_GetContainerQuery(
     result: &mut nsACString,
 ) {
     if let Some(condition) = rule.conditions.0.get(i) {
-        if let Some(condition) = condition.query_condition() {
+        if let Some(condition) = condition.query() {
             condition.to_css(&mut CssWriter::new(result)).unwrap();
         }
     }
@@ -4277,15 +4276,15 @@ pub unsafe extern "C" fn Servo_CounterStyleRule_IsInRange(
 
         let in_range = range.0.iter().any(|r| {
             if let CounterBound::Integer(start) = &r.start {
-                // The value is enforced to be resolvable at parse time
-                if start.get().unwrap() > ordinal {
+                // The value is enforced to be resolvable at parse time (see CounterRanges::parse)
+                if start.resolve().unwrap() > ordinal {
                     return false;
                 }
             }
 
             if let CounterBound::Integer(end) = &r.end {
-                // The value is enforced to be resolvable at parse time
-                if end.get().unwrap() < ordinal {
+                // The value is enforced to be resolvable at parse time (see CounterRanges::parse)
+                if end.resolve().unwrap() < ordinal {
                     return false;
                 }
             }
@@ -8337,12 +8336,15 @@ pub extern "C" fn Servo_StyleSet_MightHaveNthOfAttributeDependency(
 
 fn on_siblings_invalidated(element: GeckoElement) {
     let parent = element
-        .traversal_parent()
+        .as_node()
+        .parent_element_or_host()
         .expect("How could we invalidate siblings without a common parent?");
-    unsafe {
-        parent.set_dirty_descendants();
-        bindings::Gecko_NoteDirtySubtreeForInvalidation(parent.0);
+    if element.has_data() {
+        propagate_dirty_bit_up_to(parent, element);
+    } else {
+        unsafe { parent.set_dirty_descendants() };
     }
+    unsafe { bindings::Gecko_NoteDirtySubtreeForInvalidation(parent.0) };
 }
 
 fn restyle_for_nth_of(element: GeckoElement, flags: ElementSelectorFlags) {
@@ -8359,6 +8361,7 @@ fn restyle_for_nth_of(element: GeckoElement, flags: ElementSelectorFlags) {
             if let Some(mut data) = sib.mutate_data() {
                 data.hint.insert(RestyleHint::restyle_subtree());
             }
+            invalidated_sibling_subtree(sib, element, false);
             sibling = get_sibling(sib);
         }
     }
@@ -8372,20 +8375,36 @@ fn restyle_for_nth_of(element: GeckoElement, flags: ElementSelectorFlags) {
     on_siblings_invalidated(element);
 }
 
-fn relative_selector_invalidated_at(element: GeckoElement, result: &InvalidationResult) {
-    if result.has_invalidated_siblings() {
+fn process_invalidation_result(element: GeckoElement, result: &InvalidationResult) {
+    if result.has_invalidated_siblings_or_sibling_descendants() {
+        // FIXME: Doesn't this need the same treatment as the state and attrs invalidation?
+        // But also doesn't the dirty bit propagation part of this get done by the processor?
         on_siblings_invalidated(element);
     } else if result.has_invalidated_descendants() {
         unsafe { bindings::Gecko_NoteDirtySubtreeForInvalidation(element.0) };
     } else if result.has_invalidated_self() {
         unsafe { bindings::Gecko_NoteDirtyElement(element.0) };
-        let flags = element
-            .parent_element()
-            .map_or(ElementSelectorFlags::empty(), |e| e.slow_selector_flags());
-        // We invalidated up to the anchor, and it has a flag for nth-of invalidation.
-        if !flags.is_empty() {
-            restyle_for_nth_of(element, flags);
-        }
+    }
+}
+
+fn process_relative_selector_invalidation_result(
+    element: GeckoElement,
+    result: &InvalidationResult,
+) {
+    process_invalidation_result(element, result);
+
+    if result.has_invalidated_siblings_or_sibling_descendants()
+        || result.has_invalidated_descendants()
+        || !result.has_invalidated_self()
+    {
+        return;
+    }
+    let flags = element
+        .parent_element()
+        .map_or(ElementSelectorFlags::empty(), |e| e.slow_selector_flags());
+    // We invalidated up to the anchor, and it has a flag for nth-of invalidation.
+    if !flags.is_empty() {
+        restyle_for_nth_of(element, flags);
     }
 }
 
@@ -8445,7 +8464,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorIDDependency(
         element,
         quirks_mode,
         snapshots: Some(&snapshots),
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8488,7 +8507,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorClassDependency(
         element,
         quirks_mode,
         snapshots: Some(&snapshots),
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8534,7 +8553,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorAttributeDepende
                 element,
                 quirks_mode,
                 snapshots: Some(&snapshots),
-                invalidated: relative_selector_invalidated_at,
+                invalidated: process_relative_selector_invalidation_result,
                 sibling_traversal_map: SiblingTraversalMap::default(),
             };
 
@@ -8575,7 +8594,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorStateDependency(
         element,
         quirks_mode,
         snapshots: Some(&snapshots),
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8612,7 +8631,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorCustomStateDepen
         element,
         quirks_mode,
         snapshots: Some(&snapshots),
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8641,7 +8660,7 @@ fn invalidate_relative_selector_prev_sibling_side_effect(
         element: prev_sibling,
         quirks_mode,
         snapshots: None,
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map,
     };
     invalidator.invalidate_relative_selectors_for_dom_mutation(
@@ -8662,7 +8681,7 @@ fn invalidate_relative_selector_next_sibling_side_effect(
         element: next_sibling,
         quirks_mode,
         snapshots: None,
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map,
     };
     invalidator.invalidate_relative_selectors_for_dom_mutation(
@@ -8684,7 +8703,7 @@ fn invalidate_relative_selector_ts_dependency(
         element,
         quirks_mode,
         snapshots: None,
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8785,6 +8804,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion(
         element.prev_sibling_element(),
     );
     // Technically, we're not handling breakouts, where the anchor is a (later-sibling) descendant.
+    // e.g. For `.anchor:has(:is(.a .b) .c)`, `.a` may be an ancestor of `.anchor`.
     // For descendant case, we're ok since it's a descendant of an element yet to be styled.
     // For later-sibling descendant, `HAS_SLOW_SELECTOR_LATER_SIBLINGS` is set anyway.
     if inherited.is_empty() {
@@ -8803,13 +8823,16 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion(
         element.next_sibling_element(),
     ) {
         (Some(prev_sibling), Some(next_sibling)) => 'sibling: {
-            // If the prev sibling is not on the sibling search path, skip.
-            if !prev_sibling
-                .relative_selector_search_direction()
-                .intersects(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING)
-            {
+            let prev_sibling_search_direction = prev_sibling.relative_selector_search_direction();
+            if prev_sibling_search_direction.is_empty() {
+                // Breakouts are handled as above, so just need to handle invalidations
+                // of elements that are descendants or later siblings of the anchor.
                 break 'sibling;
             }
+            // If this element causes a side-effect invalidation, it must bridge the
+            // gap in the sibling search path.
+            // TODO(dshin): This could move closer to where we do the actual
+            // sibling traversal.
             element.apply_selector_flags(
                 ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING,
             );
@@ -8841,7 +8864,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion(
         element,
         quirks_mode,
         snapshots: None,
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
     };
 
@@ -8863,6 +8886,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForAppend(
         first_node.parent_element(),
         first_node.prev_sibling_element(),
     );
+    // See comment in `Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion`.
     if inherited.is_empty() {
         return;
     }
@@ -8883,7 +8907,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForAppend(
             quirks_mode,
             snapshots: None,
             sibling_traversal_map: SiblingTraversalMap::default(),
-            invalidated: relative_selector_invalidated_at,
+            invalidated: process_relative_selector_invalidation_result,
         };
         invalidator.invalidate_relative_selectors_for_dom_mutation(
             true,
@@ -8905,7 +8929,8 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForRemoval(
     let search_direction = element.relative_selector_search_direction();
     // This element was in-tree, so we can safely say that if it was not on
     // the relative selector search path, its removal will not invalidate any
-    // relative selector.
+    // relative selector. For breakouts, also see comment in
+    // `Servo_StyleSet_MaybeInvalidateRelativeSelectorForInsertion`.
     if search_direction.is_empty() {
         return;
     }
@@ -8958,7 +8983,7 @@ pub extern "C" fn Servo_StyleSet_MaybeInvalidateRelativeSelectorForRemoval(
         quirks_mode,
         snapshots: None,
         sibling_traversal_map: SiblingTraversalMap::default(),
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
     };
     invalidator.invalidate_relative_selectors_for_dom_mutation(
         true,
@@ -9329,7 +9354,7 @@ fn process_relative_selector_invalidations(
     let invalidator = RelativeSelectorInvalidator {
         element: *element,
         quirks_mode,
-        invalidated: relative_selector_invalidated_at,
+        invalidated: process_relative_selector_invalidation_result,
         sibling_traversal_map: SiblingTraversalMap::default(),
         snapshots: Some(&snapshots),
     };
@@ -9389,7 +9414,7 @@ fn process_relative_selector_invalidations(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn Servo_ProcessInvalidations(
+pub extern "C" fn Servo_ProcessSnapshotInvalidations(
     set: &PerDocumentStyleData,
     element: &RawGeckoElement,
     snapshots: *const ServoElementSnapshotTable,
@@ -9425,28 +9450,14 @@ pub extern "C" fn Servo_ProcessInvalidations(
 
     let mut selector_caches = SelectorCaches::default();
     if let Some(ref mut data) = data {
-        // FIXME(emilio): Ideally we could share the nth-index-cache across all
-        // the elements?
+        // FIXME(emilio): Ideally we could share the nth-index-cache across all the elements?
         let result = data.invalidate_style_if_needed(
             element,
             &shared_style_context,
             None,
             &mut selector_caches,
         );
-
-        if result.has_invalidated_siblings() {
-            let parent = element
-                .traversal_parent()
-                .expect("How could we invalidate siblings without a common parent?");
-            unsafe {
-                parent.set_dirty_descendants();
-                bindings::Gecko_NoteDirtySubtreeForInvalidation(parent.0);
-            }
-        } else if result.has_invalidated_descendants() {
-            unsafe { bindings::Gecko_NoteDirtySubtreeForInvalidation(element.0) };
-        } else if result.has_invalidated_self() {
-            unsafe { bindings::Gecko_NoteDirtyElement(element.0) };
-        }
+        process_invalidation_result(element, &result);
     }
 }
 
@@ -10144,7 +10155,10 @@ pub unsafe extern "C" fn Servo_InvalidateStyleForDocStateChanges(
         TreeStyleInvalidator::new(root, /* stack_limit_checker = */ None, &mut processor)
             .invalidate();
 
-    debug_assert!(!result.has_invalidated_siblings(), "How in the world?");
+    debug_assert!(
+        !result.has_invalidated_siblings_or_sibling_descendants(),
+        "How in the world?"
+    );
     if result.has_invalidated_descendants() {
         unsafe {
             bindings::Gecko_NoteDirtySubtreeForInvalidation(root.0);
@@ -10522,11 +10536,11 @@ pub extern "C" fn Servo_InterpolateColor(
 
     mix::mix_many(
         interpolation,
-        [
+        &[
             mix::ColorMixItem::new(*start_color, 1.0 - progress),
             mix::ColorMixItem::new(*end_color, progress),
         ],
-        ColorMixFlags::empty(),
+        ColorMixKind::Weighted,
     )
 }
 
@@ -11552,6 +11566,7 @@ pub extern "C" fn Servo_GetShadowRootForScoped(
 }
 
 fn compute_arbritrary_substitution_functions(
+    property_id: Option<PropertyIdRef>,
     string: &str,
     element: GeckoElement,
     style: &ComputedValues,
@@ -11610,9 +11625,7 @@ fn compute_arbritrary_substitution_functions(
 
     let Ok(result) = style::substitution::substitute(
         &variable_value,
-        // TODO(Bug 2071366) - Thread the property being explained through InspectorUtils so
-        // that random() resolves the same way it does in the cascade.
-        None,
+        property_id,
         &substitution_functions,
         stylist,
         &context,
@@ -11691,6 +11704,7 @@ fn dummy_author_style_rule_context() -> ParserContext<'static> {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Servo_GetSubstitutedValue(
+    property: &nsACString,
     str: &nsACString,
     raw_element: &RawGeckoElement,
     pseudo_type: PseudoStyleType,
@@ -11702,7 +11716,13 @@ pub unsafe extern "C" fn Servo_GetSubstitutedValue(
     let data = raw_data.borrow();
     let mut context = ContextForSubstitution::new(element, pseudo_type);
     let parser_context = dummy_author_style_rule_context();
+
+    let property = unsafe { property.as_str_unchecked() };
+    let property_id = PropertyId::parse(&property, &parser_context).ok();
+    let property_id_ref = property_id.as_ref().map(PropertyIdRef::from);
+
     match compute_arbritrary_substitution_functions(
+        property_id_ref,
         unsafe { str.as_str_unchecked() },
         element,
         style,
@@ -11735,6 +11755,12 @@ pub unsafe extern "C" fn Servo_GetComputationStepsSupportedCSSFunctions(
     }
 }
 
+#[derive(Clone)]
+enum ComputationStepComponent<'a> {
+    Node(style::values::specified::calc::CalcNode),
+    String(&'a str),
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn Servo_GetComputationSteps(
     property: &nsACString,
@@ -11756,65 +11782,102 @@ pub unsafe extern "C" fn Servo_GetComputationSteps(
     let mut parser_context = dummy_author_style_rule_context();
     let property_id = PropertyId::parse(&property, &parser_context).ok();
     let mut substituted = None;
+    let mut last_computation_step_string;
     let element = GeckoElement(raw_element);
     let data = raw_data.borrow();
     let mut context = ContextForSubstitution::new(element, pseudo_type);
     let context = context.computed_context(&data, style);
 
-    let node = parser_context.with_property_id(
-        property_id.as_ref().map(PropertyIdRef::from),
-        |parser_context| {
-            if let Some(s) = compute_arbritrary_substitution_functions(
-                &string,
-                element,
-                style,
-                &data,
-                &parser_context,
-                &context,
-            ) {
-                // We successfully substituted, let's add the initial string to the result array
-                out.push(nsCString::from(string));
-                // …as well as the substituted string.
-                out.push(nsCString::from(&s));
-                substituted = Some(s.clone());
+    let property_id_ref = property_id.as_ref().map(PropertyIdRef::from);
+
+    let substitution_result = parser_context.with_property_id(property_id_ref, |parser_context| {
+        compute_arbritrary_substitution_functions(
+            property_id_ref,
+            &string,
+            element,
+            style,
+            &data,
+            parser_context,
+            &context,
+        )
+    });
+    if let Some(s) = substitution_result {
+        // We successfully substituted, let's add the initial string to the result array
+        out.push(nsCString::from(string));
+        // …as well as the substituted string.
+        out.push(nsCString::from(&s));
+        substituted = Some(s.clone());
+    };
+
+    let substituted_str = substituted.as_deref().unwrap_or(&string);
+    let mut parser = Parser::new(substituted_str);
+
+    let mut components: Vec<ComputationStepComponent> = Vec::new();
+
+    parser_context.with_property_id(property_id_ref, |parser_context| {
+        let flags = CalcParseFlags {
+            percentage_context: PercentageContext::allowed(),
+            in_place_operations: CalcNodeParseInPlaceOperations::No,
+            ..Default::default()
+        };
+
+        // First we want to parse the whole expression to fill the `components` Vec,
+        // so we can handle space and comma separated expressions
+        while !parser.is_exhausted() {
+            let parser_start_pos = parser.position();
+            let Ok(token) = parser.next_including_whitespace_and_comments() else {
+                break;
             };
 
-            let substituted_str = substituted.as_deref().unwrap_or(&string);
-            let mut parser = Parser::new(substituted_str);
-
-            let flags = CalcParseFlags {
-                percentage_context: PercentageContext::allowed(),
-                in_place_operations: CalcNodeParseInPlaceOperations::No,
-                ..Default::default()
-            };
-
-            // Initial parsing
-            Some(match parser.next().ok()? {
-                Token::Function(name) => {
-                    let math_func = CalcNode::math_function(&parser_context, name).ok()?;
-                    CalcNode::parse(&parser_context, &mut parser, math_func, flags).ok()?
+            let node = match token {
+                Token::Comment(_) => continue,
+                Token::Function(name) => match CalcNode::math_function(&parser_context, name) {
+                    Ok(math_func) => {
+                        CalcNode::parse(&parser_context, &mut parser, math_func, flags).ok()
+                    },
+                    Err(_) => {
+                        // This isn't a function we support, we just want to move until
+                        // the closing parenthesis so we can put the whole function text
+                        // in the ComputationStepComponent::String item.
+                        let _ = parser.parse_nested_block(
+                            |_| -> Result<(), CssParseError<BasicParseError>> { Ok(()) },
+                        );
+                        None
+                    },
                 },
-                Token::Percentage { unit_value, .. } => CalcNode::Leaf(Leaf::Percentage(
+                Token::Percentage { unit_value, .. } => Some(CalcNode::Leaf(Leaf::Percentage(
                     CalcPercentageLeaf::new(*unit_value, Optional::None),
-                )),
+                ))),
                 Token::Dimension { value, unit, .. } => {
-                    let length =
-                        NoCalcLength::parse_dimension_with_context(&parser_context, *value, unit)
-                            .ok()?;
-                    CalcNode::Leaf(Leaf::Length(length))
+                    NoCalcLength::parse_dimension_with_context(&parser_context, *value, unit)
+                        .ok()
+                        .map(|length| CalcNode::Leaf(Leaf::Length(length)))
                 },
-                _ => return None,
-            })
-        },
-    );
-    let Some(mut node) = node else {
-        return;
-    };
+                _ => None,
+            };
 
-    let mut value = match node.as_leaf() {
-        Some(l) => l.to_css_string(),
-        None => node.to_css_string(),
-    };
+            components.push(match node {
+                Some(node) => ComputationStepComponent::Node(node),
+                None => ComputationStepComponent::String(parser.slice_from(parser_start_pos)),
+            });
+        }
+    });
+
+    if components.is_empty()
+        || (
+            // if the expression wasn't substituted, and all the components are strings,
+            // i.e. we can't compute any steps, then we shouldn't return anything.
+            substituted.is_none()
+                && components
+                    .iter()
+                    .all(|c| matches!(c, ComputationStepComponent::String(_)))
+        )
+    {
+        return;
+    }
+
+    // The serialized components are the baseline to detect whether a later step changed something.
+    let value = computation_steps_components_vec_to_css_string(&components);
 
     // If we didn't perform a substitution, we need to add the original string to the
     // output (if we did a substitution, the original string was already added to `out`)
@@ -11828,81 +11891,104 @@ pub unsafe extern "C" fn Servo_GetComputationSteps(
         }
         out.push(nsCString::from(&value));
     }
+    last_computation_step_string = value;
 
-    // Go through the leaves so we have consistent units to run the computation
-    node = node.map_leaves(|leaf| match *leaf {
-        Leaf::Percentage(p) => {
-            // If percentage_basis is NaN, that means we couldn't compute it (see
-            // InspectorUtils.cpp `GetPercentageBasisFor`).
-            if percentage_basis.is_nan() {
-                return leaf.clone();
-            }
+    // Then we'll go over all the components so we can compute steps for the
+    // ComputationStepComponent::Node items.
+    for i in 0..components.len() {
+        let ComputationStepComponent::Node(mut node) = components[i].clone() else {
+            // No need to do anything if we have a ComputationStepComponent::String
+            continue;
+        };
 
-            Leaf::Length(NoCalcLength::from_px(p.get() * percentage_basis))
-        },
-        Leaf::Length(l) => {
-            let result = l.to_computed_value(&context);
-            Leaf::Length(NoCalcLength::from_computed_value(&result))
-        },
-        Leaf::TreeCountingFunction(t) => {
-            let result = t.to_computed_value(&context) as f32;
-            Leaf::Number(NoCalcNumber::from_computed_value(&result))
-        },
-        Leaf::RandomKey(ref key) => {
-            let base_value = *key.to_computed_value(&context) as f32;
-            Leaf::Number(NoCalcNumber::from_computed_value(&base_value))
-        },
-        ref l => l.clone(),
-    });
+        // Go through the leaves so we have consistent units to run the computation
+        node = node.map_leaves(|leaf| match *leaf {
+            Leaf::Percentage(p) => {
+                // If percentage_basis is NaN, that means we couldn't compute it (see
+                // InspectorUtils.cpp `GetPercentageBasisFor`).
+                if percentage_basis.is_nan() {
+                    return leaf.clone();
+                }
 
-    let mut new_value = match node.as_leaf() {
-        Some(l) => l.to_css_string(),
-        None => node.to_css_string(),
-    };
-    if new_value != value {
-        value = new_value;
-        out.push(nsCString::from(&value));
-    }
-
-    // We don't want to call node.simplify_and_sort() since it simplifies the whole tree
-    // in one swoop. We do want to have it done incrementally to have the different steps.
-    // So until we get a single leaf…
-    while node.as_leaf().is_none() {
-        // …use visit_depth_first to get to the first inner non-leaf node
-        let mut res = SimplificationResult::Unchanged;
-        node.visit_depth_first(|n| {
-            // we don't have a way to stop this function to be called, so just bail
-            // out when we already handled a node
-            match res {
-                SimplificationResult::Simplified => return,
-                _ => {},
-            }
-
-            match n.as_leaf() {
-                None => {
-                    res = n.simplify_and_sort_direct_children();
-                },
-                _ => {},
-            }
+                Leaf::Length(NoCalcLength::from_px(p.get() * percentage_basis))
+            },
+            Leaf::Length(l) => {
+                let result = l.to_computed_value(&context);
+                Leaf::Length(NoCalcLength::from_computed_value(&result))
+            },
+            Leaf::TreeCountingFunction(t) => {
+                let result = t.to_computed_value(&context) as f32;
+                Leaf::Number(NoCalcNumber::from_computed_value(&result))
+            },
+            Leaf::RandomKey(ref key) => {
+                let base_value = *key.to_computed_value(&context) as f32;
+                Leaf::Number(NoCalcNumber::from_computed_value(&base_value))
+            },
+            ref l => l.clone(),
         });
 
-        // If we didn't simplify any node during the last call to visit_depth_first,
-        // consider we can't do better and break out of the loop
-        match res {
-            SimplificationResult::Unchanged => return,
-            SimplificationResult::Simplified => {
-                // If we did simplify something, we have a new step to put in our output.
-                new_value = match node.as_leaf() {
-                    Some(l) => l.to_css_string(),
-                    None => node.to_css_string(),
-                };
-                if new_value != value {
-                    value = new_value;
-                    out.push(nsCString::from(&value));
+        // Swap the current item in the Vec with the new node so we can get the correct
+        // step string from computation_steps_components_vec_to_css_string.
+        components[i] = ComputationStepComponent::Node(node.clone());
+        let computation_step_string = computation_steps_components_vec_to_css_string(&components);
+        if computation_step_string != last_computation_step_string {
+            last_computation_step_string = computation_step_string.clone();
+            out.push(nsCString::from(&computation_step_string));
+        }
+
+        // We don't want to call node.simplify_and_sort() since it simplifies the whole tree
+        // in one swoop. We do want to have it done incrementally to have the different steps.
+        // So until we get a single leaf…
+        while node.as_leaf().is_none() {
+            // …use visit_depth_first to get to the first inner non-leaf node
+            let mut res = SimplificationResult::Unchanged;
+            node.visit_depth_first(|n| {
+                // we don't have a way to stop this function to be called, so just bail
+                // out when we already handled a node
+                if matches!(res, SimplificationResult::Simplified) {
+                    return;
                 }
-            },
+
+                if n.as_leaf().is_none() {
+                    res = n.simplify_and_sort_direct_children();
+                }
+            });
+
+            // If we didn't simplify any node during the last call to visit_depth_first,
+            // consider we can't do better and break out of the loop
+            match res {
+                SimplificationResult::Unchanged => {
+                    break;
+                },
+                SimplificationResult::Simplified => {
+                    // Swap the current item in the Vec with the new node so we can get the correct
+                    // step string from computation_steps_components_vec_to_css_string.
+                    components[i] = ComputationStepComponent::Node(node.clone());
+
+                    // If we did simplify something, we have a new step to put in our
+                    // output
+                    let computation_step_string =
+                        computation_steps_components_vec_to_css_string(&components);
+                    if computation_step_string != last_computation_step_string {
+                        last_computation_step_string = computation_step_string.clone();
+                        out.push(nsCString::from(&computation_step_string));
+                    }
+                },
+            }
         }
     }
+}
+
+fn computation_steps_components_vec_to_css_string(vec: &[ComputationStepComponent]) -> String {
+    vec.iter()
+        .map(|component| match component {
+            ComputationStepComponent::Node(node) => match node.as_leaf() {
+                Some(l) => l.to_css_string(),
+                None => node.to_css_string(),
+            },
+            ComputationStepComponent::String(s) => s.to_string(),
+        })
+        .collect()
 }
 
 #[unsafe(no_mangle)]

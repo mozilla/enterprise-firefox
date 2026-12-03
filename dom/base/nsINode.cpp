@@ -58,6 +58,7 @@
 #include "mozilla/dom/HTMLDetailsElement.h"
 #include "mozilla/dom/HTMLDialogElement.h"
 #include "mozilla/dom/HTMLImageElement.h"
+#include "mozilla/dom/HTMLInputElement.h"
 #include "mozilla/dom/HTMLMediaElement.h"
 #include "mozilla/dom/HTMLSelectElement.h"
 #include "mozilla/dom/HTMLTemplateElement.h"
@@ -353,7 +354,7 @@ nsINode::nsINode(already_AddRefed<mozilla::dom::NodeInfo> aNodeInfo)
       ,
       mChildCount(0),
       mPreviousOrLastSibling(nullptr),
-      mSubtreeRoot(this) {
+      mSubtreeRootAndObserverBits(reinterpret_cast<uintptr_t>(this)) {
   SetIsOnMainThread();
 }
 #endif
@@ -594,6 +595,11 @@ nsClassHashtable<nsPtrHashKey<const nsINode>, ChildIndexCache::Entry>
 const nsINode* ChildIndexCache::sLastAccessedParent = nullptr;
 const nsINode* nsINode::sObserverChainStart = nullptr;
 nsINode* nsINode::sObserverChainSkipTo = nullptr;
+uint32_t nsINode::sMutationObserverCallbackBitsGeneration = 0;
+uint64_t nsINode::sChildListGeneration = 0;
+
+static_assert(alignof(nsINode) > NODE_OBSERVER_BITS_MASK,
+              "mSubtreeRootAndObserverBits needs free low bits");
 ChildIndexCache::Entry* ChildIndexCache::sLastAccessedEntry = nullptr;
 
 nsINode::~nsINode() {
@@ -604,7 +610,7 @@ nsINode::~nsINode() {
              "ChildIndexCache still memoizing a node being destroyed?");
   MOZ_ASSERT(mSlotsOrListenerManager == kListenerManagerBit,
              "LastRelease was not called?");
-  MOZ_ASSERT(mSubtreeRoot == this, "Didn't restore state properly?");
+  MOZ_ASSERT(SubtreeRootPointer() == this, "Didn't restore state properly?");
 }
 
 #ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
@@ -831,8 +837,10 @@ class IsItemInRangeComparator {
   Maybe<ConstRawRangeBoundary> mEndRef;
 };
 
-bool nsINode::IsSelected(const uint32_t aStartOffset, const uint32_t aEndOffset,
-                         SelectionNodeCache* aCache) const {
+bool nsINode::IsSelected(
+    const uint32_t aStartOffset, const uint32_t aEndOffset,
+    SelectionNodeCache* aCache,
+    FunctionRef<bool(const Selection&)> aSelectionFilter) const {
   MOZ_ASSERT(aStartOffset <= aEndOffset);
   MOZ_ASSERT(aStartOffset <= Length());
   MOZ_ASSERT(aEndOffset <= Length());
@@ -852,27 +860,32 @@ bool nsINode::IsSelected(const uint32_t aStartOffset, const uint32_t aEndOffset,
     for (const nsINode* n = ancestorForCache; n;
          n = GetClosestCommonInclusiveAncestorForRangeInSelection(
              n->GetParentNode())) {
-      const LinkedList<AbstractRange>* ranges =
-          n->GetExistingClosestCommonInclusiveAncestorRanges();
-      if (!ranges) {
+      const ClosestCommonInclusiveAncestorSelectionData* data =
+          n->GetExistingClosestCommonInclusiveAncestorSelectionData();
+      if (!data) {
         continue;
       }
-      for (const AbstractRange* range : *ranges) {
-        MOZ_ASSERT(range->IsInAnySelection(),
-                   "Why is this range registered with a node?");
-        // Looks like that IsInSelection() assert fails sometimes...
-        if (range->IsInAnySelection()) {
-          for (const WeakPtr<Selection>& selection : range->GetSelections()) {
-            if (selection && !ancestorSelections.Contains(selection)) {
-              ancestorSelections.AppendElement(selection);
-            }
-          }
+#ifdef DEBUG
+      data->AssertRegisteredRangeCountsAreValid();
+#endif
+      for (const auto& entry : data->mSelections) {
+        Selection* selection = entry.mSelection;
+        if (selection && !ancestorSelections.Contains(selection)) {
+          ancestorSelections.AppendElement(selection);
         }
       }
     }
     if (aCache) {
       aCache->SetLastCommonAncestorSelections(ancestorForCache,
                                               ancestorSelections);
+    }
+  }
+  if (aSelectionFilter) {
+    ancestorSelections.RemoveElementsBy([&](const Selection* aSelection) {
+      return !aSelectionFilter(*aSelection);
+    });
+    if (ancestorSelections.IsEmpty()) {
+      return false;
     }
   }
   if (aCache && aCache->MaybeCollectNodesAndCheckIfFullySelectedInAnyOf(
@@ -1034,12 +1047,13 @@ void nsINode::AssertSubtreeRootIsInSync() const {
     }
     return const_cast<nsINode*>(node);
   };
-  MOZ_ASSERT(mSubtreeRoot, "Should always have a node here!");
-  MOZ_ASSERT(RootOfNode(this) == mSubtreeRoot,
+  nsINode* subtreeRoot = SubtreeRootPointer();
+  MOZ_ASSERT(subtreeRoot, "Should always have a node here!");
+  MOZ_ASSERT(RootOfNode(this) == subtreeRoot,
              "These should always be in sync!");
-  MOZ_ASSERT(!IsInShadowTree() || mSubtreeRoot->IsShadowRoot(),
+  MOZ_ASSERT(!IsInShadowTree() || subtreeRoot->IsShadowRoot(),
              "Subtree root should be a shadow root if in shadow tree");
-  MOZ_ASSERT(!IsInUncomposedDoc() || mSubtreeRoot == OwnerDoc(),
+  MOZ_ASSERT(!IsInUncomposedDoc() || subtreeRoot == OwnerDoc(),
              "Subtree root should be doc if in uncomposed doc");
 }
 #endif
@@ -2038,6 +2052,7 @@ bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
 }
 
 nsresult nsINode::PostHandleEvent(EventChainPostVisitor& /*aVisitor*/) {
+  MOZ_ASSERT_UNREACHABLE("Does not want PostHandleEvent");
   return NS_OK;
 }
 
@@ -2338,6 +2353,7 @@ void nsINode::AppendChildToChildList(nsIContent* aKid) {
   MOZ_ASSERT(!aKid->mNextSibling);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
 
   if (mFirstChild) {
     nsIContent* lastChild = GetLastChild();
@@ -2358,6 +2374,7 @@ void nsINode::InsertChildToChildList(nsIContent* aKid,
   MOZ_ASSERT(aNextSibling);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
   ChildIndexCache::Invalidate(this, aNextSibling);
 
   nsIContent* previousSibling = aNextSibling->mPreviousOrLastSibling;
@@ -2380,6 +2397,7 @@ void nsINode::DisconnectChild(nsIContent* aKid) {
   MOZ_ASSERT(GetChildCount() > 0);
 
   RemoveFromCache(this);
+  ++sChildListGeneration;
   // Clear the cache if there is a chance the start node is in the disconnected
   // subtree.
   if (!nsINode::IsObserverChainStart(this) && IsInComposedDoc()) {
@@ -4585,6 +4603,11 @@ already_AddRefed<nsINode> nsINode::CloneAndAdopt(
         // because the animations clone code relies on the target (that is,
         // `clone`) being connected already.
         clone->AsElement()->CloneAnimationsFrom(*aNode->AsElement());
+
+        if (auto* input = HTMLInputElement::FromNode(aNode)) {
+          input->CreateShadowTreeBeforeLayoutIfNeeded(
+              HTMLInputElement::FromFrameConstruction::No);
+        }
 
         // Clone the Shadow DOM
         ShadowRoot* originalShadowRoot = aNode->AsElement()->GetShadowRoot();

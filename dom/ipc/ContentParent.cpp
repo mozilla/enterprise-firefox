@@ -1467,8 +1467,7 @@ void ContentParent::BroadcastShmBlockAdded(uint32_t aGeneration,
                                            uint32_t aIndex) {
   auto* pfl = gfxPlatformFontList::PlatformFontList();
   for (auto* cp : AllProcesses(eLive)) {
-    ReadOnlySharedMemoryHandle handle =
-        pfl->ShareShmBlockToProcess(aIndex, cp->Pid());
+    ReadOnlySharedMemoryHandle handle = pfl->ShareShmBlockToProcess(aIndex);
     if (!handle.IsValid()) {
       // If something went wrong here, we just skip it; the child will need to
       // request the block as needed, at some performance cost.
@@ -2804,7 +2803,7 @@ bool ContentParent::InitInternal(ProcessPriority aInitialPriority) {
   // to the child.
   nsTArray<ReadOnlySharedMemoryHandle> sharedFontListBlocks;
   gfxPlatformFontList::PlatformFontList()->ShareFontListToProcess(
-      &sharedFontListBlocks, OtherPid());
+      &sharedFontListBlocks);
 
   // Content processes have no permission to access profile directory, so we
   // send the file URL instead.
@@ -2938,6 +2937,20 @@ bool ContentParent::InitInternal(ProcessPriority aInitialPriority) {
   }
 
   ScriptPreloader::InitContentChild(*this);
+
+  // Send down { Parent, Window }ActorOptions at startup to content process.
+  // This needs to happen before loading the delayed process scripts, so that
+  // these scripts can use the actors.
+  RefPtr<JSActorService> actorSvc = JSActorService::GetSingleton();
+  if (actorSvc) {
+    nsTArray<JSProcessActorInfo> contentInfos;
+    actorSvc->GetJSProcessActorInfos(contentInfos);
+
+    nsTArray<JSWindowActorInfo> windowInfos;
+    actorSvc->GetJSWindowActorInfos(windowInfos);
+
+    (void)SendInitJSActorInfos(contentInfos, windowInfos);
+  }
 
   // Initialize the message manager (and load delayed scripts) now that we
   // have established communications with the child.
@@ -3091,18 +3104,6 @@ bool ContentParent::InitInternal(ProcessPriority aInitialPriority) {
     if (!registrations.IsEmpty()) {
       (void)SendInitBlobURLs(registrations);
     }
-  }
-
-  // Send down { Parent, Window }ActorOptions at startup to content process.
-  RefPtr<JSActorService> actorSvc = JSActorService::GetSingleton();
-  if (actorSvc) {
-    nsTArray<JSProcessActorInfo> contentInfos;
-    actorSvc->GetJSProcessActorInfos(contentInfos);
-
-    nsTArray<JSWindowActorInfo> windowInfos;
-    actorSvc->GetJSWindowActorInfos(windowInfos);
-
-    (void)SendInitJSActorInfos(contentInfos, windowInfos);
   }
 
   // Begin subscribing to any BrowsingContextGroups which were hosted by this
@@ -4428,9 +4429,9 @@ void ContentParent::HandleOrphanedMinidump(nsString* aDumpId) {
     CrashReporterHost::RecordCrash(GeckoProcessType_Content,
                                    nsICrashService::CRASH_TYPE_CRASH, *aDumpId);
   } else {
-    NS_WARNING(nsPrintfCString("content process childID = %d pid = %" PRIPID
-                               " crashed without leaving a minidump behind",
-                               OtherChildID(), OtherPid())
+    NS_WARNING(nsPrintfCString("content process childID = %d crashed without "
+                               "leaving a minidump behind",
+                               OtherChildID())
                    .get());
   }
 }
@@ -5717,7 +5718,7 @@ mozilla::ipc::IPCResult ContentParent::RecvGetFontListShmBlock(
     ReadOnlySharedMemoryHandle* aOut) {
   auto* fontList = gfxPlatformFontList::PlatformFontList();
   MOZ_RELEASE_ASSERT(fontList, "gfxPlatformFontList not initialized?");
-  fontList->ShareFontListShmBlockToProcess(aGeneration, aIndex, Pid(), aOut);
+  fontList->ShareFontListShmBlockToProcess(aGeneration, aIndex, aOut);
   return IPC_OK();
 }
 

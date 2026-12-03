@@ -14,6 +14,10 @@
 #include "nsPrintfCString.h"
 #include "nsString.h"
 
+#ifdef XP_WIN
+#  include <minwindef.h>  // for LONG
+#endif
+
 namespace mozilla {
 
 template PrintStringDetail::PrintStringDetail(
@@ -190,6 +194,39 @@ std::ostream& operator<<(std::ostream& aStream,
   return aStream << format_as(aDetails);
 }
 
+template <typename IntType>
+std::string format_as(const OffsetAndData<IntType>& aOffsetAndData) {
+  const auto maxDataLength =
+      aOffsetAndData.mFor == OffsetAndDataFor::CompositionString
+          ? PrintStringDetail::kMaxLengthForCompositionString
+          : (aOffsetAndData.mFor == OffsetAndDataFor::SelectedString
+                 ? PrintStringDetail::kMaxLengthForSelectedString
+                 : PrintStringDetail::kMaxLengthForEditor);
+  return fmt::format(
+      "{{ mOffset={}, mData={}, Length()={}, EndOffset()={} }}",
+      aOffsetAndData.mOffset,
+      PrintStringDetail(aOffsetAndData.mData, maxDataLength).get(),
+      aOffsetAndData.Length(), aOffsetAndData.EndOffset());
+}
+
+template std::string format_as(const OffsetAndData<uint32_t>&);
+#ifdef XP_WIN
+template std::string format_as(const OffsetAndData<LONG>&);
+#endif
+
+template <typename IntType>
+std::string format_as(const StartAndEndOffsets<IntType>& aStartAndEndOffsets) {
+  return fmt::format("{{ mStartOffset={}, mEndOffset={}, Length()={} }}",
+                     aStartAndEndOffsets.mStartOffset,
+                     aStartAndEndOffsets.mEndOffset,
+                     aStartAndEndOffsets.Length());
+}
+
+template std::string format_as(const StartAndEndOffsets<uint32_t>&);
+#ifdef XP_WIN
+template std::string format_as(const StartAndEndOffsets<LONG>&);
+#endif
+
 namespace widget {
 
 std::ostream& operator<<(std::ostream& aStream, const IMEEnabled& aEnabled) {
@@ -245,6 +282,32 @@ std::ostream& operator<<(std::ostream& aStream,
       break;
   }
   return aStream;
+}
+
+bool InputContext::HasSameURI(nsIURI* aURI) const {
+  if (mURI == aURI) {
+    return true;
+  }
+  if (!mURI || !aURI) {
+    return false;
+  }
+  bool same = false;
+  return NS_SUCCEEDED(mURI->Equals(aURI, &same)) && same;
+}
+
+bool InputContext::Equals(const InputContext& aOther) const {
+  if (mIMEState.mEnabled != aOther.mIMEState.mEnabled ||
+      mOrigin != aOther.mOrigin ||
+      mInPrivateBrowsing != aOther.mInPrivateBrowsing ||
+      mHasHandledUserInput != aOther.mHasHandledUserInput ||
+      !HasSameURI(aOther.mURI) || mHTMLInputType != aOther.mHTMLInputType ||
+      mHTMLInputMode != aOther.mHTMLInputMode ||
+      mActionHint != aOther.mActionHint ||
+      mAutocapitalize != aOther.mAutocapitalize ||
+      mAutocorrect != aOther.mAutocorrect) {
+    return false;
+  }
+  return !mIMEState.IsEditable() || mIMEState.mOpen == aOther.mIMEState.mOpen;
 }
 
 std::ostream& operator<<(std::ostream& aStream, const InputContext& aContext) {

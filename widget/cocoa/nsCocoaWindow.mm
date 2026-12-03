@@ -30,6 +30,7 @@
 #include "mozilla/layers/NativeLayerCA.h"
 #include "mozilla/layers/SurfacePool.h"
 #include "mozilla/widget/CompositorWidget.h"
+#include "nsAppRunner.h"
 #include "nsAppShell.h"
 #include "nsArrayUtils.h"
 #include "nsCOMPtr.h"
@@ -588,6 +589,10 @@ nsresult nsCocoaWindow::SynthesizeNativeMouseScrollEvent(
   NS_OBJC_END_TRY_BLOCK_RETURN(NS_ERROR_FAILURE);
 }
 
+void nsCocoaWindow::DispatchDirectTouchInput(MultiTouchInput& aInput) {
+  DispatchTouchInput(aInput);
+}
+
 nsresult nsCocoaWindow::SynthesizeNativeTouchPoint(
     uint32_t aPointerId, TouchPointerState aPointerState,
     mozilla::LayoutDeviceIntPoint aPoint, double aPointerPressure,
@@ -686,12 +691,13 @@ void nsCocoaWindow::PostHandleKeyEvent(mozilla::WidgetKeyboardEvent* aEvent) {
   // 1. If the page is loading, interrupt loading.
   // 2. Give a website an opportunity to handle the event and call
   //    preventDefault() on it.
-  // 3. If the browser is fullscreen, we do not have fullscreen keyboard lock
-  //    enabled, and the page isn't loading, exit fullscreen.
+  // 3. If the browser is fullscreen and not in kiosk mode, we do not have
+  //    fullscreen keyboard lock enabled, and the page isn't loading, exit
+  //    fullscreen.
   // 4. Ignore.
   // Case 1 and 2 are handled before we get here. Below, we handle case 3.
   Document* doc = GetDocument();
-  if (StaticPrefs::browser_fullscreen_exit_on_escape() &&
+  if (!gKioskMode && StaticPrefs::browser_fullscreen_exit_on_escape() &&
       [cocoaEvent keyCode] == kVK_Escape &&
       [[mChildView window] styleMask] & NSWindowStyleMaskFullScreen &&
       !(doc && doc->HasFullscreenKeyboardLockEnabled())) {
@@ -1297,7 +1303,9 @@ NSView<mozView>* nsCocoaWindow::GetEditorView() {
   // widget synchronously and that causes Cocoa asking current window level.
   // In this case, it's not safe to flush layout on the document and we don't
   // need any layout information right now.
-  queryContentState.mNeedsToFlushLayout = false;
+  QueryContentOptions options;
+  options.mNeedsToFlushLayout = false;
+  queryContentState.Init(options);
   DispatchWindowEvent(queryContentState);
   if (queryContentState.Succeeded() &&
       queryContentState.mReply->mFocusedWidget) {
@@ -1743,6 +1751,199 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
 
 @end
 
+// Forwards direct touches (a touch display, or an iPad through Sidecar) to
+// Gecko's touch pipeline. Windows without APZ get emulated mouse events for
+// their first touch instead.
+@interface MOZDirectTouchGestureRecognizer : NSGestureRecognizer {
+  MultiTouchInput mTouchState;
+  NSMutableDictionary<id<NSCopying>, NSNumber*>* mTouchIds;
+  int32_t mNextTouchId;
+  id mMouseEmulationTouch;
+  NSPoint mLastLocation;
+}
+@end
+
+@implementation MOZDirectTouchGestureRecognizer
+
+- (instancetype)init {
+  self = [super initWithTarget:nil action:nil];
+  if (self) {
+    self.allowedTouchTypes = NSTouchTypeMaskDirect;
+    mTouchIds = [[NSMutableDictionary alloc] init];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [mTouchIds release];
+  [mMouseEmulationTouch release];
+  [super dealloc];
+}
+
+- (void)reset {
+  [super reset];
+  mTouchState.mTouches.Clear();
+  [mTouchIds removeAllObjects];
+  [mMouseEmulationTouch release];
+  mMouseEmulationTouch = nil;
+}
+
+- (NSPoint)locationInView:(NSView*)aView {
+  if (!self.view) {
+    return NSZeroPoint;
+  }
+  return [self.view convertPoint:mLastLocation toView:aView];
+}
+
+- (void)mouseDown:(NSEvent*)aEvent {
+  self.state = NSGestureRecognizerStateFailed;
+}
+
+- (void)rightMouseDown:(NSEvent*)aEvent {
+  self.state = NSGestureRecognizerStateFailed;
+}
+
+- (void)otherMouseDown:(NSEvent*)aEvent {
+  self.state = NSGestureRecognizerStateFailed;
+}
+
+- (void)mouseCancelled:(NSEvent*)aEvent {
+  self.state = NSGestureRecognizerStateFailed;
+}
+
+- (void)touchesBeganWithEvent:(NSEvent*)aEvent {
+  [self handleTouches:aEvent phase:NSTouchPhaseBegan];
+}
+
+- (void)touchesMovedWithEvent:(NSEvent*)aEvent {
+  [self handleTouches:aEvent phase:NSTouchPhaseMoved];
+}
+
+- (void)touchesEndedWithEvent:(NSEvent*)aEvent {
+  [self handleTouches:aEvent phase:NSTouchPhaseEnded];
+}
+
+- (void)touchesCancelledWithEvent:(NSEvent*)aEvent {
+  [self handleTouches:aEvent phase:NSTouchPhaseCancelled];
+}
+
+- (void)emulateMouseForTouch:(NSTouch*)aTouch
+                       phase:(NSTouchPhase)aPhase
+                       event:(NSEvent*)aEvent
+                      inView:(ChildView*)aView {
+  if (aPhase == NSTouchPhaseBegan) {
+    if (mMouseEmulationTouch) {
+      return;
+    }
+    mMouseEmulationTouch = [aTouch.identity copyWithZone:nil];
+  } else if (!mMouseEmulationTouch ||
+             ![mMouseEmulationTouch isEqual:aTouch.identity]) {
+    return;
+  }
+
+  NSEventType type = aPhase == NSTouchPhaseBegan   ? NSEventTypeLeftMouseDown
+                     : aPhase == NSTouchPhaseMoved ? NSEventTypeLeftMouseDragged
+                                                   : NSEventTypeLeftMouseUp;
+  NSPoint windowPoint = [aView convertPoint:[aTouch locationInView:aView]
+                                     toView:nil];
+  NSEvent* mouseEvent =
+      [NSEvent mouseEventWithType:type
+                         location:windowPoint
+                    modifierFlags:aEvent.modifierFlags
+                        timestamp:aEvent.timestamp
+                     windowNumber:aView.window.windowNumber
+                          context:nil
+                      eventNumber:0
+                       clickCount:1
+                         pressure:type == NSEventTypeLeftMouseUp ? 0.0 : 1.0];
+  if (type == NSEventTypeLeftMouseDown) {
+    [aView mouseDown:mouseEvent];
+  } else if (type == NSEventTypeLeftMouseDragged) {
+    [aView mouseDragged:mouseEvent];
+  } else {
+    [aView mouseUp:mouseEvent];
+    [mMouseEmulationTouch release];
+    mMouseEmulationTouch = nil;
+  }
+}
+
+- (void)handleTouches:(NSEvent*)aEvent phase:(NSTouchPhase)aPhase {
+  NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
+
+  ChildView* view = [[(ChildView*)self.view retain] autorelease];
+  if (!view) {
+    self.state = NSGestureRecognizerStateFailed;
+    return;
+  }
+
+  TouchPointerState pointerState = aPhase == NSTouchPhaseEnded ? TOUCH_REMOVE
+                                   : aPhase == NSTouchPhaseCancelled
+                                       ? TOUCH_CANCEL
+                                       : TOUCH_CONTACT;
+  NSSet<NSTouch*>* touches = [aEvent touchesMatchingPhase:aPhase inView:view];
+  bool usedAllTouches = false;
+  if (!touches.count) {
+    touches = [aEvent.allTouches
+        objectsPassingTest:^BOOL(NSTouch* aTouch, BOOL* aStop) {
+          return (aTouch.phase & aPhase) != 0;
+        }];
+    usedAllTouches = true;
+  }
+  MOZ_LOG(
+      sCocoaLog, LogLevel::Debug,
+      ("Direct touch event type %d phase %lu with %lu touches%s",
+       int(aEvent.type), (unsigned long)aPhase, (unsigned long)touches.count,
+       usedAllTouches ? " from allTouches" : ""));
+  for (NSTouch* touch in touches) {
+    if (touch.type != NSTouchTypeDirect) {
+      continue;
+    }
+    NSNumber* touchId = mTouchIds[touch.identity];
+    if (!touchId) {
+      if (aPhase != NSTouchPhaseBegan) {
+        continue;
+      }
+      touchId = @(mNextTouchId++);
+      mTouchIds[touch.identity] = touchId;
+    }
+    mLastLocation = [touch locationInView:view];
+
+    RefPtr<nsCocoaWindow> widget = static_cast<nsCocoaWindow*>([view widget]);
+    if (widget && widget->AsyncPanZoomEnabled()) {
+      MultiTouchInput input = UpdateSynthesizedTouchState(
+          &mTouchState, nsCocoaUtils::GetEventTimeStamp(aEvent.timestamp),
+          touchId.unsignedIntValue, pointerState,
+          widget->CocoaPointsToDevPixels(mLastLocation), 0, 0);
+      input.modifiers = nsCocoaUtils::ModifiersForEvent(aEvent);
+      MOZ_LOG(sCocoaLog, LogLevel::Debug,
+              ("Direct touch %u type %d at (%d, %d)", touchId.unsignedIntValue,
+               int(input.mType), input.mTouches[0].mScreenPoint.x.value,
+               input.mTouches[0].mScreenPoint.y.value));
+      widget->DispatchDirectTouchInput(input);
+    } else if (widget) {
+      [self emulateMouseForTouch:touch phase:aPhase event:aEvent inView:view];
+    }
+
+    if (pointerState != TOUCH_CONTACT) {
+      [mTouchIds removeObjectForKey:touch.identity];
+    }
+  }
+
+  if (mTouchIds.count == 0) {
+    self.state = aPhase == NSTouchPhaseCancelled
+                     ? NSGestureRecognizerStateCancelled
+                     : NSGestureRecognizerStateEnded;
+  } else if (self.state == NSGestureRecognizerStatePossible) {
+    self.state = NSGestureRecognizerStateBegan;
+  } else {
+    self.state = NSGestureRecognizerStateChanged;
+  }
+
+  NS_OBJC_END_TRY_IGNORE_BLOCK;
+}
+
+@end
+
 @implementation ChildView
 
 // globalDragPboard is non-null during native drag sessions that did not
@@ -1851,6 +2052,11 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
 
   // register for things we'll take from other applications
   [ChildView registerViewForDraggedTypes:self];
+
+  MOZDirectTouchGestureRecognizer* recognizer =
+      [[MOZDirectTouchGestureRecognizer alloc] init];
+  [self addGestureRecognizer:recognizer];
+  [recognizer release];
 
   return self;
 
@@ -3471,7 +3677,9 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
       ([theEvent modifierFlags] &
        NSEventModifierFlagDeviceIndependentFlagsMask) ==
           NSEventModifierFlagFunction) {
-    [[self window] toggleFullScreen:nil];
+    if (!gKioskMode) {
+      [[self window] toggleFullScreen:nil];
+    }
     return;
   }
 
@@ -3940,10 +4148,18 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
 
   if (dragSession) {
     if (aMessage == eDragOver) {
-      // fire the drag event at the source. Just ignore whether it was
-      // cancelled or not as there isn't actually a means to stop the drag
-      dragSession->FireDragEventAtSource(
-          eDrag, nsCocoaUtils::ModifiersForEvent([NSApp currentEvent]));
+      nsCOMPtr<nsIWidget> sourceWidget = dragSession->GetSourceWidget();
+      if (sourceWidget == mGeckoChild) {
+        NSPoint draggingLoc = [aSender draggingLocation];
+        LayoutDeviceIntPoint point =
+            [self convertWindowCoordinates:draggingLoc];
+
+        // fire the drag event at the source. Just ignore whether it was
+        // cancelled or not as there isn't actually a means to stop the drag
+        dragSession->FireDragEventAtSource(
+            eDrag, nsCocoaUtils::ModifiersForEvent([NSApp currentEvent]),
+            point);
+      }
       dragSession->SetCanDrop(false);
     } else if (aMessage == eDrop) {
       // We make the assumption that the dragOver handlers have correctly set
@@ -7404,7 +7620,7 @@ void nsCocoaWindow::SetMenuBar(RefPtr<nsMenuBarX>&& aMenuBar) {
   if (mMenuBar && ((!gSomeMenuBarPainted &&
                     RefPtr<nsMenuBarX>(
                         nsMenuUtilsX::GetHiddenWindowMenuBar()) == mMenuBar) ||
-                   mWindow.isMainWindow)) {
+                   (mWindow.isMainWindow && !IsMediaPiPWindow()))) {
     // We do an async paint in order to prevent crashes when macOS is actively
     // enumerating the menu items in `NSApp.mainMenu`.
     mMenuBar->PaintAsyncIfNeeded();
@@ -7839,11 +8055,13 @@ already_AddRefed<nsIWidget> nsIWidget::CreateChildWindow() {
   NS_ASSERTION(geckoWidget, "Window delegate not returning a gecko widget!");
 
   RefPtr<nsMenuBarX> geckoMenuBar = geckoWidget->GetMenuBar();
-  if (!geckoMenuBar && geckoWidget->IsMediaPiPWindow()) {
-    // The Picture-in-Picture player has no menu bar of its own. Show the hidden
-    // window's, as when no window is main, rather than one with only the
-    // application menu.
-    geckoMenuBar = nsMenuUtilsX::GetHiddenWindowMenuBar();
+  if (geckoWidget->IsMediaPiPWindow()) {
+    // The Picture-in-Picture player's document has no <menubar>, so its own
+    // menu bar is empty. Show the hidden window's, as when no window is main.
+    if (RefPtr<nsMenuBarX> hiddenWindowMenuBar =
+            nsMenuUtilsX::GetHiddenWindowMenuBar()) {
+      geckoMenuBar = std::move(hiddenWindowMenuBar);
+    }
   }
   if (geckoMenuBar) {
     // We do an async paint in order to prevent crashes when macOS is actively

@@ -161,6 +161,14 @@ bool CodeGeneratorShared::generatePrologue() {
     masm.profilerEnterFrame(FramePointer, CallTempReg0);
   }
 
+  if (frameSize() > MAX_UNCHECKED_UNDERFLOW_SIZE) {
+    Label noUnderflow;
+    masm.branchStackPtr(Assembler::AboveOrEqual, Imm32(frameSize()),
+                        &noUnderflow);
+    masm.assumeUnreachable("stack underflow");
+    masm.bind(&noUnderflow);
+  }
+
   // Note that this automatically sets MacroAssembler::framePushed().
   masm.reserveStack(frameSize());
   MOZ_ASSERT(masm.framePushed() == frameSize());
@@ -186,8 +194,10 @@ bool CodeGeneratorShared::generateEpilogue() {
 
   masm.ret();
 
-  // On systems that use a constant pool, this is a good time to emit.
-  masm.flushBuffer();
+  // On systems that use a constant pool, this is a good time to emit it, if it
+  // would be needed soon anyway. The out-of-line code that follows binds most
+  // of the pending branches.
+  masm.flushBufferIfDue();
   return true;
 }
 
@@ -232,7 +242,11 @@ bool CodeGeneratorShared::generateOutOfLineCode() {
 }
 
 void CodeGeneratorShared::emitBailoutOOL(LSnapshot* snapshot) {
+#ifdef JS_CODEGEN_ARM64
+  masm.move32(Imm32(snapshot->snapshotOffset()), BailoutSnapshotOffsetReg);
+#else
   masm.push(Imm32(snapshot->snapshotOffset()));
+#endif
   jumpToDeoptLabel();
 }
 
@@ -291,6 +305,9 @@ void CodeGeneratorShared::addOutOfLineCode(OutOfLineCode* code,
   code->setFramePushed(masm.framePushed());
   code->setBytecodeSite(site);
   outOfLineCode_.pushBack(code);
+#ifdef DEBUG
+  masm.propagateOOM(currentInstructionOols_.append(code));
+#endif
 }
 
 bool CodeGeneratorShared::addNativeToBytecodeEntry(const BytecodeSite* site) {
@@ -426,6 +443,13 @@ void CodeGeneratorShared::encodeAllocation(LSnapshot* snapshot,
                                            bool hasSideEffects) {
   if (mir->isBox()) {
     mir = mir->toBox()->getOperand(0);
+  }
+
+  if (mir->isNurseryObject()) {
+    uint32_t index = mir->toNurseryObject()->nurseryObjectIndex();
+    masm.propagateOOM(snapshots_.add(RValueAllocation::NurseryObject(index)));
+    *allocIndex += 1;
+    return;
   }
 
   MIRType type = mir->isRecoveredOnBailout() ? MIRType::None

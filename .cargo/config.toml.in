@@ -20,9 +20,9 @@ git = "https://github.com/franziskuskiefer/cose-rust"
 rev = "43c22248d136c8b38fe42ea709d08da6355cf04b"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/gfx-rs/wgpu?rev=4fe54b0207a2ec7e0d65af900b1218b3c1529699"]
+[source."git+https://github.com/gfx-rs/wgpu?rev=9450c94c1ff2c734f7c73db604ad87501eee1803"]
 git = "https://github.com/gfx-rs/wgpu"
-rev = "4fe54b0207a2ec7e0d65af900b1218b3c1529699"
+rev = "9450c94c1ff2c734f7c73db604ad87501eee1803"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/glandium/allocator-api2?rev=ad5f3d56a5a4519eff52af4ff85293431466ef5c"]
@@ -70,9 +70,9 @@ git = "https://github.com/mozilla/audioipc"
 rev = "ef46a7bd05032d1577208ff048d444cc7412c7b8"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/mozilla/cubeb-coreaudio-rs?rev=076ecf68dbf20087d2fa8e9210a1965e341f66d0"]
+[source."git+https://github.com/mozilla/cubeb-coreaudio-rs?rev=fea0321b47deec3d28a025336f379949d07b9945"]
 git = "https://github.com/mozilla/cubeb-coreaudio-rs"
-rev = "076ecf68dbf20087d2fa8e9210a1965e341f66d0"
+rev = "fea0321b47deec3d28a025336f379949d07b9945"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/mozilla/cubeb-pulse-rs?rev=43e6ffe0dcaace8e02093abc738fb80cc93db8db"]
@@ -90,9 +90,9 @@ git = "https://github.com/mozilla/happy-eyeballs"
 tag = "v2.0.0"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/mozilla/ipc-channel?rev=cbc0a688243230cda9b826976affbc9ad237a23c"]
+[source."git+https://github.com/mozilla/ipc-channel?rev=b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9"]
 git = "https://github.com/mozilla/ipc-channel"
-rev = "cbc0a688243230cda9b826976affbc9ad237a23c"
+rev = "b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/mozilla/memtest?rev=ad681ba425beb0aeba95f03e671432b4be932174"]
@@ -129,14 +129,9 @@ git = "https://github.com/mozilla/postcard"
 rev = "728ed1af0e844733f827e0699bc9c15a621d297c"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/rust-minidump/minidump-writer.git?rev=d5ec275ce1276947f09f205a581fe2b3cf90178f"]
-git = "https://github.com/rust-minidump/minidump-writer.git"
-rev = "d5ec275ce1276947f09f205a581fe2b3cf90178f"
-replace-with = "vendored-sources"
-
-[source."git+https://github.com/servo/rust-cssparser?rev=2436e4330d8fa0c5208c12c6d2306f5e2a43c71f"]
+[source."git+https://github.com/servo/rust-cssparser?rev=f918ac231a8da7ff8c8e7d98a1b9488fa2bdac20"]
 git = "https://github.com/servo/rust-cssparser"
-rev = "2436e4330d8fa0c5208c12c6d2306f5e2a43c71f"
+rev = "f918ac231a8da7ff8c8e7d98a1b9488fa2bdac20"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/servo/unicode-bidi?rev=ca612daf1c08c53abe07327cb3e6ef6e0a760f0c"]

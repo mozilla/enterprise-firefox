@@ -38,12 +38,20 @@
 namespace mozilla {
 namespace gfx {
 class DataSourceSurface;
+class SourceSurface;
 }  // namespace gfx
 
 namespace layers {
 
 class Compositor;
 class CompositorOGL;
+#ifdef MOZ_WIDGET_ANDROID
+// Resolve the authorized host's descriptor and retain a best-effort image
+// through readback. Works with forwarding TextureHost wrappers.
+already_AddRefed<gfx::SourceSurface> GetAndroidImageReaderSurfaceForCanvas(
+    TextureHost* aTextureHost);
+#endif
+
 class AndroidHardwareBuffer;
 class AndroidImageConsumer;
 class SurfaceDescriptorAndroidHardwareBuffer;
@@ -409,10 +417,10 @@ class SurfaceTextureHost : public TextureHost {
 class AndroidHardwareBufferTextureSource : public TextureSource,
                                            public TextureSourceOGL {
  public:
-  AndroidHardwareBufferTextureSource(
+  static already_AddRefed<AndroidHardwareBufferTextureSource> Create(
       TextureSourceProvider* aProvider,
       AndroidHardwareBuffer* aAndroidHardwareBuffer, gfx::SurfaceFormat aFormat,
-      GLenum aTarget, GLenum aWrapMode, gfx::IntSize aSize);
+      GLenum aWrapMode, gfx::IntSize aSize);
 
   const char* Name() const override { return "SurfaceTextureSource"; }
 
@@ -427,7 +435,7 @@ class AndroidHardwareBufferTextureSource : public TextureSource,
 
   gfx::SurfaceFormat GetFormat() const override { return mFormat; }
 
-  GLenum GetTextureTarget() const override { return mTextureTarget; }
+  GLenum GetTextureTarget() const override { return LOCAL_GL_TEXTURE_2D; }
 
   GLenum GetWrapMode() const override { return mWrapMode; }
 
@@ -435,8 +443,12 @@ class AndroidHardwareBufferTextureSource : public TextureSource,
 
   gl::GLContext* gl() const { return mGL; }
 
- protected:
-  virtual ~AndroidHardwareBufferTextureSource();
+ private:
+  AndroidHardwareBufferTextureSource(
+      TextureSourceProvider* aProvider,
+      AndroidHardwareBuffer* aAndroidHardwareBuffer, gfx::SurfaceFormat aFormat,
+      GLenum aWrapMode, gfx::IntSize aSize);
+  ~AndroidHardwareBufferTextureSource() override;
 
   bool EnsureEGLImage();
   void DestroyEGLImage();
@@ -445,7 +457,6 @@ class AndroidHardwareBufferTextureSource : public TextureSource,
   RefPtr<gl::GLContext> mGL;
   RefPtr<AndroidHardwareBuffer> mAndroidHardwareBuffer;
   const gfx::SurfaceFormat mFormat;
-  const GLenum mTextureTarget;
   const GLenum mWrapMode;
   const gfx::IntSize mSize;
 

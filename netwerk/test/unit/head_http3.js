@@ -7,6 +7,7 @@
 
 const {
   HTTP3Server: HeadHTTP3Server,
+  NodeHTTP2Server: HeadNodeHTTP2Server,
   NodeHTTP2ProxyServer: HeadNodeHTTP2ProxyServer,
   startOnSharedPort: headStartOnSharedPort,
 } = ChromeUtils.importESModule("resource://testing-common/NodeServer.sys.mjs");
@@ -25,8 +26,33 @@ async function create_h3_server() {
   return with_http3_server((_, h3Port) => h3Port);
 }
 
+// Starts an HTTP/2 server, stopped at cleanup. |handlers| maps each path to
+// its handler, and defaults to answering "/" with a 200.
+async function create_h2_server(
+  handlers = {
+    "/": (req, resp) => {
+      resp.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Length": 2,
+      });
+      resp.end("ok");
+    },
+  }
+) {
+  // The server installs its CA cert, which needs a profile.
+  do_get_profile();
+  const server = new HeadNodeHTTP2Server();
+  await server.start();
+  registerCleanupFunction(() => server.stop());
+  for (const [path, handler] of Object.entries(handlers)) {
+    await server.registerPathHandler(path, handler);
+  }
+  return server;
+}
+
 // Also starts the HTTP/2 proxy that MASQUE falls back to, on the same port.
-async function create_masque_proxy_server() {
+// `env` holds extra environment variables for the HTTP/3 server process.
+async function create_masque_proxy_server(env = {}) {
   const server = new HeadHTTP3Server();
   const fallbackProxy = new HeadNodeHTTP2ProxyServer();
   const stop = async () => {
@@ -34,7 +60,7 @@ async function create_masque_proxy_server() {
     await server.stop();
   };
   await headStartOnSharedPort(
-    () => server.start(SERVER_PATH, CERT_DB_PATH),
+    () => server.start(SERVER_PATH, CERT_DB_PATH, env),
     () => fallbackProxy.startWithoutProxyFilter(server.masque_proxy_port()),
     stop
   );

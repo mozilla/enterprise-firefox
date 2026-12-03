@@ -86,7 +86,7 @@ export class UrlbarProviderHeuristicFallback extends UrlbarProvider {
               noIp: true,
               noPort: true,
             }) ||
-              lazy.UrlUtils.REGEXP_COMMON_EMAIL.test(str)))
+              lazy.UrlbarShared.REGEXP_COMMON_EMAIL.test(str)))
         ) {
           let searchResult = await this._engineSearchResult({
             queryContext,
@@ -132,8 +132,7 @@ export class UrlbarProviderHeuristicFallback extends UrlbarProvider {
     // The user may have typed something like "word?" to run a search.  We
     // should not convert that to a URL.  We should also never convert actual
     // URLs into URL results when a search mode restriction token was typed, or
-    // when search mode is active, unless it's an engine search mode and
-    // navigation is enabled in search mode.
+    // when search mode is active, unless navigation is enabled in search mode.
     if (
       lazy.UrlbarShared.SEARCH_MODE_RESTRICT.has(
         queryContext.restrictToken?.value
@@ -141,15 +140,11 @@ export class UrlbarProviderHeuristicFallback extends UrlbarProvider {
     ) {
       return null;
     }
-    if (queryContext.searchMode) {
-      if (
-        !queryContext.searchMode.engineName ||
-        !queryContext.navigationInSearchModeEnabled
-      ) {
-        return null;
-      }
-    } else if (
-      queryContext.restrictSource == lazy.UrlbarShared.RESULT_SOURCE.SEARCH
+    if (
+      (queryContext.searchMode &&
+        !queryContext.navigationInSearchModeEnabled) ||
+      (!queryContext.searchMode &&
+        queryContext.restrictSource == lazy.UrlbarShared.RESULT_SOURCE.SEARCH)
     ) {
       return null;
     }
@@ -165,6 +160,16 @@ export class UrlbarProviderHeuristicFallback extends UrlbarProvider {
     }
 
     let searchUrl = queryContext.trimmedSearchString;
+
+    // Search for email addresses rather than visiting them as a URL with user
+    // info, unless the user typed a protocol.
+    if (
+      !prefix &&
+      queryContext.keywordEnabled &&
+      lazy.UrlbarShared.shouldSearchEmailAddress(searchUrl)
+    ) {
+      return null;
+    }
 
     if (queryContext.fixupError) {
       if (

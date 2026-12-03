@@ -7,7 +7,14 @@
 
 #include "mozilla/Types.h"
 
-#ifndef XP_WIN
+#if defined(XP_WIN) || defined(XP_LINUX) || defined(XP_DARWIN)
+#  include "mozilla/Futex.h"
+// Whether we need to count the writers blocked on mWriterNotify, because
+// Futex::wake() can't tell us whether it woke up a writer.
+#  ifdef XP_WIN
+#    define MOZ_RWLOCK_COUNT_WRITERS
+#  endif
+#else
 #  include <pthread.h>
 #endif
 
@@ -15,8 +22,14 @@ namespace mozilla::detail {
 
 class RWLockImpl {
  public:
+#if (defined(XP_WIN) || defined(XP_LINUX) || defined(XP_DARWIN)) && \
+    !defined(MOZ_TSAN)
+  constexpr RWLockImpl() = default;
+  ~RWLockImpl() = default;
+#else
   explicit MFBT_API RWLockImpl();
   MFBT_API ~RWLockImpl();
+#endif
 
   RWLockImpl(const RWLockImpl&) = delete;
   void operator=(const RWLockImpl&) = delete;
@@ -34,12 +47,24 @@ class RWLockImpl {
   MFBT_API void writeUnlock();
 
  private:
-#ifndef XP_WIN
-  pthread_rwlock_t mRWLock;
+#if defined(XP_WIN) || defined(XP_LINUX) || defined(XP_DARWIN)
+  void readContended();
+  void writeContended();
+  void wakeWriterOrReaders(uint32_t aState);
+  bool wakeWriter();
+
+  // The state consists of a 30-bit reader counter, a 'readers waiting' flag,
+  // and a 'writers waiting' flag. See RWLock_futex.cpp.
+  Futex mState;
+  // The 'condition variable' to notify writers through. Incremented on every
+  // signal.
+  Futex mWriterNotify;
+#  ifdef MOZ_RWLOCK_COUNT_WRITERS
+  // The writers going to sleep on mWriterNotify.
+  std::atomic<uint32_t> mBlockedWriters{0};
+#  endif
 #else
-  // SRWLock is pointer-sized. We declare it in such a fashion here to avoid
-  // pulling in windows.h wherever this header is used.
-  void* mRWLock;
+  pthread_rwlock_t mRWLock;
 #endif
 };
 

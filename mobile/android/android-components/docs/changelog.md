@@ -4,7 +4,47 @@ title: Changelog
 permalink: /changelog/
 ---
 
-# 162.0 (In Development)
+# 163.0 (In Development)
+* **compose-base**
+  * 🆕 Added `CFRTooltip`, `CFR` and their supporting types in `mozilla.components.compose.base.cfr`. [Bug 2096210](https://bugzilla.mozilla.org/show_bug.cgi?id=2096210)
+* **compose-cfr**
+  * ⚠️ **Breaking change**: Renamed `CFRBox` to `CFRTooltip` and moved it, `CFR` and their supporting types to `mozilla.components.compose.base.cfr`. `CFRTooltip` now takes `mozilla.components.compose.base.cfr.IndicatorDirection` instead of `CFRPopup.IndicatorDirection`. [Bug 2096210](https://bugzilla.mozilla.org/show_bug.cgi?id=2096210)
+  * ⚠️ **Breaking change**: Removed `CFRPopupLayout` and `DismissAction`. Use `CFRTooltip` with `CFR` from compose-base for Compose anchors, or `CFRPopup` for View anchors. [Bug 2096083](https://bugzilla.mozilla.org/show_bug.cgi?id=2096083)
+* **browser-engine-gecko**
+  * ⚠️ **Behavior change for embedders**: Implement `DownloadDelegate.getContentFileName` so that downloaded and shared PDFs from `content://` tabs keep their local filename. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
+* **compose-base**
+  * ⚠️ **Breaking change**: Removed the `scrollBehavior` parameter from `TopSearchBar`, which no longer uses the Material3 `AppBarWithSearch` so that its input field can show the soft keyboard. [Bug 2099093](https://bugzilla.mozilla.org/show_bug.cgi?id=2099093)
+  * ⚠️ **Breaking change**: `Slider` takes a `SliderState` in place of its `value`, `start` and `end` parameters, like the Material3 `Slider`. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+  * ⚠️ **Breaking change**: Removed the `SearchBar` composable, whose content slot has no equivalent in the Material3 1.5 search bar APIs. Use `TopSearchBar` instead. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+  * 🆕 Added `rememberSyncedTextFieldState`, which remembers a `TextFieldState` kept in sync with a caller-owned string, for moving value-based text fields onto the state-based APIs. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+  * ⚠️ **Breaking change**: Removed the `visualTransformation` parameter from `TextField`. Use `SecureTextField` for password input. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+  * 🆕 Added `SecureTextField`, an outlined text field for password input that masks its text through a `TextObfuscationMode`. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+* **feature-addons**
+  * ⚠️ **Breaking change**: Removed the "Not yet supported" section of the add-ons manager, which is no longer shown since no add-on is marked as unsupported. Removed `UnsupportedAddonsAdapter`, `UnsupportedAddonsAdapterDelegate`, `CustomViewHolder.UnsupportedSectionViewHolder` and `AddonsManagerAdapterDelegate.onNotYetSupportedSectionClicked`. Installed add-ons are now listed in the enabled or disabled section whether or not they are supported. [Bug 2095972](https://bugzilla.mozilla.org/show_bug.cgi?id=2095972)
+  * ⚠️ **Breaking change**: Removed `SupportedAddonsChecker` and `DefaultSupportedAddonsChecker`, which registered add-ons disabled as unsupported for updates. Nothing disables add-ons as unsupported any more. Apps that scheduled the checker should cancel the unique work named `mozilla.components.feature.addons.migration.DefaultSupportedAddonsChecker.periodicWork`. [Bug 2095973](https://bugzilla.mozilla.org/show_bug.cgi?id=2095973)
+  * ⚠️ **Breaking change**: Removed `Addon.isSupported()` and `Addon.InstalledState.supported`, which were always true for installed add-ons. Use `Addon.isDisabledAsUnsupported()` to find add-ons disabled as unsupported. [Bug 2095974](https://bugzilla.mozilla.org/show_bug.cgi?id=2095974)
+* **feature-toolbar**
+  * ⚠️ **Breaking change**: Removed `ContainerToolbarFeature` and `ContainerToolbarAction` with their colors. Their container icons moved to **feature-containers** as `mozac_feature_containers_ic_*`. [Bug 2097984](https://bugzilla.mozilla.org/show_bug.cgi?id=2097984)
+* **concept-engine**
+  * 🆕 Added `DownloadDelegate.getContentFileName`, which returns the filename a content provider has for a `content://` URI. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
+* **support-ktx**
+  * 🆕 Added `Uri.getFileNameOrNullForContentUris`, which finds the filename a content provider has for a `content://` Uri. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
+* **support-utils**
+  * 🆕 Added `DownloadUtils.fileNameFromContentDisposition`, which pulls the filename from a Content-Disposition. [Bug 2071966](https://bugzilla.mozilla.org/show_bug.cgi?id=2071966)
+  * 🆕 Added `String.isAmexCardNumber()`, `requiredSecurityCodeLength(cardNumber)`, `AMEX_SECURITY_CODE_LENGTH` and `DEFAULT_SECURITY_CODE_LENGTH`, for checking the length of a credit card security code. They moved here from Fenix so the save credit card prompt can use them too. [Bug 2097429](https://bugzilla.mozilla.org/show_bug.cgi?id=2097429)
+* **lib-state**
+  * A store declared as a `Fragment` property with `fragmentStore` is now built again, from its last state, for each new view of the fragment, instead of staying the one built for the first view. [Bug 2090975](https://bugzilla.mozilla.org/show_bug.cgi?id=2090975)
+* **compose-menu**
+  * ⚠️ **Breaking change**: The customize menu screen now asks the user to confirm resetting the menu to default itself, so `CustomizableMenuAction.ResetToDefaultClicked` was removed. [Bug 2090975](https://bugzilla.mozilla.org/show_bug.cgi?id=2090975)
+  * 🆕 Added `EditMenuItemsContent`, the screen showing the items of a menu section as `CustomizableMenuItem`s, shown and hidden, with `CustomizableMenuItemsStore`, `CustomizableMenuItemsState` and `CustomizableMenuItemsAction` for its state. [Bug 2090975](https://bugzilla.mozilla.org/show_bug.cgi?id=2090975)
+  * 🆕 Added `CustomizableMenuState.editableGroupIds` and `CustomizableMenuAction.Update.editableGroupIds`, the groups the customize menu screen shows a button for editing the items of, which dispatches the new `CustomizableMenuAction.EditGroupItemsClicked`. [Bug 2090975](https://bugzilla.mozilla.org/show_bug.cgi?id=2090975)
+  * 🆕 Added `CustomizableMenuItemsAction.ItemsChanged`, which `EditMenuItemsContent` dispatches when the user drags an item to another place in its section or inside an expandable item, including from one to the other, and when the user hides an item or shows it again, carrying the id of the moved item in `movedItemId`. [Bug 2090976](https://bugzilla.mozilla.org/show_bug.cgi?id=2090976) [Bug 2090977](https://bugzilla.mozilla.org/show_bug.cgi?id=2090977) [Bug 2090978](https://bugzilla.mozilla.org/show_bug.cgi?id=2090978) [Bug 2094049](https://bugzilla.mozilla.org/show_bug.cgi?id=2094049)
+  * 🆕 Added `CustomizableMenuItem.isTopLevelOnly`, which keeps an item directly in its section in `EditMenuItemsContent`, never inside another item. [Bug 2090979](https://bugzilla.mozilla.org/show_bug.cgi?id=2090979)
+  * 🆕 Added `CustomizableMenuItemsAction.AttemptedMoveAsSubItem`, which `EditMenuItemsContent` dispatches when the user lets go of an item inside another one it cannot be inside of, and `CustomizableMenuItemsAction.AttemptedEmptySection`, which it dispatches when the user drags the last item shown in the section to the hidden ones. [Bug 2090979](https://bugzilla.mozilla.org/show_bug.cgi?id=2090979)
+  * ⚠️ **Breaking change**: `BannerMenuItem` takes `actionButtonText`, the text of the call to action button it now shows. `MenuBanner` is no longer public and the `mozac_menu_banner_bottom_padding` dimension was removed. [Bug 2098085](https://bugzilla.mozilla.org/show_bug.cgi?id=2098085)
+  * 🆕 Added `CustomizableMenuItemsAction.BackPressed`, which a screen hosting `EditMenuItemsContent` dispatches when the user goes back. [Bug 2094049](https://bugzilla.mozilla.org/show_bug.cgi?id=2094049)
+
+# 162.0
 * **concept-engine**
   * Added an optional `title` to `HitResult.IMAGE_SRC`.
   * 🆕 Added `EngineSession.requestPictureInPicture` and `EngineSession.exitPictureInPicture` to ask the engine for a picture-in-picture window for the video a session is playing, and to tell it the window has been closed so it can release the state it holds. [Bug 2075323](https://bugzilla.mozilla.org/show_bug.cgi?id=2075323)
@@ -43,10 +83,11 @@ permalink: /changelog/
     * ⚠️ **Breaking change**: Added `ListInteractionState.onDraggedItemPositioned` and `ListInteractionState.updateListLayoutCoordinates`, which custom `ListInteractionState` implementations must implement, to keep a dragged list item under the finger also when the list lays it out out of view. [Bug 2086549](https://bugzilla.mozilla.org/show_bug.cgi?id=2086549)
     * `InteractableDragItemContainer` for lists and for grids keeps the dragged item composed while it is scrolled out of view, callers no longer need to. [Bug 2086549](https://bugzilla.mozilla.org/show_bug.cgi?id=2086549)
     * ⚠️ **Breaking change**: Replaced `ListInteractionState.previousItemAnimatableOffset` with `ListInteractionState.computeDroppedItemOffset`, which custom `ListInteractionState` implementations must implement, to keep a dropped list item where it was let go of when the list moves it only after that, as without live reordering, instead of drawing it for a frame away from there. [Bug 2086549](https://bugzilla.mozilla.org/show_bug.cgi?id=2086549)
-    * Added `scrollZoneHeight` to `createListInteractionState`, for the height of the areas at the start and at the end of a list in which a dragged item scrolls it once it went past the edge of the list there, instead of a third of the first visible item. [Bug 2086549](https://bugzilla.mozilla.org/show_bug.cgi?id=2086549)
+    * Added `scrollZoneHeight` to `createListInteractionState`, for the height of the areas at the start and at the end of a list in which a dragged item scrolls it once it went past the edge of the list there, instead of a third of the first visible item. With a height, an item dragged past the end also scrolls the list to its end, unless its last item is ignored. [Bug 2086549](https://bugzilla.mozilla.org/show_bug.cgi?id=2086549) [Bug 2090978](https://bugzilla.mozilla.org/show_bug.cgi?id=2090978)
     * The areas at the start and at the end of a list in which a dragged item scrolls it by default are no longer sized from the dragged item when this is the first visible item. [Bug 2086552](https://bugzilla.mozilla.org/show_bug.cgi?id=2086552)
     * Added `ItemInteractionHandler.onDragEnd`, called instead of `onDragCancel` when the user lets go of a dragged item without dropping it onto another item. By default it calls `onDragCancel`. [Bug 2086550](https://bugzilla.mozilla.org/show_bug.cgi?id=2086550)
     * Added `interceptInteractionMode` to `createListInteractionState`, to retarget or reject the interaction the list finds for a dragged item. The interaction it returns is optionally shown via a Rect parameter and acted upon when the user lets go. [Bug 2090877](https://bugzilla.mozilla.org/show_bug.cgi?id=2090877)
+    * Added `targetingLayoutInfo` to `createListInteractionState`, to adjust the list's layout before the interaction for a dragged item is found in it. `interceptInteractionMode` is now also given that layout. [Bug 2091672](https://bugzilla.mozilla.org/show_bug.cgi?id=2091672)
 * **feature-pictureinpicture**
     * 🆕 New component showing the video a tab is playing in a picture-in-picture window. [Bug 2075323](https://bugzilla.mozilla.org/show_bug.cgi?id=2075323)
 * **browser-state**
@@ -66,6 +107,11 @@ permalink: /changelog/
     * ⚠️ **Breaking change**: `RecordingDevicesMiddleware` now requires an explicit `CoroutineScope` to be provided by callers. The constructor no longer supplies a default scope value, improving lifecycle ownership and scope management. [Bug 2086075](https://la.org/show_bug.cgi?id=2086075)
 * **service-firefox-accounts** and **concept-sync**
     * 🆕 Added an optional parameter determining whether or not to ignore cache when calling `DeviceConstellation.refreshDevices`. [Bug 2088410](https://bugzilla.mozilla.org/show_bug.cgi?id=2088410)
+* **concept-sync**
+    * ⚠️ **Breaking change**: Replaced `DeviceConstellation.finalizeDevice(authType, config)` with `DeviceConstellation.ensureCapabilities(capabilities)`, which updates the capabilities advertised for the current device. [Bug 2080763](https://bugzilla.mozilla.org/show_bug.cgi?id=2080763)
+    * ⚠️ **Breaking change**: `DeviceConfig.capabilities` is now private. Use `DeviceConfig.getCapabilities(hasSyncScope)`, which returns an empty set when the account does not have the Sync scope. [Bug 2080763](https://bugzilla.mozilla.org/show_bug.cgi?id=2080763)
+* **service-firefox-accounts**
+    * `FxaAccountManager` only advertises the `SEND_TAB` and `CLOSE_TABS` device capabilities when the account has the Sync scope. [Bug 2080763](https://bugzilla.mozilla.org/show_bug.cgi?id=2080763)
 * **feature-customtabs**
     * 🆕 Added an optional `desktopMode` to `CustomTabIntentProcessor` to create custom tabs in desktop or mobile mode regardless of the browser default. [Bug 2095645](https://bugzilla.mozilla.org/show_bug.cgi?id=2095645)
 * **feature-tabs**

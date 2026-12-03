@@ -238,6 +238,9 @@ void Zone::setNeedsMarkingBarrier(GCRuntime* gc, bool needs) {
   }
 
   needsMarkingBarrier_ = newState;
+
+  JSContext* cx = runtimeFromMainThread()->mainContextFromOwnThread();
+  cx->zoneNeedsMarkingBarrierChanged(this);
 }
 
 void Zone::changeGCState(GCRuntime* gc, GCState prev, GCState next) {
@@ -603,6 +606,9 @@ void Zone::addSizeOfIncludingThis(
     size_t* crossCompartmentWrappersTables, size_t* compartmentsPrivateData,
     size_t* scriptCountsMapArg) {
   *zoneObject += mallocSizeOf(this);
+  if (atomCache_.ref()) {
+    *zoneObject += mallocSizeOf(atomCache_.ref().get());
+  }
   *regexpZone += regExps().sizeOfIncludingThis(mallocSizeOf);
   if (jitZone_) {
     jitZone_->addSizeOfIncludingThis(mallocSizeOf, code, jitZone);

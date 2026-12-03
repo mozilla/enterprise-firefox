@@ -295,6 +295,8 @@ bool BytecodeEmitter::checkStrictOrSloppy(JSOp op) const {
 bool BytecodeEmitter::emit1(JSOp op) {
   MOZ_ASSERT(checkStrictOrSloppy(op));
   MOZ_ASSERT(GetOpLength(op) == 1);
+  MOZ_ASSERT_IF(op == JSOp::GetRval || op == JSOp::SetRval,
+                !sc->noScriptRval());
 
   BytecodeOffset offset;
   if (!emitCheck(op, 1, &offset)) {
@@ -2239,7 +2241,7 @@ bool BytecodeEmitter::emitYieldOp(JSOp op) {
   }
 
   MOZ_ASSERT(op == JSOp::InitialYield || op == JSOp::Yield ||
-             op == JSOp::Await);
+             op == JSOp::AwaitThenYield || op == JSOp::Await);
 
   BytecodeOffset off;
   if (!emitN(op, 3, &off)) {
@@ -2249,7 +2251,8 @@ bool BytecodeEmitter::emitYieldOp(JSOp op) {
   // InitialYield is always the first yield node.
   MOZ_ASSERT_IF(op == JSOp::InitialYield, bytecodeSection().numYields() == 0);
 
-  if (op == JSOp::InitialYield || op == JSOp::Yield) {
+  if (op == JSOp::InitialYield || op == JSOp::Yield ||
+      op == JSOp::AwaitThenYield) {
     bytecodeSection().addNumYields();
   }
 
@@ -3069,7 +3072,7 @@ bool BytecodeEmitter::emitIteratorCloseInScope(EmitterScope& currentScope,
   if (iterKind == IteratorKind::Async) {
     if (completionKind != CompletionKind::Throw) {
       // Await clobbers rval, so save the current rval.
-      if (!emit1(JSOp::GetRval)) {
+      if (!emitSaveRvalForAwait()) {
         //          [stack] ... RESULT RVAL
         return false;
       }
@@ -3089,7 +3092,7 @@ bool BytecodeEmitter::emitIteratorCloseInScope(EmitterScope& currentScope,
         //          [stack] ... RESULT RVAL
         return false;
       }
-      if (!emit1(JSOp::SetRval)) {
+      if (!emitRestoreRvalAfterAwait()) {
         //          [stack] ... RESULT
         return false;
       }
@@ -6795,13 +6798,9 @@ bool BytecodeEmitter::emitYield(UnaryNode* yieldNode) {
     }
   }
 
-  if (sc->asSuspendableContext()->isAsync()) {
-    MOZ_ASSERT(!needsIteratorResult);
-    if (!emitAwaitInInnermostScope()) {
-      //            [stack] RESULT
-      return false;
-    }
-  }
+  // In async generators, JSOp::AwaitThenYield performs the Await.
+  bool isAsync = sc->asSuspendableContext()->isAsync();
+  MOZ_ASSERT_IF(isAsync, !needsIteratorResult);
 
   if (needsIteratorResult) {
     if (!emitFinishIteratorResult(false)) {
@@ -6818,7 +6817,7 @@ bool BytecodeEmitter::emitYield(UnaryNode* yieldNode) {
     return false;
   }
 
-  if (!emitYieldOp(JSOp::Yield)) {
+  if (!emitYieldOp(isAsync ? JSOp::AwaitThenYield : JSOp::Yield)) {
     //              [stack] YIELDRESULT RESUMEKIND
     return false;
   }
@@ -6839,6 +6838,22 @@ bool BytecodeEmitter::emitAwaitInInnermostScope(UnaryNode* awaitNode) {
     return false;
   }
   return emitAwaitInInnermostScope();
+}
+
+bool BytecodeEmitter::emitSaveRvalForAwait() {
+  if (sc->noScriptRval()) {
+    // Push |undefined| to keep the same stack layout.
+    return emit1(JSOp::Undefined);
+  }
+  return emit1(JSOp::GetRval);
+}
+
+bool BytecodeEmitter::emitRestoreRvalAfterAwait() {
+  if (sc->noScriptRval()) {
+    // Pop the |undefined| value pushed in |emitSaveRvalForAwait|.
+    return emit1(JSOp::Pop);
+  }
+  return emit1(JSOp::SetRval);
 }
 
 bool BytecodeEmitter::emitAwaitInScope(EmitterScope& currentScope) {
@@ -10423,12 +10438,12 @@ static bool IsPrivateInstanceAccessor(const ClassMethod* classMethod) {
          classMethod->accessorType() != AccessorType::None;
 }
 
-bool BytecodeEmitter::emitCreateMemberInitializers(ClassEmitter& ce,
-                                                   ListNode* obj,
-                                                   FieldPlacement placement
+bool BytecodeEmitter::emitCreateMemberInitializers(
+    ClassEmitter& ce, ListNode* obj, FieldPlacement placement,
+    mozilla::Span<const InlinedField> alreadyInlinedFields
 #ifdef ENABLE_DECORATORS
-                                                   ,
-                                                   bool hasHeritage
+    ,
+    bool hasHeritage
 #endif
 ) {
   // FieldPlacement::Instance, hasHeritage == false
@@ -10450,6 +10465,8 @@ bool BytecodeEmitter::emitCreateMemberInitializers(ClassEmitter& ce,
   }
 
   size_t numInitializers = memberInitializers->numMemberInitializers;
+  MOZ_ASSERT(alreadyInlinedFields.size() <= numInitializers);
+  numInitializers -= alreadyInlinedFields.size();
   if (numInitializers == 0) {
     return true;
   }
@@ -10473,8 +10490,17 @@ bool BytecodeEmitter::emitCreateMemberInitializers(ClassEmitter& ce,
     }
   }
 
+  // The leading instance fields were inlined into the constructor.
+  size_t numSkipped = 0;
   for (ParseNode* propdef : obj->contents()) {
     if (!HasInitializer(propdef, isStatic)) {
+      continue;
+    }
+    if (numSkipped < alreadyInlinedFields.size()) {
+      MOZ_ASSERT(propdef->as<ClassField>().name().is<NameNode>());
+      MOZ_ASSERT(propdef->as<ClassField>().name().as<NameNode>().atom() ==
+                 alreadyInlinedFields[numSkipped].name);
+      numSkipped++;
       continue;
     }
 
@@ -11167,6 +11193,29 @@ bool BytecodeEmitter::emitInlinedFieldValue(const InlinedField& field) {
       }
       return emitGCIndexOp(JSOp::NewObject, index);
     }
+    case InlinedFieldValueKind::StaticRead: {
+      // This read can run a getter or throw. It runs in the constructor's
+      // frame, so stack traces have no initializer frame for the field.
+      TaggedParserAtomIndex ownerName = sc->asFunctionBox()->explicitName();
+      MOZ_ASSERT(ownerName);
+      NameLocation owner = lookupName(ownerName);
+      bool skipTDZCheck = false;
+#ifndef ENABLE_DECORATORS
+      // A constructor only runs once the class binding is initialized.
+      skipTDZCheck = owner.kind() == NameLocation::Kind::EnvironmentCoordinate;
+#endif
+      if (skipTDZCheck ? !emitEnvCoordOp(JSOp::GetAliasedVar,
+                                         owner.environmentCoordinate())
+                       : !emitGetNameAtLocation(ownerName, owner)) {
+        return false;
+      }
+      if (field.staticMemberIsPrivate) {
+        PrivateOpEmitter xoe(this, PrivateOpEmitter::Kind::Get,
+                             field.staticMember);
+        return xoe.emitReference() && xoe.emitGet();
+      }
+      return emitAtomOp(JSOp::GetProp, field.staticMember);
+    }
   }
   MOZ_CRASH("unexpected InlinedFieldValueKind");
 }
@@ -11212,8 +11261,10 @@ bool BytecodeEmitter::emitInitializeInstanceMembers(
     }
   }
 
+  size_t numInlinedFields = 0;
   if (memberInitializers.hasInlinedFields) {
     MOZ_ASSERT(!isDerivedClassConstructor);
+    numInlinedFields = sc->asFunctionBox()->inlinedFields().size();
     for (const InlinedField& field : sc->asFunctionBox()->inlinedFields()) {
       if (!emitGetName(TaggedParserAtomIndex::WellKnown::dot_this_())) {
         //              [stack] THIS
@@ -11258,10 +11309,11 @@ bool BytecodeEmitter::emitInitializeInstanceMembers(
         return false;
       }
     }
-    return true;
   }
 
-  size_t numInitializers = memberInitializers.numMemberInitializers;
+  // The remaining fields run through .initializers, after the inlined ones.
+  size_t numInitializers =
+      memberInitializers.numMemberInitializers - numInlinedFields;
   if (numInitializers > 0) {
     if (!emitGetName(TaggedParserAtomIndex::WellKnown::dot_initializers_())) {
       //              [stack] ARRAY
@@ -12616,11 +12668,11 @@ bool BytecodeEmitter::emitClass(
       }
 #endif
       // Any class with field initializers will have a constructor
-      if (!ctor->funbox()->memberInitializers().hasInlinedFields &&
-          !emitCreateMemberInitializers(ce, classMembers,
-                                        FieldPlacement::Instance
+      if (!emitCreateMemberInitializers(ce, classMembers,
+                                        FieldPlacement::Instance,
+                                        ctor->funbox()->inlinedFields()
 #ifdef ENABLE_DECORATORS
-                                        ,
+                                            ,
                                         isDerived
 #endif
                                         )) {
@@ -12670,7 +12722,7 @@ bool BytecodeEmitter::emitClass(
   }
 #endif
 
-  if (!emitCreateMemberInitializers(ce, classMembers, FieldPlacement::Static
+  if (!emitCreateMemberInitializers(ce, classMembers, FieldPlacement::Static, {}
 #ifdef ENABLE_DECORATORS
                                     ,
                                     false

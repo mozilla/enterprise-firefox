@@ -3,6 +3,8 @@
 
 /* import-globals-from head.js */
 
+const AITAB_PROMPT_VERSION = promptRecordVersion("aitab");
+
 const AITAB_GENERATION_RECORDS = [
   {
     kind: "params",
@@ -12,10 +14,10 @@ const AITAB_GENERATION_RECORDS = [
     purpose: "aitab",
     parameters: {},
     modules: [
-      { name: "system-instructions", version: "v1.0" },
-      { name: "user-data", version: "v1.0" },
+      { name: "system-instructions", version: AITAB_PROMPT_VERSION },
+      { name: "user-data", version: AITAB_PROMPT_VERSION },
     ],
-    version: "v1.0",
+    version: AITAB_PROMPT_VERSION,
     is_default: true,
   },
   {
@@ -24,7 +26,7 @@ const AITAB_GENERATION_RECORDS = [
     module: "system-instructions",
     model: "test-model",
     prompts: "Create a page using these components:\n{schemas}",
-    version: "v1.0",
+    version: AITAB_PROMPT_VERSION,
   },
   {
     kind: "module",
@@ -32,7 +34,7 @@ const AITAB_GENERATION_RECORDS = [
     module: "user-data",
     model: "test-model",
     prompts: "Focus: {focus}\n{pageContent}",
-    version: "v1.0",
+    version: AITAB_PROMPT_VERSION,
   },
 ];
 
@@ -62,12 +64,11 @@ async function openAITabGenerationChat(context) {
 
 async function cleanupAITabGeneration(context) {
   try {
-    await context.mockEngine?.rejectAllRequests();
     if (context.win && !context.win.closed) {
       await BrowserTestUtils.closeWindow(context.win);
     }
   } finally {
-    context.mockEngine?.cleanupMocks();
+    await context.mockEngine?.cleanupMocks();
     context.restoreSignIn?.();
     context.sandbox?.restore();
     _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });

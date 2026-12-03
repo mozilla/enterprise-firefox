@@ -350,9 +350,15 @@ Range::~Range() {
 Range::Range(nsINode* aNode)
     : AbstractRange(aNode, /* aIsRange = */ true, TreeKind::DOM) {
   // printf("Size of Range: %zu\n", sizeof(Range));
+  SetEnabledCallbacks(kCharacterDataChanged | kContentWillBeRemoved |
+                      kParentChainChanged);
 
   static_assert(sizeof(Range) <= 248,
                 "Range size shouldn't be increased as far as possible");
+#ifdef HAVE_64BIT_BUILD
+  static_assert(sizeof(RangeBoundary) == 32,
+                "RangeBoundary size shouldn't be increased");
+#endif
 }
 
 /* static */
@@ -667,6 +673,13 @@ void Range::CharacterDataChanged(nsIContent* aCharacterData,
   MOZ_ASSERT(aCharacterData);
   MOZ_ASSERT(mIsPositioned);
 
+  // A change without a split or a merge can only move boundaries in the
+  // changed node.
+  if (!aInfo.mDetails && aCharacterData != mStart.GetContainer() &&
+      aCharacterData != mEnd.GetContainer()) {
+    return;
+  }
+
   const bool isSplit =
       aInfo.mDetails &&
       aInfo.mDetails->mType == CharacterDataChangeInfo::Details::eSplit;
@@ -682,6 +695,7 @@ void Range::CharacterDataChanged(nsIContent* aCharacterData,
   RangeBoundariesAndRoot newBoundaries = handler.ComputeNewBoundaries();
   if (isSplit) {
     mNewCharacterDataOnSplitText = handler.GetComingNewNextSiblings();
+    UpdateEnabledCallbacks();
   }
   if (!newBoundaries.HasNewBoundaries()) {
     // If the boundaries are not modified, let's assert if we're still valid.
@@ -835,20 +849,6 @@ void Range::ContentAppended(nsIContent* aFirstNewContent,
   RangeBoundariesAndRoot newBoundaries = handler.ComputeNewBoundaries();
   mNewCharacterDataOnSplitText.Clear();
 
-  if (aFirstNewContent->GetParentNode()->IsMaybeSelected() &&
-      IsInAnySelection()) {
-    nsINode* child = aFirstNewContent;
-    while (child) {
-      if (!child
-               ->IsDescendantOfClosestCommonInclusiveAncestorForRangeInSelection()) {
-        MarkDescendants(*child);
-        child
-            ->SetDescendantOfClosestCommonInclusiveAncestorForRangeInSelection();
-      }
-      child = child->GetNextSibling();
-    }
-  }
-
   if (!newBoundaries.HasNewBoundaries()) {
     // If the boundaries are not modified, let's assert if we're still valid.
     Range::AssertIfMismatchRootAndRangeBoundaries(mStart, mEnd, mRoot);
@@ -869,13 +869,6 @@ void Range::ContentInserted(nsIContent* aChild, const ContentInsertInfo&) {
                                 *this, *aChild, mNewCharacterDataOnSplitText);
   RangeBoundariesAndRoot newBoundaries = handler.ComputeNewBoundaries();
   mNewCharacterDataOnSplitText.Clear();
-
-  if (aChild->GetParentNode()->IsMaybeSelected() &&
-      !aChild
-           ->IsDescendantOfClosestCommonInclusiveAncestorForRangeInSelection()) {
-    MarkDescendants(*aChild);
-    aChild->SetDescendantOfClosestCommonInclusiveAncestorForRangeInSelection();
-  }
 
   if (!newBoundaries.HasNewBoundaries()) {
     // If the boundaries are not modified, let's assert if we're still valid.
@@ -956,14 +949,6 @@ void Range::ContentWillBeRemoved(nsIContent* aChild, const ContentRemoveInfo&) {
 
   MOZ_ASSERT(mStart.Ref() != aChild);
   MOZ_ASSERT(mEnd.Ref() != aChild);
-
-  if (aChild->GetParentNode()->IsMaybeSelected() &&
-      aChild
-          ->IsDescendantOfClosestCommonInclusiveAncestorForRangeInSelection()) {
-    aChild
-        ->ClearDescendantOfClosestCommonInclusiveAncestorForRangeInSelection();
-    UnmarkDescendants(*aChild);
-  }
 }
 
 void Range::ParentChainChanged(nsIContent* aContent) {
@@ -980,6 +965,12 @@ void Range::ParentChainChanged(nsIContent* aContent) {
                  "native-anonymous content");
     // When that happens, bail out and set pointers to null; since we're
     // in cycle collection and unreachable it shouldn't matter.
+    Reset();
+    return;
+  }
+  // Shutdown cycle collection can remove children without notifications, and
+  // the boundaries are then not valid. Bug 2045003 will fix the cause.
+  if (!mStart.IsSetAndValid() || !mEnd.IsSetAndValid()) {
     Reset();
     return;
   }
@@ -1253,6 +1244,28 @@ void Range::AssertIfMismatchRootAndRangeBoundaries(
 #endif  // #ifdef DEBUG
 }
 
+void Range::UpdateEnabledCallbacks() {
+  // The boundaries validate their cached offsets with
+  // nsINode::ChildListGeneration(), so child insertions do not need to
+  // invalidate them. Insertions are still needed for the new node of a split
+  // text, and to mark new children if the range is registered on a closest
+  // common inclusive ancestor which can get children.
+  const bool wantsChildInsertions =
+      mNewCharacterDataOnSplitText.HasSiblings() ||
+      (mRegisteredClosestCommonInclusiveAncestor &&
+       mRegisteredClosestCommonInclusiveAncestor->IsContainerNode());
+  uint32_t callbacks =
+      kCharacterDataChanged | kContentWillBeRemoved | kParentChainChanged;
+  if (wantsChildInsertions) {
+    callbacks |= kContentInserted | kContentAppended;
+  }
+  const bool enablesNewCallbacks = callbacks & ~EnabledCallbacks();
+  SetEnabledCallbacks(callbacks);
+  if (enablesNewCallbacks && mRoot) {
+    mRoot->AddMutationObserverCallbackBits(this);
+  }
+}
+
 // It's important that all setting of the range start/end points
 // go through this function, which will do all the right voodoo
 // for content notification of range ownership.
@@ -1274,6 +1287,10 @@ void Range::DoSetRange(
 
   Range::AssertIfMismatchRootAndRangeBoundaries(aStartBoundary, aEndBoundary,
                                                 aRootNode, aNotInsertedYet);
+
+  // Before AddMutationObserver, which uses the enabled callbacks.
+  UpdateEnabledCallbacks();
+  const uint32_t callbacksOnNewRoot = EnabledCallbacks();
 
   if (mRoot != aRootNode) {
     if (mRoot) {
@@ -1306,6 +1323,11 @@ void Range::DoSetRange(
   // This needs to be the last thing this function does, other than notifying
   // selection listeners. See comment in ParentChainChanged.
   if (mRoot != aRootNode) {
+    // UpdateCommonAncestorIfNecessary() can enable callbacks, and then
+    // UpdateEnabledCallbacks() adds the bits to the old root.
+    if (aRootNode && (EnabledCallbacks() & ~callbacksOnNewRoot)) {
+      aRootNode->AddMutationObserverCallbackBits(this);
+    }
     mRoot = aRootNode;
   }
 

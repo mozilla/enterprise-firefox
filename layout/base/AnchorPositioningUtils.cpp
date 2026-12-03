@@ -599,8 +599,20 @@ static const nsIFrame* GetAnchorOf(const nsIFrame* aPositioned,
                                    uint32_t aFrameTreeDepth) {
   const auto* presShell = aPositioned->PresShell();
   MOZ_ASSERT(presShell, "No PresShell for frame?");
-  return presShell->GetAnchorPosAnchor(aAnchorName, aPositioned,
-                                       aFrameTreeDepth);
+  auto* anchor =
+      presShell->GetAnchorPosAnchor(aAnchorName, aPositioned, aFrameTreeDepth);
+  if (anchor) {
+    const auto* positionedCb = aPositioned->GetParent();
+    // Mark up to the positioned frame's containing block, to avoid marking
+    // up the chain as much as possible.
+    // Frame traversal is ok because we already know this is a valid anchor.
+    // Note(dshin, bug 1985654): See bug for why `GetContainingBlock` is not
+    // suitable for this.
+    for (auto* f = anchor; f && f != positionedCb; f = f->GetParent()) {
+      f->SetMaybeAnchorPosAnchorOrAncestorOf();
+    }
+  }
+  return anchor;
 }
 
 Maybe<nsRect> AnchorPositioningUtils::GetAnchorPosRect(
@@ -889,6 +901,18 @@ AnchorPositioningUtils::GetNearestScrollFrame(const nsIFrame* aFrame) {
   return {nullptr, {}};
 }
 
+// Returns true if aFrame's rect in aContainingBlock's coordinate space must be
+// mapped through transforms, i.e. aFrame or one of its ancestors below
+// aContainingBlock is transformed. aContainingBlock's own transform is not
+// considered, because it applies to the positioned frame too.
+static bool FollowsTransforms(const nsIFrame* aFrame,
+                              const nsIFrame* aContainingBlock) {
+  return StaticPrefs::
+             layout_css_anchor_positioning_follows_transforms_enabled() &&
+         nsLayoutUtils::IsProperAncestorFrame(aContainingBlock, aFrame) &&
+         nsLayoutUtils::IsTransformed(aFrame, aContainingBlock);
+}
+
 nsPoint AnchorPositioningUtils::GetScrollOffsetFor(
     PhysicalAxes aAxes, const nsIFrame* aPositioned,
     const AnchorPosDefaultAnchorCache& aDefaultAnchorCache) {
@@ -902,7 +926,27 @@ nsPoint AnchorPositioningUtils::GetScrollOffsetFor(
   // scroll offset is how far the anchor has since scrolled relative to the
   // absolute containing block.
   const auto* absCB = aPositioned->GetParent();
-  const nsPoint offset = anchor->GetScrollOffsetTo(absCB);
+  const nsPoint offset = [&]() {
+    if (!FollowsTransforms(anchor, absCB)) {
+      return anchor->GetScrollOffsetTo(absCB);
+    }
+
+    // Scrolling only translates the anchor rect in the absolute containing
+    // block's space without changing its size, so the difference between the
+    // top-left corners of the scroll-ignoring rect and the actual rect is the
+    // scroll offset with transforms considered.
+    //
+    // TODO(bug 2099519): With a 3D transform and perspective, scrolling can
+    // change the size of the anchor rect, so the result is only an
+    // approximation.
+    const nsRect rect = anchor->GetRectRelativeToSelf();
+    const nsRect ignoringScroll = nsLayoutUtils::TransformFrameRectToAncestor(
+        anchor, rect, absCB, nullptr, nullptr,
+        TransformMatrixFlag::IgnoreScrolling);
+    const nsRect actual =
+        nsLayoutUtils::TransformFrameRectToAncestor(anchor, rect, absCB);
+    return ignoringScroll.TopLeft() - actual.TopLeft();
+  }();
   return nsPoint(aAxes.contains(PhysicalAxis::Horizontal) ? offset.x : 0,
                  aAxes.contains(PhysicalAxis::Vertical) ? offset.y : 0);
 }
@@ -1462,11 +1506,8 @@ auto AnchorPositioningUtils::GetCombinedFragmentRects(
 
   bool isPaginated = aFrame->PresContext()->IsPaginated();
 
-  const bool applyTransform =
-      StaticPrefs::layout_css_anchor_positioning_follows_transforms_enabled() &&
-      aApplyTransform == ApplyTransform::Yes &&
-      nsLayoutUtils::IsProperAncestorFrame(aContainingBlock, aFrame) &&
-      nsLayoutUtils::IsTransformed(aFrame, aContainingBlock);
+  const bool applyTransform = aApplyTransform == ApplyTransform::Yes &&
+                              FollowsTransforms(aFrame, aContainingBlock);
 
   // Lazy getter for aFrame's page-frame ancestor, if any.
   Maybe<const nsIFrame*> maybePageFrame;

@@ -36,6 +36,8 @@
 #include "nsAppRunner.h"
 #include "nsAppShellCID.h"
 #include "nsXPCOMCIDInternal.h"
+#include "nsXPCOMCID.h"
+#include "nsISupportsPrimitives.h"
 #include "mozilla/Services.h"
 #include "jsapi.h"
 #include "js/Date.h"
@@ -50,6 +52,10 @@
 #  include <windows.h>
 #elif defined(XP_DARWIN)
 #  include <mach/mach_time.h>
+#endif
+
+#ifdef XP_MACOSX
+#  include "nsIMacDockSupport.h"
 #endif
 
 #include "mozilla/IOInterposer.h"
@@ -639,6 +645,36 @@ nsAppStartup::ExitLastWindowClosingSurvivalArea(void) {
   return NS_OK;
 }
 
+NS_IMETHODIMP
+nsAppStartup::CanQuit(const nsAString& aReason, bool* aResult) {
+  NS_ENSURE_ARG_POINTER(aResult);
+  *aResult = true;
+
+  // Early exit if we're already shutting down. mAttemptingQuit is never
+  // cleared, but every path that abandons a quit returns before Quit() sets it.
+  if (mShuttingDown || mAttemptingQuit) {
+    return NS_OK;
+  }
+
+  nsCOMPtr<nsIObserverService> obsService =
+      mozilla::services::GetObserverService();
+  nsCOMPtr<nsISupportsPRBool> cancelQuit =
+      do_CreateInstance(NS_SUPPORTS_PRBOOL_CONTRACTID);
+  if (!obsService || !cancelQuit) {
+    return NS_OK;
+  }
+
+  cancelQuit->SetData(false);
+  obsService->NotifyObservers(
+      cancelQuit, "quit-application-requested",
+      aReason.IsEmpty() ? nullptr : PromiseFlatString(aReason).get());
+
+  bool cancelled = false;
+  cancelQuit->GetData(&cancelled);
+  *aResult = !cancelled;
+  return NS_OK;
+}
+
 //
 // nsAppStartup->nsIAppStartup2
 //
@@ -1115,6 +1151,20 @@ nsAppStartup::CreateInstanceWithProfile(nsIToolkitProfile* aProfile,
     return NS_ERROR_FAILURE;
   }
 
+  nsAutoCString profileName;
+  nsresult rv = aProfile->GetName(profileName);
+  if (NS_WARN_IF(NS_FAILED(rv))) {
+    return rv;
+  }
+
+  // Build argument list: -P <profile_name> followed by any additional args
+  nsTArray<nsString> args = {u"-P"_ns, NS_ConvertUTF8toUTF16(profileName)};
+  args.AppendElements(aArgs);
+  return LaunchNewInstance(args);
+}
+
+NS_IMETHODIMP
+nsAppStartup::LaunchNewInstance(const nsTArray<nsString>& aArgs) {
   if (NS_WARN_IF(gAbsoluteArgv0Path.IsEmpty())) {
     return NS_ERROR_FAILURE;
   }
@@ -1124,6 +1174,28 @@ nsAppStartup::CreateInstanceWithProfile(nsIToolkitProfile* aProfile,
   if (NS_WARN_IF(NS_FAILED(rv))) {
     return rv;
   }
+
+#ifdef XP_MACOSX
+  // Launching the app bundle through LaunchServices gives the new instance its
+  // own launchd job, instead of the one this instance was started in. The
+  // executable is in <bundle>.app/Contents/MacOS.
+  nsCOMPtr<nsIFile> appBundle = execPath;
+  for (int i = 0; i < 3 && appBundle; i++) {
+    nsCOMPtr<nsIFile> parent;
+    appBundle->GetParent(getter_AddRefs(parent));
+    appBundle = std::move(parent);
+  }
+  nsAutoString bundleName;
+  if (appBundle && NS_SUCCEEDED(appBundle->GetLeafName(bundleName)) &&
+      StringEndsWith(bundleName, u".app"_ns)) {
+    nsCOMPtr<nsIMacDockSupport> dockSupport =
+        do_GetService("@mozilla.org/widget/macdocksupport;1", &rv);
+    if (NS_WARN_IF(NS_FAILED(rv))) {
+      return rv;
+    }
+    return dockSupport->LaunchAppBundle(appBundle, aArgs);
+  }
+#endif
 
   nsCOMPtr<nsIProcess> process = do_CreateInstance(NS_PROCESS_CONTRACTID, &rv);
   if (NS_WARN_IF(NS_FAILED(rv))) {
@@ -1135,18 +1207,7 @@ nsAppStartup::CreateInstanceWithProfile(nsIToolkitProfile* aProfile,
     return rv;
   }
 
-  nsAutoCString profileName;
-  rv = aProfile->GetName(profileName);
-  if (NS_WARN_IF(NS_FAILED(rv))) {
-    return rv;
-  }
-
-  NS_ConvertUTF8toUTF16 wideName(profileName);
-
-  // Build argument list: -P <profile_name> followed by any additional args
-  AutoTArray<const char16_t*, 2> args = {u"-P", wideName.get()};
-
-  // Add optional arguments if provided
+  nsTArray<const char16_t*> args(aArgs.Length());
   for (const auto& arg : aArgs) {
     args.AppendElement(arg.get());
   }

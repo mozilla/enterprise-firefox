@@ -101,13 +101,12 @@ class StartAndEndOffsets {
     mEndOffset = endOffset.isValid() ? endOffset.value() : MaxOffset();
   }
 
+  template <typename IntTypeInner>
+  friend std::string format_as(const StartAndEndOffsets<IntTypeInner>&);
   friend std::ostream& operator<<(
       std::ostream& aStream,
       const StartAndEndOffsets<IntType>& aStartAndEndOffsets) {
-    aStream << "{ mStartOffset=" << aStartAndEndOffsets.mStartOffset
-            << ", mEndOffset=" << aStartAndEndOffsets.mEndOffset
-            << ", Length()=" << aStartAndEndOffsets.Length() << " }";
-    return aStream;
+    return aStream << format_as(aStartAndEndOffsets);
   }
 
  private:
@@ -186,19 +185,12 @@ class OffsetAndData {
     mData.Replace(aCutStart, aCutLength, aNewString);
   }
 
+  template <typename IntTypeInner>
+  friend std::string format_as(
+      const OffsetAndData<IntTypeInner>& aOffsetAndData);
   friend std::ostream& operator<<(
       std::ostream& aStream, const OffsetAndData<IntType>& aOffsetAndData) {
-    const auto maxDataLength =
-        aOffsetAndData.mFor == OffsetAndDataFor::CompositionString
-            ? PrintStringDetail::kMaxLengthForCompositionString
-            : (aOffsetAndData.mFor == OffsetAndDataFor::SelectedString
-                   ? PrintStringDetail::kMaxLengthForSelectedString
-                   : PrintStringDetail::kMaxLengthForEditor);
-    aStream << "{ mOffset=" << aOffsetAndData.mOffset << ", mData="
-            << PrintStringDetail(aOffsetAndData.mData, maxDataLength).get()
-            << ", Length()=" << aOffsetAndData.Length()
-            << ", EndOffset()=" << aOffsetAndData.EndOffset() << " }";
-    return aStream;
+    return aStream << format_as(aOffsetAndData);
   }
 
  private:
@@ -455,6 +447,21 @@ struct InputContext final {
 #endif
            false;
   }
+
+  /**
+   * Return true if aURI is equal to mURI.  aURI should be an exposable URI,
+   * see IMEStateManager::GetExposableURL().
+   */
+  bool HasSameURI(nsIURI* aURI) const;
+
+  /**
+   * Return true if aOther requests the same thing from native IME as this.
+   * mIMEState.mOpen is compared only when IME is editable.  The other members
+   * are always compared since the parent process uses them even when IME is
+   * disabled, e.g., the HTML attributes for the input scope on Windows and for
+   * nsIDOMWindowUtils.focusedInputType.
+   */
+  bool Equals(const InputContext& aOther) const;
 
   IMEState mIMEState;
 

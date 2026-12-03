@@ -7,7 +7,6 @@ prefs = [
   "privacy.trackingprotection.content.mirror.mode=0",
   "privacy.trackingprotection.urlclassifier.disable_for_channel_classifier=false",
 ]
-tags = "condprof"
 skip-if = [
   "os == 'android'",
 ]
@@ -24,9 +23,6 @@ support-files = ["data/**"]
 ["test_channelClassifierService.js"]
 
 ["test_dbservice.js"]
-skip-if = [
-  "condprof", # Bug 1769828
-]
 
 ["test_digest256.js"]
 
@@ -39,6 +35,10 @@ tags = "remote-settings"
 ["test_hashcompleter.js"]
 
 ["test_hashcompleter_v4.js"]
+
+["test_hashcompleter_v5_ohttp.js"]
+prefs = ["security.storage.encryption.sqlite.enabled=false"]
+tags = "remote-settings"
 
 ["test_listmanager.js"]
 run-sequentially = ["true"] # fails 85% of the time in parallel

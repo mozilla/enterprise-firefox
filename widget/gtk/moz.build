@@ -18,6 +18,12 @@ with Files("*IMContextWrapper*"):
 with Files("*nsGtkKeyUtils*"):
     BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
 
+with Files("*GtkIMContextProxy*"):
+    BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
+
+with Files("*PangoAttrProxy*"):
+    BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
+
 DIRS += [
     "/third_party/gbm/libgbm",
 ]
@@ -74,6 +80,7 @@ UNIFIED_SOURCES += [
     "GfxInfo.cpp",
     "GSettings.cpp",
     "GtkCompositorWidget.cpp",
+    "GtkIMContextProxy.cpp",
     "GtkWidgets.cpp",
     "IMContextWrapper.cpp",
     "InProcessGtkCompositorWidget.cpp",
@@ -103,6 +110,7 @@ UNIFIED_SOURCES += [
     "nsToolkit.cpp",
     "nsUserIdleServiceGTK.cpp",
     "nsWidgetFactory.cpp",
+    "PangoAttrProxy.cpp",
     "ScreenHelperGTK.cpp",
     "SHMBufSurface.cpp",
     "TaskbarProgress.cpp",
@@ -158,11 +166,11 @@ if CONFIG["MOZ_X11"]:
         "nsShmImage.cpp",
         "RetrievalContextX11.cpp",
         "WindowSurfaceX11.cpp",
-        "WindowSurfaceX11Image.cpp",
         "WindowSurfaceX11SHM.cpp",
     ]
     SOURCES += [
         "nsWindowX11.cpp",  # conflicts with X11 headers
+        "WindowSurfaceX11Image.cpp",  # conflicts with X11 headers
     ]
     SOURCE_HEADERS += [
         "nsShmImage.h",
@@ -210,8 +218,6 @@ if not CONFIG["MOZ_SYSTEM_LIBDRM"]:
         "/third_party/drm/drm/include/libdrm",
     ]
 
-DEFINES["CAIRO_GFX"] = True
-
 DEFINES["MOZ_APP_NAME"] = '"%s"' % CONFIG["MOZ_APP_NAME"]
 
 CFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
@@ -248,6 +254,7 @@ COMPILE_FLAGS["WARNINGS_CXXFLAGS"] += ["-Werror=switch"]
 
 SOURCE_HEADERS += [
     "AsyncClipboardRequest.h",
+    "GtkIMContextProxy.h",
     "GtkWidgets.h",
     "IMContextWrapper.h",
     "MPRISInterfaceDescription.h",
@@ -274,6 +281,7 @@ SOURCE_HEADERS += [
     "nsUserIdleServiceGTK.h",
     "nsWidgetFactory.h",
     "nsWindow.h",
+    "PangoAttrProxy.h",
     "ScreenHelperGTK.h",
     "TaskbarProgress.h",
     "WakeLockListener.h",

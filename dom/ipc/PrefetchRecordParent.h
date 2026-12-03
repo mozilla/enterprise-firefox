@@ -27,6 +27,8 @@
 
 class nsIPrincipal;
 
+class nsINetworkInterceptController;
+
 namespace mozilla::dom {
 
 class WindowGlobalParent;
@@ -80,6 +82,9 @@ class PrefetchRecordParent final : public PPrefetchRecordParent,
   const nsTArray<Maybe<nsString>>& Tags() const { return mTags; }
   const nsString& NoVarySearchHint() const { return mNoVarySearchHint; }
   bool IsEligibleForPrefetch() const { return mIsEligibleForPrefetch; }
+  bool FinalResponseHadNetworkTransfer() const {
+    return mFinalResponseHadNetworkTransfer;
+  }
 
   // (https://wicg.github.io/nav-speculation/prefetch.html#prefetch-record-cancel-and-discard).
   mozilla::ipc::IPCResult RecvCancel();
@@ -130,7 +135,7 @@ class PrefetchRecordParent final : public PPrefetchRecordParent,
   bool IsReferrerPolicySufficientlyStrict() const;
   void ReleaseCacheToken();
   bool MatchesNoVarySearchHint(nsIURI* aURL) const;
-  void AccumulateTransferSize(nsIRequest* aRequest);
+  uint64_t AccumulateTransferSize(nsIRequest* aRequest);
   void RecordDataUsage();
 
   // Prefetch record fields:
@@ -146,6 +151,10 @@ class PrefetchRecordParent final : public PPrefetchRecordParent,
   // Keeps the response's HTTP cache entry alive so activation can be served
   // from it; no-store responses would otherwise be purged as expired.
   nsCOMPtr<nsISupports> mCacheToken;
+  // Lazily built on the first nsINetworkInterceptController request: lets
+  // the HTTP channel ask the service worker layer whether to intercept the
+  // prefetch, so the controlling SW's fetch handler sees prefetch requests.
+  nsCOMPtr<nsINetworkInterceptController> mInterceptController;
   // Releases mCacheToken once the record expires.
   nsCOMPtr<nsITimer> mExpiryTimer;
   nsTArray<ExchangeRecord> mRedirectChain;
@@ -165,6 +174,7 @@ class PrefetchRecordParent final : public PPrefetchRecordParent,
 
   // On-the-wire bytes, summed over the redirect chain.
   uint64_t mTransferSize = 0;
+  bool mFinalResponseHadNetworkTransfer = false;
 
  protected:
   ~PrefetchRecordParent() = default;

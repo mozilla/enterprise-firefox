@@ -21,9 +21,16 @@ task-defaults:
         docker-image: {in-tree: android-build}
         env:
             MOZCONFIG: mobile/android/config/mozconfigs/android-arm/nightly-android-lints
+            MOZ_GRADLE_MAX_HEAP: 16g
             MOZ_OBJDIR: obj-firefox
             PERFHERDER_EXTRA_OPTIONS: android-lints
             TINDERBOX_OUTPUT: '1'
+            # The code review bot indexes issues from the whole codebase on
+            # these projects, so report warnings without failing on them.
+            MOZLINT_WARNINGS:
+                by-project:
+                    (autoland|mozilla-central|try|firefox-crb): soft
+                    default: ""
         max-run-time: 3600
         artifacts:
             - type: file
@@ -59,6 +66,11 @@ task-defaults:
     run:
         using: run-task
         tooltool-downloads: internal  # For internal toolchains.
+    task-context:
+        from-parameters:
+            project: project
+        substitution-fields:
+            - worker.env.MOZLINT_WARNINGS
     fetches:
         toolchain:
             # Aliases aren't allowed for toolchains installed by fetch.
@@ -95,6 +107,7 @@ lints:
         files-changed:
             # Source files and resources.
             - 'dom/media/systemservices/android_video_capture/java/src/**'
+            - 'mobile/android/android-components/components/tooling/lint/**'
             - 'mobile/android/android-components/plugins/**'
             - 'mobile/android/annotations/**'
             - 'mobile/android/examples/messaging_example/app/**'
@@ -114,6 +127,7 @@ lints:
             - 'gradle/**'
             - 'gradlew'
             - 'gradlew.bat'
+            - 'mobile/android/lint.xml'
             - 'mobile/android/shared-settings.gradle'
             - 'mobile/android/android-components/.buildconfig.yml'
             - 'mobile/android/android-components/.config.yml'
@@ -176,7 +190,7 @@ fenix:
             - 'mobile/android/config/**'
             - 'mobile/android/gradle.configure'
             - 'mobile/android/**/moz.build'
-            - 'mobile/android/shared-lint.xml'
+            - 'mobile/android/lint.xml'
             - 'mobile/android/gradle.py'
             - 'mobile/android/mach_commands.py'
             # Other misc lint related files.
@@ -225,7 +239,7 @@ focus:
             - 'mobile/android/config/**'
             - 'mobile/android/gradle.configure'
             - 'mobile/android/**/moz.build'
-            - 'mobile/android/shared-lint.xml'
+            - 'mobile/android/lint.xml'
             - 'mobile/android/gradle.py'
             - 'mobile/android/mach_commands.py'
             # Other misc lint related files.
@@ -233,6 +247,49 @@ focus:
             - 'tools/lint/android/**'
             - 'tools/lint/android-focus.yml'
             - 'tools/lint/mach_commands.py'
+
+fenix-variants:
+    description: Android lint for every Fenix build variant
+    always-target: false
+    run-on-projects: [mozilla-central]
+    attributes:
+        code-review: false
+    treeherder:
+        symbol: android(fenix-variant-lints)
+        tier: 2
+    worker:
+        env:
+            MOZ_GRADLE_MAX_HEAP: 24g
+    run:
+        command: >
+            ln -s $MOZ_FETCHES_DIR/android-gradle-dependencies $GECKO_PATH &&
+            ln -s $MOZ_FETCHES_DIR/android-sdk-linux $GECKO_PATH &&
+            ln -s $MOZ_FETCHES_DIR/node $GECKO_PATH &&
+            cd $GECKO_PATH &&
+            ./mach --log-no-times build pre-export export &&
+            ./mach --log-no-times lint -f treeherder -f json:/builds/worker/mozlint.json
+            --linter android-fenix --all-variants
+            *
+
+focus-variants:
+    description: Android lint for every Focus build variant
+    always-target: false
+    run-on-projects: [mozilla-central]
+    attributes:
+        code-review: false
+    treeherder:
+        symbol: android(focus-variant-lints)
+        tier: 2
+    run:
+        command: >
+            ln -s $MOZ_FETCHES_DIR/android-gradle-dependencies $GECKO_PATH &&
+            ln -s $MOZ_FETCHES_DIR/android-sdk-linux $GECKO_PATH &&
+            ln -s $MOZ_FETCHES_DIR/node $GECKO_PATH &&
+            cd $GECKO_PATH &&
+            ./mach --log-no-times build pre-export export &&
+            ./mach --log-no-times lint -f treeherder -f json:/builds/worker/mozlint.json
+            --linter android-focus --all-variants
+            *
 
 android-components:
     treeherder:
@@ -260,6 +317,7 @@ android-components:
             - 'gradle/**'
             - 'gradlew'
             - 'gradlew.bat'
+            - 'mobile/android/lint.xml'
             - 'mobile/android/shared-settings.gradle'
             - 'mobile/android/annotations/build.gradle'
             - 'mobile/android/geckoview/build.gradle'

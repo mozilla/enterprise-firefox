@@ -6,16 +6,9 @@
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <androidx.preference.Preference
-        android:key="@string/pref_key_sign_in"
-        android:layout="@layout/sign_in_preference"
-        android:summary="@string/preferences_sign_in_description"
-        android:title="@string/preferences_sign_in"
-        app:allowDividerBelow="false" />
-
     <androidx.preference.PreferenceCategory
         android:key="@string/pref_key_account_category"
-        android:title="@string/preferences_category_account"
+        android:title="@string/preferences_account_and_sync_settings"
         app:isPreferenceVisible="false"
         android:layout="@layout/preference_category_no_icon_style">
 
@@ -28,6 +21,12 @@
         <org.mozilla.fenix.settings.account.AccountPreference
             android:icon="@drawable/mozac_ic_avatar_circle_24"
             android:key="@string/pref_key_account" />
+
+        <org.mozilla.fenix.settings.account.AccountErrorPreference
+            android:key="@string/pref_key_account_error_card_auth"
+            android:visible="false"
+            app:allowDividerAbove="false"
+            app:iconSpaceReserved="false" />
 
         <org.mozilla.fenix.settings.account.AccountAuthErrorPreference
             android:icon="@drawable/ic_account_warning"
@@ -98,7 +97,6 @@
         <androidx.preference.Preference
             android:key="@string/pref_key_page_summaries"
             app:iconSpaceReserved="false"
-            app:isPreferenceVisible="false"
             android:title="@string/preferences_page_summaries" />
 
         <androidx.preference.Preference

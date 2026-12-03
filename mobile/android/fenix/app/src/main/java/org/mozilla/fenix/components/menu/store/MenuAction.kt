@@ -54,6 +54,15 @@ sealed class MenuAction : MenuEvent {
     /** [MenuAction] dispatched when default browser menu banner is dismissed. */
     data object DefaultBrowserMenuBannerDismissed : MenuAction()
 
+    /** [MenuAction] dispatched when a newly opened menu shows the customize menu banner. */
+    data object CustomizeMenuBannerShown : MenuAction()
+
+    /** [MenuAction] dispatched when the customize menu banner is clicked. */
+    data object CustomizeMenuBannerClicked : MenuAction()
+
+    /** [MenuAction] dispatched when the customize menu banner is dismissed. */
+    data object CustomizeMenuBannerDismissed : MenuAction()
+
     /**
      * [MenuAction] dispatched when an addon is to be installed.
      *
@@ -182,13 +191,6 @@ sealed class MenuAction : MenuEvent {
 
         /** [Navigate] action dispatched when opening the tab group flow. */
         data class OpenTabGroupFlow(val entryPoint: TabGroupFlowEntryPoint) : Navigate()
-
-        /**
-         * [Navigate] action dispatched when navigating to save a site to a collection.
-         *
-         * @property hasCollection Whether or not there are any existing tab collections.
-         */
-        data class SaveToCollection(val hasCollection: Boolean) : Navigate()
 
         /** [Navigate] action dispatched when navigating to translations dialog. */
         data object Translate : Navigate()

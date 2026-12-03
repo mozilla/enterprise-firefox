@@ -237,11 +237,8 @@ toolkit/components/backgroundtasks/BackgroundTasksUtils.sys.mjs
 toolkit/components/backgroundtasks/dbg-actors.js
 toolkit/components/crashes/CrashService.sys.mjs
 toolkit/components/crashes/RemoteSettingsCrashPull.sys.mjs
-toolkit/components/crashmonitor/CrashMonitor.sys.mjs
-toolkit/components/crashmonitor/nsCrashMonitor.sys.mjs
 toolkit/components/credentialmanagement/CredentialChooserService.sys.mjs
 toolkit/components/credentialmanagement/IdentityCredentialPromptService.sys.mjs
-toolkit/components/ctypes/ctypes.sys.mjs
 toolkit/components/dap/DAPIncrementality.sys.mjs
 toolkit/components/dap/DAPReportController.sys.mjs
 toolkit/components/dap/DAPSender.sys.mjs
@@ -354,7 +351,6 @@ toolkit/components/passwordmgr/LoginCSVImport.sys.mjs
 toolkit/components/passwordmgr/LoginExport.sys.mjs
 toolkit/components/passwordmgr/LoginHelper.sys.mjs
 toolkit/components/passwordmgr/LoginInfo.sys.mjs
-toolkit/components/passwordmgr/LoginManager.shared.sys.mjs
 toolkit/components/passwordmgr/LoginManager.sys.mjs
 toolkit/components/passwordmgr/LoginManagerAuthPrompter.sys.mjs
 toolkit/components/passwordmgr/LoginManagerChild.sys.mjs
@@ -451,13 +447,6 @@ toolkit/components/thumbnails/PageThumbUtils.sys.mjs
 toolkit/components/thumbnails/PageThumbs.sys.mjs
 toolkit/components/thumbnails/PageThumbs.worker.js
 toolkit/components/thumbnails/PageThumbsStorageService.sys.mjs
-toolkit/components/timermanager/UpdateTimerManager.sys.mjs
-toolkit/components/tooltiptext/TooltipTextProvider.sys.mjs
-toolkit/components/url-classifier/SafeBrowsing.sys.mjs
-toolkit/components/url-classifier/UrlClassifierHashCompleter.sys.mjs
-toolkit/components/url-classifier/UrlClassifierLib.sys.mjs
-toolkit/components/url-classifier/UrlClassifierListManager.sys.mjs
-toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs
 toolkit/components/urlformatter/URLFormatter.sys.mjs
 toolkit/components/utils/ClientEnvironment.sys.mjs
 toolkit/components/utils/FilterExpressions.sys.mjs

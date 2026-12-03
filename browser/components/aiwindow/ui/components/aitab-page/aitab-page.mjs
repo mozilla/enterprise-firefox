@@ -233,6 +233,7 @@ export class AITabPage extends MozLitElement {
       <aitab-header
         data-aitab-component=${componentTypeName(header)}
         .createdAt=${this.page?.createdAtLabel ?? ""}
+        .editable=${this.page?.editable ?? true}
         .title=${header.title ?? ""}
         .subhead=${header.subhead ?? ""}
         .references=${header.references?.items ?? []}
@@ -267,6 +268,8 @@ export class AITabPage extends MozLitElement {
       .heading=${textBlock.lead ?? ""}
       .paragraphs=${textBlock.paragraphs ?? []}
       .references=${textBlock.references ?? []}
+      .image=${textBlock.image ?? null}
+      image-position=${textBlock.image_position ?? "left"}
     ></aitab-text-block>`;
 
     return this.#renderBlock(textBlock, markup);

@@ -8,19 +8,12 @@
   Services.scriptloader.loadSubScript("chrome://browser/content/browser-init.js", this);
   Services.scriptloader.loadSubScript("chrome://global/content/contentAreaUtils.js", this);
   Services.scriptloader.loadSubScript("chrome://browser/content/browser-captivePortal.js", this);
-  if (AppConstants.MOZ_DATA_REPORTING) {
-    Services.scriptloader.loadSubScript("chrome://browser/content/browser-data-submission-info-bar.js", this);
-  }
-  if (!AppConstants.MOZILLA_OFFICIAL) {
-    Services.scriptloader.loadSubScript("chrome://browser/content/browser-development-helpers.js", this);
-  }
   Services.scriptloader.loadSubScript("chrome://browser/content/browser-pageActions.js", this);
   Services.scriptloader.loadSubScript("chrome://browser/content/sidebar/browser-sidebar.js", this);
   Services.scriptloader.loadSubScript("chrome://browser/content/browser-customtitlebar.js", this);
   Services.scriptloader.loadSubScript("chrome://browser/content/browser-unified-extensions.js", this);
   ChromeUtils.importESModule("chrome://browser/content/tabbrowser/address-footer.mjs", { global: "current" });
   ChromeUtils.importESModule("chrome://browser/content/tabbrowser/tab.mjs", { global: "current" });
-  Services.scriptloader.loadSubScript("chrome://browser/content/tabbrowser/tab-context-menu.js", this);
   ChromeUtils.importESModule("chrome://browser/content/tabbrowser/tabgroup.mjs", { global: "current" });
   ChromeUtils.importESModule("chrome://browser/content/tabbrowser/tabgroup-menu.mjs", { global: "current" });
   ChromeUtils.importESModule("chrome://browser/content/tabbrowser/tabnote-menu.mjs", { global: "current" });

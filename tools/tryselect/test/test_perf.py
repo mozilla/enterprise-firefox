@@ -3,6 +3,7 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import contextlib
+import json
 import os
 import pathlib
 from unittest import mock
@@ -1221,6 +1222,14 @@ def test_full_run(options, call_counts, log_ind, expected_log_message):
         assert srt.call_count == call_counts[5]
         assert perf_print.call_args_list[log_ind][0][0] == expected_log_message
 
+        base_revision = options.get("cached_revision", "revision")
+        new_commit_message = ptt.call_args[0][1]
+        has_base_push = not (options.get("dry_run") or options.get("single_run"))
+        assert (
+            f"\n\nPerf base revision={base_revision}\nPerf framework="
+            in new_commit_message
+        ) == has_base_push
+
 
 @pytest.mark.parametrize(
     "options, call_counts, log_ind, expected_log_message",
@@ -1346,6 +1355,50 @@ def test_full_run_lando(
         assert ccr.call_count == call_counts[4]
         assert srt.call_count == call_counts[5]
         assert perf_print.call_args_list[log_ind][0][0] == expected_log_message
+        assert ptt.call_args[0][1].endswith(
+            "\n\nPerf base lando job=lando-test/42\nPerf framework=1"
+        )
+
+
+@pytest.mark.parametrize(
+    "push_info, push_to_vcs, expected",
+    [
+        ({}, True, ""),
+        ({}, False, ""),
+        (
+            {"base_revision": "2b04563b5", "framework": 13},
+            True,
+            "\n\nPerf base revision=2b04563b5\nPerf framework=13",
+        ),
+        (
+            {"base_lando_commit_id": 42, "lando_instance": "lando-test"},
+            True,
+            "",
+        ),
+        (
+            {
+                "base_lando_commit_id": 42,
+                "lando_instance": "lando-test",
+                "framework": 1,
+            },
+            False,
+            "\n\nPerf base lando job=lando-test/42\nPerf framework=1",
+        ),
+        # With a cached base push, nothing was pushed yet to learn the instance from.
+        (
+            {"base_lando_commit_id": 42, "framework": 1},
+            False,
+            "\n\nPerf base lando job=lando-current/42\nPerf framework=1",
+        ),
+        ({"base_revision": "2b04563b5"}, False, ""),
+    ],
+)
+def test_get_base_push_info(push_info, push_to_vcs, expected):
+    with mock.patch(
+        "tryselect.selectors.perf.PerfParser.determine_lando_instance",
+        return_value="lando-current",
+    ), mock.patch.object(PerfParser, "push_info", PerfPushInfo(**push_info)):
+        assert PerfParser.get_base_push_info(push_to_vcs) == expected
 
 
 @pytest.mark.parametrize(
@@ -1776,38 +1829,6 @@ def test_show_all_unions_multiple_queries():
         assert perf_push_to_try_mock.call_args.args[0] == {"task-a", "task-b"}
 
 
-@pytest.mark.parametrize(
-    "try_config, selected_tasks, expected_try_config",
-    [
-        (
-            {"use-artifact-builds": True, "disable-pgo": True},
-            ["some-android-task"],
-            {"use-artifact-builds": False},
-        ),
-        (
-            {"use-artifact-builds": True},
-            ["some-desktop-task"],
-            {"use-artifact-builds": True},
-        ),
-        (
-            {"use-artifact-builds": False},
-            ["some-android-task"],
-            {"use-artifact-builds": False},
-        ),
-        (
-            {"use-artifact-builds": True, "disable-pgo": True},
-            ["some-desktop-task", "some-android-task"],
-            {"use-artifact-builds": False},
-        ),
-    ],
-)
-def test_artifact_mode_autodisable(try_config, selected_tasks, expected_try_config):
-    PerfParser.setup_try_config({"try_task_config": try_config}, [], selected_tasks)
-    assert (
-        try_config["use-artifact-builds"] == expected_try_config["use-artifact-builds"]
-    )
-
-
 def test_build_category_description():
     base_cmd = ["--preview", '-t "{+f}"']
 
@@ -2022,6 +2043,156 @@ def test_category_default_rebuild(
             task_config = (actual_try_config or {}).get("try_task_config", {})
             actual_rebuild = task_config.get("rebuild", 1)
             assert actual_rebuild == expected_rebuild
+
+
+def test_worker_override_argument():
+    parser = PerfParser()
+    args = parser.parse_args([
+        "--worker-override",
+        "t-linux-netperf-1804=releng-hardware/test-pool",
+    ])
+    assert args.worker_overrides == ["t-linux-netperf-1804=releng-hardware/test-pool"]
+
+    with mock.patch(
+        "gecko_taskgraph.util.workertypes.get_worker_type",
+        return_value=("releng-hardware", "gecko-t-linux-netperf-1804"),
+    ):
+        try_config = parser.task_configs["worker-overrides"].try_config(**vars(args))
+    assert try_config == {
+        "worker-overrides": {
+            "t-linux-netperf-1804": "releng-hardware/test-pool",
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "worker_types, expected_tasks",
+    [
+        ([], ["task-netperf", "task-talos"]),
+        (["t-linux-netperf-1804"], ["task-netperf"]),
+    ],
+)
+def test_worker_type_filters_perf_tasks(tmp_path, worker_types, expected_tasks):
+    (tmp_path / "full_task_set").write_text(
+        json.dumps({
+            "task-netperf": {"task": {"workerType": "t-linux-netperf-1804"}},
+            "task-talos": {"task": {"workerType": "t-linux-talos-1804"}},
+        })
+    )
+    try_config_params = {"try_task_config": {}}
+    if worker_types:
+        try_config_params["try_task_config"]["worker-types"] = worker_types
+
+    with mock.patch("tryselect.selectors.perf.PerfParser.perf_push_to_try"), mock.patch(
+        "tryselect.selectors.perf.fzf_bootstrap"
+    ), mock.patch(
+        "tryselect.selectors.perf.setup_tasks_for_fzf",
+        return_value=(["task-netperf", "task-talos"], str(tmp_path)),
+    ), mock.patch(
+        "tryselect.selectors.perf.PerfParser.get_tasks", return_value=[]
+    ) as get_tasks:
+        run(show_all=True, try_config_params=try_config_params)
+
+    assert list(get_tasks.call_args[0][3]) == expected_tasks
+
+
+def test_worker_type_without_matching_tasks(tmp_path):
+    (tmp_path / "full_task_set").write_text(
+        json.dumps({"task-talos": {"task": {"workerType": "t-linux-talos-1804"}}})
+    )
+    with mock.patch(
+        "tryselect.selectors.perf.PerfParser.perf_push_to_try"
+    ) as push, mock.patch("tryselect.selectors.perf.fzf_bootstrap"), mock.patch(
+        "tryselect.selectors.perf.setup_tasks_for_fzf",
+        return_value=(["task-talos"], str(tmp_path)),
+    ), mock.patch("tryselect.selectors.perf.PerfParser.get_tasks") as get_tasks:
+        run(
+            show_all=True,
+            try_config_params={"try_task_config": {"worker-types": ["other-worker"]}},
+        )
+
+    assert get_tasks.call_count == 0
+    assert push.call_count == 0
+
+
+def test_worker_override_new_only_argument():
+    args = PerfParser().parse_args([
+        "--worker-override",
+        "t-linux-talos-1804=releng-hardware/talos-pool",
+        "--worker-override-new-only",
+        "t-linux-netperf-1804=releng-hardware/test-pool",
+    ])
+    assert args.worker_overrides == [
+        "t-linux-talos-1804=releng-hardware/talos-pool",
+        "t-linux-netperf-1804=releng-hardware/test-pool",
+    ]
+    assert args.worker_override_new_only == [
+        "t-linux-netperf-1804=releng-hardware/test-pool"
+    ]
+
+
+@pytest.mark.parametrize(
+    "overrides, new_only, expected_base_overrides, expected_cache_calls",
+    [
+        ({}, [], None, 1),
+        (
+            {"t-linux-netperf-1804": "test-pool"},
+            [],
+            {"t-linux-netperf-1804": "test-pool"},
+            0,
+        ),
+        (
+            {"t-linux-netperf-1804": "test-pool"},
+            ["t-linux-netperf-1804=test-pool"],
+            None,
+            0,
+        ),
+        (
+            {"t-linux-netperf-1804": "test-pool", "t-linux-talos-1804": "talos-pool"},
+            ["t-linux-netperf-1804=test-pool"],
+            {"t-linux-talos-1804": "talos-pool"},
+            0,
+        ),
+    ],
+)
+def test_worker_override_new_only(
+    overrides, new_only, expected_base_overrides, expected_cache_calls
+):
+    task_config = {"worker-overrides": dict(overrides)} if overrides else {}
+    with mock.patch("tryselect.selectors.perf.get_repository_object"), mock.patch(
+        "tryselect.selectors.perf.PerfParser.get_revisions_to_run",
+        return_value=("base", "new"),
+    ), mock.patch(
+        "tryselect.selectors.perf.PerfParser.check_cached_revision", return_value=None
+    ) as check_cache, mock.patch(
+        "tryselect.selectors.perf.PerfParser.save_revision_treeherder"
+    ) as save_cache, mock.patch(
+        "tryselect.selectors.perf.push_to_try",
+        return_value={"lando_instance": "lando", "lando_job_id": 1},
+    ), mock.patch("tryselect.selectors.perf.generate_try_task_config") as gttc:
+        PerfParser.perf_push_to_try(
+            ["task"],
+            [],
+            [],
+            {"try_task_config": task_config},
+            False,
+            False,
+            [],
+            "BasePerfComparator",
+            [],
+            None,
+            False,
+            None,
+            new_only,
+        )
+
+    base_config, new_config = (
+        call.kwargs["params"]["try_task_config"] for call in gttc.call_args_list
+    )
+    assert new_config.get("worker-overrides") == (overrides or None)
+    assert base_config.get("worker-overrides") == expected_base_overrides
+    assert check_cache.call_count == expected_cache_calls
+    assert save_cache.call_count == expected_cache_calls
 
 
 if __name__ == "__main__":

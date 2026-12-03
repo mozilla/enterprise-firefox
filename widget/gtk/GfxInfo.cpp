@@ -39,6 +39,7 @@
 #include "prenv.h"
 
 #ifdef MOZ_WAYLAND
+#  include "DMABufFormats.h"
 #  include "nsWaylandDisplay.h"
 #endif
 
@@ -1276,6 +1277,17 @@ const nsTArray<RefPtr<GfxDriverInfo>>& GfxInfo::GetGfxDriverInfo() {
         "");
 #endif
 
+    // Bug 2076178: Mutter imports NV12/P010 chroma as GR88/GR1616, which
+    // NVIDIA EGL rejects. Use WebRender's RGB fallback until this is fixed.
+    // Lift this block for fixed Mutter versions once they can be identified.
+    APPEND_TO_DRIVER_BLOCKLIST_EXT(
+        OperatingSystem::Linux, ScreenSizeStatus::All, BatteryStatus::All,
+        WindowProtocol::Wayland, DriverVendor::NonMesaAll,
+        DeviceFamily::NvidiaAll,
+        nsIGfxInfo::FEATURE_DMABUF_YUV_DIRECT_COMPOSITION,
+        nsIGfxInfo::FEATURE_BLOCKED_DEVICE, DRIVER_COMPARISON_IGNORED,
+        V(0, 0, 0, 0), "FEATURE_FAILURE_BUG_2076178", "");
+
     ////////////////////////////////////
     // FEATURE_HARDWARE_VIDEO_DECODING
     APPEND_TO_DRIVER_BLOCKLIST_EXT(
@@ -1365,15 +1377,20 @@ const nsTArray<RefPtr<GfxDriverInfo>>& GfxInfo::GetGfxDriverInfo() {
     // active.
     bool nativeCompositorRequired = false;
 #ifdef MOZ_WAYLAND
-    hdrEnabled = GdkIsWaylandDisplay() &&
-                 ((WaylandDisplayGet()->IsHDREnabled() &&
-                   WaylandDisplayGet()->GetFractionalScaleManager() &&
-                   StaticPrefs::gfx_color_management_hdr()) ||
-                  StaticPrefs::gfx_color_management_hdr_force_enabled());
-    nativeCompositorRequired =
-        GdkIsWaylandDisplay() &&
-        (StaticPrefs::layers_gpu_process_enabled_AtStartup() ||
-         StaticPrefs::layers_gpu_process_force_enabled_AtStartup());
+    if (GdkIsWaylandDisplay()) {
+      const auto formats = WaylandDisplayGet()->GetDMABufFormats();
+      hdrEnabled = formats && formats->GetDMABufFeedback() &&
+                   formats->GetFormat(GBM_FORMAT_NV12) &&
+                   formats->GetFormat(GBM_FORMAT_P010) &&
+                   formats->GetFormat(GBM_FORMAT_ABGR2101010) &&
+                   ((WaylandDisplayGet()->IsHDREnabled() &&
+                     WaylandDisplayGet()->GetFractionalScaleManager() &&
+                     StaticPrefs::gfx_color_management_hdr()) ||
+                    StaticPrefs::gfx_color_management_hdr_force_enabled());
+      nativeCompositorRequired =
+          StaticPrefs::layers_gpu_process_enabled_AtStartup() ||
+          StaticPrefs::layers_gpu_process_force_enabled_AtStartup();
+    }
 #endif
     if (!hdrEnabled) {
       APPEND_TO_DRIVER_BLOCKLIST(OperatingSystem::Linux, DeviceFamily::All,
@@ -1413,8 +1430,8 @@ const nsTArray<RefPtr<GfxDriverInfo>>& GfxInfo::GetGfxDriverInfo() {
         OperatingSystem::Linux, ScreenSizeStatus::All, BatteryStatus::All,
         WindowProtocol::All, DriverVendor::MesaAll, DeviceFamily::All,
         nsIGfxInfo::FEATURE_WEBGPU, nsIGfxInfo::FEATURE_BLOCKED_DRIVER_VERSION,
-        DRIVER_LESS_THAN, V(25, 0, 4, 0),
-        "FEATURE_FAILURE_WEBGPU_MESA_BUG_1979007", "Mesa 25.0.4");
+        DRIVER_LESS_THAN, V(26, 0, 1, 0), "FEATURE_FAILURE_WEBGPU_OLD_MESA",
+        "Mesa 26.0.1");
 
     ////////////////////////////////////
 

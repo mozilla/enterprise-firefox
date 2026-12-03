@@ -40,11 +40,6 @@ virtual-list {
   grid-column: 1 / -1;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-columns: minmax(0, 1fr);
-
-  .top-padding,
-  .bottom-padding {
-    grid-column: 1 / -1;
-  }
 }
 
 .bookmark-separator {
@@ -113,10 +108,6 @@ details summary,
     background-size: contain;
     background-repeat: no-repeat;
     flex-shrink: 0;
-  }
-
-  @media not -moz-pref("browser.nova.enabled") {
-    border-radius: var(--border-radius-small);
   }
 }
 
@@ -190,9 +181,5 @@ sidebar-bookmark-row {
   &:focus-visible {
     outline: var(--focus-outline);
     outline-offset: var(--focus-outline-inset);
-  }
-
-  @media not -moz-pref("browser.nova.enabled") {
-    border-radius: var(--border-radius-medium);
   }
 }

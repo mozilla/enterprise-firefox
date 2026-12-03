@@ -975,7 +975,7 @@ class AppMenuHelper extends MenuHelper {
   menuDescription = "AppMenu";
 
   get reportBrokenSite() {
-    return this.getViewNode("appMenu_help_reportBrokenSite");
+    return this.getViewNode("appMenu-report-broken-site-button");
   }
 
   get popup() {
@@ -984,11 +984,6 @@ class AppMenuHelper extends MenuHelper {
 
   async open() {
     await new CustomizableUITestUtils(this.win).openMainMenu();
-    // Report Broken Site lives in the Help and Report subview.
-    const helpView = this.getViewNode("PanelUI-helpView");
-    const shownPromise = BrowserTestUtils.waitForEvent(helpView, "ViewShown");
-    this.getViewNode("appMenu-help-button2").click();
-    await shownPromise;
   }
 
   async close() {
@@ -1108,6 +1103,49 @@ class ProtectionsPanelHelper extends MenuHelper {
   }
 }
 
+class TrustPanelHelper extends MenuHelper {
+  menuDescription = "Trust Panel";
+
+  get reportBrokenSite() {
+    return this.win.document.getElementById(
+      "trustpanel-report-broken-site-button"
+    );
+  }
+
+  get popup() {
+    return this.win.document.getElementById("trustpanel-popup");
+  }
+
+  async open() {
+    const promise = waitForEvent(
+      this.win,
+      "popupshown",
+      true,
+      e => e.target.id == "trustpanel-popup",
+      `opening Report Broken Site on ${this.menuDescription} and waiting for it to show`
+    );
+    this.win.gTrustPanelHandler.showPopup();
+    await promise;
+
+    // The report row is in the "Fix site issue" subview.
+    const view = this.win.document.getElementById("trustpanel-siteIssueView");
+    const shown = BrowserTestUtils.waitForEvent(view, "ViewShown");
+    this.win.document
+      .getElementById("trustpanel-fix-site-issue-button")
+      .doCommand();
+    await shown;
+  }
+
+  async close() {
+    if (this.opened) {
+      const popup = this.popup;
+      const promise = BrowserTestUtils.waitForPopupEvent(popup, "hidden");
+      PanelMultiView.hidePopup(popup, false);
+      await promise;
+    }
+  }
+}
+
 function AppMenu(win = window) {
   return new AppMenuHelper(win);
 }
@@ -1118,6 +1156,10 @@ function HelpMenu(win = window) {
 
 function ProtectionsPanel(win = window) {
   return new ProtectionsPanelHelper(win);
+}
+
+function TrustPanel(win = window) {
+  return new TrustPanelHelper(win);
 }
 
 function filterFrameworkDetectorFails(ping, expected) {

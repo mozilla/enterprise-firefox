@@ -16,7 +16,6 @@ const LLAMA_SMOKE_OPTIONS = {
   modelId: "Mozilla/test-llama",
   modelFile: "TinyStories-656K.Q8_0.gguf",
   modelRevision: "main",
-  numContext: 256,
 };
 
 const LLAMA_SMOKE_GREEDY = [{ type: "top-k", topK: 1 }, { type: "dist" }];
@@ -155,6 +154,18 @@ async function llama_crash() {
     } catch (err) {
       sawCrash = true;
       info(`failed with error ${err.message}`);
+
+      const crashed = engineRunEvents().at(-1);
+      Assert.equal(
+        crashed.outcome,
+        "error",
+        "A run its process died under failed"
+      );
+      Assert.equal(
+        crashed.error,
+        "InferenceProcessCrash",
+        "The failure is recorded as a process crash"
+      );
 
       let [subject, data] = await contentShutdown;
 
@@ -387,7 +398,6 @@ add_task(async function test_ml_smoke_test_llama_sequential_runs() {
         modelFile: "TinyStories-656K.Q8_0.gguf",
         modelRevision: "main",
         backend: "llama.cpp",
-        numContext: 128,
       });
 
       const request = {
@@ -418,15 +428,17 @@ add_task(async function test_ml_smoke_test_llama_overlap_guard() {
         modelFile: "TinyStories-656K.Q8_0.gguf",
         modelRevision: "main",
         backend: "llama.cpp",
-        numContext: 128,
       });
 
+      // The guard only rejects while the first generation still runs, and the
+      // model ends its story within a few ms unless it ignores end of text.
       const request = {
         prompt: [
           { role: "system", content: "blah" },
           { role: "user", content: "Once upon a time there was" },
         ],
-        nPredict: 128,
+        nPredict: 512,
+        stopOnEndOfGenerationTokens: false,
       };
 
       const results = await Promise.allSettled([
@@ -462,7 +474,6 @@ add_task(
           modelFile: "TinyStories-656K.Q8_0.gguf",
           modelRevision: "main",
           backend: "llama.cpp",
-          numContext: 256,
         });
 
         const request = {
@@ -495,8 +506,7 @@ add_task(
   }
 );
 
-// An abandoned run is still recorded as run_inference_success_flow, so
-// engine_run has to report it too.
+// An abandoned run is recorded once the engine settles it.
 add_task(
   async function test_ml_smoke_test_llama_abandoned_records_engine_run() {
     await runOnBothInferenceProcesses(async () => {
@@ -508,7 +518,6 @@ add_task(
           modelFile: "TinyStories-656K.Q8_0.gguf",
           modelRevision: "main",
           backend: "llama.cpp",
-          numContext: 256,
         });
 
         const request = {
@@ -525,13 +534,6 @@ add_task(
         }
 
         await waitForCondition(
-          () =>
-            Glean.firefoxAiRuntime.runInferenceSuccessFlow.testGetValue()
-              ?.length,
-          "Waiting for the abandoned run to complete in the child."
-        );
-
-        await waitForCondition(
           () => Glean.firefoxAiRuntime.engineRun.testGetValue()?.length,
           "Waiting for engine_run to be recorded for the abandoned run."
         );
@@ -541,6 +543,11 @@ add_task(
           engineRun.extra.backend,
           "llama.cpp",
           "The recorded run reports the backend that generated it"
+        );
+        Assert.equal(
+          engineRun.extra.outcome,
+          "aborted",
+          "A run its consumer abandoned is recorded as aborted"
         );
       } finally {
         await EngineProcess.destroyMLEngine();

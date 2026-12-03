@@ -17,7 +17,6 @@ import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.home.bookmarks.Bookmark
 import org.mozilla.fenix.home.bookmarks.controller.BookmarksController
-import org.mozilla.fenix.home.logo.LogoController
 import org.mozilla.fenix.home.logo.TrackingProtectionController
 import org.mozilla.fenix.home.pocket.PocketRecommendedStoriesCategory
 import org.mozilla.fenix.home.pocket.controller.PocketStoriesController
@@ -30,6 +29,8 @@ import org.mozilla.fenix.home.recentvisits.controller.RecentVisitsController
 import org.mozilla.fenix.home.search.HomeSearchController
 import org.mozilla.fenix.home.sessioncontrol.DefaultSessionControlController
 import org.mozilla.fenix.home.sessioncontrol.SessionControlInteractor
+import org.mozilla.fenix.home.sports.LiveMatchRefreshSource
+import org.mozilla.fenix.home.sports.SportsWidgetController
 import org.mozilla.fenix.home.termsofuse.PrivacyNoticeBannerController
 import org.mozilla.fenix.home.toolbar.ToolbarController
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
@@ -49,7 +50,7 @@ class SessionControlInteractorTest {
     private val topSiteController: TopSiteController = mockk(relaxed = true)
     private val privacyNoticeBannerController: PrivacyNoticeBannerController = mockk(relaxed = true)
     private val trackingProtectionController: TrackingProtectionController = mockk(relaxed = true)
-    private val logoController: LogoController = mockk(relaxed = true)
+    private val sportsWidgetController: SportsWidgetController = mockk(relaxed = true)
 
     // Note: the recent visits tests are handled in [RecentVisitsInteractorTest] and [RecentVisitsControllerTest]
     private val recentVisitsController: RecentVisitsController = mockk(relaxed = true)
@@ -72,15 +73,8 @@ class SessionControlInteractorTest {
                 topSiteController,
                 privacyNoticeBannerController,
                 trackingProtectionController,
-                logoController,
+                sportsWidgetController,
             )
-    }
-
-    @Test
-    fun onCollectionAddTabTapped() {
-        val collection: TabCollection = mockk(relaxed = true)
-        interactor.onCollectionAddTabTapped(collection)
-        verify { controller.handleCollectionAddTabTapped(collection) }
     }
 
     @Test
@@ -126,23 +120,10 @@ class SessionControlInteractorTest {
     }
 
     @Test
-    fun onRenameCollectionTapped() {
-        val collection: TabCollection = mockk(relaxed = true)
-        interactor.onRenameCollectionTapped(collection)
-        verify { controller.handleRenameCollectionTapped(collection) }
-    }
-
-    @Test
     fun onToggleCollectionExpanded() {
         val collection: TabCollection = mockk(relaxed = true)
         interactor.onToggleCollectionExpanded(collection, true)
         verify { controller.handleToggleCollectionExpanded(collection, true) }
-    }
-
-    @Test
-    fun onAddTabsToCollection() {
-        interactor.onAddTabsToCollectionTapped()
-        verify { controller.handleCreateCollection() }
     }
 
     @Test
@@ -162,6 +143,50 @@ class SessionControlInteractorTest {
         val tabId = "tabId"
         interactor.onRecentTabClicked(tabId)
         verify { recentTabController.handleRecentTabClicked(tabId) }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetMatchesAndResultsClicked is called THEN handleSportsWidgetMatchesAndResultsClicked is called`() {
+        interactor.onSportsWidgetMatchesAndResultsClicked()
+        verify { sportsWidgetController.handleSportsWidgetMatchesAndResultsClicked() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetMatchClicked is called THEN handleSportsWidgetMatchClicked is called`() {
+        interactor.onSportsWidgetMatchClicked()
+        verify { sportsWidgetController.handleSportsWidgetMatchClicked() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetWallpapersClicked is called THEN handleSportsWidgetWallpapersClicked is called`() {
+        interactor.onSportsWidgetWallpapersClicked()
+        verify { sportsWidgetController.handleSportsWidgetWallpapersClicked() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetShareClicked is called THEN handleSportsWidgetShareClicked is called`() {
+        interactor.onSportsWidgetShareClicked("FA Cup")
+        verify { sportsWidgetController.handleSportsWidgetShareClicked("FA Cup") }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetRemoveClicked is called THEN handleSportsWidgetRemoved is called`() {
+        interactor.onSportsWidgetRemoveClicked()
+        verify { sportsWidgetController.handleSportsWidgetRemoved() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetShown is called THEN handleSportsWidgetShown is called`() {
+        interactor.onSportsWidgetShown()
+        verify { sportsWidgetController.handleSportsWidgetShown() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetRefreshClicked is called THEN handleSportsWidgetRefreshClicked is called`() {
+        interactor.onSportsWidgetRefreshClicked(LiveMatchRefreshSource.LIVE_MATCH_CARD_ERROR_BUTTON)
+        verify {
+            sportsWidgetController.handleSportsWidgetRefreshClicked(LiveMatchRefreshSource.LIVE_MATCH_CARD_ERROR_BUTTON)
+        }
     }
 
     @Test

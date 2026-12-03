@@ -14,11 +14,10 @@ import {
 } from "chrome://browser/content/aiwindow/modules/ClientErrorTelemetry.mjs";
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
-// Per-session cap on identical client_error emissions. Prevents a hot render
-// loop from flooding Glean with thousands of copies of the same bug; the cap
-// is per (source, name, message) tuple because file/line drifts across builds
-// while the bug class stays the same.
-const CLIENT_ERROR_EMIT_CAP = 20;
+// Counts identical client_error emissions against a per-session cap, which
+// keeps a hot render loop from flooding Glean with thousands of copies of the
+// same bug. The cap is per (source, name, message) tuple because file/line
+// drifts across builds while the bug class stays the same.
 const clientErrorEmitCounts = new Map();
 const PREF_MODEL_CHOICE = "browser.smartwindow.firstrun.modelChoice";
 const PREF_MEMORIES_FROM_CONVERSATION =
@@ -29,57 +28,33 @@ const PREF_IS_DEFAULT_WINDOW = "browser.smartwindow.isDefaultWindow";
 const PREF_SMARTWINDOW_ENABLED = "browser.smartwindow.enabled";
 const PREF_SIDEBAR_OPEN_BY_DEFAULT =
   "browser.smartwindow.sidebar.openByDefault";
-const lazy = {};
 
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "modelChoice",
-  PREF_MODEL_CHOICE,
-  "",
-  () => SmartWindowTelemetry.updateModelMetric()
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "memoriesFromConversation",
-  PREF_MEMORIES_FROM_CONVERSATION,
-  false,
-  () => SmartWindowTelemetry.updateMemoriesFromConversationMetric()
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "memoriesFromHistory",
-  PREF_MEMORIES_FROM_HISTORY,
-  false,
-  () => SmartWindowTelemetry.updateMemoriesFromHistoryMetric()
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "isDefaultWindow",
-  PREF_IS_DEFAULT_WINDOW,
-  false,
-  () => SmartWindowTelemetry.updateSetDefaultOptinMetric()
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "smartWindowEnabled",
-  PREF_SMARTWINDOW_ENABLED,
-  false,
-  () => SmartWindowTelemetry.updateEnabledMetric()
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "sidebarOpenByDefault",
-  PREF_SIDEBAR_OPEN_BY_DEFAULT,
-  true,
-  () => SmartWindowTelemetry.recordSidebarOpenByDefaultChange()
-);
-
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
+  clientErrorCap: { pref: "browser.smartwindow.telemetry.clientErrorCap" },
+  modelChoice: {
+    pref: PREF_MODEL_CHOICE,
+    onUpdate: () => SmartWindowTelemetry.updateModelMetric(),
+  },
+  memoriesFromConversation: {
+    pref: PREF_MEMORIES_FROM_CONVERSATION,
+    onUpdate: () => SmartWindowTelemetry.updateMemoriesFromConversationMetric(),
+  },
+  memoriesFromHistory: {
+    pref: PREF_MEMORIES_FROM_HISTORY,
+    onUpdate: () => SmartWindowTelemetry.updateMemoriesFromHistoryMetric(),
+  },
+  isDefaultWindow: {
+    pref: PREF_IS_DEFAULT_WINDOW,
+    onUpdate: () => SmartWindowTelemetry.updateSetDefaultOptinMetric(),
+  },
+  smartWindowEnabled: {
+    pref: PREF_SMARTWINDOW_ENABLED,
+    onUpdate: () => SmartWindowTelemetry.updateEnabledMetric(),
+  },
+  sidebarOpenByDefault: {
+    pref: PREF_SIDEBAR_OPEN_BY_DEFAULT,
+    onUpdate: () => SmartWindowTelemetry.recordSidebarOpenByDefaultChange(),
+  },
   AuthProvider:
     "moz-src:///browser/components/aiwindow/models/AuthProvider.sys.mjs",
   getModelForChoice:
@@ -258,7 +233,7 @@ export const SmartWindowTelemetry = {
     const dedupKey = `${source}|${name}|${message}`;
     const count = (clientErrorEmitCounts.get(dedupKey) ?? 0) + 1;
     clientErrorEmitCounts.set(dedupKey, count);
-    if (count > CLIENT_ERROR_EMIT_CAP) {
+    if (count > lazy.clientErrorCap) {
       return;
     }
 
@@ -273,10 +248,6 @@ export const SmartWindowTelemetry = {
       filename,
       lineno,
     });
-  },
-
-  _resetClientErrorDedupForTests() {
-    clientErrorEmitCounts.clear();
   },
 
   async recordUriLoad() {

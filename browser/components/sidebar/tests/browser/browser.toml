@@ -59,11 +59,15 @@ prefs = [
 
 ["browser_history_sidebar_card_context_menu.js"]
 
+["browser_history_sidebar_containers.js"]
+
 ["browser_history_sidebar_drag_and_drop.js"]
 
 ["browser_history_sidebar_glean.js"]
 
 ["browser_history_sidebar_import_promo.js"]
+
+["browser_history_sidebar_memory_optimizations.js"]
 
 ["browser_launcher_dividers.js"]
 tags = "vertical-tabs"
@@ -126,6 +130,8 @@ run-if = [
 ["browser_sidebar_prefs.js"]
 
 ["browser_sidebar_splitter_keyboard.js"]
+
+["browser_sidebar_tooltips_without_shortcut.js"]
 
 ["browser_syncedtabs_sidebar.js"]
 

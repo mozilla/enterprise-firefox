@@ -10,7 +10,6 @@ import org.mozilla.fenix.browser.browsingmode.BrowsingModeManager
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.components.appstate.setup.checklist.SetupChecklistState
 import org.mozilla.fenix.components.appstate.sports.SportsWidgetState
-import org.mozilla.fenix.components.components
 import org.mozilla.fenix.components.toolbar.ToolbarPosition
 import org.mozilla.fenix.ext.shouldShowRecentSyncedTabs
 import org.mozilla.fenix.ext.shouldShowRecentTabs
@@ -67,10 +66,7 @@ internal sealed class HomepageState {
      * @property recentlyVisited List of [RecentlyVisitedItem] to display, or null when the recent history section is
      *   hidden.
      * @property collectionsState State of the collections section to display.
-     * @property showTopSitesHeader Whether to show the shortcuts section header and "show all" button.
      * @property showPrivacyReport Whether to show the privacy report section.
-     * @property longfoxEnabled Whether the longfox game is enabled.
-     * @property showLongfoxAnimation Whether to play the fox peek animation on the privacy report card.
      * @property trackersBlockedCount The number of trackers blocked for the privacy report.
      * @property headerState State related to the header of the homepage.
      * @property middleSearchState State of the middle search bar on the homepage.
@@ -89,10 +85,7 @@ internal sealed class HomepageState {
         val bookmarks: List<Bookmark>? = null,
         val recentlyVisited: List<RecentlyVisitedItem>? = null,
         val collectionsState: CollectionsState,
-        val showTopSitesHeader: Boolean,
         val showPrivacyReport: Boolean,
-        val longfoxEnabled: Boolean,
-        val showLongfoxAnimation: Boolean,
         val trackersBlockedCount: Int,
         override val headerState: HeaderState,
         override val middleSearchState: MiddleSearchState = MiddleSearchState(),
@@ -196,14 +189,10 @@ internal sealed class HomepageState {
                     collectionsState =
                         CollectionsState.build(
                             appState = appState,
-                            browserState = components.core.store.state,
                             showCollections = settings.collections,
                             shouldShowCollectionsMigrationCard = collectionsMigrationCardState.visible,
                         ),
-                    showTopSitesHeader = !settings.showMoreShortcuts,
                     showPrivacyReport = settings.showPrivacyReportFeature,
-                    longfoxEnabled = settings.longfoxEnabled,
-                    showLongfoxAnimation = settings.longfoxEnabled && longfoxEntryPointReady,
                     trackersBlockedCount = blockedTrackersState.trackersBlockedCount,
                     headerState = buildHeaderState(settings = settings),
                     middleSearchState = buildMiddleSearchState(appState = appState, settings = settings),

@@ -29,9 +29,11 @@ from mozbuild.frontend.data import (
     IPDLCollection,
     JsShellArchive,
     MacOSBundle,
+    Program,
     RustTests,
     SandboxedWasmLibrary,
     SharedLibrary,
+    SimpleProgram,
     Sources,
     StaticLibrary,
     UnifiedSources,
@@ -207,6 +209,8 @@ def macos_bundle_spec(obj, topobjdir):
 class XPIDLManager:
     """Helps manage XPCOM IDLs in the context of the build system."""
 
+    relobjdir = "config/makefiles/xpidl"
+
     class Module:
         def __init__(self):
             self.idl_files = set()
@@ -237,7 +241,7 @@ class XPIDLManager:
             basename = mozpath.basename(idl.full_path)
 
             if basename in self._idls:
-                raise Exception("IDL already registered: %s" % basename)
+                raise Exception(f"IDL already registered: {basename}")
             self._idls.add(basename)
 
         self.modules[module.name].add_idls(module.idl_files)
@@ -268,6 +272,7 @@ class CommonBackend(BuildBackend):
         self._generated_sources = set()
         self._l10n_manifest_data = []
         self._licenses = LicenseCollection()
+        self._traversed_dirs = set()
         self._xpi_archives = []
         self._computed_flags = defaultdict(list)
         # Collect Rust edges until all per directory flags are available.
@@ -354,10 +359,12 @@ class CommonBackend(BuildBackend):
             dist_bin = mozpath.join(self.environment.topobjdir, "dist", "bin")
             rustflags = ("-C", f"link-arg=-Wl,-rpath,{dist_bin}")
         # Some crates reference Gecko or breakpad functions that their tests
-        # never call. `-FORCE:UNRESOLVED` lets every clang-cl test binary link
+        # never call. `-FORCE:UNRESOLVED` lets every Windows test binary link
         # with unresolved symbols, and a test that calls one crashes.
         elif substs.get("CC_TYPE") == "clang-cl":
             rustflags = ("-C", "link-arg=-FORCE:UNRESOLVED")
+        elif substs.get("CC_TYPE") == "clang":  # mingw-clang
+            rustflags = ("-C", "link-arg=-Wl,-Xlink=-force:unresolved")
         return CargoCommand(
             kind="test",
             manifest_path=mozpath.normsep(mozpath.join(tests.srcdir, "Cargo.toml")),
@@ -412,6 +419,8 @@ class CommonBackend(BuildBackend):
 
     def consume_object(self, obj):
         self._configs.add(obj.config)
+        if relsrcdir := getattr(obj, "relsrcdir", None):
+            self._traversed_dirs.add(relsrcdir)
 
         # A duplicate id is only detectable once a second moz.build has been
         # read, so unlike the rest of the license validation this cannot happen
@@ -577,6 +586,11 @@ class CommonBackend(BuildBackend):
             json.dump(
                 {"licenses": self._licenses.records()}, fh, sort_keys=True, indent=2
             )
+        # The directories this configuration traverses, for the SBOM to tell a
+        # vendored library another platform builds from one this one does.
+        path = mozpath.join(self.environment.topobjdir, "sbom-inputs.json")
+        with self._write_file(path) as fh:
+            json.dump({"directories": sorted(self._traversed_dirs)}, fh, indent=2)
 
     def consume_finished(self):
         if len(self._idl_manager.modules):
@@ -689,6 +703,29 @@ class CommonBackend(BuildBackend):
                 seen_libs.add(lib)
                 os_libs.append(lib)
 
+        # We have to link any Rust libraries after all intermediate static
+        # libraries have been listed to ensure that the Rust libraries are
+        # searched after the C/C++ objects that might reference Rust symbols.
+        rust_libs = [l for l in static_libs if isinstance(l, BaseRustLibrary)]
+        static_libs = [l for l in static_libs if not isinstance(l, BaseRustLibrary)]
+        # Rust's compiler_builtins defines weak fmod, floor, ceil and other
+        # libm functions on all targets but Windows and Apple. Linking libm
+        # before the Rust libraries keeps calls from C/C++ code bound to
+        # libm's versions. The flag is the only string in the list.
+        # Not on Apple targets: there, libm is libSystem, which would then
+        # come before the shared libraries, and with the two-level
+        # namespace, malloc, free and abort would bind to libSystem instead
+        # of libmozglue.
+        if (
+            rust_libs
+            and self.environment.substs.get("OS_ARCH") != "Darwin"
+            and isinstance(input_bin, (Program, SimpleProgram, SharedLibrary))
+            and input_bin.KIND == "target"
+            and "-lm" in os_libs
+        ):
+            static_libs.append("-lm")
+        static_libs += rust_libs
+
         return (objs, shared_libs, os_libs, static_libs)
 
     def _make_ar_response_file(self, objdir, objs, name):
@@ -757,9 +794,9 @@ class CommonBackend(BuildBackend):
         self._handle_generated_sources(
             itertools.chain.from_iterable(
                 (
-                    mozpath.join(include_dir, "%s.h" % stem),
-                    mozpath.join(bindings_rt_dir, "%s.rs" % stem),
-                    mozpath.join(bindings_bt_dir, "%s.rs" % stem),
+                    mozpath.join(include_dir, f"{stem}.h"),
+                    mozpath.join(bindings_rt_dir, f"{stem}.rs"),
+                    mozpath.join(bindings_bt_dir, f"{stem}.rs"),
                 )
                 for stem in self._idl_manager.idl_stems()
             )
@@ -769,6 +806,12 @@ class CommonBackend(BuildBackend):
             mozpath.join(bindings_rt_dir, "all.rs"),
             mozpath.join(bindings_bt_dir, "all.rs"),
         ])
+
+    def _write_xpidl_list_files(self, manager):
+        xpidl_objdir = mozpath.join(self.environment.topobjdir, manager.relobjdir)
+        for name, module in manager.modules.items():
+            with self._write_file(mozpath.join(xpidl_objdir, f"{name}.idls.txt")) as fh:
+                fh.write("".join(f"{f}\n" for f in sorted(module.idl_files)))
 
     def _handle_webidl_collection(self, webidls):
         bindings_dir = mozpath.join(self.environment.topobjdir, "dom", "bindings")

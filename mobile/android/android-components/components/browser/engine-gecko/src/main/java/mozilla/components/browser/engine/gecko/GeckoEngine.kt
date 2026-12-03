@@ -1685,14 +1685,6 @@ class GeckoEngine(
                         }
                     }
 
-                @ExperimentalAndroidComponentsApi
-                override var ipProtectionAuthProvider: String?
-                    @OptIn(ExperimentalGeckoViewApi::class) get() = runtime.settings.ipProtectionAuthProvider
-                    @OptIn(ExperimentalGeckoViewApi::class)
-                    set(value) {
-                        value?.let { runtime.settings.setIpProtectionAuthProvider(it) }
-                    }
-
                 override var forceUserScalableContent: Boolean
                     get() = runtime.settings.forceUserScalableEnabled
                     set(value) {
@@ -2018,7 +2010,6 @@ class GeckoEngine(
                     this.loginAutofillEnabled = it.loginAutofillEnabled
                     this.creditCardSecurityCodeEnabled = it.creditCardSecurityCodeEnabled
                     this.firefoxRelay = it.firefoxRelay
-                    this.ipProtectionAuthProvider = it.ipProtectionAuthProvider
                     this.enterpriseRootsEnabled = it.enterpriseRootsEnabled
                     this.httpsOnlyMode = it.httpsOnlyMode
                     this.dohSettingsMode = it.dohSettingsMode
@@ -2062,7 +2053,7 @@ class GeckoEngine(
                 }
             }
 
-    internal fun ContentBlockingController.LogEntry.BlockingData.getLoadedCategory(): TrackingCategory {
+    internal fun BlockingData.getLoadedCategory(): TrackingCategory {
         val socialTrackingProtectionEnabled = settings.trackingProtectionPolicy?.strictSocialTrackingProtection ?: false
 
         return when (category) {
@@ -2169,7 +2160,7 @@ class GeckoEngine(
     }
 }
 
-internal fun ContentBlockingController.LogEntry.BlockingData.hasBlockedCookies(): Boolean {
+internal fun BlockingData.hasBlockedCookies(): Boolean {
     return category == Event.COOKIES_BLOCKED_BY_PERMISSION ||
         category == Event.COOKIES_BLOCKED_TRACKER ||
         category == Event.COOKIES_BLOCKED_ALL ||
@@ -2179,11 +2170,11 @@ internal fun ContentBlockingController.LogEntry.BlockingData.hasBlockedCookies()
         category == Event.COOKIES_BLOCKED_SOCIALTRACKER
 }
 
-internal fun ContentBlockingController.LogEntry.BlockingData.unBlockedBySmartBlock(): Boolean {
+internal fun BlockingData.unBlockedBySmartBlock(): Boolean {
     return category == Event.ALLOWED_TRACKING_CONTENT
 }
 
-internal fun ContentBlockingController.LogEntry.BlockingData.getBlockedCategory(): TrackingCategory {
+internal fun BlockingData.getBlockedCategory(): TrackingCategory {
     return when (category) {
         Event.BLOCKED_FINGERPRINTING_CONTENT,
         Event.BLOCKED_SUSPICIOUS_FINGERPRINTING,

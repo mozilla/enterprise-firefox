@@ -41,11 +41,11 @@ async function checkCanceledRunWithLateResponse(request) {
     await warmup;
 
     responseSpy = sinon.spy(engine, "handlePortMessage");
-    const successCount =
-      Glean.firefoxAiRuntime.runInferenceSuccessFlow.testGetValue()?.length ??
-      0;
-    const failureCount =
-      Glean.firefoxAiRuntime.runInferenceFailure.testGetValue()?.length ?? 0;
+    const runs = () => Glean.firefoxAiRuntime.engineRun.testGetValue() ?? [];
+    const successes = () =>
+      runs().filter(event => event.extra.outcome === "success").length;
+    const successCount = successes();
+    const runCount = runs().length;
     const controller = new AbortController();
     const reason = new DOMException("Canceled by the caller", "AbortError");
     const pending = engine.run(request, { signal: controller.signal });
@@ -63,15 +63,15 @@ async function checkCanceledRunWithLateResponse(request) {
     );
     const lateResponse = await waitForRunResponse(responseSpy);
     Assert.equal(
-      Glean.firefoxAiRuntime.runInferenceSuccessFlow.testGetValue()?.length ??
-        0,
+      successes(),
       successCount,
       "The canceled request does not record a success event"
     );
+    Assert.equal(runs().length, runCount + 1, "The canceled run is recorded");
     Assert.equal(
-      Glean.firefoxAiRuntime.runInferenceFailure.testGetValue()?.length ?? 0,
-      failureCount,
-      "The canceled request does not record a backend failure event"
+      runs().at(-1).extra.outcome,
+      "aborted",
+      "The canceled request is recorded as aborted, not as a failure"
     );
 
     const next = await engine.run({ data: "Next request" });
@@ -81,8 +81,7 @@ async function checkCanceledRunWithLateResponse(request) {
       "A new request receives its own response after cancellation"
     );
     Assert.equal(
-      Glean.firefoxAiRuntime.runInferenceSuccessFlow.testGetValue()?.length ??
-        0,
+      successes(),
       successCount + 1,
       "Only the new request records a success event"
     );
@@ -167,15 +166,6 @@ add_task(async function test_canceled_run_ignores_late_backend_error() {
     "The backend error arrives after the caller has already received cancellation"
   );
 });
-
-async function waitForEngineStatus(engineInstance, status) {
-  await TestUtils.waitForCondition(async () => {
-    let statusByEngineId = new Map(
-      await engineInstance.mlEngineParent.getStatusByEngineId()
-    );
-    return statusByEngineId.get(engineInstance.engineId)?.status == status;
-  }, `Engine is ${status}`);
-}
 
 async function killInferenceProcess() {
   let { osPid } = ChromeUtils.getAllDOMProcesses().find(
@@ -794,6 +784,104 @@ add_task(async function test_ml_engine_terminated_does_not_reopen() {
 });
 
 /**
+ * A terminated engine rejects runs at once even when its idle shutdown was
+ * reported before the port's own message arrived.
+ */
+add_task(async function test_ml_engine_terminated_before_idle_port_message() {
+  const { cleanup, remoteClients } = await setup();
+  const engineInstance = await createEngine({
+    taskName: "moz-echo",
+    timeoutMS: 100,
+  });
+  const firstRun = engineInstance.run({ data: "Before terminating" });
+  await remoteClients["ml-onnx-runtime"].resolvePendingDownloads(1);
+  await firstRun;
+
+  // Hold the idle EnginePort:EngineTerminated back, so the inference process's
+  // MLEngine:Removed reaches the parent first.
+  let deliverTerminated;
+  const stub = sinon
+    .stub(engineInstance, "handlePortMessage")
+    .callsFake((event, ...args) => {
+      if (event.data.type == "EnginePort:EngineTerminated") {
+        deliverTerminated = () => stub.wrappedMethod(event, ...args);
+        return;
+      }
+      stub.wrappedMethod(event, ...args);
+    });
+  try {
+    await TestUtils.waitForCondition(
+      () => engineInstance.engineStatus == "suspended",
+      "The idle shutdown suspends the engine"
+    );
+
+    await engineInstance.terminate();
+    await Assert.rejects(
+      engineInstance.run({ data: "After terminating" }),
+      /Port does not exist/,
+      "A terminated engine rejects runs at once"
+    );
+    deliverTerminated?.();
+  } finally {
+    stub.restore();
+    await EngineProcess.destroyMLEngine();
+    await cleanup();
+  }
+});
+
+/**
+ * An idle shutdown that crosses terminate() still leaves the engine closed.
+ */
+add_task(async function test_ml_engine_terminate_crossing_idle_shutdown() {
+  const { cleanup, remoteClients } = await setup();
+  // Long enough that terminate() runs before the idle shutdown, even on slow
+  // builds.
+  const engineInstance = await createEngine({
+    taskName: "moz-echo",
+    timeoutMS: 1000,
+  });
+  const firstRun = engineInstance.run({ data: "Before terminating" });
+  await remoteClients["ml-onnx-runtime"].resolvePendingDownloads(1);
+  await firstRun;
+
+  // Hold EnginePort:Terminate back until the idle shutdown reaches the engine,
+  // so the two cross. The port lives in the ML module's global.
+  const { MessagePort: ModuleMessagePort } =
+    Cu.getGlobalForObject(MLEngineParent);
+  const postMessage = ModuleMessagePort.prototype.postMessage;
+  let sendTerminate;
+  const stub = sinon
+    .stub(ModuleMessagePort.prototype, "postMessage")
+    .callsFake(function (message, ...args) {
+      if (message.type == "EnginePort:Terminate") {
+        sendTerminate = () => postMessage.call(this, message, ...args);
+        return;
+      }
+      postMessage.call(this, message, ...args);
+    });
+  try {
+    const terminated = engineInstance.terminate();
+    Assert.ok(sendTerminate, "terminate() sends EnginePort:Terminate");
+    await TestUtils.waitForCondition(
+      () => engineInstance.engineStatus != "ready",
+      "The idle shutdown reaches the engine"
+    );
+    sendTerminate();
+
+    await terminated;
+    Assert.equal(
+      engineInstance.engineStatus,
+      "closed",
+      "The terminated engine is closed rather than suspended"
+    );
+  } finally {
+    stub.restore();
+    await EngineProcess.destroyMLEngine();
+    await cleanup();
+  }
+});
+
+/**
  * An idle engine runs on the live engine with the same options instead of
  * replacing it.
  */
@@ -1125,24 +1213,43 @@ add_task(
         /inference process was shutdown/,
         `The ${attempt} crash in a row rejects the run`
       );
+      Assert.deepEqual(
+        [engineRunEvents().at(-1)].map(event => [event.outcome, event.error]),
+        [["error", "InferenceProcessCrash"]],
+        `The run of the ${attempt} crash in a row is recorded as a crash`
+      );
     }
 
-    await Assert.rejects(
-      engineInstance.run({ data: "After three crashes in a row" }),
-      /crashed 3 times in a row/,
+    const refused = await recordEngineRunOf(() =>
+      engineInstance.run({ data: "After three crashes in a row" })
+    );
+    Assert.ok(
+      refused.error?.message.includes("crashed 3 times in a row"),
       "run() stops reopening after three crashes in a row"
+    );
+    Assert.equal(
+      refused.run.error,
+      "InferenceProcessCrash",
+      "The run an engine refuses to reopen for is recorded as a crash"
     );
     Assert.equal(
       engineInstance.engineStatus,
       "crashed",
       "The engine reports it no longer reopens"
     );
-    await Assert.rejects(
+    const refusedStream = await recordEngineRunOf(() =>
       engineInstance
         .runWithGenerator({ data: "After three crashes in a row" })
-        .next(),
-      /The port is null/,
+        .next()
+    );
+    Assert.ok(
+      refusedStream.error?.message.includes("The port is null"),
       "runWithGenerator() does not reopen a crashed engine either"
+    );
+    Assert.equal(
+      refusedStream.run.error,
+      "InferenceProcessCrash",
+      "and its run is recorded as a crash too"
     );
     Assert.ok(
       !ChromeUtils.getAllDOMProcesses().some(
@@ -1155,6 +1262,94 @@ add_task(
     await cleanup();
   }
 );
+
+/**
+ * An engine creation rejects when its inference process dies, and the next
+ * creation starts a new process.
+ */
+add_task(async function test_ml_engine_creation_rejects_when_process_crashes() {
+  const { MLTestUtils } = ChromeUtils.importESModule(
+    "resource://testing-common/MLTestUtils.sys.mjs"
+  );
+  const modelFile = {
+    model: "acme/bert",
+    revision: "v0.1",
+    file: "onnx/config.json",
+  };
+  const hub = MLTestUtils.createMockModelHub();
+  hub.setFile({
+    ...modelFile,
+    content: "x".repeat(1024 * 1024),
+    pauseAfterBytes: 64 * 1024,
+  });
+  const options = {
+    engineId: "crashes-mid-creation",
+    taskName: "real-llama-text-generation",
+    featureId: "link-preview",
+    backend: "llama.cpp",
+    modelId: modelFile.model,
+    modelRevision: modelFile.revision,
+    modelFile: modelFile.file,
+    modelHubRootUrl: hub.rootUrl,
+    modelHubUrlTemplate: hub.urlTemplate,
+  };
+
+  Services.env.set("MOZ_ALLOW_EXTERNAL_ML_HUB", "true");
+  const sandbox = sinon.createSandbox();
+  // The creation stays under way while the model transfer stalls.
+  sandbox
+    .stub(MLEngineParent, "getWasmArrayBuffer")
+    .returns(new ArrayBuffer(16));
+  sandbox.stub(MLEngineParent, "getWorkerConfig").returns({
+    url: "chrome://mochitests/content/browser/toolkit/components/ml/tests/browser/ml_telemetry_stub.worker.mjs",
+    options: { type: "module" },
+  });
+  await IndexedDBCache.init({ reset: true });
+  await EngineProcess.destroyMLEngine();
+  const creationsBefore = (
+    Glean.firefoxAiRuntime.engineCreation.testGetValue() ?? []
+  ).length;
+
+  try {
+    const transferStarted = Promise.withResolvers();
+    const creation = createEngine(options, progress => {
+      if (progress.totalLoaded) {
+        transferStarted.resolve();
+      }
+    });
+    creation.catch(() => {}); // Asserted below.
+    await transferStarted.promise;
+
+    await crashInferenceProcess();
+    hub.resumeAfterPause(modelFile);
+
+    await Assert.rejects(
+      creation,
+      error => error.name === "InferenceProcessCrash",
+      "The creation is rejected when its inference process dies"
+    );
+    Assert.deepEqual(
+      (Glean.firefoxAiRuntime.engineCreation.testGetValue() ?? [])
+        .slice(creationsBefore)
+        .map(({ extra }) => [extra.engine_id, extra.outcome, extra.error]),
+      [["crashes-mid-creation", "error", "InferenceProcessCrash"]],
+      "The failed creation is recorded as a process crash"
+    );
+
+    const engine = await createEngine(options);
+    Assert.equal(
+      engine.engineStatus,
+      "ready",
+      "The next creation succeeds in a new inference process"
+    );
+  } finally {
+    Services.env.set("MOZ_ALLOW_EXTERNAL_ML_HUB", "");
+    sandbox.restore();
+    await EngineProcess.destroyMLEngine();
+    await IndexedDBCache.init({ reset: true });
+    await hub.cleanup();
+  }
+});
 
 /**
  * These status are visualized in about:inference, but aren't used for business
@@ -1209,9 +1404,7 @@ add_task(async function test_ml_engine_get_status_by_engine_id() {
         numThreads: "NOT_COMPARED",
         executionPriority: null,
         kvCacheDtype: null,
-        numContext: 1024,
-        numBatch: 2048,
-        numUbatch: 512,
+        numBatch: 512,
         flashAttn: false,
         useMmap: false,
         useMlock: true,
@@ -1305,3 +1498,172 @@ add_task(
     await cleanup();
   }
 );
+
+/**
+ * Drops MLEngine:NewPort so the inference process never replies
+ * EnginePort:EngineReady, as when it goes away mid-handshake.
+ *
+ * @returns {Promise<{sandbox: object, mlEngineParent: object}>}
+ */
+async function dropNewPortMessages() {
+  const sandbox = sinon.createSandbox();
+  const mlEngineParent = await EngineProcess.getMLEngineParent();
+  const sendAsyncMessage = mlEngineParent.sendAsyncMessage;
+  sandbox.stub(mlEngineParent, "sendAsyncMessage").callsFake(function (
+    name,
+    ...args
+  ) {
+    if (name !== "MLEngine:NewPort") {
+      sendAsyncMessage.call(this, name, ...args);
+    }
+  });
+  return { sandbox, mlEngineParent };
+}
+
+/**
+ * @returns {number} How many engine_creation events recorded a failure.
+ */
+function failedCreations() {
+  return (Glean.firefoxAiRuntime.engineCreation.testGetValue() ?? []).filter(
+    ({ extra }) => extra.outcome === "error"
+  ).length;
+}
+
+add_task(async function test_engine_creation_ends_when_aborted_before_ready() {
+  const { cleanup } = await setup();
+  const { sandbox } = await dropNewPortMessages();
+  const controller = new AbortController();
+  const failureCount = failedCreations();
+
+  const creation = createEngine(MOZ_ECHO_OPTIONS_RAW, null, controller.signal);
+  await TestUtils.waitForCondition(
+    () => MLEngineParent.engineLocks.size,
+    "Engine creation holds the engine lock"
+  );
+  controller.abort();
+
+  await Assert.rejects(
+    creation,
+    e => e.name == "AbortError",
+    "Engine creation rejects once aborted"
+  );
+  Assert.equal(
+    MLEngineParent.engineLocks.size,
+    0,
+    "Aborting releases the engine lock"
+  );
+  Assert.equal(
+    failedCreations(),
+    failureCount,
+    "Aborting engine creation does not record a failure"
+  );
+
+  sandbox.restore();
+  await EngineProcess.destroyMLEngine();
+  await cleanup();
+});
+
+add_task(async function test_engine_lock_waiter_ends_when_aborted() {
+  const { cleanup } = await setup();
+  const { sandbox, mlEngineParent } = await dropNewPortMessages();
+  const getEngineSpy = sandbox.spy(mlEngineParent, "getEngine");
+  const controller = new AbortController();
+  const failureCount = failedCreations();
+
+  const firstCreation = createEngine(MOZ_ECHO_OPTIONS_RAW);
+  await TestUtils.waitForCondition(
+    () => MLEngineParent.engineLocks.size,
+    "The first engine creation holds the engine lock"
+  );
+  const secondCreation = createEngine(
+    MOZ_ECHO_OPTIONS_RAW,
+    null,
+    controller.signal
+  );
+  await TestUtils.waitForCondition(
+    () => getEngineSpy.callCount == 2,
+    "The second engine creation waits on the engine lock"
+  );
+  controller.abort();
+
+  await Assert.rejects(
+    secondCreation,
+    e => e.name == "AbortError",
+    "The waiting engine creation rejects once aborted"
+  );
+  Assert.equal(
+    MLEngineParent.engineLocks.size,
+    1,
+    "The first engine creation still holds the engine lock"
+  );
+  Assert.equal(
+    failedCreations(),
+    failureCount,
+    "A caller abort does not record an engine creation failure"
+  );
+
+  await killInferenceProcess();
+  await Assert.rejects(
+    firstCreation,
+    /The inference process shut down before the engine was ready/,
+    "The first engine creation ends with the inference process"
+  );
+  Assert.equal(
+    MLEngineParent.engineLocks.size,
+    0,
+    "The engine lock is released"
+  );
+  Assert.equal(
+    failedCreations(),
+    failureCount + 1,
+    "The inference process shutting down records an engine creation failure"
+  );
+
+  sandbox.restore();
+  await EngineProcess.destroyMLEngine();
+  await cleanup();
+});
+
+add_task(async function test_engine_creation_ends_when_aborted_once_ready() {
+  const { cleanup, remoteClients } = await setup();
+  const sandbox = sinon.createSandbox();
+  const mlEngineParent = await EngineProcess.getMLEngineParent();
+  const controller = new AbortController();
+  sandbox
+    .stub(mlEngineParent, "deletePreviousModelRevisions")
+    .callsFake(async () => controller.abort());
+
+  const creation = createEngine(MOZ_ECHO_OPTIONS_RAW, null, controller.signal);
+  await remoteClients["ml-onnx-runtime"].resolvePendingDownloads(1);
+  await Assert.rejects(
+    creation,
+    e => e.name == "AbortError",
+    "An abort after the engine reports ready still ends its creation"
+  );
+
+  sandbox.restore();
+  await EngineProcess.destroyMLEngine();
+  await cleanup();
+});
+
+add_task(async function test_engine_lets_go_of_the_creation_signal() {
+  const { cleanup, remoteClients } = await setup();
+  const controller = new AbortController();
+
+  const engineInstance = await createEngine(
+    MOZ_ECHO_OPTIONS_RAW,
+    null,
+    controller.signal
+  );
+  controller.abort();
+
+  Assert.ok(
+    !MLEngineParent.engineCreationAbortSignal.get(engineInstance.engineId)
+      .aborted,
+    "The engine doesn't hold the signal its creator passed in"
+  );
+
+  await remoteClients["ml-onnx-runtime"].resolvePendingDownloads(1);
+  await EngineProcess.destroyMLEngine();
+  await cleanup();
+});

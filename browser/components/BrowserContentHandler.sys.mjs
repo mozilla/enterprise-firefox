@@ -414,23 +414,53 @@ function openPreferences(cmdLine) {
 }
 
 async function doSearch(searchText, cmdLine) {
-  // XXXbsmedberg: use handURIToExistingBrowser to obey tabbed-browsing
-  // preferences, but need nsIBrowserDOMWindow extensions
-  // Open the window immediately as BrowserContentHandler needs to
-  // be handled synchronously. Then load the search URI when the
-  // SearchService has loaded.
-  let win = openBrowserWindow(cmdLine, lazy.gSystemPrincipal, "about:blank");
-  await lazy.BrowserUtils.promiseObserved(
-    "browser-delayed-startup-finished",
-    subject => subject == win
+  let openBehavior = Services.prefs.getIntPref(
+    "browser.link.open_newwindow.override.external"
   );
+  if (openBehavior == -1) {
+    openBehavior = Services.prefs.getIntPref("browser.link.open_newwindow");
+  }
+  let where =
+    openBehavior == Ci.nsIBrowserDOMWindow.OPEN_CURRENTWINDOW
+      ? "current"
+      : "tab";
+
+  let isPrivate =
+    lazy.PrivateBrowsingUtils.permanentPrivateBrowsing ||
+    cmdLine.handleFlag("private", false);
+
+  let win;
+  if (openBehavior != Ci.nsIBrowserDOMWindow.OPEN_NEWWINDOW) {
+    win = lazy.BrowserWindowTracker.getTopWindow({ private: isPrivate });
+    if (!win) {
+      let pending = lazy.BrowserWindowTracker.getPendingWindow({
+        private: isPrivate,
+      });
+      if (pending) {
+        win = await pending;
+      }
+    }
+  }
+
+  if (!win) {
+    win = openBrowserWindow(
+      cmdLine,
+      lazy.gSystemPrincipal,
+      "about:blank",
+      null,
+      isPrivate
+    );
+    await lazy.BrowserUtils.promiseObserved(
+      "browser-delayed-startup-finished",
+      subject => subject == win
+    );
+    where = "current";
+  }
 
   lazy.SearchUIUtils.loadSearch({
     window: win,
     searchText,
-    usePrivateWindow:
-      lazy.PrivateBrowsingUtils.isInTemporaryAutoStartMode ||
-      lazy.PrivateBrowsingUtils.isWindowPrivate(win),
+    where,
     triggeringPrincipal: lazy.gSystemPrincipal,
     policyContainer: win.gBrowser.selectedBrowser.policyContainer,
     sapSource: "system",
@@ -1666,6 +1696,33 @@ nsDefaultCommandLineHandler.prototype = {
         action ?? "",
         appStateBeforeClick
       );
+
+      // The user clicked an item of the toast's "..." menu while Firefox was
+      // closed. Handle it here because respondOnClick ignores actions that
+      // the site did not declare, so it would only open the site
+      if (action == "snooze" || action == "settings") {
+        // Windows removes the toast after the click, so remove it from
+        // the notification storage too
+        Cc[
+          originPrincipal.privateBrowsingId
+            ? "@mozilla.org/memoryNotificationStorage;1"
+            : "@mozilla.org/notificationStorage;1"
+        ]
+          .getService(Ci.nsINotificationStorage)
+          .delete(originPrincipal.origin, notificationId);
+        if (action == "snooze") {
+          // Same as OnAlertDisable does when Firefox is running
+          Services.perms.removeFromPrincipal(
+            originPrincipal,
+            "desktop-notification"
+          );
+        }
+        Services.obs.notifyObservers(
+          originPrincipal,
+          "notifications-open-settings"
+        );
+        return;
+      }
 
       const handler = Cc["@mozilla.org/notification-handler;1"].getService(
         Ci.nsINotificationHandler

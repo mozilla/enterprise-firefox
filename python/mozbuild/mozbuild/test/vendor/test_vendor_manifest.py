@@ -6,16 +6,23 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import http.server
+import io
+import logging
 import os
 import shutil
 import subprocess
+import tarfile
+import threading
 from contextlib import nullcontext as does_not_raise
 from unittest import mock
 
 import pytest
 from mozunit import main
+from mozversioncontrol import get_repository_object
 
 from mozbuild.vendor.host_base import TagNotFound
+from mozbuild.vendor.host_googlesource import GoogleSourceHost
 from mozbuild.vendor.rewrite_mozbuild import (
     MozBuildFileNotListedException,
     MozBuildRewriteException,
@@ -299,6 +306,9 @@ def test_update_yaml_rewrites_quoted_and_unusual_values(tmp_path, initial_value)
     assert "  revision: v9.9.9\n" in result
 
 
+@mock.patch(
+    "mozbuild.vendor.vendor_manifest.moz_build_mentions_file", new=lambda *args: True
+)
 @mock.patch("mozbuild.vendor.vendor_manifest.remove_file_from_moz_build_file")
 @mock.patch("mozbuild.vendor.vendor_manifest.add_file_to_moz_build_file")
 def test_update_moz_build_only_touches_tracked_file_types(add_file, remove_file):
@@ -324,7 +334,7 @@ def test_update_moz_build_only_touches_tracked_file_types(add_file, remove_file)
             "third_party/foo/src/new.c",
         ],
     }
-    vm.repository.get_changed_files.side_effect = lambda diff_filter: changed[
+    vm.repository.get_changed_files.side_effect = lambda diff_filter, mode: changed[
         diff_filter
     ]
 
@@ -346,6 +356,9 @@ def test_update_moz_build_only_touches_tracked_file_types(add_file, remove_file)
         (MozBuildRewriteException("unparseable"), pytest.raises(SystemExit)),
     ],
 )
+@mock.patch(
+    "mozbuild.vendor.vendor_manifest.moz_build_mentions_file", new=lambda *args: True
+)
 @mock.patch("mozbuild.vendor.vendor_manifest.remove_file_from_moz_build_file")
 def test_update_moz_build_removed_file_not_listed(remove_file, exception, expectation):
     """A removed file that no moz.build mentions needs no moz.build change, so
@@ -355,13 +368,190 @@ def test_update_moz_build_removed_file_not_listed(remove_file, exception, expect
     vm.log = mock.Mock()
     vm.logInfo = mock.Mock()
     vm.repository = mock.Mock()
-    vm.repository.get_changed_files.side_effect = lambda diff_filter: (
+    vm.repository.get_changed_files.side_effect = lambda diff_filter, mode: (
         ["third_party/foo/src/gone.h"] if diff_filter == "D" else []
     )
     remove_file.side_effect = exception
 
     with expectation:
         vm.update_moz_build("third_party/foo", "third_party/foo", False)
+
+
+@pytest.mark.parametrize(
+    "mozbuilds_before,removed,added,mozbuilds_after,reported",
+    [
+        pytest.param(
+            {
+                "moz.build": (
+                    "SOURCES += [\n"
+                    '    "src/arm/32/first.S",\n'
+                    '    "src/arm/64/second.S",\n'
+                    "]\n"
+                )
+            },
+            ["src/arm/moved.c"],
+            ["src/arm/64/moved.c"],
+            {
+                "moz.build": (
+                    "SOURCES += [\n"
+                    '    "src/arm/32/first.S",\n'
+                    '    "src/arm/64/moved.c",\n'
+                    '    "src/arm/64/second.S",\n'
+                    "]\n"
+                )
+            },
+            True,
+            id="unlisted-file-moved",
+        ),
+        pytest.param(
+            {
+                "moz.build": 'SOURCES += [\n    "src/first.c",\n]\n',
+                "src/arm/64/moz.build": 'SOURCES += [\n    "second.S",\n]\n',
+            },
+            ["src/old/moved.c"],
+            ["src/arm/64/moved.c"],
+            {
+                "moz.build": 'SOURCES += [\n    "src/first.c",\n]\n',
+                "src/arm/64/moz.build": (
+                    'SOURCES += [\n    "moved.c",\n    "second.S",\n]\n'
+                ),
+            },
+            True,
+            id="unlisted-file-moved-to-another-moz-build",
+        ),
+        pytest.param(
+            {"moz.build": 'SOURCES += [\n    "src/kept.c",\n]\n'},
+            ["src/gone.c"],
+            [],
+            {"moz.build": 'SOURCES += [\n    "src/kept.c",\n]\n'},
+            False,
+            id="unlisted-file-removed",
+        ),
+        pytest.param(
+            {"moz.build": 'SOURCES += [\n    "lib/other.c",\n    "src/old.c",\n]\n'},
+            ["src/old.c"],
+            ["src/new.c"],
+            {"moz.build": 'SOURCES += [\n    "lib/other.c",\n    "src/new.c",\n]\n'},
+            False,
+            id="only-listed-file-in-its-directory-renamed",
+        ),
+        pytest.param(
+            {
+                "moz.build": (
+                    'if CONFIG["X"]:\n'
+                    "    SOURCES += [\n"
+                    '        "x86/bar_avx2.asm",\n'
+                    '        "x86/foo_avx2.asm",\n'
+                    "    ]\n"
+                    "SOURCES += [\n"
+                    '    "x86/baz_sse.asm",\n'
+                    '    "x86/foo_sse.asm",\n'
+                    "]\n"
+                )
+            },
+            ["x86/foo_avx2.asm"],
+            ["x86/foo_avx2_v2.asm"],
+            {
+                "moz.build": (
+                    'if CONFIG["X"]:\n'
+                    "    SOURCES += [\n"
+                    '        "x86/bar_avx2.asm",\n'
+                    '        "x86/foo_avx2_v2.asm",\n'
+                    "    ]\n"
+                    "SOURCES += [\n"
+                    '    "x86/baz_sse.asm",\n'
+                    '    "x86/foo_sse.asm",\n'
+                    "]\n"
+                )
+            },
+            False,
+            id="renamed-file-stays-in-its-list",
+        ),
+    ],
+)
+def test_update_moz_build_moved_files(
+    tmp_path, monkeypatch, mozbuilds_before, removed, added, mozbuilds_after, reported
+):
+    """Upstream moving or renaming a file shows up as one removal and one
+    addition. When the old path was listed, the new path must take its place in
+    the same list. When it was not, the new path is still added, wherever it
+    goes, but reported for review, which makes the vendor exit with an error
+    once every edit is done. A removed file that no moz.build lists needs no
+    change."""
+    (tmp_path / ".arcconfig").touch()
+    library = tmp_path / "third_party" / "foo"
+    for path, contents in mozbuilds_before.items():
+        (library / path).parent.mkdir(parents=True, exist_ok=True)
+        (library / path).write_text(contents)
+    monkeypatch.chdir(tmp_path)
+
+    vm = VendorManifest.__new__(VendorManifest)
+    vm.log = mock.Mock()
+    vm.logInfo = mock.Mock()
+    vm.repository = mock.Mock()
+    changed = {
+        "D": [f"third_party/foo/{f}" for f in removed],
+        "A": [f"third_party/foo/{f}" for f in added],
+    }
+    vm.repository.get_changed_files.side_effect = lambda diff_filter, mode: changed[
+        diff_filter
+    ]
+
+    with pytest.raises(SystemExit) if reported else does_not_raise():
+        vm.update_moz_build("third_party/foo", "third_party/foo", False)
+
+    assert {
+        path: (library / path).read_text() for path in mozbuilds_before
+    } == mozbuilds_after
+    errors = [c.args[2] for c in vm.log.call_args_list if c.args[0] == logging.ERROR]
+    if reported:
+        assert {
+            "f": f"third_party/foo/{added[0]}",
+            "removed": f"third_party/foo/{removed[0]}",
+        } in errors
+    else:
+        assert errors == []
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="requires git")
+@mock.patch(
+    "mozbuild.vendor.vendor_manifest.moz_build_mentions_file", new=lambda *args: True
+)
+@mock.patch("mozbuild.vendor.vendor_manifest.remove_file_from_moz_build_file")
+@mock.patch("mozbuild.vendor.vendor_manifest.add_file_to_moz_build_file")
+def test_update_moz_build_finds_registered_git_changes(add_file, remove_file, tmp_path):
+    """On Git, registering the vendored files with version control stages
+    them, so the added, removed and moved sources must still be found once
+    they are only in the index."""
+    src = tmp_path / "third_party" / "foo" / "src"
+    (src / "arm").mkdir(parents=True)
+    (src / "gone.c").write_text("int gone(void);\n")
+    (src / "arm" / "moved.c").write_text("int moved(void);\n")
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "--quiet", "-m", "Initial commit")
+
+    (src / "gone.c").unlink()
+    (src / "arm" / "64").mkdir()
+    (src / "arm" / "moved.c").rename(src / "arm" / "64" / "moved.c")
+    (src / "new.c").write_text("int new_function(void);\n")
+
+    vm = VendorManifest.__new__(VendorManifest)
+    vm.log = mock.Mock()
+    vm.logInfo = mock.Mock()
+    vm.repository = get_repository_object(str(tmp_path))
+    vm.repository.add_remove_files("third_party/foo")
+
+    vm.update_moz_build("third_party/foo", "third_party/foo", False)
+
+    assert sorted(call.args[0] for call in add_file.call_args_list) == [
+        "third_party/foo/src/arm/64/moved.c",
+        "third_party/foo/src/new.c",
+    ]
+    assert sorted(call.args[0] for call in remove_file.call_args_list) == [
+        "third_party/foo/src/arm/moved.c",
+        "third_party/foo/src/gone.c",
+    ]
 
 
 def test_update_yaml_asserts_when_a_field_is_missing(tmp_path):
@@ -443,6 +633,72 @@ def test_upstream_tag_without_tags(tag_upstream, tolerate_fsck_errors):
     host = _host(tag_upstream, **{"tolerate-git-fsck-errors": tolerate_fsck_errors})
     with pytest.raises(TagNotFound, match="No tags found"):
         host.upstream_tag(None)
+
+
+@pytest.fixture
+def flaky_archive_server():
+    """Serves the upstream archive of one revision, failing the first request
+    with a 503. Any other path gets a 404.
+
+    Yields the upstream URL, the revision, and the list of request paths it
+    received."""
+    revision = "0123abcd"
+    archive_path = f"/testlib/+archive/{revision}.tar.gz"
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        for name in ("README", "src/lib.c"):
+            data = f"{name}\n".encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    body = archive.getvalue()
+    request_paths = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            request_paths.append(self.path)
+            if self.path != archive_path:
+                self.send_error(404)
+                return
+            if len(request_paths) == 1:
+                self.send_error(503)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/testlib", revision, request_paths
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_fetch_and_unpack_retries_server_errors(tmp_path, flaky_archive_server):
+    url, revision, request_paths = flaky_archive_server
+    vendor_dir = tmp_path / "vendor"
+
+    vm = VendorManifest.__new__(VendorManifest)
+    vm.logInfo = mock.Mock()
+    vm.manifest = {
+        "origin": {"name": "testlib"},
+        "vendoring": {"url": url, "vendor-directory": str(vendor_dir)},
+    }
+    vm.source_host = GoogleSourceHost(vm.manifest)
+
+    vm.fetch_and_unpack(revision)
+
+    assert request_paths == [f"/testlib/+archive/{revision}.tar.gz"] * 2
+    assert (vendor_dir / "README").read_text() == "README\n"
+    assert (vendor_dir / "src" / "lib.c").read_text() == "src/lib.c\n"
 
 
 if __name__ == "__main__":

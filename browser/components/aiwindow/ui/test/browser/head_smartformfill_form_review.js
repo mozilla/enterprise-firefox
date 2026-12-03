@@ -338,8 +338,7 @@ async function cleanupFormReviewTest(context) {
   _setRemoteClientForTesting({
     get: async () => MOCK_RS_RECORDS,
   });
-  await context.mockEngineManager.rejectAllRequests();
-  context.mockEngineManager.cleanupMocks();
+  await context.mockEngineManager.cleanupMocks();
 
   try {
     if (context.win && !context.win.closed) {
@@ -449,7 +448,7 @@ async function getFormReviewSnapshot(reviewBrowser) {
       ),
       fillButtonDisabled:
         review.renderRoot.querySelector(
-          'moz-button[data-l10n-id="ai-smart-form-fill-fill-form"]'
+          'moz-button[data-l10n-id="ai-smart-form-fill-fill-form-button"]'
         )?.disabled ?? null,
     };
   });

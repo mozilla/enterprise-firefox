@@ -696,7 +696,7 @@ urlbar:
         pref: places.semanticHistory.distanceThreshold
       description: >-
         semantic similarity distance threshold (0.0 - 1.0)
-        defaulted at 0.6.
+        defaulted at 0.4.
     semanticHistorySmartwindowDistanceThreshold:
       type: string
       setPref:
@@ -726,26 +726,11 @@ urlbar:
       description: >-
         Embedding family used by Places semantic history: "static"
         (lightweight) or "contextual" (transformer-based, larger). When unset
-        or empty, the family is derived from the home region, the app locale
-        and the OS: contextual in the markets listed in
-        `semanticHistoryMultilingualEmbeddingRegions` on Mac/Windows, static
-        everywhere else. Changing this on a live profile drops the embedding
+        or empty, contextual is used on Mac/Windows and static everywhere
+        else. Changing this on a live profile drops the embedding
         tables and rebuilds them on next startup. Contextual model details
         (dimension, modelId) are controlled by the browser.ml.embedGen.* prefs
         and are intentionally not exposed via Nimbus.
-    semanticHistoryMultilingualEmbeddingRegions:
-      type: string
-      setPref:
-        branch: user
-        pref: places.semanticHistory.multilingualEmbeddingRegions
-      description: >-
-        map-like JSON of regions and locales that get multilingual (contextual)
-        embeddings, used when `semanticHistoryEmbeddingType` is unset or empty.
-        Same format as `semanticHistorySupportedRegions`, except that a "*"
-        region matches any region. The entries are OR-ed, so
-        '[["FR",["en-*","fr-*"]],["*",["fr-*"]]]' means France in English or
-        French, or a French locale anywhere. An empty value disables
-        multilingual embeddings everywhere.
     semanticHistoryDomainScopedSearch:
       type: boolean
       setPref:
@@ -764,7 +749,7 @@ urlbar:
       description: >-
         Whether semantic history results are placed in their own result group
         that fills only the space left after the other result groups, so
-        semantic results never evict non-semantic results. Off by default.
+        semantic results never evict non-semantic results. On by default.
     showDebuggingIcons:
       type: boolean
       setPref:
@@ -839,14 +824,6 @@ urlbar:
         will be able to click the "Show less frequently" command for weather
         suggestions. If undefined or zero, the user will be able to click the
         command without any limit.
-    weatherUiTreatment:
-      type: int
-      fallbackPref: browser.urlbar.weather.uiTreatment
-      description: >-
-        The UI treatment to use for weather suggestions. Possible values:
-        0: (default) Simplest UI with current temperature and location
-        1: Simpler UI, adds current conditions, high/low, and URL
-        2: Full UI, adds forecast
     wikipediaFeatureGate:
       type: boolean
       fallbackPref: browser.urlbar.wikipedia.featureGate
@@ -1296,6 +1273,13 @@ newtabAdsReporting:
         pref: browser.newtabpage.activity-stream.discoverystream.reportAds.newReasons.enabled
       description: >-
         Enable updated reporting reasons for ads
+    reportTileAdsEnabled:
+      type: boolean
+      setPref:
+        branch: user
+        pref: browser.newtabpage.activity-stream.discoverystream.reportAds.tiles.enabled
+      description: >-
+        Enable reporting for sponsored tiles
 
 newtabContextualContent:
   description: about:newtab contextual content feed
@@ -2599,8 +2583,7 @@ privacySecurityMessaging:
   owner: omc-core@mozilla.com
   hasExposure: true
   exposureDescription: >-
-    Exposure is sent when a milestone doorhanger message is seen or when the
-    milestone section of the protections popup is seen.
+    Exposure is sent when the milestone section of the protections popup is seen.
   variables:
     blockingMilestoneMessagingEnabled:
       type: boolean
@@ -2609,8 +2592,7 @@ privacySecurityMessaging:
         pref:  browser.contentblocking.cfr-milestone.enabled
       description: >-
         Enable messaging related to content blocking milestones. Setting to
-        false disables both the milestone doorhanger and the milestone section
-        of the protections popup.
+        false disables the milestone section of the protections popup.
     blockingMilestones:
       type: string
       setPref:
@@ -2619,21 +2601,15 @@ privacySecurityMessaging:
       description: >-
         A JSON array of milestones to trigger messaging for. Milestones are
         defined as the number of times a user has had tracking content blocked,
-        e.g., [1000, 5000, 10000...]. See the pref for default values. The list
-        should typically have 7 entries, because the built-in milestone messages
-        are allowed to show 7 times. If you want more or fewer milestones, you
-        should override the milestone messages by also including a messaging
-        feature in your experiment, so you can include a replacement message
-        with a frequency cap matching the number of milestones. Use a feature
-        like fxms-message-* to do that.
+        e.g., [1000, 5000, 10000...]. See the pref for default values.
     blockingMilestoneUpdateInterval:
       type: int
       setPref:
         branch: user
         pref: browser.contentblocking.cfr-milestone.update-interval
       description: >-
-        How often (in milliseconds) we check if the user is eligible for seeing
-        a milestone doorhanger. 24 hours by default.
+        How often (in milliseconds) we check if the user has reached a new
+        milestone. 24 hours by default.
 
 fullPageTranslation:
   description: This feature opens a popup panel to offer to translate a page.
@@ -2670,6 +2646,18 @@ selectTranslation:
       setPref:
         branch: user
         pref: browser.translations.select.enable
+
+translationsCompanion:
+  description: Controls the companion button in the Full-Page Translations panel.
+  owner: enordin@mozilla.com
+  hasExposure: false
+  variables:
+    enabled:
+      description: Whether to show the companion button when the page is eligible.
+      type: boolean
+      setPref:
+        branch: default
+        pref: browser.translations.companionButton.enabled
 
 translationsQuickAction:
   description: This feature enables the translations quick action in the URL bar.
@@ -3769,18 +3757,12 @@ networkPrioritization:
       setPref:
         branch: default
         pref: "network.http.http3.send_background_tabs_deprioritization"
-    documentPriorityIncremental:
-      description: Sets the incremental flag on the Priority header for document requests
+    priorityIncrementalByDefault:
+      description: Set the incremental flag by default based on the content policy type.
       type: boolean
       setPref:
         branch: default
-        pref: "dom.document_priority.incremental"
-    imagePriorityIncremental:
-      description: Sets the incremental flag on the Priority header for image requests
-      type: boolean
-      setPref:
-        branch: default
-        pref: "image.priority.incremental"
+        pref: "network.http.priority.incremental_by_default"
     imageAdjustLayoutPriority:
       description: Whether the network request priority should be adjusted according the layout and view frame position of each particular image.
       type: boolean
@@ -4583,6 +4565,24 @@ migrationWizard:
         branch: user
         pref: browser.migrate.chrome.get_permissions.enabled
 
+importImprovements:
+  description: >-
+    Controls user-facing improvements to importing data from other browsers
+    together, so that their combined effect can be measured against the
+    previous behavior.
+  owner: jprickett@mozilla.com
+  hasExposure: true
+  exposureDescription: >-
+    Exposure is recorded when an import from another browser or a file
+    starts, outside of startup.
+  variables:
+    enabled:
+      description: >-
+        False if this client should keep the previous behavior of the import
+        improvements that check this variable. The improvements are on when
+        this is unset or true.
+      type: boolean
+
 mixedContentUpgrading:
   description: Prefs to control whether we upgrade mixed passive content (images, audio, video) from http to https
   owner: fbraun@mozilla.com
@@ -4612,6 +4612,18 @@ gc:
       setPref:
         branch: user
         pref: "javascript.options.mem.nursery.min_kb"
+    worker_max_nursery_size:
+      description: Set the maximum size of the GC nursery for workers, in kb.
+      type: int
+      setPref:
+        branch: user
+        pref: "javascript.options.mem.worker.nursery.max_kb"
+    worker_min_nursery_size:
+      description: Set the minimum size of the GC nursery for workers, in kb.
+      type: int
+      setPref:
+        branch: user
+        pref: "javascript.options.mem.worker.nursery.min_kb"
     gc_allocation_threshold_mb:
       description: Lower limit for collecting a zone, in MB.
       type: int
@@ -5887,6 +5899,21 @@ trackingProtectionExperimentation:
         branch: default
         pref: "privacy.trackingprotection.defer_annotation.enabled"
 
+copyCleanLink:
+  description: >-
+    Firefox Labs opt-in that makes Copy Link strip known tracking parameters
+    and hides the separate Copy Clean Link item.
+  owner: momar@mozilla.com
+  hasExposure: false
+  variables:
+    defaultCleanCopy:
+      type: boolean
+      description: >-
+        Controls whether Copy Link strips tracking parameters by default.
+      setPref:
+        branch: user
+        pref: privacy.query_stripping.strip_on_share.default_clean_copy
+
 contentClassifier:
   description: Controls the content classifier service used by tracking protection.
   owner: bvandersloot@mozilla.com
@@ -6103,6 +6130,23 @@ fireButton:
         What pressing the fire button does. "panel" shows a confirmation panel
         that can delete everything or open the clear browsing data dialog.
         "direct" opens the clear browsing data dialog.
+
+windowLock:
+  description: >-
+    Covers windows with a lock screen requiring OS authentication when the OS
+    session gets locked, starts the screensaver or goes to sleep. Only
+    supported on macOS and Windows.
+  owner: mraiber@mozilla.com
+  hasExposure: false
+  variables:
+    enabled:
+      type: boolean
+      setPref:
+        branch: default
+        pref: browser.privatebrowsing.lockOnScreenLock.featureGate
+      description: >-
+        Whether locking windows is available. If false, windows never get
+        locked and the setting in Privacy & Security is hidden.
 
 ipProtection:
   description: Prefs to control IP Protection feature

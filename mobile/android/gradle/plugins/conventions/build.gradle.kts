@@ -42,6 +42,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 }
 
 dependencies {
+    compileOnly(libs.scip.kotlin.analysis)
     implementation(libs.kaml)
     implementation(libs.android.gradle.plugin)
     implementation(libs.kotlin.gradle.plugin)
@@ -57,4 +58,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    val testClasspath = files(provider { classpath })
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        testClasspath.filter { it.name.startsWith("mockito-core-") }.map { "-javaagent:${it.absolutePath}" }
+    })
 }

@@ -31,7 +31,6 @@
 #include "mozilla/dom/ServiceWorkerInterceptController.h"
 #include "mozilla/dom/UserActivation.h"
 #include "mozilla/dom/WorkerCommon.h"
-#include "mozilla/ipc/PBackgroundSharedTypes.h"
 #include "mozilla/net/ChannelClassifierUtils.h"
 #include "mozilla/net/ContentRange.h"
 #include "mozilla/net/HttpBaseChannel.h"
@@ -451,13 +450,7 @@ nsresult FetchDriver::Fetch(AbortSignalImpl* aSignalImpl,
   MOZ_RELEASE_ASSERT(!mRequest->IsSynchronous(),
                      "Synchronous fetch not supported");
 
-  auto principalInfo = std::make_unique<mozilla::ipc::PrincipalInfo>();
-  nsresult rv = PrincipalToPrincipalInfo(mPrincipal, principalInfo.get());
-  if (NS_WARN_IF(NS_FAILED(rv))) {
-    return rv;
-  }
-
-  mRequest->SetPrincipalInfo(std::move(principalInfo));
+  mRequest->SetPrincipal(mPrincipal);
 
   // If the signal is aborted, it's time to inform the observer and terminate
   // the operation.
@@ -470,7 +463,7 @@ nsresult FetchDriver::Fetch(AbortSignalImpl* aSignalImpl,
     Follow(aSignalImpl);
   }
 
-  rv = HttpFetch(mRequest->GetPreferredAlternativeDataType());
+  nsresult rv = HttpFetch(mRequest->GetPreferredAlternativeDataType());
   if (NS_FAILED(rv)) {
     FailWithNetworkError(rv);
   }
@@ -696,28 +689,20 @@ nsresult FetchDriver::HttpFetch(
   // If the fetch is created by FetchEvent.request or NavigationPreload request,
   // corresponding InterceptedHttpChannel information need to propagate to the
   // channel of the fetch.
-  if (mRequest->GetInterceptionTriggeringPrincipalInfo()) {
-    auto principalOrErr = mozilla::ipc::PrincipalInfoToPrincipal(
-        *(mRequest->GetInterceptionTriggeringPrincipalInfo().get()));
-    if (!principalOrErr.isErr()) {
-      nsCOMPtr<nsIPrincipal> principal = principalOrErr.unwrap();
-
-      nsTArray<nsCOMPtr<nsIRedirectHistoryEntry>> redirectChain;
-      if (!mRequest->InterceptionRedirectChain().IsEmpty()) {
-        for (const RedirectHistoryEntryInfo& entryInfo :
-             mRequest->InterceptionRedirectChain()) {
-          nsCOMPtr<nsIRedirectHistoryEntry> entry =
-              mozilla::ipc::RHEntryInfoToRHEntry(entryInfo);
-          redirectChain.AppendElement(entry);
-        }
-      }
-
-      nsCOMPtr<nsILoadInfo> loadInfo = chan->LoadInfo();
-      MOZ_ASSERT(loadInfo);
-      loadInfo->SetInterceptionInfo(new mozilla::net::InterceptionInfo(
-          principal, mRequest->InterceptionContentPolicyType(), redirectChain,
-          mRequest->InterceptionFromThirdParty()));
+  if (nsIPrincipal* principal =
+          mRequest->GetInterceptionTriggeringPrincipal()) {
+    nsTArray<nsCOMPtr<nsIRedirectHistoryEntry>> redirectChain;
+    for (const RedirectHistoryEntryInfo& entryInfo :
+         mRequest->InterceptionRedirectChain()) {
+      redirectChain.AppendElement(
+          mozilla::ipc::RHEntryInfoToRHEntry(entryInfo));
     }
+
+    nsCOMPtr<nsILoadInfo> loadInfo = chan->LoadInfo();
+    MOZ_ASSERT(loadInfo);
+    loadInfo->SetInterceptionInfo(new mozilla::net::InterceptionInfo(
+        principal, mRequest->InterceptionContentPolicyType(), redirectChain,
+        mRequest->InterceptionFromThirdParty()));
   }
 
   // Insert ourselves into the notification callbacks chain so we can set
@@ -732,7 +717,7 @@ nsresult FetchDriver::HttpFetch(
   chan->SetNotificationCallbacks(this);
 
   const RequestDestination destination =
-      mRequest->GetInterceptionTriggeringPrincipalInfo()
+      mRequest->GetInterceptionTriggeringPrincipal()
           ? mRequest->InterceptionDestination()
           : mRequest->Destination();
 
@@ -1188,13 +1173,7 @@ FetchDriver::OnStartRequest(nsIRequest* aRequest) MOZ_CAN_RUN_SCRIPT_BOUNDARY {
     response = MakeSafeRefPtr<InternalResponse>(responseStatus, statusText,
                                                 mRequest->GetCredentialsMode());
 
-    auto principalInfo = std::make_unique<mozilla::ipc::PrincipalInfo>();
-    nsresult rv = PrincipalToPrincipalInfo(mPrincipal, principalInfo.get());
-    if (NS_WARN_IF(NS_FAILED(rv))) {
-      return rv;
-    }
-
-    response->SetPrincipalInfo(std::move(principalInfo));
+    response->SetPrincipal(mPrincipal);
 
     response->Headers()->FillResponseHeaders(httpChannel);
 

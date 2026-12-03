@@ -11,14 +11,26 @@ let lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
+  setTimeout: "resource://gre/modules/Timer.sys.mjs",
   TaskbarTabsUtils:
     "moz-src:///browser/components/taskbartabs/TaskbarTabsUtils.sys.mjs",
 });
 
 XPCOMUtils.defineLazyServiceGetters(lazy, {
+  GfxInfo: ["@mozilla.org/gfx/info;1", Ci.nsIGfxInfo],
   WindowsUIUtils: ["@mozilla.org/windows-ui-utils;1", Ci.nsIWindowsUIUtils],
-  WinTaskbar: ["@mozilla.org/windows-taskbar;1", Ci.nsIWinTaskbar],
 });
+
+// How long applyWindowClass waits on GNOME Shell. GNOME Shell reloads its
+// desktop entries 5 seconds after the applications folders stop changing. The
+// rest is a safety margin. 0 turns the wait off, e.g. to test a GNOME Shell fix
+// for https://gitlab.gnome.org/GNOME/gnome-shell/-/merge_requests/4175.
+XPCOMUtils.defineLazyPreferenceGetter(
+  lazy,
+  "gnomeShellDelayMs",
+  "browser.taskbarTabs.gnomeShellDelayMs",
+  7000
+);
 
 ChromeUtils.defineLazyGetter(lazy, "logConsole", () => {
   return console.createInstance({
@@ -57,16 +69,7 @@ export class TaskbarTabsWindowManager {
     let tabId = getTabId(aTab);
     let windowId = getWindowId(originWindow);
 
-    let extraOptions = Cc["@mozilla.org/hash-property-bag;1"].createInstance(
-      Ci.nsIWritablePropertyBag2
-    );
-    extraOptions.setPropertyAsAString("taskbartab", aTaskbarTab.id);
-    if (AppConstants.platform === "linux") {
-      extraOptions.setPropertyAsAString(
-        "taskbartabclass",
-        getLinuxWindowClass(aTaskbarTab)
-      );
-    }
+    let extraOptions = createWindowOptions(aTaskbarTab);
 
     let args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
     args.appendElement(aTab);
@@ -89,16 +92,7 @@ export class TaskbarTabsWindowManager {
     );
     url.data = aTaskbarTab.startUrl;
 
-    let extraOptions = Cc["@mozilla.org/hash-property-bag;1"].createInstance(
-      Ci.nsIWritablePropertyBag2
-    );
-    extraOptions.setPropertyAsAString("taskbartab", aTaskbarTab.id);
-    if (AppConstants.platform === "linux") {
-      extraOptions.setPropertyAsAString(
-        "taskbartabclass",
-        getLinuxWindowClass(aTaskbarTab)
-      );
-    }
+    let extraOptions = createWindowOptions(aTaskbarTab);
 
     let userContextId = Cc["@mozilla.org/supports-PRUint32;1"].createInstance(
       Ci.nsISupportsPRUint32
@@ -122,6 +116,42 @@ export class TaskbarTabsWindowManager {
       this.#focusWindowsForTaskbarTab(aTaskbarTab);
     }
     return await this.#openWindow(aTaskbarTab, args, aIcon);
+  }
+
+  /**
+   * On Linux, gives the windows of a Taskbar Tab their own window class once
+   * pinning has created its desktop entry. Until then, they open with
+   * Firefox's window class; see getInitialLinuxWindowClass.
+   *
+   * On GNOME Shell, this waits until it has had time to load the new desktop
+   * entry. Elsewhere, it happens right away.
+   *
+   * @param {TaskbarTab} aTaskbarTab - The Taskbar Tab whose desktop entry was
+   * just created.
+   * @param {function(): boolean} aIsRegistered - Returns whether the Taskbar
+   * Tab is still registered. If it was removed in the meantime, its desktop
+   * entry is gone, so its windows keep Firefox's window class.
+   */
+  applyWindowClass(aTaskbarTab, aIsRegistered) {
+    if (AppConstants.platform !== "linux") {
+      return;
+    }
+
+    let apply = () => {
+      if (!aIsRegistered()) {
+        return;
+      }
+      let windowClass = getLinuxWindowClass(aTaskbarTab);
+      for (let win of this.getWindowsForId(aTaskbarTab.id)) {
+        win.document.documentElement.setAttribute("windowclass", windowClass);
+      }
+    };
+
+    if (Services.appinfo.isGnomeDesktopEnvironment && lazy.gnomeShellDelayMs) {
+      lazy.setTimeout(apply, lazy.gnomeShellDelayMs);
+    } else {
+      apply();
+    }
   }
 
   /**
@@ -167,20 +197,6 @@ export class TaskbarTabsWindowManager {
 
     if (AppConstants.platform === "win") {
       lazy.WindowsUIUtils.setWindowIcon(win, aIcon, aIcon);
-
-      // If on MSIX, we need to match the system's expectations.
-      let pfn = Services.sysinfo.getProperty("winPackageFamilyName");
-      if (pfn) {
-        lazy.WinTaskbar.setGroupIdForWindow(
-          win,
-          // This is based on the tile ID set when we create the secondary tile
-          // in TaskbarTabsPinMsix.sys.mjs.
-          `${pfn}!App:taskbartab-${aTaskbarTab.id}`
-        );
-      } else {
-        // If on non-MSIX, use the AUMID of the shortcut (which is just the ID).
-        lazy.WinTaskbar.setGroupIdForWindow(win, aTaskbarTab.id);
-      }
     }
 
     this.#attachWindowFocusTelemetry(win);
@@ -411,6 +427,67 @@ function getTabId(aTab) {
  */
 function getWindowId(aWindow) {
   return aWindow.docShell.outerWindowID;
+}
+
+/**
+ * Creates the options that mark a new window as a Taskbar Tab window.
+ *
+ * @param {TaskbarTab} aTaskbarTab - The Taskbar Tab the window is for.
+ * @returns {nsIWritablePropertyBag2} The options of the window.
+ */
+function createWindowOptions(aTaskbarTab) {
+  let extraOptions = Cc["@mozilla.org/hash-property-bag;1"].createInstance(
+    Ci.nsIWritablePropertyBag2
+  );
+  extraOptions.setPropertyAsAString("taskbartab", aTaskbarTab.id);
+  if (AppConstants.platform === "linux") {
+    setLinuxWindowIconOption(extraOptions, aTaskbarTab);
+    let windowClass = getInitialLinuxWindowClass(aTaskbarTab);
+    if (windowClass) {
+      extraOptions.setPropertyAsAString("taskbartabclass", windowClass);
+    }
+  }
+  return extraOptions;
+}
+
+/**
+ * Passes the saved icon of a Taskbar Tab to its new window. GTK only applies
+ * a window icon on X11. On Wayland, the icon comes from the desktop entry.
+ *
+ * @param {nsIWritablePropertyBag2} aExtraOptions - The options of the window.
+ * @param {TaskbarTab} aTaskbarTab - The Taskbar Tab the window is for.
+ */
+function setLinuxWindowIconOption(aExtraOptions, aTaskbarTab) {
+  if (lazy.GfxInfo.windowProtocol === "wayland") {
+    return;
+  }
+  aExtraOptions.setPropertyAsAString(
+    "taskbartabicon",
+    lazy.TaskbarTabsUtils.getTaskbarTabIconFile(aTaskbarTab.id).path
+  );
+}
+
+/**
+ * Returns the window class to open a Taskbar Tab window with, or null to use
+ * Firefox's.
+ *
+ * Windows only get their own class once the desktop entry exists, and
+ * applyWindowClass gives it to the windows opened before. This is needed for
+ * GNOME Shell, which takes a few seconds to load a new desktop entry. A window
+ * whose class doesn't match any entry is assigned to another app, such as
+ * Firefox, and GNOME Shell only looks at it again if the class changes. Other
+ * desktops go through the same steps, without the wait, so that this works the
+ * same everywhere. See bug 2021458 and
+ * https://gitlab.gnome.org/GNOME/gnome-shell/-/merge_requests/4175.
+ *
+ * @param {TaskbarTab} aTaskbarTab - The Taskbar Tab the window is for.
+ * @returns {?string} The window class, or null.
+ */
+function getInitialLinuxWindowClass(aTaskbarTab) {
+  if (!aTaskbarTab.shortcutRelativePath) {
+    return null;
+  }
+  return getLinuxWindowClass(aTaskbarTab);
 }
 
 function getLinuxWindowClass(aTaskbarTab) {

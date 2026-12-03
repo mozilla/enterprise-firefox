@@ -54,6 +54,7 @@ algorithms:
     members:
         - dom/webauthn/winwebauthn/moz.yaml
         - mfbt/double-conversion/moz.yaml
+        - mfbt/zmij/moz.yaml
         - modules/brotli/moz.yaml
         - modules/fdlibm/moz.yaml
         - modules/xz-embedded/moz.yaml
@@ -75,6 +76,8 @@ data:
     treeherder:
         symbol: vendor(data)
     members:
+        - intl/icu/moz.yaml
+        - intl/tzdata/moz.yaml
         - mozglue/misc/decimal/moz.yaml
         - parser/expat/moz.yaml
         - third_party/msgpack/moz.yaml
@@ -160,6 +163,7 @@ media:
         - media/libvorbis/moz.yaml
         - media/libvpx/moz.yaml
         - media/libyuv/moz.yaml
+        - third_party/jni_zero/moz.yaml
         - third_party/libsrtp/moz.yaml
         - third_party/pipewire/moz.yaml
 
@@ -182,6 +186,7 @@ misc:
         - toolkit/components/content-classifier/etp_engine/moz.yaml
         - toolkit/components/ml/vendor/openai/moz.yaml
         - toolkit/components/nimbus/schemas/moz.yaml
+        - toolkit/crashreporter/google-breakpad/moz.yaml
         - tools/lint/eslint/eslint-plugin-sdl-vendored/moz.yaml
 
 sandbox:

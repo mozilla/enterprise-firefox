@@ -39,6 +39,15 @@ android {
         buildConfig = true
     }
 
+    if (mozconfig.substs.MOZ_ASAN) {
+        // wrap.sh can only preload the ASan runtime if the native libraries are extracted.
+        packaging {
+            jniLibs {
+                useLegacyPackaging = true
+            }
+        }
+    }
+
     namespace = 'org.mozilla.geckoview_example'
 }
 
@@ -55,4 +64,6 @@ dependencies {
     implementation libs.androidx.lifecycle.common
     implementation libs.androidx.preference
     implementation libs.google.material
+
+    lintChecks project(':components:tooling-lint')
 }

@@ -28,7 +28,6 @@
 #include "VsyncSource.h"
 #include "gfx2DGlue.h"
 #include "gfxContext.h"
-#include "gfxImageSurface.h"
 #include "gfxPlatformGtk.h"
 #include "gfxUtils.h"
 #include "imgIContainer.h"
@@ -43,6 +42,7 @@
 #include "mozilla/Preferences.h"
 #include "mozilla/PresShell.h"
 #include "mozilla/ProfilerLabels.h"
+#include "mozilla/ProfilerMarkers.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/StaticPrefs_apz.h"
 #include "mozilla/StaticPrefs_dom.h"
@@ -60,7 +60,6 @@
 #include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/gfx/2D.h"
 #include "mozilla/gfx/GPUProcessManager.h"
-#include "mozilla/gfx/HelpersCairo.h"
 #include "mozilla/gfx/gfxVars.h"
 #include "mozilla/layers/APZBridge.h"
 #include "mozilla/layers/APZThreadUtils.h"
@@ -922,7 +921,8 @@ void nsWindow::Show(bool aState) {
 
 #ifdef MOZ_LOGGING
   LOG("nsWindow::Show state %d frame %s\n", aState, GetFrameTag().get());
-  if (!aState && mSourceDragContext && GdkIsWaylandDisplay()) {
+  if (!aState && GdkIsWaylandDisplay() &&
+      nsDragSessionSource::IsSourceWindow(this)) {
     LOG("  closing Drag&Drop source window, D&D will be canceled!");
   }
 #endif
@@ -1093,6 +1093,9 @@ void nsWindow::Move(const DesktopPoint& aTopLeft) {
 
   // XXX Should we do some AreBoundsSane check here?
   mLastMoveRequest = request;
+  PROFILER_MARKER_FMT("Window move request", GRAPHICS, {}, "{} to [{}, {}]{}",
+                      fmt::ptr(this), request.x.value, request.y.value,
+                      mCreated ? "" : " (applied on creation)");
 
   if (!mCreated) {
     LOG("  is not created, return.\n");
@@ -1545,6 +1548,10 @@ auto nsWindow::Bounds::ComputeX11(const nsWindow* aWindow) -> Bounds {
   if (aWindow->GetSizeMode() == nsSizeMode_Fullscreen) {
     // In order to avoid spurious extra resizes during fullscreen transitions,
     // we assume we're not decorated.
+    PROFILER_MARKER_FMT("Window bounds from X11", GRAPHICS, {},
+                        "{} fullscreen, toplevel with titlebar {}",
+                        fmt::ptr(aWindow),
+                        ToString(toplevelBoundsWithTitlebar));
     return {.mClientArea = toplevelBoundsWithTitlebar, .mClientMargin = {}};
   }
 
@@ -1596,6 +1603,10 @@ auto nsWindow::Bounds::ComputeX11(const nsWindow* aWindow) -> Bounds {
   // We want mClientArea in global coordinates. We derive everything from here,
   // so move it to global coords.
   result.mClientArea.MoveBy(toplevelBoundsWithTitlebar.TopLeft());
+  PROFILER_MARKER_FMT("Window bounds from X11", GRAPHICS, {},
+                      "{} toplevel with titlebar {}, toplevel {}, client {}",
+                      fmt::ptr(aWindow), ToString(toplevelBoundsWithTitlebar),
+                      ToString(toplevelBounds), ToString(result.mClientArea));
   return result;
 }
 #endif
@@ -1638,6 +1649,10 @@ auto nsWindow::Bounds::ComputeWayland(const nsWindow* aWindow) -> Bounds {
     result.mClientArea = toplevelBounds;
     result.mClientArea.Deflate(result.mClientMargin);
   }
+  PROFILER_MARKER_FMT("Window bounds from Wayland", GRAPHICS, {},
+                      "{} toplevel {}, client {}, margin {}", fmt::ptr(aWindow),
+                      ToString(toplevelBounds), ToString(result.mClientArea),
+                      ToString(result.mClientMargin));
   return result;
 }
 #endif
@@ -1722,6 +1737,11 @@ void nsWindow::RecomputeBounds(bool aScaleChange) {
       ToString(mClientArea).c_str());
   LOG("margin old: %s new -> %s", ToString(oldMargin).c_str(),
       ToString(mClientMargin).c_str());
+  PROFILER_MARKER_FMT("Window bounds update", GRAPHICS, {},
+                      "{} client area {} -> {}, margin {} -> {}",
+                      fmt::ptr(this), ToString(oldClientArea),
+                      ToString(mClientArea), ToString(oldMargin),
+                      ToString(mClientMargin));
 
   const bool clientMarginsChanged = oldMargin != mClientMargin;
   if (clientMarginsChanged) {
@@ -1952,27 +1972,39 @@ void nsWindow::SetIcon(const nsAString& aIconSpec) {
     return;
   }
 
-  nsAutoCString iconName;
+  NS_ConvertUTF16toUTF8 iconUtf8(aIconSpec);
+  if (StringBeginsWith(iconUtf8, "/"_ns)) {
+    GUniquePtr<GError> error;
+    RefPtr<GdkPixbuf> icon = dont_AddRef(
+        gdk_pixbuf_new_from_file(iconUtf8.get(), getter_Transfers(error)));
+    if (icon) {
+      gtk_window_set_icon(GTK_WINDOW(mShell), icon.get());
+    } else {
+      LOG("nsWindow::SetIcon() failed to load %s: %s", iconUtf8.get(),
+          error->message);
+      SetDefaultIcon();
+    }
+    return;
+  }
+
   if (aIconSpec.EqualsLiteral("default")) {
     nsAutoString brandName;
     WidgetUtils::GetBrandShortName(brandName);
     if (brandName.IsEmpty()) {
       brandName.AssignLiteral(u"Mozilla");
     }
-    AppendUTF16toUTF8(brandName, iconName);
-    ToLowerCase(iconName);
-  } else {
-    AppendUTF16toUTF8(aIconSpec, iconName);
+    CopyUTF16toUTF8(brandName, iconUtf8);
+    ToLowerCase(iconUtf8);
   }
 
   {
     gint* iconSizes = gtk_icon_theme_get_icon_sizes(
-        gtk_icon_theme_get_default(), iconName.get());
+        gtk_icon_theme_get_default(), iconUtf8.get());
     const bool foundIcon = (iconSizes[0] != 0);
     g_free(iconSizes);
 
     if (foundIcon) {
-      gtk_window_set_icon_name(GTK_WINDOW(mShell), iconName.get());
+      gtk_window_set_icon_name(GTK_WINDOW(mShell), iconUtf8.get());
       return;
     }
   }
@@ -2392,6 +2424,11 @@ gboolean nsWindow::OnShellConfigureEvent(GdkEventConfigure* aEvent) {
   }
 #endif
 
+  PROFILER_MARKER_FMT("Window configure event", GRAPHICS, {},
+                      "{} [{}, {}] -> [{} x {}]{}", fmt::ptr(this), aEvent->x,
+                      aEvent->y, aEvent->width, aEvent->height,
+                      aEvent->send_event ? " (synthetic)" : "");
+
   if (mPendingConfigures > 0) {
     mPendingConfigures--;
   }
@@ -2683,6 +2720,15 @@ void nsWindow::EmulateResizeDrag(GdkEventMotion* aEvent) {
   gtk_window_resize(GTK_WINDOW(mShell), size.width, size.height);
 }
 
+void nsWindow::StartWindowDrag(int aX, int aY, int aTime) {
+  gdk_window_begin_move_drag(GetToplevelGdkWindow(), 1, aX, aY, aTime);
+}
+
+void nsWindow::ResizeWindowDrag(GdkWindowEdge aEdge, GdkEventButton* aEvent) {
+  gdk_window_begin_resize_drag(GetToplevelGdkWindow(), aEdge, aEvent->button,
+                               aEvent->x_root, aEvent->y_root, aEvent->time);
+}
+
 void nsWindow::OnMotionNotifyEvent(GdkEventMotion* aEvent) {
   mLastMouseCoordinates.Set(aEvent);
 
@@ -2719,17 +2765,7 @@ void nsWindow::OnMotionNotifyEvent(GdkEventMotion* aEvent) {
 #endif
 
     if (dragWindow) {
-#ifdef MOZ_WAYLAND
-      if (AsWaylandToplevel() && AsWaylandToplevel()->PIPMove()) {
-        // The ungrab is needed because the compositor won't send a button
-        // release event. GDK may get stuck thinking that the implicit grab is
-        // still active.
-        GdkSeatUngrab(GdkDeviceGetSeat(GdkGetPointer()));
-        return;
-      }
-#endif
-      gdk_window_begin_move_drag(dragWindow, 1, aEvent->x_root, aEvent->y_root,
-                                 aEvent->time);
+      StartWindowDrag(aEvent->x_root, aEvent->y_root, aEvent->time);
       return;
     }
   }
@@ -3022,17 +3058,7 @@ void nsWindow::OnButtonPressEvent(GdkEventButton* aEvent) {
     if (mAspectResizer) {
       return;
     }
-#ifdef MOZ_WAYLAND
-    if (AsWaylandToplevel() && AsWaylandToplevel()->PIPResize(*edge)) {
-      // The ungrab is needed because the compositor won't send a button release
-      // event. GDK may get stuck thinking that the implicit grab is still
-      // active.
-      GdkSeatUngrab(GdkDeviceGetSeat(GdkGetPointer()));
-      return;
-    }
-#endif
-    gdk_window_begin_resize_drag(GetToplevelGdkWindow(), *edge, aEvent->button,
-                                 aEvent->x_root, aEvent->y_root, aEvent->time);
+    ResizeWindowDrag(*edge, aEvent);
     return;
   }
 
@@ -3866,7 +3892,7 @@ void nsWindow::RefreshScale(bool aRefreshScreen, bool aForceRefresh) {
 }
 
 void nsWindow::SetDragPopupSurface(
-    RefPtr<gfxImageSurface> aDragPopupSurface,
+    RefPtr<gfx::DataSourceSurface> aDragPopupSurface,
     const LayoutDeviceIntRegion& aInvalidRegion) {
   MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
 
@@ -3885,22 +3911,24 @@ bool nsWindow::DrawDragPopupSurface(cairo_t* cr) {
   if (!mDragPopupSurface) {
     return false;
   }
-  RefPtr<gfxImageSurface> surface = std::move(mDragPopupSurface);
+  RefPtr<gfx::DataSourceSurface> surface = std::move(mDragPopupSurface);
 
   gfx::IntRect bounds = mDragPopupSurfaceRegion.GetBounds().ToUnknownRect();
   if (bounds.IsEmpty()) {
     return true;
   }
 
-  cairo_surface_t* targetSurface = cairo_get_group_target(cr);
-  gfx::IntSize size(bounds.XMost(), bounds.YMost());
-  RefPtr<gfx::DrawTarget> dt =
-      gfx::Factory::CreateDrawTargetForCairoSurface(targetSurface, size);
+  gfx::DataSourceSurface::ScopedMap map(surface, gfx::DataSourceSurface::READ);
+  if (!map.IsMapped()) {
+    return true;
+  }
 
-  RefPtr<gfx::SourceSurface> surf =
-      gfx::Factory::CreateSourceSurfaceForCairoSurface(
-          surface->CairoSurface(), surface->GetSize(), surface->Format());
-  if (!dt || !surf) {
+  gfx::IntSize size = surface->GetSize();
+  cairo_surface_t* source = cairo_image_surface_create_for_data(
+      map.GetData(), CAIRO_FORMAT_ARGB32, size.width, size.height,
+      map.GetStride());
+  auto destroySource = MakeScopeExit([&] { cairo_surface_destroy(source); });
+  if (cairo_surface_status(source) != CAIRO_STATUS_SUCCESS) {
     return true;
   }
 
@@ -3910,27 +3938,20 @@ bool nsWindow::DrawDragPopupSurface(cairo_t* cr) {
 
   if (sCairoSurfaceSetDeviceScalePtr) {
     double scale = FractionalScaleFactor();
-    sCairoSurfaceSetDeviceScalePtr(surface->CairoSurface(), scale, scale);
+    sCairoSurfaceSetDeviceScalePtr(source, scale, scale);
   }
 
-  uint32_t numRects = mDragPopupSurfaceRegion.GetNumRects();
-  if (numRects == 1) {
-    dt->CopySurface(surf, bounds, bounds.TopLeft());
-  } else {
-    AutoTArray<IntRect, 32> rects;
-    rects.SetCapacity(numRects);
-    for (auto iter = mDragPopupSurfaceRegion.RectIter(); !iter.Done();
-         iter.Next()) {
-      rects.AppendElement(iter.Get().ToUnknownRect());
-    }
-    dt->PushDeviceSpaceClipRects(rects.Elements(), rects.Length());
-
-    dt->DrawSurface(surf, gfx::Rect(bounds), gfx::Rect(bounds),
-                    DrawSurfaceOptions(),
-                    DrawOptions(1.0f, CompositionOp::OP_SOURCE));
-
-    dt->PopClip();
+  cairo_t* ctx = cairo_create(cairo_get_group_target(cr));
+  cairo_set_source_surface(ctx, source, 0, 0);
+  cairo_set_operator(ctx, CAIRO_OPERATOR_SOURCE);
+  cairo_set_antialias(ctx, CAIRO_ANTIALIAS_NONE);
+  for (auto iter = mDragPopupSurfaceRegion.RectIter(); !iter.Done();
+       iter.Next()) {
+    const auto& r = iter.Get();
+    cairo_rectangle(ctx, r.x, r.y, r.width, r.height);
   }
+  cairo_fill(ctx);
+  cairo_destroy(ctx);
 
   return true;
 }
@@ -4094,23 +4115,11 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
       if (mWindowShouldStartDragging &&
           is_drag_threshold_exceeded((GdkEvent*)aEvent)) {
         mWindowShouldStartDragging = false;
-        if (auto* topLevel = GetToplevelGdkWindow()) {
-          LOG("  start window dragging window\n");
-
-          bool moved = false;
-#ifdef MOZ_WAYLAND
-          if (AsWaylandToplevel()) {
-            moved = AsWaylandToplevel()->PIPMove();
-          }
-#endif
-          if (!moved) {
-            gdk_window_begin_move_drag(topLevel, 1, aEvent->x_root,
-                                       aEvent->y_root, aEvent->time);
-          }
-          // Cancel the event sequence. gdk will steal all subsequent events
-          // (including TOUCH_END).
-          msg = eTouchCancel;
-        }
+        LOG("  start window dragging window\n");
+        StartWindowDrag(aEvent->x_root, aEvent->y_root, aEvent->time);
+        // Cancel the event sequence. gdk will steal all subsequent events
+        // (including TOUCH_END).
+        msg = eTouchCancel;
       }
       break;
     case GDK_TOUCH_END:
@@ -4155,7 +4164,9 @@ gboolean nsWindow::OnTouchEvent(GdkEventTouch* aEvent) {
     *event.mTouches.AppendElement() = std::move(touch);
   }
 
-  nsIWidget::ContentAndAPZEventStatus eventStatus = DispatchInputEvent(&event);
+  MultiTouchInput touchInput(event);
+  nsIWidget::ContentAndAPZEventStatus eventStatus =
+      DispatchTouchInput(touchInput);
 
   // There's a chance that we are in drag area and the event is not consumed
   // by something on it.
@@ -4802,6 +4813,15 @@ void nsWindow::SetWindowClass(const nsAString& xulWinType,
   RefreshWindowClass();
 }
 
+void nsWindow::UpdateWindowClass(const nsAString& aXulWinClass) {
+  if (!mShell) {
+    return;
+  }
+
+  CopyUTF16toUTF8(aXulWinClass, mGtkWindowAppClass);
+  RefreshWindowClass();
+}
+
 nsAutoCString nsWindow::GetDebugTag() const {
   nsAutoCString tag;
   tag.AppendPrintf("[%p]", this);
@@ -5181,7 +5201,19 @@ void nsWindow::SetUrgencyHint(GtkWidget* top_window, bool state) {
   if (!window) {
     return;
   }
-  // TODO: Use xdg-activation on Wayland?
+#ifdef MOZ_WAYLAND
+  // GTK3 has no urgency hint on Wayland (gdk_window_set_urgency_hint() is a
+  // no-op there), so use xdg-activation. The compositor clears the attention
+  // state itself once the window is activated, so there is nothing to undo.
+  if (GdkIsWaylandDisplay()) {
+    if (state) {
+      if (auto* toplevel = AsWaylandToplevel()) {
+        toplevel->RequestAttention();
+      }
+    }
+    return;
+  }
+#endif
   gdk_window_set_urgency_hint(window, state);
 }
 
@@ -5364,22 +5396,6 @@ void nsWindow::KioskLockOnMonitor() {
 
   LOG("nsWindow::KioskLockOnMonitor() locked on %d\n", monitor);
   sGdkWindowFullscreenOnMonitor(GetToplevelGdkWindow(), monitor);
-}
-
-bool nsWindow::IsFullscreenSupported() {
-#if defined(MOZ_X11)
-  if (GdkIsX11Display()) {
-    GdkScreen* screen = gtk_widget_get_screen(mShell);
-    GdkAtom atom = gdk_atom_intern("_NET_WM_STATE_FULLSCREEN", FALSE);
-    return gdk_x11_screen_supports_net_wm_hint(screen, atom);
-  }
-#endif
-#if defined(MOZ_WAYLAND)
-  if (auto* window = AsWaylandToplevel()) {
-    return !window->IsPipWindow();
-  }
-#endif
-  return true;
 }
 
 nsresult nsWindow::MakeFullScreen(bool aFullScreen) {
@@ -7196,7 +7212,7 @@ nsresult nsWindow::SynthesizeNativeTouchPoint(
   return NS_OK;
 }
 
-nsresult nsWindow::SynthesizeNativeTouchPadPinch(
+nsresult nsWindow::SynthesizeNativeTouchpadPinch(
     TouchpadGesturePhase aEventPhase, float aScale, LayoutDeviceIntPoint aPoint,
     int32_t aModifierFlags) {
   if (!mGdkWindow) {
@@ -7606,14 +7622,10 @@ void nsWindow::OnUnmap() {
     mIsMapped = false;
     mHasReceivedSizeAllocate = false;
 
-    if (mSourceDragContext) {
-      static auto sGtkDragCancel =
-          (void (*)(GdkDragContext*))dlsym(RTLD_DEFAULT, "gtk_drag_cancel");
-      if (sGtkDragCancel) {
-        LOGDRAG("nsWindow::OnUnmap() Drag cancel");
-        sGtkDragCancel(mSourceDragContext);
-        mSourceDragContext = nullptr;
-      }
+    if (RefPtr<nsDragSessionSource> dragSession =
+            nsDragSessionSource::GetForSourceWindow(this)) {
+      LOGDRAG("nsWindow::OnUnmap() Drag cancel");
+      dragSession->CancelGtkDrag();
     }
 
     // Reset scale for hidden windows
@@ -7650,12 +7662,11 @@ void nsWindow::NotifyOcclusionState(OcclusionState aState) {
   }
 }
 
-void nsWindow::SetDragSource(GdkDragContext* aSourceDragContext) {
-  mSourceDragContext = aSourceDragContext;
+void nsWindow::SetIsDragSource(bool aIsDragSource) {
   if (IsPopup() &&
       (widget::GdkIsWaylandDisplay() || widget::IsXWaylandProtocol())) {
     if (auto* menuPopupFrame = GetPopupFrame()) {
-      menuPopupFrame->SetIsDragSource(!!aSourceDragContext);
+      menuPopupFrame->SetIsDragSource(aIsDragSource);
     }
   }
 }

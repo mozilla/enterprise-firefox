@@ -265,6 +265,12 @@ class EventTargetChainItem {
     mFlags.mPreHandleEventOnly = aWants;
   }
 
+  void SetWantsPostHandleEvent(bool aWants) {
+    mFlags.mWantsPostHandleEvent = aWants;
+  }
+
+  bool WantsPostHandleEvent() const { return mFlags.mWantsPostHandleEvent; }
+
   bool PreHandleEventOnly() const { return mFlags.mPreHandleEventOnly; }
 
   void SetRootOfClosedTree(bool aSet) { mFlags.mRootOfClosedTree = aSet; }
@@ -365,8 +371,9 @@ class EventTargetChainItem {
                    "CurrentTarget should be null!");
 
       mManager->HandleEvent(aVisitor.mPresContext, aVisitor.mEvent,
-                            &aVisitor.mDOMEvent, CurrentTarget(),
-                            &aVisitor.mEventStatus, IsItemInShadowTree());
+                            aVisitor.mTypeAtom, &aVisitor.mDOMEvent,
+                            CurrentTarget(), &aVisitor.mEventStatus,
+                            IsItemInShadowTree());
       NS_ASSERTION(aVisitor.mEvent->mCurrentTarget == nullptr,
                    "CurrentTarget should be null!");
     }
@@ -396,6 +403,7 @@ class EventTargetChainItem {
     bool mIsChromeContent : 1;
     bool mWantsPreHandleEvent : 1;
     bool mPreHandleEventOnly : 1;
+    bool mWantsPostHandleEvent : 1;
     bool mRootOfClosedTree : 1;
     bool mItemInShadowTree : 1;
     bool mIsSlotInClosedTree : 1;
@@ -438,6 +446,7 @@ void EventTargetChainItem::GetEventTargetParent(
   const bool wantsWillHandleEvent = aVisitor.mWantsWillHandleEvent;
   const bool mayHaveListenerManager = aVisitor.mMayHaveListenerManager;
   const bool wantsPreHandleEvent = aVisitor.mWantsPreHandleEvent;
+  const bool wantsPostHandleEvent = aVisitor.mWantsPostHandleEvent;
   const bool canHandle = aVisitor.mCanHandle;
   const bool rootOfClosedTree = aVisitor.mRootOfClosedTree;
   const bool itemInShadowTree = aVisitor.mItemInShadowTree;
@@ -446,6 +455,7 @@ void EventTargetChainItem::GetEventTargetParent(
   SetMayHaveListenerManager(mayHaveListenerManager);
   SetWantsPreHandleEvent(wantsPreHandleEvent);
   SetPreHandleEventOnly(wantsPreHandleEvent && !canHandle);
+  SetWantsPostHandleEvent(wantsPostHandleEvent);
   SetRootOfClosedTree(rootOfClosedTree);
   SetItemInShadowTree(itemInShadowTree);
   SetRetargetedRelatedTarget(aVisitor.mRetargetedRelatedTarget);
@@ -490,6 +500,9 @@ void EventTargetChainItem::LegacyCanceledActivationBehavior(
 }
 
 void EventTargetChainItem::PostHandleEvent(EventChainPostVisitor& aVisitor) {
+  if (!WantsPostHandleEvent()) {
+    return;
+  }
   aVisitor.mItemFlags = mItemFlags;
   mTarget->PostHandleEvent(aVisitor);
   MOZ_ASSERT(mItemFlags == aVisitor.mItemFlags);
@@ -1039,8 +1052,8 @@ nsresult EventDispatcher::Dispatch(EventTarget* aTarget,
     }
   }
 
-#ifdef DEBUG
   if (NS_IsMainThread() && aEvent->mMessage != eVoidEvent &&
+      StaticPrefs::dom_events_check_safe_to_run_script() &&
       !nsContentUtils::IsSafeToRunScript()) {
     static const auto warn = [](bool aIsSystem) {
       if (aIsSystem) {
@@ -1064,10 +1077,12 @@ nsresult EventDispatcher::Dispatch(EventTarget* aTarget,
         warn(nsContentUtils::IsChromeDoc(doc));
       }
     } else if (nsCOMPtr<nsIGlobalObject> global = target->GetRelevantGlobal()) {
-      warn(global->PrincipalOrNull()->IsSystemPrincipal());
+      nsIPrincipal* principal = global->PrincipalOrNull();
+      warn(principal && principal->IsSystemPrincipal());
     }
   }
 
+#ifdef DEBUG
   if (aDOMEvent) {
     WidgetEvent* innerEvent = aDOMEvent->WidgetEventPtr();
     NS_ASSERTION(innerEvent == aEvent,
@@ -1159,6 +1174,7 @@ nsresult EventDispatcher::Dispatch(EventTarget* aTarget,
   nsCOMPtr<EventTarget> targetForPreVisitor = aEvent->mTarget;
   EventChainPreVisitor preVisitor(aPresContext, aEvent, aDOMEvent, status,
                                   isInAnon, targetForPreVisitor);
+  preVisitor.mTypeAtom = nsContentUtils::GetEventType(aEvent);
   preVisitor.mMaybeUncancelable = IsUncancelableIfOnlyPassiveListeners(aEvent);
   targetEtci->GetEventTargetParent(preVisitor);
 

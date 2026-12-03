@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { act, renderHook } from "@testing-library/react";
+import { normalizeLinkId } from "common/WidgetsRegistry.mjs";
 import {
   FRAMED_WIDGET_LOAD_TIMEOUT_MS,
   useFramedWidgetMessages,
@@ -17,6 +18,7 @@ const WIDGET = {
   telemetryName: "travel",
   validSizes: ["medium", "large"],
   frameVariants: ["lagoon"],
+  frameUserEvents: { link_open: ["summer_deals_2026_hub"] },
 };
 
 let iframe;
@@ -51,6 +53,8 @@ function message(type, payload = {}, extra = {}) {
 const action = (name, payload) => message("action", payload, { message: name });
 const userEvent = payload =>
   message("telemetry", payload, { message: "user_event" });
+const linkOpen = payload =>
+  message("telemetry", payload, { message: "link_open" });
 
 describe("useFramedWidgetMessages", () => {
   function renderMessages() {
@@ -72,6 +76,8 @@ describe("useFramedWidgetMessages", () => {
     post(message("widget_ready", { protocol: 1 }));
     post(userEvent({ user_action: "search_open", action_value: "beach" }));
     post(userEvent({ user_action: "route_swap" }));
+    post(linkOpen({ link_id: "read_more" }));
+    post(linkOpen({ link_id: "summer_deals_2026_hub" }));
     expect(onMessage.mock.calls).toEqual([
       ["action", "explore_travel", { a: 1 }],
       ["widget_ready", undefined, { protocol: 1 }],
@@ -81,6 +87,16 @@ describe("useFramedWidgetMessages", () => {
         { user_action: "search_open", action_value: "beach" },
       ],
       ["telemetry", "user_event", { user_action: "route_swap" }],
+      [
+        "telemetry",
+        "user_event",
+        { user_action: "link_open", action_value: "read_more" },
+      ],
+      [
+        "telemetry",
+        "user_event",
+        { user_action: "link_open", action_value: "summer_deals_2026_hub" },
+      ],
     ]);
   });
 
@@ -105,7 +121,67 @@ describe("useFramedWidgetMessages", () => {
     post(userEvent({ user_action: "Search Open" }));
     post(userEvent({ user_action: "search_open", action_value: "Beach" }));
     post(userEvent({ action_value: "beach" }));
+    post(linkOpen({}));
+    post(linkOpen({ link_id: 5 }));
+    post(linkOpen({ link_id: "read_more", url: "https://www.example.com/" }));
+    post(userEvent({ user_action: "link_open", action_value: "read_more" }));
     expect(onMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe("normalizeLinkId", () => {
+  it("keeps short tokens and folds case, spaces and dashes", () => {
+    expect(normalizeLinkId("read_more")).toBe("read_more");
+    expect(normalizeLinkId(" Read-More ")).toBe("read_more");
+    expect(normalizeLinkId("top 10")).toBe("top_10");
+    expect(normalizeLinkId("x".repeat(16))).toBe("x".repeat(16));
+  });
+
+  it("keeps a listed id without the fallback rules, after folding it", () => {
+    const allowed = ["example_link_click", "summer_deals_2026_hub"];
+    expect(normalizeLinkId("example_link_click", allowed)).toBe(
+      "example_link_click"
+    );
+    expect(normalizeLinkId(" Example-Link-Click ", allowed)).toBe(
+      "example_link_click"
+    );
+    expect(normalizeLinkId("Summer_Deals_2026_Hub", allowed)).toBe(
+      "summer_deals_2026_hub"
+    );
+    expect(normalizeLinkId("read_more", allowed)).toBe("read_more");
+  });
+
+  it("records anything else as other", () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    for (const id of [
+      "",
+      "https://www.example.com/page",
+      "example.com",
+      "a@b",
+      "user_123456",
+      "2026_11_30",
+      "x".repeat(17),
+      "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+      "a1b2c3d4",
+      "zip_9_0_2_1_0",
+    ]) {
+      expect(normalizeLinkId(id)).toBe("other");
+    }
+    console.warn.mockRestore();
+  });
+
+  it("warns once per page, without the id", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    jest.isolateModules(() => {
+      const registry = require("common/WidgetsRegistry.mjs");
+      registry.normalizeLinkId("read_more");
+      expect(warn).not.toHaveBeenCalled();
+      registry.normalizeLinkId("https://www.example.com/page");
+      registry.normalizeLinkId("a1b2c3d4");
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).not.toContain("example");
+    warn.mockRestore();
   });
 });
 
@@ -151,6 +227,58 @@ describe("useFramedWidgetReady", () => {
     expect(onError).toHaveBeenCalledWith("load_timeout", true);
   });
 
+  describe("while the page is hidden", () => {
+    let visibilityDescriptor;
+
+    const setVisibility = value => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value,
+      });
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+    };
+
+    beforeEach(() => {
+      visibilityDescriptor = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState"
+      );
+    });
+
+    afterEach(() => {
+      if (visibilityDescriptor) {
+        Object.defineProperty(
+          document,
+          "visibilityState",
+          visibilityDescriptor
+        );
+      } else {
+        delete document.visibilityState;
+      }
+    });
+
+    it("doesn't run the load timeout until the page is visible", () => {
+      const { onError } = renderReady();
+      setVisibility("hidden");
+      act(() => jest.advanceTimersByTime(FRAMED_WIDGET_LOAD_TIMEOUT_MS * 2));
+      expect(onError).not.toHaveBeenCalled();
+      setVisibility("visible");
+      act(() => jest.advanceTimersByTime(FRAMED_WIDGET_LOAD_TIMEOUT_MS));
+      expect(onError).toHaveBeenCalledWith("load_timeout", true);
+    });
+
+    it("starts the load timeout over when the page is shown again", () => {
+      const { onError } = renderReady();
+      act(() => jest.advanceTimersByTime(FRAMED_WIDGET_LOAD_TIMEOUT_MS - 1));
+      setVisibility("hidden");
+      setVisibility("visible");
+      act(() => jest.advanceTimersByTime(FRAMED_WIDGET_LOAD_TIMEOUT_MS - 1));
+      expect(onError).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      expect(onError).toHaveBeenCalledWith("load_timeout", true);
+    });
+  });
+
   it("doesn't time out without a document", () => {
     const onError = jest.fn();
     const { result } = renderHook(() =>
@@ -180,10 +308,34 @@ describe("useFramedWidgetReady", () => {
     post(message("widget_error", { reason: "render_failed", terminal: false }));
     expect(onError).toHaveBeenCalledWith("render_failed", false);
   });
+
+  it("starts a new load when reloadKey changes", () => {
+    const onError = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ reloadKey }) =>
+        useFramedWidgetReady({
+          widget: WIDGET,
+          src: SRC,
+          iframeRef,
+          onError,
+          reloadKey,
+        }),
+      { initialProps: { reloadKey: 0 } }
+    );
+    post(message("widget_ready", { protocol: 1, variant: "lagoon" }));
+    post(message("widget_error", { reason: "render_failed", terminal: true }));
+    rerender({ reloadKey: 1 });
+    expect(result.current).toMatchObject({ ready: false, variant: undefined });
+    act(() => jest.advanceTimersByTime(FRAMED_WIDGET_LOAD_TIMEOUT_MS));
+    expect(onError.mock.calls).toEqual([
+      ["render_failed", true],
+      ["load_timeout", true],
+    ]);
+  });
 });
 
 describe("useFramedWidgetSize", () => {
-  function renderSize(widgetSize = "medium") {
+  function renderSize() {
     const onAction = jest.fn();
     const hook = renderHook(
       props =>
@@ -194,7 +346,7 @@ describe("useFramedWidgetSize", () => {
           onAction,
           ...props,
         }),
-      { initialProps: { widgetSize } }
+      { initialProps: {} }
     );
     return { ...hook, onAction };
   }
@@ -221,11 +373,10 @@ describe("useFramedWidgetSize", () => {
     expect(result.current.requestedSize).toBeNull();
   });
 
-  it("drops the request when the widget's own size changes", () => {
-    const { result, rerender } = renderSize("medium");
+  it("drops the request when the widget's URL changes", () => {
+    const { result, rerender } = renderSize();
     post(action("change_size", { size: "large" }));
-    expect(result.current.requestedSize).toBe("large");
-    rerender({ widgetSize: "large" });
+    rerender({ src: `${ORIGIN}/1.0.1/index.html` });
     expect(result.current.requestedSize).toBeNull();
   });
 });

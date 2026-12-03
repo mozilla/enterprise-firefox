@@ -99,6 +99,7 @@ internal fun MatchStatus.isPast(): Boolean = this is MatchStatus.Final || this i
  * @property clock Minutes of elapsed play time, with extra time denoted as a "+". (e.g. "42", "90+3" (indicating 3
  *   minutes extra time))
  * @property updatedAt The time the match data was last updated. Null if unknown.
+ * @property kickoff The time the match is scheduled to start. Null if unknown.
  */
 data class Match(
     val globalEventId: Long,
@@ -113,6 +114,7 @@ data class Match(
     val awayPenalty: Int? = null,
     val clock: String? = null,
     val updatedAt: Instant? = null,
+    val kickoff: Instant? = null,
 )
 
 /**
@@ -156,4 +158,23 @@ enum class SportsCardType(val value: String) {
 enum class SportsCardImpressionSource(val value: String) {
     IMPRESSION("impression"),
     SWIPE("swipe"),
+}
+
+/** Identifies the football club shown by the sports widget. Used as the `club` Glean extra. */
+enum class FootballClub(val value: String) {
+    WREXHAM("wrexham")
+}
+
+/** The sports widget menu items. Used as the `item` Glean extra. */
+enum class SportsWidgetMenuItem(val value: String) {
+    RESULTS("results"),
+    WALLPAPERS("wallpapers"),
+    SHARE("share"),
+    REMOVE("remove"),
+}
+
+/** The sports widget view a menu item was triggered from. Used as the `view` Glean extra. */
+enum class SportsWidgetView(val value: String) {
+    ONBOARDING("onboarding"),
+    MATCHES("matches"),
 }

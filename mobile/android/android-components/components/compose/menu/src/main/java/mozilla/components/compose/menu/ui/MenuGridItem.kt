@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role.Companion.Button
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.unit.dp
 import mozilla.components.compose.base.text.Text
 import mozilla.components.compose.base.text.value
 import mozilla.components.compose.base.theme.AcornTheme
@@ -30,7 +31,8 @@ import mozilla.components.ui.icons.R as iconsR
 /**
  * A menu item shown as a cell in a grid.
  *
- * @param title The title of the menu item.
+ * @param title The title of the menu item, or null to show only the icon inside a circle, without space above and below
+ *   it.
  * @param icon An icon of the menu item.
  * @param onClickEvent Optional [MenuEvent] to dispatch when the menu item is clicked.
  * @param onInteraction The callback to invoke when the menu item is interacted with.
@@ -44,7 +46,7 @@ import mozilla.components.ui.icons.R as iconsR
  */
 @Composable
 internal fun MenuGridItem(
-    title: Text,
+    title: Text?,
     icon: MenuItemIcon,
     onClickEvent: MenuEvent?,
     onInteraction: (MenuEvent) -> Unit,
@@ -77,18 +79,20 @@ internal fun MenuGridItem(
             )
             .menuGridItemSemantics(index, description, onClickEvent, onLongClickEvent)
 
+    val verticalPadding = if (title == null) 0.dp else AcornTheme.layout.space.static150
+
     Column(
         modifier =
             if (showContainer) {
                 containerModifier.padding(
                     horizontal = AcornTheme.layout.space.static50,
-                    vertical = AcornTheme.layout.space.static150,
+                    vertical = verticalPadding,
                 )
             } else {
                 containerModifier
             },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = if (title.value.isNotEmpty()) Arrangement.Top else Arrangement.Center,
+        verticalArrangement = if (title != null) Arrangement.Top else Arrangement.Center,
     ) {
         MenuGridItemContent(title, icon, state)
     }
@@ -127,6 +131,25 @@ private fun MenuGridItemWithContainerPreview() {
                 icon = MenuItemIconRes(iconsR.drawable.mozac_ic_globe_24),
                 showContainer = true,
                 shape = MaterialTheme.shapes.extraLarge,
+            )
+        }
+    }
+}
+
+@PreviewLightDark
+@Composable
+private fun MenuGridItemActivePreview() {
+    AcornTheme {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+            MenuGridItem(
+                title = null,
+                contentDescription = Text.String("Bookmarked"),
+                onClickEvent = object : MenuEvent {},
+                onInteraction = {},
+                index = 0,
+                modifier = Modifier.fillMaxWidth(),
+                icon = MenuItemIconRes(iconsR.drawable.mozac_ic_bookmark_fill_24),
+                state = MenuItemState.ACTIVE,
             )
         }
     }

@@ -203,7 +203,7 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // fills only the space left after the other (non-semantic) result groups, so
   // semantic results never evict them. When false, semantic results share the
   // general group with plain history results.
-  ["suggest.semanticHistory.separateGroup", false],
+  ["suggest.semanticHistory.separateGroup", true],
 
   // Whether a semantic history search starting with an origin or URL, like
   // "example.com some topic" or "example.com/some-topic", only searches pages
@@ -478,9 +478,12 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   // search host.
   ["scotchBonnet.persistSearchMode", false],
 
+  // If true, an email address typed without a protocol, e.g. "user@host.com",
+  // is searched for instead of being visited as a URL with user info.
+  ["searchEmailAddresses", false],
+
   // Whether the search button declines to be the target of the toolbar tab
-  // stop in front of the input. The shipping default is set in firefox.js,
-  // where it's enabled on Nightly only.
+  // stop in front of the input.
   ["searchModeSwitcher.skipTabStop", false],
 
   // Feature gate pref for search restrict keywords being shown in the urlbar.
@@ -652,7 +655,7 @@ const PREF_URLBAR_DEFAULTS = /** @type {PreferenceDefinition[]} */ ([
   ["deduplication.enabled", true],
 
   // semanticHistory search query minLength threshold to be enabled.
-  ["suggest.semanticHistory.minLength", 5],
+  ["suggest.semanticHistory.minLength", 8],
 
   // When using switch to tabs, if set to true this will move the tab into the
   // active window.
@@ -1297,6 +1300,26 @@ class Preferences {
   hasUserValue(pref) {
     let { hasUserValue } = this._getPrefDescriptor(pref);
     return hasUserValue(pref);
+  }
+
+  /**
+   * Returns whether a change to the given pref changes the results a search
+   * shows.
+   *
+   * @param {string} pref
+   *   The name of the pref, relative to `browser.urlbar.` if the pref is in
+   *   that branch.
+   * @returns {boolean}
+   */
+  affectsResults(pref) {
+    return (
+      pref.startsWith("suggest.") ||
+      pref == "browser.search.suggest.enabled" ||
+      pref == "browser.search.suggest.enabled.private" ||
+      pref == "showSearchSuggestionsFirst" ||
+      pref == "smartbar.showSearchSuggestionsFirst" ||
+      pref == "quicksuggest.online.enabled"
+    );
   }
 
   /**

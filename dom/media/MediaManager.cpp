@@ -1318,6 +1318,7 @@ static const MediaTrackConstraints& GetInvariant(
 // Source getter returning full list
 
 static void GetMediaDevices(MediaEngine* aEngine, MediaSourceEnum aSrcType,
+                            bool aChromeCaller,
                             MediaManager::MediaDeviceSet& aResult,
                             const char* aMediaDeviceName = nullptr) {
   MOZ_ASSERT(MediaManager::IsInMediaThread());
@@ -1326,7 +1327,8 @@ static void GetMediaDevices(MediaEngine* aEngine, MediaSourceEnum aSrcType,
       fmt::ptr(aEngine), static_cast<uint8_t>(aSrcType),
       aMediaDeviceName ? aMediaDeviceName : "null");
   nsTArray<RefPtr<MediaDevice>> devices;
-  aEngine->EnumerateDevices(aSrcType, MediaSinkEnum::Other, &devices);
+  aEngine->EnumerateDevices(aSrcType, MediaSinkEnum::Other, aChromeCaller,
+                            &devices);
 
   /*
    * We're allowing multiple tabs to access the same camera for parity
@@ -2368,6 +2370,8 @@ MediaManager::MaybeRequestPermissionAndEnumerateRawDevices(
 /* static */ RefPtr<MediaManager::MediaDeviceSetRefCnt>
 MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
   MOZ_ASSERT(IsInMediaThread());
+  const bool chromeCaller =
+      aParams.mFlags.contains(EnumerationFlag::ChromeCaller);
   // Only enumerate what's asked for, and only fake cams and mics.
   RefPtr<MediaEngine> fakeBackend, realBackend;
   if (aParams.HasFakeCams() || aParams.HasFakeMics()) {
@@ -2385,6 +2389,10 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
   Maybe<MediaDeviceSet> speakers;
   RefPtr devices = new MediaDeviceSetRefCnt();
 
+  if (aParams.mVideo) {
+    videoBackend = aParams.HasFakeCams() ? fakeBackend : realBackend;
+  }
+
   // Enumerate microphones first, then cameras, then speakers, since
   // the enumerateDevices() algorithm expects them listed in that order.
   if (const auto& audio = aParams.mAudio; audio.isSome()) {
@@ -2392,9 +2400,10 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
     MediaDeviceSet audios;
     LOG("EnumerateRawDevices: Getting audio sources with {} backend",
         audioBackend == fakeBackend ? "fake" : "real");
-    GetMediaDevices(audioBackend, audio->mInputType, audios,
+    GetMediaDevices(audioBackend, audio->mInputType, chromeCaller, audios,
                     audio->mForcedDeviceName.get());
     if (audio->mInputType == MediaSourceEnum::Microphone &&
+        aParams.VideoInputType() == MediaSourceEnum::Camera &&
         audioBackend == videoBackend) {
       micsOfVideoBackend.emplace();
       micsOfVideoBackend->AppendElements(audios);
@@ -2402,19 +2411,18 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
     devices->AppendElements(std::move(audios));
   }
   if (const auto& video = aParams.mVideo; video.isSome()) {
-    videoBackend = aParams.HasFakeCams() ? fakeBackend : realBackend;
     MediaDeviceSet videos;
     LOG("EnumerateRawDevices: Getting video sources with {} backend",
         videoBackend == fakeBackend ? "fake" : "real");
-    GetMediaDevices(videoBackend, video->mInputType, videos,
+    GetMediaDevices(videoBackend, video->mInputType, chromeCaller, videos,
                     video->mForcedDeviceName.get());
     devices->AppendElements(std::move(videos));
   }
   if (aParams.mFlags.contains(EnumerationFlag::EnumerateAudioOutputs)) {
     MediaDeviceSet outputs;
     MOZ_ASSERT(realBackend);
-    realBackend->EnumerateDevices(MediaSourceEnum::Other,
-                                  MediaSinkEnum::Speaker, &outputs);
+    realBackend->EnumerateDevices(
+        MediaSourceEnum::Other, MediaSinkEnum::Speaker, chromeCaller, &outputs);
     speakers = Some(MediaDeviceSet());
     speakers->AppendElements(outputs);
     devices->AppendElements(std::move(outputs));
@@ -2435,8 +2443,8 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
                  aParams.mAudio->mForcedDeviceName);
       audios.AppendElements(micsOfVideoBackend.extract());
     } else {
-      GetMediaDevices(videoBackend, MediaSourceEnum::Microphone, audios,
-                      aParams.mVideo->mForcedMicrophoneName.get());
+      GetMediaDevices(videoBackend, MediaSourceEnum::Microphone, chromeCaller,
+                      audios, aParams.mVideo->mForcedMicrophoneName.get());
     }
     if (videoBackend == realBackend) {
       // When using the real backend for video, there could also be
@@ -2446,7 +2454,8 @@ MediaManager::EnumerateRawDevices(EnumerationParams aParams) {
         audios.AppendElements(speakers.extract());
       } else {
         realBackend->EnumerateDevices(MediaSourceEnum::Other,
-                                      MediaSinkEnum::Speaker, &audios);
+                                      MediaSinkEnum::Speaker, chromeCaller,
+                                      &audios);
       }
     }
     GuessVideoDeviceGroupIDs(*devices, audios);
@@ -2550,6 +2559,7 @@ static void ForeachObservedPref(const Function& aFunction) {
   aFunction("media.audio_loopback_dev"_ns);
   aFunction("media.video_loopback_dev"_ns);
   aFunction("media.getusermedia.fake-camera-name"_ns);
+  aFunction("media.getusermedia.fake-microphone-name"_ns);
 #ifdef MOZ_WEBRTC
   aFunction("media.navigator.video.resize_mode.enabled"_ns);
   aFunction("media.navigator.video.default_resize_mode"_ns);
@@ -3246,6 +3256,9 @@ RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
   EnumerationFlags flags = EnumerationFlag::AllowPermissionRequest;
   if (forceFakes) {
     flags += EnumerationFlag::ForceFakes;
+  }
+  if (isChrome) {
+    flags += EnumerationFlag::ChromeCaller;
   }
   if (privileged && videoType == MediaSourceEnum::Browser &&
       c.mVideo.IsMediaTrackConstraints() &&

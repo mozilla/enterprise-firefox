@@ -7,6 +7,7 @@
 #include "nsIFileURL.h"
 #include "nsNetUtil.h"
 #include "nsThreadUtils.h"
+#include "mozilla/Chunks.h"
 #include "mozilla/dom/ContentParent.h"
 #include "mozilla/dom/Document.h"
 #include "mozilla/dom/Link.h"
@@ -193,6 +194,34 @@ void BaseHistory::NotifyVisited(
   }
 }
 
+void BaseHistory::NotifyHistoryCleared() {
+  MOZ_ASSERT(NS_IsMainThread());
+
+  for (auto& entry : mTrackedURIs) {
+    ObservingLinks& links = *entry.GetModifiableData();
+    if (links.mStatus != VisitedStatus::Visited) {
+      continue;
+    }
+    links.mStatus = VisitedStatus::Unvisited;
+    for (Link* link : links.mLinks.BackwardRange()) {
+      link->VisitedQueryFinished(/* visited = */ false);
+    }
+  }
+
+  if (!XRE_IsParentProcess()) {
+    return;
+  }
+
+  // Results not sent yet would mark the URIs visited again in the children.
+  for (auto& result : mPendingResults) {
+    result.mResult.visited() = false;
+  }
+
+  for (auto* cp : ContentParent::AllProcesses(ContentParent::eLive)) {
+    (void)NS_WARN_IF(!cp->SendNotifyGlobalHistoryCleared());
+  }
+}
+
 void BaseHistory::NotifyVisitedInThisProcess(nsIURI* aURI,
                                              VisitedStatus aStatus) {
   if (NS_WARN_IF(!aURI)) {
@@ -239,8 +268,14 @@ void BaseHistory::SendPendingVisitedResultsToChildProcesses() {
         resultsForProcess.AppendElement(result.mResult);
       }
     }
-    if (!resultsForProcess.IsEmpty()) {
-      (void)NS_WARN_IF(!cp->SendNotifyVisited(resultsForProcess));
+    // Split the results so each message stays under the IPC size limit. URIs
+    // are at most `browser.history.maxUrlLength` long (see CanStore), so a
+    // chunk of kMaxVisitedResultsPerMessage results fits comfortably.
+    static constexpr size_t kMaxVisitedResultsPerMessage = 10000;
+    for (Span chunk : Chunks(resultsForProcess, kMaxVisitedResultsPerMessage)) {
+      if (NS_WARN_IF(!cp->SendNotifyVisited(chunk))) {
+        break;
+      }
     }
   }
 }

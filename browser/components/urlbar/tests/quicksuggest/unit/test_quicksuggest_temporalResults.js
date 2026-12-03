@@ -230,7 +230,7 @@ add_task(async function notShown() {
 // `temporal.featureGate`, which enables temporal results and the zero prefix
 // layout.
 add_task(async function nimbus() {
-  UrlbarPrefs.clear("temporal.featureGate");
+  UrlbarPrefs.set("temporal.featureGate", false);
   await QuickSuggestTestUtils.forceSync();
   gFeature._reset();
   Assert.ok(!gFeature.isEnabled, "Feature is disabled before enrollment");
@@ -437,9 +437,7 @@ add_task(async function notInterested() {
   Assert.deepEqual(
     lastCall.args[1],
     {
-      acknowledgeDismissalL10n: {
-        id: "urlbar-temporal-seasonal-dismissal-acknowledgment",
-      },
+      acknowledgeDismissal: true,
     },
     "Acknowledgment is shown for the engaged result"
   );

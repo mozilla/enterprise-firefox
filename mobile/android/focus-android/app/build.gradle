@@ -59,14 +59,6 @@ android {
         }
     }
 
-    lint {
-        lintConfig = file("../../shared-lint.xml")
-        baseline = file("lint-baseline.xml")
-        sarifReport = true
-        sarifOutput = file("../build/reports/lint/lint-report.sarif.json")
-        abortOnError = false
-    }
-
     // We have a three dimensional build configuration:
     // BUILD TYPE (debug, release) X PRODUCT FLAVOR (focus, klar)
 
@@ -208,7 +200,6 @@ ext {
     // Enable expiration by major version.
     gleanExpireByVersion = 1
     gleanNamespace = "mozilla.telemetry.glean"
-    gleanPythonEnvDir = gradle.mozconfig.substs.GRADLE_GLEAN_PARSER_VENV
     gleanYamlFiles = [
         "${project.projectDir}/metrics.yaml",
         "${project.projectDir}/legacy_metrics.yaml",
@@ -303,7 +294,6 @@ dependencies {
     implementation libs.androidx.compose.ui
     implementation libs.androidx.compose.ui.tooling
     implementation libs.androidx.constraintlayout
-    implementation libs.androidx.constraintlayout.compose
     implementation libs.androidx.core
     implementation libs.androidx.core.splashscreen
     implementation libs.androidx.emoji2

@@ -277,6 +277,14 @@ use_fat_lto = cxx_compiler.try_link(
     ),
 )
 
+has_moz_full_lto_extension = cxx_compiler.try_link(
+    ldflags=["-fuse-ld=lld", "-Wl,-plugin-opt=-moz-force-full-lto=1"],
+    check_msg="whether the C++ linker supports full lto mozilla extension",
+    when=depends(select_linker, "--enable-lto")(
+        lambda linker, lto: linker and linker.KIND == "lld" and lto
+    ),
+)
+
 
 @depends(
     "--enable-lto",
@@ -285,10 +293,10 @@ use_fat_lto = cxx_compiler.try_link(
     "MOZ_LD64_KNOWN_GOOD",
     target,
     "--enable-profile-generate",
-    pass_manager.enabled,
     "--enable-profile-use",
     moz_automation,
     use_fat_lto,
+    has_moz_full_lto_extension,
 )
 @imports("multiprocessing")
 def lto(
@@ -298,10 +306,10 @@ def lto(
     ld64_known_good,
     target,
     instrumented_build,
-    pass_manager,
     pgo_build,
     moz_automation,
     fat,
+    has_moz_full_lto_extension,
 ):
     cflags = []
     ldflags = []
@@ -365,6 +373,8 @@ def lto(
         if "full" in values:
             cflags.append("-flto")
             ldflags.append("-flto")
+            if has_moz_full_lto_extension:
+                ldflags.append("-Wl,-plugin-opt=-moz-force-full-lto=1")
         else:
             cflags.append("-flto=thin")
             ldflags.append("-flto=thin")
@@ -430,21 +440,14 @@ def lto(
     elif c_compiler.type == "clang":
         ldflags.append("-Wl,-plugin-opt=-import-instr-limit=10")
 
-    # If we're using the new pass manager, we can also enable the new PM
-    # during LTO. Further we can use the resulting size savings to increase
-    # the import limit in hot functions.
-    if pass_manager:
-        if c_compiler.type == "clang-cl":
-            if c_compiler.version >= "12.0.0" and c_compiler.version < "13.0.0":
-                ldflags.append("-opt:ltonewpassmanager")
-            if c_compiler.version >= "12.0.0":
-                ldflags.append("-mllvm:-import-hot-multiplier=30")
-        elif target.kernel == "Darwin":
-            ldflags.append("-Wl,-mllvm,-import-hot-multiplier=30")
-        else:
-            if c_compiler.version < "13.0.0":
-                ldflags.append("-Wl,-plugin-opt=new-pass-manager")
-            ldflags.append("-Wl,-plugin-opt=-import-hot-multiplier=30")
+    # Use the size savings from the new pass manager to increase the import
+    # limit in hot functions.
+    if c_compiler.type == "clang-cl":
+        ldflags.append("-mllvm:-import-hot-multiplier=30")
+    elif target.kernel == "Darwin":
+        ldflags.append("-Wl,-mllvm,-import-hot-multiplier=30")
+    elif c_compiler.type == "clang":
+        ldflags.append("-Wl,-plugin-opt=-import-hot-multiplier=30")
 
     # Pick Rust LTO mode in case of cross lTO. Thin is the default.
     if "cross" in values:

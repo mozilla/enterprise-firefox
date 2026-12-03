@@ -254,8 +254,6 @@ support-files = [
 ]
 prefs = [
   "security.mixed_content.upgrade_display_content=false",
-  # Bug 2077709
-  "dom.navigation.navigationRateLimit.count=0",
 ]
 
 ["include:mochitest-xslt.toml"]
@@ -574,6 +572,8 @@ support-files = ["file_link_rel_preload.html"]
 ["test_meta_element.html"]
 
 ["test_meta_header_dual.html"]
+
+["test_meta_report_only_console.html"]
 
 ["test_meta_whitespace_skipping.html"]
 

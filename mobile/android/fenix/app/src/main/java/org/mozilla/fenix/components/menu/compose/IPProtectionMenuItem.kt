@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,7 +73,9 @@ internal fun IPProtectionMenuItem(
             Role.Switch
         }
     val isEnabled = state.status != IPProtectionStatus.DataLimitReached
-    val defaultColors = ListItemDefaults.colors()
+    val isActive = state.status == IPProtectionStatus.Enabled
+    val contentColor = if (isActive) MaterialTheme.colorScheme.tertiary else Color.Unspecified
+    val defaultColors = ListItemDefaults.colors(contentColor = contentColor, leadingContentColor = contentColor)
 
     IconListItem(
         label = stringResource(R.string.ip_protection_toggle_label),
@@ -90,12 +93,13 @@ internal fun IPProtectionMenuItem(
                 },
         colors =
             ListItemDefaults.colors(
-                headlineColor = if (isEnabled) defaultColors.headlineColor else defaultColors.disabledHeadlineColor,
+                headlineColor = if (isEnabled) defaultColors.contentColor else defaultColors.disabledContentColor,
                 supportingColor = MaterialTheme.colorScheme.error,
             ),
         description = descriptionText(state),
         minHeight = MENU_ITEM_MIN_HEIGHT,
-        beforeIconTint = if (isEnabled) defaultColors.leadingIconColor else defaultColors.disabledLeadingIconColor,
+        beforeIconTint =
+            if (isEnabled) defaultColors.leadingContentColor else defaultColors.disabledLeadingContentColor,
         beforeIconPainter = painterResource(iconsR.drawable.mozac_ic_globe_24),
         contentPaddingListItem = PaddingValues(start = FirefoxTheme.layout.space.dynamic200),
     ) {
@@ -163,7 +167,7 @@ private fun badgeText(status: IPProtectionStatus): String =
         IPProtectionStatus.Activating -> stringResource(R.string.ip_protection_menu_connecting)
         IPProtectionStatus.DataLimitReached -> stringResource(R.string.ip_protection_menu_paused)
         IPProtectionStatus.ConnectionError -> stringResource(R.string.ip_protection_menu_error)
-        IPProtectionStatus.AuthRequired -> stringResource(R.string.ip_protection_menu_try_vpn_cta)
+        IPProtectionStatus.AuthRequired -> stringResource(R.string.ip_protection_menu_try_vpn_cta_2)
     }
 
 private fun badgeState(status: IPProtectionStatus): MenuItemState =

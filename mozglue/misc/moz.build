@@ -122,13 +122,30 @@ if CONFIG["OS_ARCH"] == "WINNT":
         "ConditionVariable_futex.cpp",
         "Futex_windows.cpp",
         "Mutex_futex.cpp",
-        "RWLock_windows.cpp",
+        "RWLock_futex.cpp",
+    ]
+elif CONFIG["OS_ARCH"] == "Darwin":
+    SOURCES += [
+        "ConditionVariable_futex.cpp",
+        "Futex_darwin.cpp",
+        # Darwin keeps pthread mutexes, which store the owner in the lock word, so that
+        # waiters can donate their QoS to it. An alternative would be to write a
+        # Mutex_darwin.cpp with os_unfair_lock, but unclear if worth it in practice.
+        "Mutex_posix.cpp",
+        "RWLock_futex.cpp",
     ]
 # WASI hasn't supported cond vars and mutexes yet so noop implementation is used.
 elif CONFIG["OS_ARCH"] == "WASI":
     SOURCES += [
         "ConditionVariable_noop.cpp",
         "Mutex_noop.cpp",
+    ]
+elif CONFIG["OS_ARCH"] == "Linux":
+    SOURCES += [
+        "ConditionVariable_futex.cpp",
+        "Futex_linux.cpp",
+        "Mutex_futex.cpp",
+        "RWLock_futex.cpp",
     ]
 else:
     SOURCES += [
@@ -144,6 +161,10 @@ if CONFIG["MOZ_LINKER"] and CONFIG["MOZ_WIDGET_TOOLKIT"] == "android":
 
 SOURCES += [
     "decimal/Decimal.cpp",
+]
+
+SOURCE_HEADERS += [
+    "TsanMutexAnnotations.h",
 ]
 
 if CONFIG["CC_TYPE"] in ("clang", "clang-cl"):

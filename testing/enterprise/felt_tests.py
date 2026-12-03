@@ -550,7 +550,11 @@ class ConsoleHttpHandler(LocalHttpRequestHandler):
             # redeems the token.
             self.server.one_time_token = str(uuid.uuid4())
             obj = json.dumps({
-                "one_time_token": self.server.one_time_token,
+                # A non-string token gets past FeltWindowChild, which only drops
+                # empty strings, and is rejected by FeltWindowParent.
+                "one_time_token": 42
+                if self.server.callback_bogus_token.value
+                else self.server.one_time_token,
                 "user_id": "8f14e45f-ceea-467d-9a3e-000000000042",
                 "email": "nobody@mozilla.org",
                 "posture": self.build_posture_response(),
@@ -785,6 +789,7 @@ def serve(
     policies_omit_policies=None,
     key_fail_request=None,
     token_fail_request=None,
+    callback_bogus_token=None,
     signout_count=None,
     posture_edr_agents=None,
     relaunch=None,
@@ -836,6 +841,9 @@ def serve(
     )
     httpd.token_fail_request = (
         token_fail_request if token_fail_request is not None else Value("B", 0)
+    )
+    httpd.callback_bogus_token = (
+        callback_bogus_token if callback_bogus_token is not None else Value("B", 0)
     )
     httpd.signout_count = signout_count if signout_count is not None else Value("i", 0)
     if posture_edr_agents is not None:
@@ -958,6 +966,8 @@ class FeltTestsBase(ConsoleSSOPortMixin, EnterpriseTestsBase):
         self.policies_omit_policies = Value("B", 0)
         self.key_fail_request = Value("B", 0)
         self.token_fail_request = Value("B", 0)
+        # Serves a non-string one-time token in the SSO callback page.
+        self.callback_bogus_token = Value("B", 0)
         """
         TODO: Behavior is not yet clearly defined
         self.device_posture_reply_forbidden = Value("B", 0)
@@ -993,6 +1003,7 @@ class FeltTestsBase(ConsoleSSOPortMixin, EnterpriseTestsBase):
                 policies_omit_policies=self.policies_omit_policies,
                 key_fail_request=self.key_fail_request,
                 token_fail_request=self.token_fail_request,
+                callback_bogus_token=self.callback_bogus_token,
                 signout_count=self.signout_count,
                 posture_edr_agents=self.posture_edr_agents,
                 relaunch=self.relaunch,

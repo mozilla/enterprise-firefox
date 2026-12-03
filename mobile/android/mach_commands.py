@@ -297,20 +297,11 @@ def android_build_geckoview_example(command_context, args):
 @CommandArgument("args", nargs=argparse.REMAINDER)
 def android_compile_all(command_context, args):
     tasks = command_context.substs["GRADLE_ANDROID_COMPILE_ALL_TASKS"]
-
-    # Serialize the indexing build: the scip-javac plugin races when concurrent
-    # compile tasks write its shared output. --no-parallel is insufficient (it only
-    # disables cross-project parallelism), so cap the worker pool to one. See bug 2036411.
-    if command_context.substs.get("ENABLE_MOZSEARCH_PLUGIN"):
-        tasks = tasks + ["--max-workers=1"]
-
-    ret = gradle(
+    return gradle(
         command_context,
         tasks + args,
         verbose=True,
     )
-
-    return ret
 
 
 def install_app_bundle(command_context, bundle):
@@ -773,6 +764,48 @@ def android_nimbus_cli(command_context, update=False, force_update=False, args=(
         return nimbus_cli.run(command_context, args)
 
 
+@SubCommand(
+    "android",
+    "cli",
+    """Run the Android CLI (android) from the Android SDK that the build system would use.
+
+Arguments are passed through, e.g. `sdk list`. Use `-- --help` for the Android
+CLI's own help.""",
+)
+@CommandArgument("args", nargs=argparse.REMAINDER)
+def android_cli(command_context, args):
+    from pathlib import Path
+
+    from mozboot import android
+    from mozbuild.base import BuildEnvironmentNotFoundException
+
+    try:
+        sdk_root = command_context.substs.get("ANDROID_SDK_ROOT")
+    except BuildEnvironmentNotFoundException:
+        sdk_root = None
+    sdk_path = (
+        Path(sdk_root)
+        if sdk_root
+        else android.get_sdk_path(android.get_os_name_for_android())
+    )
+    android_cli_path = android.get_android_cli_path(sdk_path)
+    if not android_cli_path.is_file():
+        command_context.log(
+            logging.ERROR,
+            "android",
+            {"path": str(android_cli_path)},
+            "'android' not found at {path}. "
+            "Did you run `mach bootstrap` with Android selected yet?",
+        )
+        return 1
+
+    return command_context.run_process(
+        [str(android_cli_path), "--no-metrics", f"--sdk={sdk_path}"] + args,
+        pass_thru=True,
+        ensure_exit_code=False,
+    )
+
+
 @Command(
     "gradle",
     category="devenv",
@@ -827,6 +860,17 @@ def gradle(command_context, args, verbose=False, gradle_path=None, topsrcdir=Non
 
     if command_context.substs.get("MOZ_AUTOMATION"):
         gradle_flags += ["--console=plain"]
+
+    android_gradle = load_source(
+        "android_gradle", os.path.join(os.path.dirname(__file__), "gradle.py")
+    )
+
+    if max_heap := os.environ.get("MOZ_GRADLE_MAX_HEAP"):
+        jvmargs = android_gradle.jvmargs_with_max_heap(topsrcdir, max_heap)
+        gradle_flags += [f"-Dorg.gradle.jvmargs={jvmargs}"]
+
+    if seed := os.environ.get("MOZ_GRADLE_USER_HOME_SEED"):
+        android_gradle.seed_gradle_user_home(seed, os.environ.get("GRADLE_USER_HOME"))
 
     env = os.environ.copy()
 

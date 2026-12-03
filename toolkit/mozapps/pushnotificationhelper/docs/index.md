@@ -20,7 +20,7 @@ In `toolkit/mozapps/pushnotificationhelper/`:
   - `lifecycle.rs`: the named Windows objects that make sure only one helper
     runs per profile and that let other processes stop it.
   - `pushconnection.rs`: the WebSocket connection to autopush, built on WinHTTP.
-  - `preferences.rs`: reads and updates the profile's `prefs.js`.
+  - `preferences.rs`: reads the profile's `prefs.js`.
 - `PushNotificationHelper.sys.mjs`: decides whether a helper should run, based
   on prefs.
 - `WindowsPushNotificationHelper.sys.mjs`: starts and stops the helper on
@@ -110,8 +110,13 @@ It opens a WebSocket to that URL with WinHTTP, honoring the system proxy
 settings, and sends a `hello` message with the profile's UAID, like Firefox's
 Push service does. Then it waits for messages:
 
-- `hello`: the server's reply. If it carries a different UAID, the helper
-  writes the new value to `prefs.js`, so Firefox uses it next time.
+- `hello`: the server's reply. If it carries a different UAID, the server has
+  no record of the profile's UAID, so it has no subscriptions for the profile
+  and won't send any messages. The helper closes the connection and leaves the
+  UAID to Firefox, which drops its stale registrations and saves the new UAID
+  the next time it connects. If the profile's UAID and server URL haven't
+  changed by the next check, the helper exits. Firefox starts it again on its
+  next launch.
 - `notification`: a push message is waiting. The helper closes the connection
   and launches Firefox. It never acknowledges the message, so autopush keeps it
   and delivers it again to Firefox's Push service.
@@ -135,16 +140,21 @@ There's no way to know how many messages are pending, so it waits until they
 stop arriving:
 
 - `app.backgroundNotifications.receivePushMessages.perMessageTimeoutMs`
-  (default 5 seconds) restarts on every message. When it expires, receiving
-  stops.
+  (default 5 seconds) starts when the Push service finishes its handshake with
+  autopush, so a slow handshake doesn't use it up. It restarts on every
+  message. When it expires, receiving stops.
 - `app.backgroundNotifications.receivePushMessages.totalTimeoutMs` (default 60
-  seconds) never restarts, so a stream of messages can't keep Firefox alive
-  forever. When it expires, new messages are ignored and left on the server for
-  the next time.
+  seconds) starts right away and never restarts, so a stream of messages, or a
+  handshake that never completes, can't keep Firefox alive forever. When it
+  expires, new messages are ignored and left on the server for the next time.
 
 A message counts as pending until its `push-message-handled` notification
 fires, which happens after its service worker's push event settles. Receiving
 doesn't stop while any message is pending. Then Firefox exits.
+
+If the Push service is disabled, or Firefox is offline or has
+`dom.push.connection.enabled` set to false, it won't connect to autopush and no
+message can arrive, so Firefox exits right away.
 
 ## Stopping the helper
 
@@ -215,3 +225,5 @@ messages and notifications each wake delivers.
   modules.
 - `toolkit/components/push/test/browser/` tests the `--receive-push-messages`
   handler.
+- `toolkit/components/push/test/xpcshell/` tests the timers of the
+  `--receive-push-messages` handler.

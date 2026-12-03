@@ -19,6 +19,8 @@
   --panel-border-radius: 6px;
 
   @media (-moz-platform: macos) {
+    /* macOS paints the popup's native background, so the panel paints none of its own. */
+    /* stylelint-disable-next-line stylelint-plugin-mozilla/no-unguarded-high-contrast-token-overrides */
     --panel-background-color: none;
     --panel-border-color: transparent;
 
@@ -26,6 +28,13 @@
       /* GetMenuCornerRadius() returns a larger value on Tahoe */
       --panel-border-radius: 12px;
     }
+  }
+}
+
+panel {
+  @media (forced-colors) and (-moz-windows-mica-popups) {
+    --panel-background-color: Canvas;
+    --panel-text-color: CanvasText;
   }
 }
 
@@ -40,7 +49,9 @@
   --button-icon-fill: var(--panel-icon-fill);
 
   /* Panel design token theming */
-  --background-color-canvas: var(--panel-background-color);
+  @media not (prefers-contrast) {
+    --background-color-canvas: var(--panel-background-color);
+  }
 
   @media (-moz-platform: linux) and (not (-moz-gtk-csd-transparency-available)) {
     /* On some linux WMs we need to draw square and opaque menus because alpha
@@ -116,15 +127,17 @@ panel:where([type="arrow"]) {
 
 .animatable-menupopup,
 panel[type="arrow"] {
-  /* The corner the panel hangs from, which it scales out of. transform-origin
-   * takes no logical keywords, so the corner is kept as percentages that the
-   * RTL and flipped rules below swap. */
-  --panel-animation-origin-x: 100%;
+  /* The corner the panel hangs from, which it scales out of. [alignmentcorner]
+   * is the physical corner nearest the anchor, which the popuppositioned
+   * handlers resolve and drop when the panel opens unanchored, leaving it to
+   * scale out of the top left defaults. */
+  --panel-animation-origin-x: 0%;
   --panel-animation-origin-y: 0%;
   /* Which way the panel drops in from: towards its anchor, away from it when
    * flipped, and nowhere on the platforms that only scale. */
   --panel-animation-direction-y: 1;
-  --panel-animation-offset: calc(var(--panel-motion-translate-y) * var(--panel-animation-direction-y));
+  --panel-animation-offset-y: calc(var(--panel-motion-translate-y) * var(--panel-animation-direction-y));
+  --panel-animation-offset-x: 0px;
 
   transform-origin: var(--panel-animation-origin-x) var(--panel-animation-origin-y);
 
@@ -136,13 +149,13 @@ panel[type="arrow"] {
       -moz-window-opacity var(--panel-motion-duration-fade) var(--panel-motion-easing);
   }
 
-  &:dir(rtl) {
-    --panel-animation-origin-x: 0%;
+  &:where([alignmentcorner$="right"]) {
+    --panel-animation-origin-x: 100%;
   }
 
-  /* Flipped to open above its anchor, so it rises into place rather than
-   * dropping into it. */
-  &:where([side="bottom"]) {
+  /* Hangs from a bottom corner, so it opens above its anchor and rises into
+   * place rather than dropping into it. */
+  &:where([alignmentcorner^="bottom"]) {
     --panel-animation-origin-y: 100%;
     --panel-animation-direction-y: -1;
   }
@@ -154,7 +167,7 @@ panel[type="arrow"] {
   @media (not (-moz-platform: macos)) and (not (prefers-reduced-motion)) {
     will-change: transform, opacity;
     opacity: 0;
-    transform: translateY(var(--panel-animation-offset)) scale(var(--panel-motion-scale));
+    transform: translate(var(--panel-animation-offset-x), var(--panel-animation-offset-y)) scale(var(--panel-motion-scale));
 
     /* On some platforms we can't animate the panel position easily, see
      * bug 1385079, bug 1800368, bug 1800442 */
@@ -173,12 +186,12 @@ panel[type="arrow"] {
    */
   @media (-moz-platform: macos) {
     /* The panel only scales out of its corner here, with no drop. Zeroing the
-     * direction rather than the transform covers the flipped [side="bottom"]
-     * case too. */
+     * direction rather than the transform covers panels hanging from a bottom
+     * corner, [alignmentcorner^="bottom"], too. */
     --panel-animation-direction-y: 0;
 
     @media not (prefers-reduced-motion) {
-      -moz-window-transform: translateY(var(--panel-animation-offset)) scale(var(--panel-motion-scale));
+      -moz-window-transform: translate(var(--panel-animation-offset-x), var(--panel-animation-offset-y)) scale(var(--panel-motion-scale));
     }
 
     /* Only do the fade-in animation on pre-Big Sur to avoid missing shadows on

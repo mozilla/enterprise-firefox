@@ -353,7 +353,6 @@ projects:
     - components:browser-menu2
     - components:browser-state
     - components:compose-base
-    - components:compose-cfr
     - components:concept-awesomebar
     - components:concept-base
     - components:concept-engine
@@ -877,6 +876,7 @@ projects:
     - components:support-test-libstate
     - components:support-utils
     - components:tooling-lint
+    - components:ui-icons
   components:feature-contextmenu:
     description: Component for displaying context menus for web content.
     path: components/feature/contextmenu
@@ -1445,13 +1445,11 @@ projects:
     path: components/feature/readerview
     publish: true
     upstream_dependencies:
-    - components:browser-menu
     - components:browser-state
     - components:concept-awesomebar
     - components:concept-base
     - components:concept-engine
     - components:concept-fetch
-    - components:concept-menu
     - components:concept-storage
     - components:concept-storage-bookmarks
     - components:lib-publicsuffixlist
@@ -1463,7 +1461,6 @@ projects:
     - components:support-utils
     - components:support-webextensions
     - components:tooling-lint
-    - components:ui-colors
     - components:ui-icons
   components:feature-recentlyclosed:
     description: Feature implementation for saving and restoring recently closed tabs
@@ -2348,7 +2345,6 @@ projects:
     - components:compose-awesomebar
     - components:compose-base
     - components:compose-browser-toolbar
-    - components:compose-cfr
     - components:compose-engine
     - components:compose-tabstray
     - components:concept-awesomebar
@@ -2577,7 +2573,6 @@ projects:
     - components:browser-toolbar
     - components:compose-base
     - components:compose-browser-toolbar
-    - components:compose-cfr
     - components:concept-awesomebar
     - components:concept-base
     - components:concept-engine

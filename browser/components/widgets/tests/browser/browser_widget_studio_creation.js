@@ -1,0 +1,727 @@
+/* Any copyright is dedicated to the Public Domain.
+   http://creativecommons.org/publicdomain/zero/1.0/ */
+
+"use strict";
+
+const { CREATION_ERRORS, WidgetCreator } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/widgets/WidgetCreator.sys.mjs"
+);
+const { MockEngineManager } = ChromeUtils.importESModule(
+  "resource://testing-common/AIWindowTestUtils.sys.mjs"
+);
+const { PURPOSES } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
+);
+const { openAIEngine } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/openAIEngine.sys.mjs"
+);
+const { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
+  "moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs"
+);
+const { WidgetManager } = ChromeUtils.importESModule(
+  "moz-src:///toolkit/components/widgets/WidgetManager.sys.mjs"
+);
+
+const PROVIDER_PREF = "extensions.widgets.generated.enabled";
+const ORDER_PREF = "browser.widgets.studio.order";
+const NEWTAB_ORDER_PREF = "browser.newtabpage.activity-stream.widgets.order";
+
+const PROMPT = "weather in Paris";
+const OTHER_PROMPT = "tides in Brest";
+const STORED_PROMPT = "sunrise in Lyon";
+const EDITED_PROMPT = "sunset in Lyon";
+
+const FILES = {
+  "manifest.json": JSON.stringify({
+    manifest_version: 3,
+    name: "Test weather",
+  }),
+  "widget.html": "<!doctype html>",
+};
+
+let mockEngine;
+let createSpy;
+
+add_setup(async function () {
+  await mockAuthentication();
+  setSignedIn(true);
+  mockEngine = new MockEngineManager();
+  let build = sinon.stub(openAIEngine, "build").callsFake(options =>
+    build.wrappedMethod.call(openAIEngine, {
+      ...options,
+      purpose: PURPOSES.WIDGET_GENERATION,
+    })
+  );
+  await setGeneratorRecords();
+  createSpy = sinon.spy(WidgetCreator, "create");
+  await SpecialPowers.pushPrefEnv({ set: [[PROVIDER_PREF, true]] });
+
+  registerCleanupFunction(async () => {
+    for (let addon of await GeneratedWidgetsProvider.getAddonsByTypes([
+      "generatedwidget",
+    ])) {
+      await GeneratedWidgetsProvider.uninstall(addon.id);
+    }
+    build.restore();
+    createSpy.restore();
+    await mockEngine.cleanupMocks();
+  });
+});
+
+function waitForComposerFocus(panel) {
+  return TestUtils.waitForCondition(
+    () => panel.composer?.shadowRoot.activeElement?.localName == "textarea",
+    "Composer focused"
+  );
+}
+
+async function typePrompt(panel, prompt = PROMPT) {
+  await panel.updateComplete;
+  await waitForComposerFocus(panel);
+  EventUtils.sendString(prompt, panel.documentGlobal);
+}
+
+/**
+ * Submits the focused composer and waits for the model request.
+ *
+ * @param {Element} panel - the sidebar-widget-studio
+ * @returns {Promise<{request: object, respond: Function, run: Promise}>} the
+ *   captured request and the WidgetCreator.create call it belongs to
+ */
+async function submitPrompt(panel) {
+  EventUtils.synthesizeKey("KEY_Enter", {}, panel.documentGlobal);
+  let { request, respond, reject } = await mockEngine.captureRequest({
+    purpose: PURPOSES.WIDGET_GENERATION,
+  });
+  await panel.updateComplete;
+  return { request, respond, reject, run: createSpy.lastCall.returnValue };
+}
+
+/**
+ * Answers a generation's model request with FILES and waits for the widget to
+ * install.
+ *
+ * @param {{respond: Function, run: Promise}} submitted - from submitPrompt
+ * @returns {Promise<object>} the installed widget's add-on
+ */
+async function finishCreation({ respond, run }) {
+  respond(simulateWriteFileResponse(FILES));
+  await mockEngine.respondTo({
+    purpose: PURPOSES.WIDGET_GENERATION,
+    response: "Done.",
+  });
+  return run;
+}
+
+function clickPlaceholderButton(placeholder, l10nId) {
+  EventUtils.synthesizeMouseAtCenter(
+    placeholder.shadowRoot.querySelector(`[data-l10n-id="${l10nId}"]`),
+    {},
+    placeholder.documentGlobal
+  );
+}
+
+async function failGeneration(panel, { reject, run }) {
+  reject(new Error("Generation failed"));
+  await run.catch(() => {});
+  await panel.updateComplete;
+  let { placeholder } = panel;
+  await placeholder.updateComplete;
+  return placeholder;
+}
+
+function cardFor(panel, id) {
+  return panel.querySelector(`moz-widget[widget-id="${id}"]`);
+}
+
+function editButtonFor(panel, id) {
+  return panel.querySelector(
+    `.card-actions[widget-id="${id}"] .edit-widget-button`
+  );
+}
+
+/**
+ * Focuses a widget's card and clicks its edit button.
+ *
+ * @param {Element} panel - the sidebar-widget-studio
+ * @param {string} id - the widget's id
+ */
+async function editWidget(panel, id) {
+  await TestUtils.waitForCondition(
+    () => cardFor(panel, id)?.frame,
+    "Card drawn"
+  );
+  cardFor(panel, id).frame.focus();
+  let button = await TestUtils.waitForCondition(
+    () => editButtonFor(panel, id),
+    "Edit button shown"
+  );
+  button.scrollIntoView();
+  EventUtils.synthesizeMouseAtCenter(button, {}, panel.documentGlobal);
+  await waitForComposerFocus(panel);
+}
+
+function composerChip(panel) {
+  return panel.composer.shadowRoot.querySelector("smartwindow-chip");
+}
+
+async function removeComposerChip(panel) {
+  let chip = composerChip(panel);
+  let win = panel.documentGlobal;
+  EventUtils.synthesizeMouseAtCenter(chip, { type: "mousemove" }, win);
+  let remove = chip.shadowRoot.querySelector(".chip-remove");
+  await TestUtils.waitForCondition(
+    () => remove.checkVisibility(),
+    "Remove button shown on hover"
+  );
+  EventUtils.synthesizeMouseAtCenter(remove, {}, win);
+  await TestUtils.waitForCondition(() => !composerChip(panel), "Chip removed");
+  await waitForComposerFocus(panel);
+}
+
+function clearOrderPrefs() {
+  Services.prefs.clearUserPref(ORDER_PREF);
+  Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+}
+
+add_task(async function test_submit_creates_a_widget() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  is(
+    submitted.request.args.findLast(message => message.role == "user").content,
+    PROMPT,
+    "Prompt sent"
+  );
+  ok(!panel.composer, "Composer hidden");
+  ok(panel.composeButton.disabled, "Compose button disabled");
+
+  let { id } = await finishCreation(submitted);
+  ok(WebExtensionPolicy.getByID(id)?.active, "Widget installed");
+  await panel.updateComplete;
+  ok(!panel.composeButton.disabled, "Compose button enabled");
+  SidebarController.hide();
+});
+
+add_task(async function test_failed_generation_blocks_composer() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let { reject, run } = await submitPrompt(panel);
+  ok(panel.composeButton.disabled, "Compose button disabled");
+
+  reject(new Error("Generation failed"));
+  await Assert.rejects(run, error => error.code == "service", "Failed");
+  await panel.updateComplete;
+  ok(!panel.composeButton, "Compose button hidden");
+
+  let { placeholder } = panel;
+  await placeholder.updateComplete;
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(panel);
+  ok(!panel.composer.submitDisabled, "Submit enabled after Try again");
+  SidebarController.hide();
+});
+
+add_task(async function test_generation_shown_in_every_window() {
+  let panel = await openWidgetsSidebar();
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  let otherPanel = await openWidgetsSidebar(win);
+  await typePrompt(otherPanel, OTHER_PROMPT);
+
+  await SimpleTest.promiseFocus(window);
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  await otherPanel.updateComplete;
+  let { composer } = otherPanel;
+  let submit = composer.shadowRoot.querySelector(".submit");
+  await composer.updateComplete;
+  ok(submit.disabled, "Submit disabled in other window");
+
+  await SimpleTest.promiseFocus(win);
+  let callCount = createSpy.callCount;
+  EventUtils.synthesizeKey("KEY_Enter", {}, otherPanel.documentGlobal);
+  await otherPanel.updateComplete;
+  is(otherPanel.composer, composer, "Composer kept");
+  is(composer.value, OTHER_PROMPT, "Prompt kept");
+  is(createSpy.callCount, callCount, "No second creation");
+
+  await SimpleTest.promiseFocus(window);
+  SidebarController.hide();
+  panel = await openWidgetsSidebar();
+  await panel.updateComplete;
+  ok(!panel.composer, "Composer hidden after reopening");
+  ok(panel.composeButton.disabled, "Disabled after reopening");
+
+  await finishCreation(submitted);
+  await otherPanel.updateComplete;
+  await composer.updateComplete;
+  ok(!submit.disabled, "Submit enabled in other window");
+  await BrowserTestUtils.closeWindow(win);
+  await SimpleTest.promiseFocus(window);
+  SidebarController.hide();
+});
+
+add_task(async function test_submit_shows_placeholder() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  let { placeholder } = panel;
+  is(placeholder.prompt, PROMPT, "Placeholder prompt");
+  await TestUtils.waitForCondition(
+    () => panel.shadowRoot.activeElement == placeholder,
+    "Placeholder focused"
+  );
+
+  let addon = await finishCreation(submitted);
+  await TestUtils.waitForCondition(
+    () => panel.focusedWidgetId == addon.id,
+    "New card focused"
+  );
+  ok(!placeholder.isConnected, "Placeholder removed");
+  SidebarController.hide();
+});
+
+add_task(async function test_placeholder_outlives_panel() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  SidebarController.hide();
+
+  panel = await openWidgetsSidebar();
+  await panel.updateComplete;
+  let { placeholder } = panel;
+  is(placeholder?.prompt, PROMPT, "Placeholder kept");
+
+  await finishCreation(submitted);
+  await TestUtils.waitForCondition(
+    () => !placeholder.isConnected,
+    "Placeholder removed"
+  );
+  ok(panel.composeButton, "Compose button shown");
+  SidebarController.hide();
+});
+
+add_task(async function test_placeholder_outlives_panel_while_installing() {
+  let installing = Promise.withResolvers();
+  let install = sinon
+    .stub(GeneratedWidgetsProvider, "install")
+    .callsFake(async path => {
+      await installing.promise;
+      return install.wrappedMethod.call(GeneratedWidgetsProvider, path);
+    });
+  try {
+    let panel = await openWidgetsSidebar();
+    await typePrompt(panel);
+    let submitted = await submitPrompt(panel);
+    let creating = finishCreation(submitted);
+    await TestUtils.waitForCondition(() => install.called, "Installing");
+    SidebarController.hide();
+
+    panel = await openWidgetsSidebar();
+    await panel.updateComplete;
+    let { placeholder } = panel;
+    is(placeholder?.prompt, PROMPT, "Placeholder kept");
+
+    installing.resolve();
+    await creating;
+    await TestUtils.waitForCondition(
+      () => !placeholder.isConnected,
+      "Placeholder removed"
+    );
+  } finally {
+    install.restore();
+  }
+  SidebarController.hide();
+});
+
+add_task(async function test_failed_generation() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  let placeholder = await failGeneration(panel, submitted);
+  is(
+    placeholder.dataset.l10nId,
+    "widget-generation-error-service",
+    "Service error"
+  );
+  await TestUtils.waitForCondition(
+    () => placeholder.shadowRoot.activeElement?.classList.contains("content"),
+    "Placeholder focused"
+  );
+
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(panel);
+  is(panel.composer.value, PROMPT, "Prompt restored");
+  ok(!placeholder.isConnected, "Placeholder removed");
+  SidebarController.hide();
+});
+
+add_task(async function test_failed_install() {
+  await SpecialPowers.pushPrefEnv({ set: [[PROVIDER_PREF, false]] });
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  await Assert.rejects(
+    finishCreation(submitted),
+    error => error.code == CREATION_ERRORS.INSTALL,
+    "Install failed"
+  );
+  await TestUtils.waitForCondition(
+    () => panel.placeholder?.error,
+    "Placeholder error"
+  );
+  let { placeholder } = panel;
+  is(placeholder.error, CREATION_ERRORS.INSTALL, "Install error");
+  await placeholder.updateComplete;
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(panel);
+  await SpecialPowers.popPrefEnv();
+  SidebarController.hide();
+});
+
+add_task(async function test_cancel_returns_prompt() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let { run, respond } = await submitPrompt(panel);
+  let { placeholder } = panel;
+  await placeholder.updateComplete;
+
+  clickPlaceholderButton(placeholder, "widget-placeholder-cancel-button");
+  await Assert.rejects(run, error => error.name == "AbortError", "Run aborted");
+  respond("A late reply.");
+  await waitForComposerFocus(panel);
+  is(panel.composer.value, PROMPT, "Prompt restored");
+  ok(!placeholder.isConnected, "Placeholder removed");
+  SidebarController.hide();
+});
+
+add_task(async function test_placeholder_shown_in_every_window() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  let otherPanel = await openWidgetsSidebar(win);
+  await otherPanel.updateComplete;
+  is(otherPanel.placeholder?.prompt, PROMPT, "Shown in new window");
+
+  await failGeneration(panel, submitted);
+  await otherPanel.updateComplete;
+  is(panel.placeholder.error, "service", "Error shown");
+  is(otherPanel.placeholder.error, "service", "Error shown in new window");
+
+  await SimpleTest.promiseFocus(win);
+  await otherPanel.placeholder.updateComplete;
+  clickPlaceholderButton(
+    otherPanel.placeholder,
+    "widget-placeholder-edit-button"
+  );
+  await waitForComposerFocus(otherPanel);
+  is(otherPanel.composer.value, PROMPT, "Prompt restored");
+  await panel.updateComplete;
+  ok(!panel.placeholder, "Error dismissed in first window");
+
+  let second = await submitPrompt(otherPanel);
+  await panel.updateComplete;
+  is(panel.placeholder.error, null, "Generating in first window");
+
+  await SimpleTest.promiseFocus(window);
+  await panel.placeholder.updateComplete;
+  clickPlaceholderButton(panel.placeholder, "widget-placeholder-cancel-button");
+  await Assert.rejects(
+    second.run,
+    error => error.name == "AbortError",
+    "Canceled"
+  );
+  second.respond("A late reply.");
+  await otherPanel.updateComplete;
+  ok(!otherPanel.placeholder, "Removed in new window");
+
+  await BrowserTestUtils.closeWindow(win);
+  await SimpleTest.promiseFocus(window);
+  SidebarController.hide();
+});
+
+add_task(async function test_error_shown_in_later_window() {
+  let panel = await openWidgetsSidebar();
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  await failGeneration(panel, submitted);
+
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  let otherPanel = await openWidgetsSidebar(win);
+  await otherPanel.updateComplete;
+  let { placeholder } = otherPanel;
+  is(placeholder?.error, "service", "Error shown");
+  is(placeholder.prompt, PROMPT, "Failed prompt");
+  ok(!otherPanel.composer, "Composer hidden");
+  ok(!otherPanel.composeButton, "Compose button hidden");
+
+  await placeholder.updateComplete;
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(otherPanel);
+  is(otherPanel.composer.value, PROMPT, "Prompt restored");
+  await panel.updateComplete;
+  ok(!panel.placeholder, "Error dismissed in first window");
+
+  await BrowserTestUtils.closeWindow(win);
+  await SimpleTest.promiseFocus(window);
+  SidebarController.hide();
+});
+
+add_task(async function test_try_again_keeps_draft() {
+  let panel = await openWidgetsSidebar();
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  let otherPanel = await openWidgetsSidebar(win);
+  await typePrompt(otherPanel, OTHER_PROMPT);
+
+  await SimpleTest.promiseFocus(window);
+  await typePrompt(panel);
+  let submitted = await submitPrompt(panel);
+  await failGeneration(panel, submitted);
+  await otherPanel.updateComplete;
+  let { composer, placeholder } = otherPanel;
+  is(placeholder?.error, "service", "Error shown");
+  ok(composer.submitDisabled, "Submit disabled by the error");
+
+  await SimpleTest.promiseFocus(win);
+  await placeholder.updateComplete;
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(otherPanel);
+  is(otherPanel.composer, composer, "Composer kept");
+  is(composer.value, OTHER_PROMPT, "Draft kept");
+  ok(!composer.submitDisabled, "Submit enabled");
+
+  await BrowserTestUtils.closeWindow(win);
+  await SimpleTest.promiseFocus(window);
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_updates_widget_in_place() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let id = await installGeneratedWidget({
+    name: "Widget A",
+    prompt: STORED_PROMPT,
+  });
+  let card = () => cardFor(panel, id);
+  await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+
+  let widget = WidgetManager.getWidgetByID(id);
+  widget.enabled = true;
+  await TestUtils.waitForCondition(() => card().collapsed, "Collapsed");
+  await card().updateComplete;
+  card().querySelector(".move-to-sidebar-button").focus();
+  await TestUtils.waitForCondition(
+    () => panel.focusedWidgetId == id,
+    "Collapsed card focused"
+  );
+  await panel.updateComplete;
+  ok(!editButtonFor(panel, id), "No edit button while collapsed");
+  widget.enabled = false;
+
+  await editWidget(panel, id);
+  is(panel.composer.value, STORED_PROMPT, "Stored prompt");
+  is(composerChip(panel)?.label, "Widget A", "Chip names the widget");
+
+  EventUtils.synthesizeKey("a", { accelKey: true }, panel.documentGlobal);
+  EventUtils.sendString(EDITED_PROMPT, panel.documentGlobal);
+  let failing = await submitPrompt(panel);
+  Assert.deepEqual(
+    createSpy.lastCall.args[0],
+    { prompt: EDITED_PROMPT, widgetId: id },
+    "Update requested"
+  );
+  ok(!card(), "Card hidden while updating");
+  is(panel.placeholder?.prompt, EDITED_PROMPT, "Placeholder shown");
+
+  let placeholder = await failGeneration(panel, failing);
+  ok(!card(), "Card hidden after failure");
+
+  clickPlaceholderButton(placeholder, "widget-placeholder-edit-button");
+  await waitForComposerFocus(panel);
+  is(composerChip(panel)?.label, "Widget A", "Chip restored");
+
+  let submitted = await submitPrompt(panel);
+  is(createSpy.lastCall.args[0].widgetId, id, "Retry updates the widget");
+  ok(!card(), "Card hidden while retrying");
+
+  let addon = await finishCreation(submitted);
+  is(addon.id, id, "Same widget id");
+  is(addon.version, "2", "Version 2");
+  await TestUtils.waitForCondition(() => card()?.frame, "Card shown again");
+  await TestUtils.waitForCondition(
+    () => panel.focusedWidgetId == id,
+    "Updated card focused"
+  );
+  is(
+    WebExtensionPolicy.getByID(id).extension.manifest.description,
+    EDITED_PROMPT,
+    "Edited prompt stored"
+  );
+  SidebarController.hide();
+});
+
+add_task(async function test_removing_chip_creates_widget() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let id = await installGeneratedWidget({
+    name: "Widget B",
+    prompt: STORED_PROMPT,
+  });
+  await editWidget(panel, id);
+  await removeComposerChip(panel);
+
+  let submitted = await submitPrompt(panel);
+  is(createSpy.lastCall.args[0].widgetId, null, "No widget to update");
+  ok(cardFor(panel, id), "Card shown while creating");
+
+  let addon = await finishCreation(submitted);
+  isnot(addon.id, id, "New widget id");
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_replaces_filled_prompt() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let plants = await installGeneratedWidget({
+    name: "Plant watering schedule",
+    prompt: "Make a plant watering schedule for my plants.",
+  });
+  let books = await installGeneratedWidget({
+    name: "Book reading log",
+    prompt: "Make a book reading log with a star rating.",
+  });
+  await editWidget(panel, plants);
+  await removeComposerChip(panel);
+
+  await editWidget(panel, books);
+  is(
+    panel.composer.value,
+    "Make a book reading log with a star rating.",
+    "Second widget's prompt"
+  );
+  is(
+    composerChip(panel)?.label,
+    "Book reading log",
+    "Chip names the second widget"
+  );
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_replaces_canceled_edit_prompt() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let plants = await installGeneratedWidget({
+    name: "Plant watering schedule",
+    prompt: "Make a plant watering schedule for my plants.",
+  });
+  let books = await installGeneratedWidget({
+    name: "Book reading log",
+    prompt: "Make a book reading log with a star rating.",
+  });
+  await editWidget(panel, plants);
+  let { run } = await submitPrompt(panel);
+  let { placeholder } = panel;
+  await placeholder.updateComplete;
+  clickPlaceholderButton(placeholder, "widget-placeholder-cancel-button");
+  await Assert.rejects(run, error => error.name == "AbortError", "Run aborted");
+  await waitForComposerFocus(panel);
+  is(composerChip(panel)?.label, "Plant watering schedule", "Chip restored");
+  await removeComposerChip(panel);
+
+  await editWidget(panel, books);
+  is(
+    panel.composer.value,
+    "Make a book reading log with a star rating.",
+    "Second widget's prompt"
+  );
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_keeps_draft_until_uninstall() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let id = await installGeneratedWidget({
+    name: "Widget C",
+    prompt: STORED_PROMPT,
+  });
+  await typePrompt(panel, OTHER_PROMPT);
+  await editWidget(panel, id);
+  is(panel.composer.value, OTHER_PROMPT, "Draft kept");
+  is(composerChip(panel)?.label, "Widget C", "Chip names the widget");
+
+  let prefsCleanedup = WidgetManager.once("cleanupPrefsDone");
+  await GeneratedWidgetsProvider.uninstall(id);
+  await prefsCleanedup;
+  await TestUtils.waitForCondition(() => !composerChip(panel), "Chip removed");
+  is(panel.composer.value, OTHER_PROMPT, "Draft kept after uninstall");
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_disabled_while_editing() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let first = await installGeneratedWidget({ name: "Widget E" });
+  let second = await installGeneratedWidget({ name: "Widget F" });
+  await editWidget(panel, first);
+
+  let focusSecond = async () => {
+    await TestUtils.waitForCondition(
+      () => cardFor(panel, second)?.frame,
+      "Card drawn"
+    );
+    cardFor(panel, second).frame.focus();
+    return TestUtils.waitForCondition(
+      () => editButtonFor(panel, second),
+      "Edit button shown"
+    );
+  };
+  ok((await focusSecond()).disabled, "Disabled while editing");
+
+  panel.composer.focus();
+  EventUtils.synthesizeKey("KEY_Escape", {}, panel.documentGlobal);
+  await TestUtils.waitForCondition(() => !panel.composer, "Composer closed");
+  let button = await focusSecond();
+  await panel.updateComplete;
+  ok(!button.disabled, "Enabled after closing");
+  SidebarController.hide();
+});
+
+add_task(async function test_edit_needs_authentication() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let id = await installGeneratedWidget({ name: "Widget D" });
+  await TestUtils.waitForCondition(
+    () => cardFor(panel, id)?.frame,
+    "Card drawn"
+  );
+  cardFor(panel, id).frame.focus();
+  await TestUtils.waitForCondition(
+    () => editButtonFor(panel, id),
+    "Edit button shown"
+  );
+
+  setSignedIn(false);
+  await panel.updateComplete;
+  ok(!editButtonFor(panel, id), "Edit button hidden");
+  setSignedIn(true);
+  SidebarController.hide();
+});
+
+add_task(async function test_sign_out_clears_edited_widget() {
+  registerCleanupFunction(clearOrderPrefs);
+  let panel = await openWidgetsSidebar();
+  let id = await installGeneratedWidget({ name: "Packing checklist" });
+  await editWidget(panel, id);
+  is(composerChip(panel)?.label, "Packing checklist", "Chip names the widget");
+
+  setSignedIn(false);
+  await TestUtils.waitForCondition(() => !panel.composer, "Composer hidden");
+  setSignedIn(true);
+  await TestUtils.waitForCondition(() => panel.composer, "Composer shown");
+  await panel.composer.updateComplete;
+  ok(!composerChip(panel), "Chip removed");
+  is(panel.composer.value, "", "Prompt cleared");
+  SidebarController.hide();
+});

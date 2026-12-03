@@ -7,7 +7,6 @@ import os
 import re
 from collections import defaultdict, namedtuple
 from functools import reduce
-from io import StringIO
 from itertools import chain
 from operator import itemgetter
 from textwrap import dedent
@@ -480,13 +479,6 @@ class RecursiveMakeBackend(MakeBackend):
 
         if not isinstance(obj, Defines):
             self.consume_object(obj.defines)
-
-        # Don't build SIMPLE_PROGRAMS during the MOZ_PROFILE_GENERATE pass, and do
-        # not attempt to install them
-        if isinstance(obj, SimpleProgram) and self.environment.substs.get(
-            "MOZ_PROFILE_GENERATE"
-        ):
-            return True
 
         if isinstance(obj, Linkable):
             self._process_test_support_file(obj)
@@ -1395,6 +1387,7 @@ class RecursiveMakeBackend(MakeBackend):
             backend_file.write("NO_DIST_INSTALL := 1\n")
 
     def _handle_idl_manager(self, manager):
+        self._write_xpidl_list_files(manager)
         build_files = self._install_manifests["xpidl"]
 
         for p in ("Makefile", "backend.mk", ".deps/.mkdir.done"):
@@ -1409,59 +1402,87 @@ class RecursiveMakeBackend(MakeBackend):
         modules = manager.modules
         xpt_modules = sorted(modules.keys())
 
-        mk = Makefile()
         all_directories = set()
 
         for module_name in xpt_modules:
             module = manager.modules[module_name]
             all_directories |= module.directories
-            deps = sorted(module.idl_files)
-
-            # It may seem strange to have the .idl files listed as
-            # prerequisites both here and in the auto-generated .pp files.
-            # It is necessary to list them here to handle the case where a
-            # new .idl is added to an xpt. If we add a new .idl and nothing
-            # else has changed, the new .idl won't be referenced anywhere
-            # except in the command invocation. Therefore, the .xpt won't
-            # be rebuilt because the dependencies say it is up to date. By
-            # listing the .idls here, we ensure the make file has a
-            # reference to the new .idl. Since the new .idl presumably has
-            # an mtime newer than the .xpt, it will trigger xpt generation.
-
-            mk.add_statement("%s_deps := %s" % (module_name, " ".join(deps)))
 
             build_files.add_optional_exists("%s.xpt" % module_name)
 
-        mk.add_statement("all_idl_dirs := %s" % " ".join(sorted(all_directories)))
-
-        rules = StringIO()
-        mk.dump(rules, removal_guard=False)
-
-        xpidl_dir = "config/makefiles/xpidl"
+        xpidl_dir = manager.relobjdir
+        xpidl_objdir = mozpath.join(self.environment.topobjdir, xpidl_dir)
         self._traversal.add("", dirs=[xpidl_dir])
         self._traversal.add(xpidl_dir)
         self._no_skip["export"].add(xpidl_dir)
 
-        # Create dependency for output header so we force regeneration if the
-        # header was deleted. This ideally should not be necessary. However,
-        # some processes (such as PGO at the time this was implemented) wipe
-        # out dist/include without regard to our install manifests.
+        backend_file = BackendMakeFile(
+            mozpath.join(self.environment.topsrcdir, xpidl_dir),
+            xpidl_objdir,
+            self.environment,
+            self.environment.topsrcdir,
+            self.environment.topobjdir,
+            self.dry_run,
+        )
+        self._backend_files[xpidl_objdir] = backend_file
 
-        obj = self.Substitution()
-        obj.output_path = mozpath.join(
-            self.environment.topobjdir, xpidl_dir, "Makefile"
+        # Building XPIDLs effectively consists of two steps:
+        #
+        #   1) Staging all .idl files to a common directory.
+        #   2) Doing everything with the .idl files.
+        #
+        # Each .idl file is processed into a .h file and typelib information.
+        # The .h file shares the same stem as the input file and is installed
+        # in the common headers include directory.
+        #
+        # XPIDL files are logically grouped together by modules. The typelib
+        # information for all XPIDLs in the same module is linked together into
+        # an .xpt file having the name of the module.
+        #
+        # As an optimization to reduce overall CPU usage, we process all .idl
+        # belonging to a module with a single command invocation. This prevents
+        # redundant parsing of .idl files and significantly reduces CPU cycles.
+        includes = " ".join(f"-I {d}" for d in sorted(all_directories))
+        process_py = "$(topsrcdir)/python/mozbuild/mozbuild/action/xpidl-process.py"
+        code_gen_py = "$(topsrcdir)/xpcom/reflect/xptinfo/xptcodegen.py"
+        generated_files = (
+            "$(topobjdir)/xpcom/reflect/xptinfo/xptdata.cpp $(DIST)/include/xptdata.h"
         )
-        obj.input_path = mozpath.join(
-            self.environment.topsrcdir, xpidl_dir, "Makefile.in"
+        backend_file.write(
+            f"xpt_files := {' '.join(f'{m}.xpt' for m in xpt_modules)}\n"
         )
-        obj.topsrcdir = self.environment.topsrcdir
-        obj.topobjdir = self.environment.topobjdir
-        obj.config = self.environment
-        self._create_makefile(
-            obj,
-            extra=dict(
-                xpidl_rules=rules.getvalue(), xpidl_modules=" ".join(xpt_modules)
-            ),
+        # When some IDL is added or removed, if the actual IDL file was already, or
+        # still is, in the tree, simple dependencies can't detect that the XPT needs
+        # to be rebuilt.
+        # The list of the IDL files of a module is a prerequisite of its XPT, and the
+        # list is only rewritten when it changes.
+        # Note that removing previously built files is not covered.
+        backend_file.write(
+            "%.xpt: %.idls.txt\n"
+            "\t$(REPORT_BUILD)\n"
+            "\t$(call py_action,xpidl-process $@,--depsdir .deps"
+            " --bindings-conf $(topsrcdir)/dom/bindings/Bindings.conf"
+            f" {includes}"
+            " $(DIST)/include $(DIST)/xpcrs $(@D)"
+            " $(basename $(notdir $@)) @$<)\n"
+        )
+        backend_file.write(
+            "EXPORT_TARGETS += xpidl\n"
+            f"xpidl:: {generated_files}\n"
+            # See bug 1420119 for why we need the semicolon.
+            f"{generated_files} : xptdata.stub ;\n"
+            f"$(xpt_files): {process_py} .deps/.mkdir.done"
+            " $(DIST)/include/.mkdir.done $(DIST)/xpcrs/.mkdir.done\n"
+            f"xptdata.stub : $(xpt_files) {code_gen_py}"
+            " $(topsrcdir)/xpcom/ds/tools/perfecthash.py\n"
+            "\t$(REPORT_BUILD)\n"
+            "\t$(call BUILDSTATUS,START_xpt xptdata.cpp xptdata.h)\n"
+            f"\t$(PYTHON3) {code_gen_py} {generated_files} $(xpt_files)\n"
+            "\t@touch $@\n"
+            "\t$(call BUILDSTATUS,END_xpt xptdata.cpp xptdata.h)\n"
+            # For dependency files.
+            f"-include {' '.join(f'.deps/{m}.pp' for m in xpt_modules)}\n"
+            ".PHONY: xpidl\n"
         )
 
     def _process_program(self, obj, backend_file):
@@ -1479,9 +1500,28 @@ class RecursiveMakeBackend(MakeBackend):
         if flags:
             backend_file.write(f"{target}: {var} += {' '.join(flags)}\n")
 
+    def _add_pdb_install(self, name, binary, dest, backend_file):
+        backend_file.write(f"{name}_FILES += {mozpath.splitext(binary)[0]}.pdb\n")
+        backend_file.write_once(f"{name}_DEST {dest}\n")
+        backend_file.write_once(f"{name}_TARGET = syms\n")
+        backend_file.write_once(f"INSTALL_TARGETS += {name}\n")
+
     def _add_dump_syms_target(self, obj, target, backend_file):
-        if obj.dump_syms:
-            backend_file.write(f"DUMP_SYMS_TARGETS += {target}\n")
+        if not obj.dump_syms:
+            return
+        substs = self.environment.substs
+        if substs.get("MOZ_COPY_PDBS"):
+            self._add_pdb_install(
+                "MAIN_PDB", target, "?= $(FINAL_TARGET)", backend_file
+            )
+        elif substs.get("MOZ_CRASHREPORTER"):
+            track = f"{mozpath.basename(target)}_syms.track"
+            backend_file.write(
+                f"syms:: {track}\n"
+                f"{track}: {target}\n"
+                "\t$(call py_action,dumpsymbols $@,$(abspath $<) $(abspath $@)"
+                " $(DUMP_SYMBOLS_FLAGS))\n"
+            )
 
     def _process_host_program(self, program, backend_file):
         target = self._pretty_path(program.output_path, backend_file)
@@ -1593,6 +1633,13 @@ class RecursiveMakeBackend(MakeBackend):
             backend_file.write_once("CPP_UNIT_TESTS_DEST := $(DIST)/cppunittests\n")
             backend_file.write_once("CPP_UNIT_TESTS_TARGET := target\n")
             backend_file.write_once("INSTALL_TARGETS += CPP_UNIT_TESTS\n")
+            if self.environment.substs.get("MOZ_COPY_PDBS"):
+                self._add_pdb_install(
+                    "CPP_UNIT_TESTS_PDB",
+                    obj.program,
+                    "= $(DIST)/cppunittests",
+                    backend_file,
+                )
             assert obj.cxx_link
         elif not obj.cxx_link and not self.environment.bin_suffix:
             backend_file.write(f"PROG_IS_C_ONLY_{obj.program} := 1\n")
@@ -1882,17 +1929,16 @@ class RecursiveMakeBackend(MakeBackend):
                 "SHARED_LIBS += %s\n" % self._pretty_path(lib.import_path, backend_file)
             )
 
-        # We have to link any Rust libraries after all intermediate static
-        # libraries have been listed to ensure that the Rust libraries are
-        # searched after the C/C++ objects that might reference Rust symbols.
         var = "HOST_LIBS" if obj.KIND == "host" else "STATIC_LIBS"
-        for lib in chain(
-            (l for l in static_libs if not isinstance(l, BaseRustLibrary)),
-            (l for l in static_libs if isinstance(l, BaseRustLibrary)),
-        ):
-            backend_file.write_once(
-                "%s += %s\n" % (var, self._pretty_path(lib.import_path, backend_file))
-            )
+        for lib in static_libs:
+            # String entries are linker flags, not prerequisites.
+            if isinstance(lib, str):
+                path = lib
+            else:
+                path = self._pretty_path(lib.import_path, backend_file)
+                if var == "STATIC_LIBS":
+                    backend_file.write_once(f"STATIC_LIB_DEPS += {path}\n")
+            backend_file.write_once(f"{var} += {path}\n")
 
         for lib in os_libs:
             if obj.KIND == "target":
@@ -2312,7 +2358,7 @@ class RecursiveMakeBackend(MakeBackend):
 
         __slots__ = ("input_path", "output_path", "topsrcdir", "topobjdir", "config")
 
-    def _create_makefile(self, obj, stub=False, extra=None):
+    def _create_makefile(self, obj, stub=False):
         """Creates the given makefile. Makefiles are treated the same as
         config files, but some additional header and footer is added to the
         output.
@@ -2321,8 +2367,6 @@ class RecursiveMakeBackend(MakeBackend):
         makefile with the default header and footer only is created.
         """
         with self._get_preprocessor(obj) as pp:
-            if extra:
-                pp.context.update(extra)
             pp.handleLine(
                 "# THIS FILE WAS AUTOMATICALLY GENERATED. DO NOT MODIFY BY HAND.\n"
             )

@@ -239,6 +239,13 @@ const TYPE_SCORE = {
   [TYPE.FRAMED_LINK]: 0,
   [TYPE.DOWNLOAD]: 0,
 };
+
+const VISIT_PROP_KEY = {
+  [TYPE.TYPED]: "ptyped",
+  [TYPE.LINK]: "plink",
+  [TYPE.BOOKMARK]: "pbmark",
+};
+const VISIT_PROP_KEYS = [...Object.values(VISIT_PROP_KEY), "pother"];
 /**
  * Build features that break apart frecency into:
  *        frequency, recency, re-frecency
@@ -250,10 +257,15 @@ const TYPE_SCORE = {
  * recency calc is done, recency is exponential decay instead
  * of the frecency buckets for interpretability
  *
+ * freq2 is freq with redirect targets scored by their source's visit type,
+ * as frecency does. ptyped, plink, pbmark and pother are the shares of those
+ * resolved types, shrunk toward the candidates' pooled shares with
+ * propPriorStrength pseudo-visits.
+ *
  * @param {object} visitCounts guid -> {visit.type, visit.time}
  * @param {object} visitCounts guid -> total visit count
  * @param {object} opts options for controlling calc
- * @returns {Promise<{[feature in "refre" | "rece" | "freq" | "unid"]: {[guid: string]: number}}>}
+ * @returns {Promise<{[feature in "refre" | "rece" | "freq" | "unid" | "freq2" | "ptyped" | "plink" | "pbmark" | "pother"]: {[guid: string]: number}}>}
  */
 export async function buildFrecencyFeatures(
   visitsByGuid,
@@ -262,6 +274,7 @@ export async function buildFrecencyFeatures(
 ) {
   const {
     halfLifeDays = 28, // 28 reproduces frecency
+    propPriorStrength = 10,
   } = opts;
 
   const nowMs = Date.now();
@@ -269,7 +282,20 @@ export async function buildFrecencyFeatures(
   const tauDays = halfLifeDays / Math.log(2);
 
   // Transposed output: { refre: {guid:...}, rece: {guid:...}, freq: {guid:...} }
-  const byFeature = { refre: {}, rece: {}, freq: {}, unid: {} };
+  const byFeature = {
+    refre: {},
+    rece: {},
+    freq: {},
+    unid: {},
+    freq2: {},
+    ptyped: {},
+    plink: {},
+    pbmark: {},
+    pother: {},
+  };
+  const typeCounts = {};
+  const pooled = Object.fromEntries(VISIT_PROP_KEYS.map(k => [k, 0]));
+  let pooledTotal = 0;
 
   for (const [guid, visits] of Object.entries(visitsByGuid)) {
     // take the log here, original frecency grows linearly with visits
@@ -280,16 +306,25 @@ export async function buildFrecencyFeatures(
     const type_scores = [];
 
     const days_visited = new Set([]);
+    let type_score2 = 0;
+    const counts = Object.fromEntries(VISIT_PROP_KEYS.map(k => [k, 0]));
 
     for (let i = 0; i < visits.length; i++) {
-      const { visit_date_us, visit_type } = visits[i];
+      const { visit_date_us, visit_type, resolved_type } = visits[i];
       const ageDays = (nowMs - visit_date_us / 1000) / dayMs;
       days_visited.add(Math.floor(ageDays));
       const t = Math.exp(-ageDays / tauDays); // exponential decay
       const b = TYPE_SCORE[visit_type] ?? 0;
       time_scores.push(t);
       type_scores.push(b);
+      const resolved = resolved_type ?? visit_type;
+      type_score2 += TYPE_SCORE[resolved] ?? 0;
+      const propKey = VISIT_PROP_KEY[resolved] ?? "pother";
+      counts[propKey]++;
+      pooled[propKey]++;
     }
+    pooledTotal += visits.length;
+    typeCounts[guid] = { counts, n: visits.length };
     // dot captures the interaction between time and type, basically frecency
     const dot = time_scores.reduce(
       (s, x, i) => s + x * (type_scores[i] ?? 0),
@@ -304,6 +339,21 @@ export async function buildFrecencyFeatures(
     byFeature.rece[guid] = time_score; // recency-only
     byFeature.freq[guid] = total * type_score; // frequency-only (lifetime-weighted)
     byFeature.unid[guid] = days_visited.size;
+    byFeature.freq2[guid] = total * type_score2;
+  }
+
+  for (const [guid, { counts, n }] of Object.entries(typeCounts)) {
+    for (const k of VISIT_PROP_KEYS) {
+      // smooth visit types so we dont get a 1/1 causing a big boost to rare visit
+      // share of visits of this type across all URLs
+      const prior = pooledTotal ? pooled[k] / pooledTotal : 0;
+      // all visits to this URL plus priorstrength
+      const denom = n + propPriorStrength;
+      // blend prior based on num URL visits
+      byFeature[k][guid] = denom
+        ? (counts[k] + propPriorStrength * prior) / denom
+        : prior;
+    }
   }
 
   return byFeature;
@@ -346,6 +396,20 @@ export async function weightedSampleTopSites(input) {
     freq: () => _projectByGuid(input.guid, input.freq_scores),
     refre: () => _projectByGuid(input.guid, input.refre_scores),
     unid: () => _projectByGuid(input.guid, input.unid_scores),
+    freq2: () => _projectByGuid(input.guid, input.freq2_scores),
+    ptyped: () => _projectByGuid(input.guid, input.ptyped_scores),
+    plink: () => _projectByGuid(input.guid, input.plink_scores),
+    pbmark: () => _projectByGuid(input.guid, input.pbmark_scores),
+    pother: () => _projectByGuid(input.guid, input.pother_scores),
+    follow_on_rate: () =>
+      _projectByGuid(input.guid, input.follow_on_rate_scores),
+    redirect_dead_end_rate: () =>
+      _projectByGuid(input.guid, input.redirect_dead_end_rate_scores),
+    url_dwell_per_view: () =>
+      _projectByGuid(input.guid, input.url_dwell_per_view_scores),
+    domain_dwell_per_view: () =>
+      _projectByGuid(input.guid, input.domain_dwell_per_view_scores),
+    ctr2: () => _projectByGuid(input.guid, input.ctr2_scores),
   };
 
   // 1) Simple vector features
@@ -497,14 +561,20 @@ export function clampWeights(
  * @param {object} input
  * @param {string[]} input.features
  *   The list of feature names (keys in weights and score_map[guid]).
+ * @param {string[]} [input.position_features=[]]
+ *   Subset of features that are position buckets ("pos_0" … "pos_gt8").
+ *   Their value is 1 for the bucket an event happened in and 0 otherwise,
+ *   taken from input.data[guid].positions rather than score_map. They share
+ *   the joint clamp with the content features.
  * @param {object} input.data
- *   Mapping guid -> { clicks: number, impressions: number }.
+ *   Mapping guid -> { clicks: number, impressions: number, positions?:
+ *   { [bucket]: { clicks: number, impressions: number } } }.
  * @param {object} input.scores
  *   Mapping guid -> { training: number, ranking: number, [feature]: number }.
  * @param {object} input.weights
  *   Current weight vector, keyed by feature
  * @param {number} input.eta
- *   Learning rate.
+ *   Learning rate (shared by content and position features).
  * @param {number} [input.click_bonus=1]
  *   Multiplicative weight for click events.
  * @param {boolean} [do_clamp=true]
@@ -519,6 +589,8 @@ export function updateWeights(input, do_clamp = true) {
   let { weights } = input;
   const { eta } = input;
   const click_bonus = input.click_bonus ?? 1;
+  const positionFeatures = new Set(input.position_features ?? []);
+  const contentFeatures = features.filter(f => !positionFeatures.has(f));
 
   const grads = Object.create(null);
   let total = 0;
@@ -534,39 +606,65 @@ export function updateWeights(input, do_clamp = true) {
       score_map[guid] &&
       typeof score_map[guid].training === "number"
     ) {
-      /* impressions without a click can happen for many reasons
-      that are unrelated to the item. clicks are almost
-      always a deliberate action. therefore, we should
-      learn more from clicks. the click_bonus can be viewed
-      as a weight on click events and biases the model
-       to learning more from clicks relative to impressions
-      */
-      const clicks = (data[guid].clicks | 0) * click_bonus;
-      const impressions = data[guid].impressions | 0;
-      if (clicks === 0 && impressions === 0) {
-        continue;
+      // With position features on, learn from each position bucket's counts;
+      // otherwise use the guid totals. Without a position term both give the
+      // same gradient, since the content logit only depends on the guid.
+      // rows is [(position_bucket (pkey), counts={clicks,impressions})]
+      const rows =
+        // check if position features are used and the data exists for that guid
+        positionFeatures.size && data[guid].positions
+          ? Object.entries(data[guid].positions)
+          : // set position value to null if not using positions
+            [[null, data[guid]]];
+
+      for (const [pkey, counts] of rows) {
+        /* impressions without a click can happen for many reasons
+        that are unrelated to the item. clicks are almost
+        always a deliberate action. therefore, we should
+        learn more from clicks. the click_bonus can be viewed
+        as a weight on click events and biases the model
+         to learning more from clicks relative to impressions
+        */
+        const clicks = (counts.clicks | 0) * click_bonus;
+        const impressions = counts.impressions | 0;
+        if (clicks === 0 && impressions === 0) {
+          continue;
+        }
+
+        // check if we are using this position feature
+        const hasPos = pkey !== null && positionFeatures.has(pkey);
+        // z is previous training score which didn't include position
+        // plus the weight of the position feature we observed it in
+        const z = score_map[guid].training + (hasPos ? weights[pkey] || 0 : 0);
+        // p is roughly probability of click
+        const p = 1 / (1 + Math.exp(-z)); // sigmoid
+        // factor is the residual from prediction to outcome (p-y)
+        const factor = clicks * (p - 1) + impressions * p;
+
+        // get a gradient for each non-position feature
+        for (const feature of contentFeatures) {
+          const fval = score_map[guid][feature] || 0;
+          grads[feature] += factor * fval;
+        }
+        // position features are indicators so fval=1
+        if (hasPos) {
+          grads[pkey] += factor; // factor * 1
+        }
+
+        total += clicks + impressions;
       }
-
-      const z = score_map[guid].training;
-      const p = 1 / (1 + Math.exp(-z)); // sigmoid
-      const factor = clicks * (p - 1) + impressions * p;
-
-      for (const feature of features) {
-        const fval = score_map[guid][feature] || 0;
-        grads[feature] += factor * fval;
-      }
-
-      total += clicks + impressions;
     }
   }
 
   if (total > 0) {
     const scale = eta / total;
     for (const feature of features) {
+      // apply gradients to features
       weights[feature] -= scale * grads[feature];
     }
   }
   if (do_clamp) {
+    // protect from weight explosion
     weights = clampWeights(weights, 100, features);
   }
   return weights;
@@ -582,7 +680,7 @@ export class RankShortcutsWorker {
   async updateWeights(input) {
     return updateWeights(input);
   }
-  async buildFrecencyFeatures(raw_frec, visit_totals) {
-    return buildFrecencyFeatures(raw_frec, visit_totals);
+  async buildFrecencyFeatures(raw_frec, visit_totals, opts) {
+    return buildFrecencyFeatures(raw_frec, visit_totals, opts);
   }
 }

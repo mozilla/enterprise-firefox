@@ -52,7 +52,7 @@ const { sanitizeUntrustedContent } = ChromeUtils.importESModule(
 );
 
 const { MemoryStore } = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/services/MemoryStore.sys.mjs"
+  "moz-src:///browser/components/aiwindow/models/memories/MemoryStore.sys.mjs"
 );
 
 const SUGGEST_REGION = "US";
@@ -198,8 +198,7 @@ async function withSidebarChat(task) {
   } finally {
     await page.cleanup();
     await BrowserTestUtils.closeWindow(win);
-    await mockEngineManager.rejectAllRequests();
-    mockEngineManager.cleanupMocks();
+    await mockEngineManager.cleanupMocks();
   }
 }
 

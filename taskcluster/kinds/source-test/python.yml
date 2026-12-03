@@ -45,6 +45,23 @@ task-defaults:
             - 'config/mozunit/**'
             - 'python/mach_commands.py'
 
+desktop-theme:
+    description: toolkit/themes/tools unit tests
+    platform:
+        - linux2404-64/opt
+    treeherder:
+        symbol: theme
+    run:
+        using: python-test
+        subsuite: desktop-theme
+    when:
+        files-changed:
+            - 'toolkit/themes/shared/design-system/**'
+            - 'toolkit/themes/tools/**'
+            - 'browser/**/*.tokens.css'
+            - 'toolkit/**/*.tokens.css'
+            - 'python/sites/**'
+
 firefox-ci:
     run-on-projects: []  # Bug 2047287 - disable failing source-test-python tasks on enterprise builds
     description: taskcluster/gecko_taskgraph unit tests
@@ -281,6 +298,22 @@ mozlint:
             - 'python/mozlint/**'
             - 'tools/lint/**'
 
+mozperfcommon:
+    description: testing/performance/mozperfcommon unit tests
+    platform: linux2404-64/opt
+    attributes:
+        code-review: true
+    treeherder:
+        symbol: mpc
+    run:
+        using: python-test
+        subsuite: mozperfcommon
+    when:
+        files-changed:
+            - 'testing/performance/mozperfcommon/**'
+            - 'testing/raptor/**'
+            - 'testing/performance/common/expected_changes.yml'
+
 mozrelease:
     description: python/mozrelease unit tests
     treeherder:
@@ -343,6 +376,7 @@ raptor:
         subsuite: raptor
     when:
         files-changed:
+            - 'testing/performance/mozperfcommon/**'
             - 'testing/raptor/**'
 
 reftest-harness:
@@ -492,8 +526,12 @@ mozbuild:
         files-changed:
             - '**/moz.configure'
             - 'build/moz.configure/**'
+            - 'build/test/python/test_gradle_jvmargs.py'
+            - 'build/test/python/test_gradle_user_home_seed.py'
+            - 'build/test/python/unit.toml'
             - 'config/tests/**'
             - 'dom/bindings/mozwebidlcodegen/**'
+            - 'mobile/android/gradle.py'
             - 'modules/libpref/init/**'
             - 'modules/libpref/test/**'
             - 'python/mach/**'
@@ -619,20 +657,36 @@ fxms-schemas:
         using: run-task
         cwd: '{checkout}'
         command: >
-            cd browser/components/asrouter/content-src/schemas &&
-            env LD_LIBRARY_PATH=${MOZ_FETCHES_DIR}/firefox \
-                ${MOZ_FETCHES_DIR}/bin/xpcshell \
-                    -g ${MOZ_FETCHES_DIR}/firefox \
-                    -a ${MOZ_FETCHES_DIR}/firefox/browser \
-                    extract-test-corpus.js
-            ../../../../../mach python -- make-schemas.py --check
+            ./mach python -- browser/components/asrouter/content-src/schemas/make_schemas.py \
+                --check \
+                --xpcshell ${MOZ_FETCHES_DIR}/bin/xpcshell \
+                --gre-dir ${MOZ_FETCHES_DIR}/firefox &&
+            ./mach python-test --subsuite fxms
     when:
         files-changed:
             - 'browser/components/asrouter/content-src/schemas/extract-test-corpus.js'
-            - 'browser/components/asrouter/content-src/schemas/make-schemas.py'
+            - 'browser/components/asrouter/content-src/schemas/make_schemas.py'
+            - 'browser/components/asrouter/content-src/schemas/test/**'
             - 'browser/components/asrouter/content-src/**/*.schema.json'
+            - 'browser/components/asrouter/modules/FeatureCalloutMessages.sys.mjs'
             - 'browser/components/asrouter/modules/OnboardingMessageProvider.sys.mjs'
             - 'browser/components/asrouter/modules/PanelTestProvider.sys.mjs'
+            - 'toolkit/components/messaging-system/schemas/MultiStageProtonScreenSchemas/MultiStageProtonScreenSchemas.json'
+
+awsy:
+    description: testing/awsy unit tests
+    platform:
+        - linux2404-64/opt
+        - macosx1470-64/opt
+        - windows11-64/opt
+    treeherder:
+        symbol: awsy
+    run:
+        using: python-test
+        subsuite: awsy
+    when:
+        files-changed:
+            - 'testing/awsy/**'
 
 condprof:
     description: testing/condprofile unit tests

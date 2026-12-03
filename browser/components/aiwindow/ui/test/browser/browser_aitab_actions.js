@@ -237,6 +237,35 @@ add_task(async function test_delete_from_the_dialog_removes_the_page() {
   await BrowserTestUtils.closeWindow(win);
 });
 
+add_task(async function test_smartbar_focus_after_returning_home() {
+  await seedPage();
+  const { win, browser } = await openSeededPage();
+  await SpecialPowers.pushPrefEnv({
+    set: [["browser.smartwindow.newtab.focusSmartbar", false]],
+  });
+
+  const navigated = BrowserTestUtils.browserLoaded(
+    browser,
+    false,
+    AIWINDOW_URL
+  );
+  const actor = browser.browsingContext.currentWindowGlobal.getActor("AITab");
+  await actor.receiveMessage({ name: "AITab:DeletePage" });
+  await navigated;
+  await SpecialPowers.spawn(browser, [], async () => {
+    await ContentTaskUtils.waitForCondition(
+      () =>
+        content.document
+          .querySelector("ai-window")
+          ?.shadowRoot?.querySelector("#ai-window-smartbar")?.focused,
+      "Smartbar receives focus when returning home after deleting a page"
+    );
+  });
+
+  await SpecialPowers.popPrefEnv();
+  await BrowserTestUtils.closeWindow(win);
+});
+
 add_task(async function test_delete_removes_the_page_from_history() {
   await PlacesUtils.history.clear();
   await seedPage();
@@ -423,7 +452,7 @@ add_task(async function test_a_non_web_link_is_refused() {
 });
 
 registerCleanupFunction(async () => {
-  await gMockEngineManager.rejectAllRequests();
+  await gMockEngineManager.cleanupMocks();
 
   // A task that throws never reaches its own closeWindow(), and a leftover
   // window fails the whole file with "Found an unexpected browser window",
@@ -437,6 +466,4 @@ registerCleanupFunction(async () => {
 
   await AITabStore.deleteBySlug(SLUG);
   await ConversationStore.deleteConversationById(CONV_ID);
-
-  gMockEngineManager.cleanupMocks();
 });

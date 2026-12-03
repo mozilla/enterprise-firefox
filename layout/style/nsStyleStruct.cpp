@@ -2357,6 +2357,7 @@ nsStyleDisplay::nsStyleDisplay(const nsStyleDisplay& aSource)
       mBaselineSource(aSource.mBaselineSource),
       mWebkitLineClamp(aSource.mWebkitLineClamp),
       mShapeImageThreshold(aSource.mShapeImageThreshold),
+      mZoom(aSource.mZoom),
       mShapeMargin(aSource.mShapeMargin),
       mFitTolerance(aSource.mFitTolerance),
       mShapeOutside(aSource.mShapeOutside),
@@ -2733,6 +2734,11 @@ nsChangeHint nsStyleDisplay::CalcDifference(
         aOldStyle.StylePosition()->NeedsHypotheticalPositionIfAbsPos()) {
       hint |=
           nsChangeHint_NeedReflow | nsChangeHint_ReflowChangesSizeOrPosition;
+    } else if (mWebkitLineClamp.webkit_legacy) {
+      // For legacy -webkit-line-clamp, the specified display must be
+      // -webkit-box. If it has changed, so has whether line-clamp applies,
+      // therefore reflow.
+      hint |= NS_STYLE_HINT_REFLOW;
     } else {
       hint |= nsChangeHint_NeutralChange;
     }
@@ -2773,7 +2779,8 @@ nsChangeHint nsStyleDisplay::CalcDifference(
                 mAnchorName != aNewData.mAnchorName ||
                 mAnchorScope != aNewData.mAnchorScope ||
                 mScrollbarInsetBlock != aNewData.mScrollbarInsetBlock ||
-                mScrollbarInsetInline != aNewData.mScrollbarInsetInline)) {
+                mScrollbarInsetInline != aNewData.mScrollbarInsetInline ||
+                mZoom != aNewData.mZoom)) {
     hint |= nsChangeHint_NeutralChange;
   }
 

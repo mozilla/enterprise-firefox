@@ -188,7 +188,19 @@ var gBrowserInit = {
           "taskbartab",
           taskbarTabId
         );
+        if (extraOptions.hasKey("taskbartabicon")) {
+          window.document.documentElement.setAttribute(
+            "icon",
+            extraOptions.getPropertyAsAString("taskbartabicon")
+          );
+        }
         window.document.documentElement.id = "taskbartab-" + taskbarTabId;
+        if (AppConstants.platform == "win") {
+          const { TaskbarTabsUtils } = ChromeUtils.importESModule(
+            "moz-src:///browser/components/taskbartabs/TaskbarTabsUtils.sys.mjs"
+          );
+          TaskbarTabsUtils.setWindowGroupId(window, taskbarTabId);
+        }
       }
       if (extraOptions.hasKey("ai-window")) {
         document.documentElement.setAttribute("ai-window", true);
@@ -208,13 +220,12 @@ var gBrowserInit = {
       if (extraOptions.hasKey("aswebauth")) {
         document.documentElement.setAttribute("aswebauth", true);
       }
-    }
-
-    let tabToAdopt = this.getTabToAdopt();
-    if (tabToAdopt?.hasAttribute?.("mini-window")) {
-      document.documentElement.setAttribute("mini-window", "true");
-      if (tabToAdopt.hasAttribute("cropped-mini-window")) {
-        document.documentElement.setAttribute("cropped-mini-window", "true");
+      if (extraOptions.hasKey("mini-window")) {
+        document.documentElement.removeAttribute("persist");
+        document.documentElement.setAttribute("mini-window", "true");
+        if (extraOptions.hasKey("cropped-mini-window")) {
+          document.documentElement.setAttribute("cropped-mini-window", "true");
+        }
       }
     }
 
@@ -596,25 +607,47 @@ var gBrowserInit = {
       SetClickAndHoldHandlers();
     }
 
-    function initBackForwardButtonTooltip(tooltipId, l10nId, shortcutId) {
-      let shortcut = document.getElementById(shortcutId);
-      shortcut = ShortcutUtils.prettifyShortcut(shortcut);
-
+    function initBackForwardButtonTooltip(
+      tooltipId,
+      l10nId,
+      shortcutId,
+      l10nIdWithoutShortcut
+    ) {
+      let key = document.getElementById(shortcutId);
       let tooltip = document.getElementById(tooltipId);
-      document.l10n.setAttributes(tooltip, l10nId, { shortcut });
+      if (ShortcutUtils.hasShortcut(key)) {
+        document.l10n.setAttributes(tooltip, l10nId, {
+          shortcut: ShortcutUtils.prettifyShortcut(key),
+        });
+      } else {
+        document.l10n.setAttributes(tooltip, l10nIdWithoutShortcut);
+      }
     }
 
-    initBackForwardButtonTooltip(
-      "back-button-tooltip-description",
-      "navbar-tooltip-back-3",
-      "goBackKb"
-    );
-
-    initBackForwardButtonTooltip(
-      "forward-button-tooltip-description",
-      "navbar-tooltip-forward-3",
-      "goForwardKb"
-    );
+    const backForwardTooltips = [
+      [
+        "back-button-tooltip-description",
+        "navbar-tooltip-back-3",
+        "goBackKb",
+        "navbar-tooltip-back-without-shortcut",
+      ],
+      [
+        "forward-button-tooltip-description",
+        "navbar-tooltip-forward-3",
+        "goForwardKb",
+        "navbar-tooltip-forward-without-shortcut",
+      ],
+    ];
+    for (let tooltip of backForwardTooltips) {
+      initBackForwardButtonTooltip(...tooltip);
+    }
+    window.addEventListener("shortcutchange", ({ target }) => {
+      for (let tooltip of backForwardTooltips) {
+        if (tooltip[2] == target.id) {
+          initBackForwardButtonTooltip(...tooltip);
+        }
+      }
+    });
 
     if (AppConstants.platform != "macosx") {
       updateEditUIVisibility();

@@ -290,6 +290,15 @@ void MacroAssembler::nor32(Imm32 imm, Register src, Register dest) {
   not32(dest);
 }
 
+void MacroAssembler::andNot32(Register lhs, Register rhs, Register dest) {
+  Bic(ARMRegister(dest, 32), ARMRegister(lhs, 32), ARMRegister(rhs, 32));
+}
+
+void MacroAssembler::andNot64(Register64 lhs, Register64 rhs, Register64 dest) {
+  Bic(ARMRegister(dest.reg, 64), ARMRegister(lhs.reg, 64),
+      ARMRegister(rhs.reg, 64));
+}
+
 // ===============================================================
 // Swap instructions
 
@@ -3141,6 +3150,42 @@ void MacroAssembler::permuteInt16x8(const uint16_t lanes[8], FloatRegister src,
 
 void MacroAssembler::permuteInt32x4(const uint32_t lanes[4], FloatRegister src,
                                     FloatRegister dest) {
+  auto is = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    return lanes[0] == a && lanes[1] == b && lanes[2] == c && lanes[3] == d;
+  };
+  if (is(0, 2, 0, 2)) {
+    Uzp1(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(1, 3, 1, 3)) {
+    Uzp2(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(0, 0, 2, 2)) {
+    Trn1(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(1, 1, 3, 3)) {
+    Trn2(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(0, 0, 1, 1)) {
+    Zip1(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(2, 2, 3, 3)) {
+    Zip2(Simd4S(dest), Simd4S(src), Simd4S(src));
+    return;
+  }
+  if (is(1, 0, 3, 2)) {
+    Rev64(Simd4S(dest), Simd4S(src));
+    return;
+  }
+  if (is(0, 1, 0, 1) || is(2, 3, 2, 3)) {
+    Dup(Simd2D(dest), Simd2D(src), lanes[0] / 2);
+    return;
+  }
+
   ScratchSimd128Scope scratch(*this);
   const int8_t lanes_[16] = {
       (int8_t)(lanes[0] << 2),       (int8_t)((lanes[0] << 2) + 1),
@@ -4714,6 +4759,15 @@ void MacroAssemblerCompat::branchStackPtr(Condition cond, Register rhs_,
   } else {
     Cmp(GetStackPointer64(), rhs);
   }
+  B(label, cond);
+}
+
+void MacroAssemblerCompat::branchStackPtr(Condition cond, Imm32 rhs,
+                                          Label* label) {
+  vixl::UseScratchRegisterScope temps(this);
+  const ARMRegister scratch = temps.AcquireX();
+  Mov(scratch, GetStackPointer64());
+  Cmp(scratch, Operand(rhs.value));
   B(label, cond);
 }
 

@@ -49,6 +49,7 @@
 #include "mozilla/widget/CompositorWidget.h"
 #include "mozmemory.h"
 #include "nsExceptionHandler.h"
+#include "nsXULAppAPI.h"
 
 #ifdef XP_WIN
 #  include "mozilla/gfx/DeviceManagerDx.h"
@@ -167,57 +168,66 @@ namespace mozilla::layers {
 
 using namespace mozilla::gfx;
 
-#ifdef MOZ_MEMORY
-static bool sAllocAsjustmentTaskCancelled = false;
-static bool sIncreasedDirtyPageThreshold = false;
+static bool sRenderIdleCheckExtended = false;
+static bool sRenderIdleCheckPending = false;
 
-static void ResetDirtyPageModifier();
+static void NotifyRenderThreadIfIdle();
 
-static void ScheduleResetMaxDirtyPageModifier() {
+static void ScheduleRenderIdleCheck() {
   NS_DelayedDispatchToCurrentThread(
-      NewRunnableFunction("ResetDirtyPageModifier", &ResetDirtyPageModifier),
+      NewRunnableFunction("NotifyRenderThreadIfIdle",
+                          &NotifyRenderThreadIfIdle),
       100  // In ms.
   );
 }
 
-static void NeedIncreasedMaxDirtyPageModifier() {
-  if (sIncreasedDirtyPageThreshold) {
-    sAllocAsjustmentTaskCancelled = true;
+// Called whenever a transaction goes to WebRender. The render thread is told
+// once no further transaction followed within the check delay. In the parent
+// process, releasing dirty pages to the OS is left to the deferred purge of the
+// main thread. The GPU process has no deferred purge (bug 2097635), so there we
+// raise the dirty page threshold while transactions flow and release the
+// excess once they stop.
+static void NoteRenderActivity() {
+  if (sRenderIdleCheckPending) {
+    sRenderIdleCheckExtended = true;
     return;
   }
 
-  moz_set_max_dirty_page_modifier(3);
-  sIncreasedDirtyPageThreshold = true;
+#ifdef MOZ_MEMORY
+  if (XRE_IsGPUProcess()) {
+    moz_set_max_dirty_page_modifier(3);
+  }
+#endif
 
-  ScheduleResetMaxDirtyPageModifier();
+  sRenderIdleCheckPending = true;
+  ScheduleRenderIdleCheck();
 }
 
-static void ResetDirtyPageModifier() {
-  if (!sIncreasedDirtyPageThreshold) {
+static void NotifyRenderThreadIfIdle() {
+  if (!sRenderIdleCheckPending) {
     return;
   }
 
-  if (sAllocAsjustmentTaskCancelled) {
-    sAllocAsjustmentTaskCancelled = false;
-    ScheduleResetMaxDirtyPageModifier();
+  if (sRenderIdleCheckExtended) {
+    sRenderIdleCheckExtended = false;
+    ScheduleRenderIdleCheck();
     return;
   }
-
-  moz_set_max_dirty_page_modifier(0);
 
   wr::RenderThread* renderThread = wr::RenderThread::Get();
   if (renderThread && !renderThread->HasShutdown()) {
     renderThread->NotifyIdle();
   }
 
-  jemalloc_free_excess_dirty_pages();
-
-  sIncreasedDirtyPageThreshold = false;
-}
-#else
-// Don't bother doing anything of the memory allocator doesn't support this.
-static void NeedIncreasedMaxDirtyPageModifier() {}
+#ifdef MOZ_MEMORY
+  if (XRE_IsGPUProcess()) {
+    moz_set_max_dirty_page_modifier(0);
+    jemalloc_free_excess_dirty_pages();
+  }
 #endif
+
+  sRenderIdleCheckPending = false;
+}
 
 LazyLogModule gWebRenderBridgeParentLog("WebRenderBridgeParent");
 #define LOG(...) \
@@ -378,7 +388,7 @@ WebRenderBridgeParent::WebRenderBridgeParent(
   SharedSurfacesParent::AddIdNamespace(
       mLateInit->mIdNamespace,
       aCompositorBridge->GetCompositorManager()->GetNamespace());
-  mLateInit->mAsyncImageManager->AddPipeline(mPipelineId, this);
+  RegisterPipeline();
   mRemoteTextureTxnScheduler =
       RemoteTextureTxnScheduler::Create(aCompositorBridge);
 }
@@ -443,7 +453,7 @@ void WebRenderBridgeParent::FinishInitialization(
   SharedSurfacesParent::AddIdNamespace(
       mLateInit->mIdNamespace,
       mCompositorBridge->GetCompositorManager()->GetNamespace());
-  mLateInit->mAsyncImageManager->AddPipeline(mPipelineId, this);
+  RegisterPipeline();
 
   UpdateDebugFlags();
   UpdateQualitySettings();
@@ -1205,8 +1215,8 @@ void WebRenderBridgeParent::ObserveSharedSurfaceRelease(
     // We failed to receive a checkpoint notification, so we are releasing these
     // surfaces blind. Let's wait until the next epoch to complete releasing.
     for (const auto& pair : aPairs) {
-      mLateInit->mAsyncImageManager->HoldExternalImage(mPipelineId, mWrEpoch,
-                                                       pair.id);
+      mLateInit->mAsyncImageManager->HoldExternalImage(
+          mPipelineId, mPipelineGeneration, mWrEpoch, pair.id);
     }
     return;
   }
@@ -1480,7 +1490,7 @@ bool WebRenderBridgeParent::SetDisplayList(
                                                          aTxnStartTime));
   }
 
-  NeedIncreasedMaxDirtyPageModifier();
+  NoteRenderActivity();
 
   mLateInit->mApi->SendTransaction(aTxn);
 
@@ -1724,7 +1734,7 @@ bool WebRenderBridgeParent::ProcessEmptyTransactionUpdates(
     // There are resource updates, then we update Epoch of transaction.
     txn.UpdateEpoch(mPipelineId, mWrEpoch);
     *aScheduleComposite = true;
-    NeedIncreasedMaxDirtyPageModifier();
+    NoteRenderActivity();
   } else {
     // If TransactionBuilder does not have resource updates nor display list,
     // ScheduleGenerateFrame is not triggered via SceneBuilder and there is no
@@ -1865,7 +1875,7 @@ mozilla::ipc::IPCResult WebRenderBridgeParent::RecvParentCommands(
   wr::TransactionBuilder txn(mLateInit->mApi);
   txn.SetLowPriority(!IsRootWebRenderBridgeParent());
   bool success = ProcessWebRenderParentCommands(aCommands, txn);
-  NeedIncreasedMaxDirtyPageModifier();
+  NoteRenderActivity();
   mLateInit->mApi->SendTransaction(txn);
 
   if (!success) {
@@ -2315,7 +2325,7 @@ void WebRenderBridgeParent::AddPipelineIdForCompositable(
       break;
     case CompositableHandleOwner::ImageBridge: {
       RefPtr<ImageBridgeParent> imageBridge =
-          ImageBridgeParent::GetInstance(OtherPid());
+          ImageBridgeParent::GetInstance(OtherChildID());
       if (!imageBridge) {
         return;
       }
@@ -2396,8 +2406,8 @@ void WebRenderBridgeParent::DeleteImage(const ImageKey& aKey,
 
   auto it = mSharedSurfaceIds.find(wr::AsUint64(aKey));
   if (it != mSharedSurfaceIds.end()) {
-    mLateInit->mAsyncImageManager->HoldExternalImage(mPipelineId, mWrEpoch,
-                                                     it->second);
+    mLateInit->mAsyncImageManager->HoldExternalImage(
+        mPipelineId, mPipelineGeneration, mWrEpoch, it->second);
     mSharedSurfaceIds.erase(it);
   }
 
@@ -2418,8 +2428,8 @@ void WebRenderBridgeParent::ReleaseTextureOfImage(const wr::ImageKey& aKey) {
     wrTexture = (*it).second->AsWebRenderTextureHost();
   }
   if (wrTexture) {
-    mLateInit->mAsyncImageManager->HoldExternalImage(mPipelineId, mWrEpoch,
-                                                     wrTexture);
+    mLateInit->mAsyncImageManager->HoldExternalImage(
+        mPipelineId, mPipelineGeneration, mWrEpoch, wrTexture);
   }
   mTextureHosts.erase(id);
 }
@@ -2505,7 +2515,7 @@ wr::Epoch WebRenderBridgeParent::UpdateWebRender(
   mLateInit->mAsyncImageManager = aImageMgr;
 
   // Register pipeline to updated AsyncImageManager.
-  mLateInit->mAsyncImageManager->AddPipeline(mPipelineId, this);
+  RegisterPipeline();
 
   LOG("WebRenderBridgeParent::UpdateWebRender() PipelineId %" PRIx64
       " Id %" PRIx64 " root %d",
@@ -2961,7 +2971,7 @@ void WebRenderBridgeParent::MaybeGenerateFrame(VsyncId aId,
   wr::RenderThread::Get()->IncPendingFrameCount(mLateInit->mApi->GetId(), aId,
                                                 start);
 
-  NeedIncreasedMaxDirtyPageModifier();
+  NoteRenderActivity();
 
   mLateInit->mApi->SendTransaction(fastTxn);
 
@@ -3277,19 +3287,20 @@ void WebRenderBridgeParent::ClearResources() {
     WebRenderTextureHost* wrTexture = entry.second->AsWebRenderTextureHost();
     MOZ_ASSERT(wrTexture);
     if (wrTexture) {
-      mLateInit->mAsyncImageManager->HoldExternalImage(mPipelineId, wrEpoch,
-                                                       wrTexture);
+      mLateInit->mAsyncImageManager->HoldExternalImage(
+          mPipelineId, mPipelineGeneration, wrEpoch, wrTexture);
     }
   }
   mTextureHosts.clear();
 
   for (const auto& entry : mSharedSurfaceIds) {
-    mLateInit->mAsyncImageManager->HoldExternalImage(mPipelineId, mWrEpoch,
-                                                     entry.second);
+    mLateInit->mAsyncImageManager->HoldExternalImage(
+        mPipelineId, mPipelineGeneration, mWrEpoch, entry.second);
   }
   mSharedSurfaceIds.clear();
 
-  mLateInit->mAsyncImageManager->RemovePipeline(mPipelineId, wrEpoch);
+  mLateInit->mAsyncImageManager->RemovePipeline(mPipelineId,
+                                                mPipelineGeneration, wrEpoch);
 
   wr::TransactionBuilder txn(mLateInit->mApi);
   txn.SetLowPriority(true);
@@ -3349,9 +3360,7 @@ void WebRenderBridgeParent::NotifyNotUsed(PTextureParent* aTexture,
   MOZ_ASSERT_UNREACHABLE("unexpected to be called");
 }
 
-base::ProcessId WebRenderBridgeParent::GetChildProcessId() {
-  return OtherPid();
-}
+GeckoChildID WebRenderBridgeParent::GetChildID() { return OtherChildID(); }
 
 dom::ContentParentId WebRenderBridgeParent::GetContentId() {
   MOZ_ASSERT(mCompositorBridge);
@@ -3359,7 +3368,7 @@ dom::ContentParentId WebRenderBridgeParent::GetContentId() {
 }
 
 bool WebRenderBridgeParent::IsSameProcess() const {
-  return OtherPid() == base::GetCurrentProcId();
+  return OtherChildID() == XRE_GetChildID();
 }
 
 mozilla::ipc::IPCResult WebRenderBridgeParent::RecvNewCompositable(
@@ -3414,6 +3423,15 @@ wr::Epoch WebRenderBridgeParent::GetNextWrEpoch() {
   MOZ_RELEASE_ASSERT(mWrEpoch.mHandle != UINT32_MAX);
   mWrEpoch.mHandle++;
   return mWrEpoch;
+}
+
+void WebRenderBridgeParent::RegisterPipeline() {
+  auto registration =
+      mLateInit->mAsyncImageManager->AddPipeline(mPipelineId, this);
+  mPipelineGeneration = registration.mGeneration;
+  if (mWrEpoch.mHandle < registration.mMinEpoch.mHandle) {
+    mWrEpoch = registration.mMinEpoch;
+  }
 }
 
 void WebRenderBridgeParent::RollbackWrEpoch() {

@@ -7,15 +7,22 @@ ChromeUtils.defineESModuleGetters(this, {
   actionTypes: "resource://newtab/common/Actions.mjs",
   sinon: "resource://testing-common/Sinon.sys.mjs",
   FramedWidgetsFeed: "resource://newtab/lib/Widgets/FramedWidgetsFeed.sys.mjs",
+  MerinoClient: "moz-src:///browser/components/urlbar/MerinoClient.sys.mjs",
   MerinoTestUtils: "resource://testing-common/MerinoTestUtils.sys.mjs",
 });
 
 MerinoTestUtils.init(this);
 
+add_setup(async () => {
+  do_get_profile();
+  Services.fog.initializeFOG();
+  await MerinoTestUtils.server.start();
+});
+
 const PROD_ENDPOINT =
-  "https://merino.services.mozilla.com/api/v1/widgets/frames";
+  "https://merino.services.mozilla.com/api/v1/widgets/framed";
 const STAGE_ENDPOINT =
-  "https://merino.services.mozilla.com/stage/api/v1/widgets/frames";
+  "https://merino.services.allizom.org/api/v1/widgets/framed";
 const CROSSWORD_URL =
   "https://prod-games-particle.merino.prod.webservices.mozgcp.net/index.html";
 const MANIFEST = {
@@ -49,7 +56,10 @@ function stubMerino(sandbox, feed, result) {
   return feed.merino.fetchFramedWidgets;
 }
 
-function makeFeed(sandbox, { prefs = ENABLED_PREFS, cache = {} } = {}) {
+function makeFeed(
+  sandbox,
+  { prefs = ENABLED_PREFS, cache = {}, nightly = true } = {}
+) {
   const proto = FramedWidgetsFeed.prototype;
   if (!proto.PersistentCache.isSinonProxy) {
     sandbox.stub(proto, "PersistentCache");
@@ -62,6 +72,7 @@ function makeFeed(sandbox, { prefs = ENABLED_PREFS, cache = {} } = {}) {
     getState: () => ({ Prefs: { values: prefs } }),
   };
   feed.cacheSet = set;
+  feed.isNightlyBuild = () => nightly;
   stubMerino(sandbox, feed, { data: MANIFEST, error: null });
   return feed;
 }
@@ -83,8 +94,9 @@ add_task(async function test_fetch_caches_and_broadcasts() {
     feed.merino.fetchFramedWidgets.calledWithMatch({
       endpointUrl: PROD_ENDPOINT,
       locale: Services.locale.appLocaleAsBCP47,
+      timeoutMs: 7000,
     }),
-    "Fetches the prod endpoint for the app locale"
+    "Fetches the prod endpoint for the app locale, with a 7-second timeout"
   );
   Assert.deepEqual(
     lastUpdate(feed),
@@ -271,6 +283,31 @@ add_task(async function test_endpoint_follows_environment() {
   sandbox.restore();
 });
 
+add_task(async function test_stage_outside_nightly_needs_allowlist() {
+  const sandbox = sinon.createSandbox();
+  const prefs = { ...ENABLED_PREFS, "widgets.framed.environment": "stage" };
+  const feed = makeFeed(sandbox, { prefs, nightly: false });
+  Assert.equal(feed.getEnvironment(), "prod", "Falls back to prod");
+  Assert.equal(feed.getEndpoint(), PROD_ENDPOINT, "Fetches prod");
+
+  prefs["discoverystream.endpoints"] += ",https://merino.services.allizom.org/";
+  Assert.equal(feed.getEndpoint(), STAGE_ENDPOINT, "Stage once allowlisted");
+  sandbox.restore();
+});
+
+add_task(async function test_nightly_stage_must_be_stage_merino() {
+  const sandbox = sinon.createSandbox();
+  const feed = makeFeed(sandbox, {
+    prefs: {
+      ...ENABLED_PREFS,
+      "widgets.framed.environment": "stage",
+      "widgets.framed.endpoint.stage": "https://evil.example.com/framed",
+    },
+  });
+  Assert.equal(feed.getEndpoint(), PROD_ENDPOINT, "Falls back to prod");
+  sandbox.restore();
+});
+
 add_task(async function test_environment_change_refetches() {
   const sandbox = sinon.createSandbox();
   const prefs = { ...ENABLED_PREFS };
@@ -415,4 +452,110 @@ add_task(async function test_merino_client_sends_source_and_locale() {
     "fr",
     "The Accept-Language header is sent"
   );
+});
+
+const LOCAL_ENDPOINTS = "http://localhost";
+
+/**
+ * @returns {object}
+ *   The counts recorded for framed_widgets, as { category: n }.
+ */
+function getMerinoResults() {
+  return getWidgetsMerinoResults(["framed_widgets"]).framed_widgets ?? {};
+}
+
+/**
+ * Creates a feed that talks to the mock Merino server through a real client.
+ *
+ * @param {object} sandbox
+ * @returns {FramedWidgetsFeed}
+ */
+function makeMerinoFeed(sandbox) {
+  const feed = makeFeed(sandbox, {
+    prefs: {
+      ...ENABLED_PREFS,
+      "widgets.framed.endpoint.prod": MerinoTestUtils.server.url.toString(),
+      "discoverystream.endpoints": LOCAL_ENDPOINTS,
+    },
+  });
+  feed.merino = null;
+  return feed;
+}
+
+add_task(async function test_merino_result_framed_widgets() {
+  const cases = [
+    { response: { body: MANIFEST }, expected: "success" },
+    { response: { body: { locale: "en-US" } }, expected: "no_suggestion" },
+    { response: { body: MANIFEST, delay: 1000 }, expected: "timeout" },
+  ];
+  for (let { response, expected } of cases) {
+    info(`Response ${JSON.stringify(response)}`);
+    Services.fog.testResetFOG();
+    MerinoTestUtils.server.reset();
+    MerinoTestUtils.server.response = response;
+    const sandbox = sinon.createSandbox();
+    const feed = makeMerinoFeed(sandbox);
+    if (expected === "timeout") {
+      feed.merinoTimeoutMs = 200;
+    }
+
+    const entry = await feed.fetch();
+
+    Assert.deepEqual(
+      entry?.manifest ?? null,
+      expected === "success" ? MANIFEST : null,
+      "Got the manifest only on success"
+    );
+    Assert.deepEqual(
+      getMerinoResults(),
+      { [expected]: 1 },
+      `Recorded framed_widgets ${expected}`
+    );
+    sandbox.restore();
+  }
+  MerinoTestUtils.server.reset();
+});
+
+// Before 164 MerinoClient takes no timeoutMs or onResult: on 162 the wrapper's
+// own fetchFramedWidgets runs, and on 163 MerinoClient's runs but ignores both.
+// Either way the feed still gets its manifest, without a timeout, and nothing
+// is recorded.
+add_task(async function test_merino_result_framed_before_164() {
+  // The 163 stand-in calls today's method, which defaults to this pref's
+  // timeout. 163 had none, so make it far longer than the response's delay.
+  Services.prefs.setIntPref("browser.urlbar.merino.timeoutMs", 10000);
+  const original = MerinoClient.prototype.fetchFramedWidgets;
+  const standIns = {
+    162: undefined,
+    async 163({ source, endpointUrl, locale }) {
+      const { data, error } = await original.call(this, {
+        source,
+        endpointUrl,
+        locale,
+      });
+      return { data, error };
+    },
+  };
+  for (let [version, method] of Object.entries(standIns)) {
+    info(`Firefox ${version}`);
+    Services.fog.testResetFOG();
+    MerinoTestUtils.server.reset();
+    MerinoTestUtils.server.response = { body: MANIFEST, delay: 400 };
+    const sandbox = sinon.createSandbox();
+    sandbox.stub(MerinoClient.prototype, "fetchFramedWidgets").value(method);
+    const feed = makeMerinoFeed(sandbox);
+    feed.merinoTimeoutMs = 200;
+
+    const entry = await feed.fetch();
+
+    Assert.deepEqual(
+      entry?.manifest,
+      MANIFEST,
+      "The feed gets its manifest, without a timeout"
+    );
+    Assert.deepEqual(getMerinoResults(), {}, "Nothing is recorded");
+    sandbox.restore();
+  }
+  MerinoTestUtils.server.reset();
+  Services.prefs.clearUserPref("browser.urlbar.merino.timeoutMs");
 });

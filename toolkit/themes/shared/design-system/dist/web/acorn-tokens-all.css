@@ -632,6 +632,12 @@
     --panel-separator-padding: var(--panel-separator-padding-block) var(--panel-separator-padding-inline);
     --panel-separator-padding-block: 4px;
     --panel-separator-padding-inline: 8px;
+    --panel-subview-motion-duration-enter: 185ms;
+    --panel-subview-motion-duration-exit: 130ms;
+    --panel-subview-motion-duration-fade-reduced: 120ms;
+    --panel-subview-motion-duration-parent-exit: 150ms;
+    --panel-subview-motion-easing: var(--motion-easing-emphasized);
+    --panel-subview-motion-easing-fade: var(--motion-easing-standard);
     --panel-text-color: var(--text-color);
     --panel-width: initial;
 
@@ -696,7 +702,7 @@
 
     /** sidebar **/
     --sidebar-background-color: light-dark(white, rgb(28, 27, 34));
-    --sidebar-border-color: var(--chrome-content-separator-color);
+    --sidebar-border-color: var(--chrome-content-separator-color, var(--card-border-color));
     --sidebar-motion-duration-enter: 200ms;
     --sidebar-motion-duration-exit: 160ms;
     --sidebar-motion-easing: var(--motion-easing-emphasized);
@@ -952,7 +958,7 @@
     }
   }
 
-  @media (forced-colors: active) {
+  @media (forced-colors) {
     :root {
       /** badge **/
       --badge-background-color: Canvas;
@@ -1105,6 +1111,7 @@
       /** promo **/
       --promo-background-color-vibrant: Canvas;
       --promo-border-color: CanvasText;
+      --promo-message-text-color-vibrant: CanvasText;
 
       /** table **/
       --table-background-color: Canvas;

@@ -220,7 +220,7 @@ nsresult TRR::SendHTTPRequest() {
 
   if ((mType != TRRTYPE_A) && (mType != TRRTYPE_AAAA) &&
       (mType != TRRTYPE_NS) && (mType != TRRTYPE_TXT) &&
-      (mType != TRRTYPE_HTTPSSVC)) {
+      (mType != TRRTYPE_SVCB) && (mType != TRRTYPE_HTTPSSVC)) {
     // limit the calling interface because nsHostResolver has explicit slots for
     // these types
     return NS_ERROR_FAILURE;
@@ -540,8 +540,7 @@ void TRR::SaveAdditionalRecords(
     // This is quite hacky, and should be fixed.
     hostRecord->Reset();
     hostRecord->mResolving++;
-    hostRecord->mEffectiveTRRMode =
-        static_cast<nsIRequest::TRRMode>(mRec->mEffectiveTRRMode);
+    hostRecord->mEffectiveTRRMode = mRec->mEffectiveTRRMode.load();
     LOG(("Completing lookup for additional: %s",
          PromiseFlatCString(recordEntry.GetKey()).get()));
     (void)mHostResolver->CompleteLookup(hostRecord, NS_OK, ai, mPB,
@@ -585,8 +584,7 @@ void TRR::StoreIPHintAsDNSRecord(const struct SVCB& aSVCBRecord) {
   // to set these fields to avoid assertions in CompleteLookup.
   // This is quite hacky, and should be fixed.
   hostRecord->mResolving++;
-  hostRecord->mEffectiveTRRMode =
-      static_cast<nsIRequest::TRRMode>(mRec->mEffectiveTRRMode);
+  hostRecord->mEffectiveTRRMode = mRec->mEffectiveTRRMode.load();
   (void)mHostResolver->CompleteLookup(hostRecord, NS_OK, ai, mPB, mOriginSuffix,
                                       TRRSkippedReason::TRR_OK, this);
 }
@@ -609,7 +607,8 @@ nsresult TRR::ReturnData(nsIChannel* aChannel) {
     }
   }
 
-  if (mType != TRRTYPE_TXT && mType != TRRTYPE_HTTPSSVC) {
+  if (mType != TRRTYPE_TXT && mType != TRRTYPE_SVCB &&
+      mType != TRRTYPE_HTTPSSVC) {
     // create and populate an AddrInfo instance to pass on
     RefPtr<AddrInfo> ai(new AddrInfo(mHost, ResolverType(), mType,
                                      nsTArray<NetAddr>(), mDNS.mTtl));
@@ -650,7 +649,8 @@ nsresult TRR::FailData(nsresult error) {
   // If we didn't record a reason until now, record a default one.
   RecordReason(TRRSkippedReason::TRR_FAILED);
 
-  if (mType == TRRTYPE_TXT || mType == TRRTYPE_HTTPSSVC) {
+  if (mType == TRRTYPE_TXT || mType == TRRTYPE_SVCB ||
+      mType == TRRTYPE_HTTPSSVC) {
     TypeRecordResultType empty(Nothing{});
     (void)mHostResolver->CompleteLookupByType(mRec, error, empty,
                                               mTRRSkippedReason, 0, mPB);
@@ -693,7 +693,7 @@ bool TRR::HasUsableResponse() {
   if (mType == TRRTYPE_TXT) {
     return mResult.is<TypeRecordTxt>();
   }
-  if (mType == TRRTYPE_HTTPSSVC) {
+  if (mType == TRRTYPE_SVCB || mType == TRRTYPE_HTTPSSVC) {
     return mResult.is<TypeRecordHTTPSSVC>();
   }
   return false;

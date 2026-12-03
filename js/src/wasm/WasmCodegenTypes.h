@@ -954,17 +954,6 @@ struct CallableOffsets : Offsets {
 
 WASM_DECLARE_CACHEABLE_POD(CallableOffsets);
 
-struct ImportOffsets : CallableOffsets {
-  MOZ_IMPLICIT ImportOffsets() : afterFallbackCheck(0) {}
-
-  // The entry point after initial prologue check.
-  uint32_t afterFallbackCheck;
-
-  WASM_CHECK_CACHEABLE_POD_WITH_PARENT(CallableOffsets, afterFallbackCheck);
-};
-
-WASM_DECLARE_CACHEABLE_POD(ImportOffsets);
-
 struct FuncOffsets : CallableOffsets {
   MOZ_IMPLICIT FuncOffsets() : uncheckedCallEntry(0), tierEntry(0) {}
 
@@ -1024,14 +1013,11 @@ class CodeRange {
   union {
     struct {
       uint32_t funcIndex_;
-      union {
-        struct {
-          uint16_t beginToUncheckedCallEntry_;
-          uint16_t beginToTierEntry_;
-          bool hasUnwindInfo_;
-        } func;
-        uint16_t jitExitEntry_;
-      };
+      struct {
+        uint16_t beginToUncheckedCallEntry_;
+        uint16_t beginToTierEntry_;
+        bool hasUnwindInfo_;
+      } func;
     };
     Trap trap_;
   } u;
@@ -1048,7 +1034,6 @@ class CodeRange {
   CodeRange(Kind kind, uint32_t funcIndex, Offsets offsets);
   CodeRange(Kind kind, CallableOffsets offsets);
   CodeRange(Kind kind, uint32_t funcIndex, CallableOffsets);
-  CodeRange(Kind kind, uint32_t funcIndex, ImportOffsets offsets);
   CodeRange(uint32_t funcIndex, FuncOffsets offsets, bool hasUnwindInfo);
 
   void offsetBy(uint32_t offset) {
@@ -1144,10 +1129,6 @@ class CodeRange {
     MOZ_ASSERT(isFunction());
     return u.func.hasUnwindInfo_;
   }
-  uint32_t importJitExitEntry() const {
-    MOZ_ASSERT(isImportJitExit());
-    return begin_ + u.jitExitEntry_;
-  }
 
   // A sorted array of CodeRanges can be looked up via BinarySearch and
   // OffsetInCode.
@@ -1182,14 +1163,15 @@ enum class CallSiteKind : uint8_t {
   FuncRef,        // call using direct function reference
   FuncRefFast,    // call using direct function reference within same-instance
   ReturnFunc,     // return call to a specific function
-  ReturnStub,     // return call trampoline
   Symbolic,       // call to a single symbolic callee
   EnterFrame,     // call to a enter frame handler
   LeaveFrame,     // call to a leave frame handler
   CollapseFrame,  // call to a leave frame handler during tail call
   StackSwitch,    // stack switch point
   Breakpoint,     // call to instruction breakpoint
-  RequestTierUp   // call to request tier-2 compilation of this function
+  RequestTierUp,  // call to request tier-2 compilation of this function
+  // return call made as a regular call
+  ReturnCallFallback
 };
 
 WASM_DECLARE_CACHEABLE_POD(CallSiteKind);
@@ -1262,11 +1244,13 @@ class CallSiteDesc {
   bool isImportCall() const { return kind() == CallSiteKind::Import; }
   bool isIndirectCall() const { return kind() == CallSiteKind::Indirect; }
   bool isFuncRefCall() const { return kind() == CallSiteKind::FuncRef; }
-  bool isReturnStub() const { return kind() == CallSiteKind::ReturnStub; }
   bool isStackSwitch() const { return kind() == CallSiteKind::StackSwitch; }
+  bool isReturnCallFallback() const {
+    return kind() == CallSiteKind::ReturnCallFallback;
+  }
   bool mightBeCrossInstance() const {
     return isImportCall() || isIndirectCall() || isFuncRefCall() ||
-           isReturnStub() || isStackSwitch();
+           isStackSwitch() || isReturnCallFallback();
   }
 };
 

@@ -290,6 +290,25 @@ enum nsCursor {  ///(normal cursor,       usually rendered as an arrow)
 #define NS_WIDGET_WAKE_OBSERVER_TOPIC "wake_notification"
 
 /**
+ * After the user session's screen gets locked, this topic is notified.
+ * Currently only notified on macOS and Windows.
+ */
+#define NS_WIDGET_SCREEN_LOCK_OBSERVER_TOPIC "screen_lock_notification"
+
+/**
+ * After the user session's screen gets unlocked, this topic is notified.
+ * Currently only notified on macOS and Windows.
+ */
+#define NS_WIDGET_SCREEN_UNLOCK_OBSERVER_TOPIC "screen_unlock_notification"
+
+/**
+ * After the screensaver starts, this topic is notified. The screen may or may
+ * not get locked later on. Currently only notified on macOS.
+ */
+#define NS_WIDGET_SCREENSAVER_START_OBSERVER_TOPIC \
+  "screensaver_start_notification"
+
+/**
  * Before the OS suspends the current process, this topic is notified.  Some
  * OS will kill processes that are suspended instead of resuming them.
  * For that reason this topic may be useful to safely close down resources.
@@ -1313,6 +1332,15 @@ class nsIWidget : public nsSupportsWeakReference {
   void ReceiveTouchSwipableDirections(uint64_t aInputBlockId,
                                       mozilla::SideBits aSwipableDirections);
 
+  // A structure that groups the statuses from APZ dispatch and content
+  // dispatch.
+  struct ContentAndAPZEventStatus {
+    // Either of these may not be set if the event was not dispatched
+    // to APZ or to content.
+    nsEventStatus mApzStatus = nsEventStatus_eIgnore;
+    nsEventStatus mContentStatus = nsEventStatus_eIgnore;
+  };
+
  protected:
   nsIWidget();
   virtual ~nsIWidget();
@@ -1373,7 +1401,7 @@ class nsIWidget : public nsSupportsWeakReference {
    * be called from the main thread, and if APZ is enabled, that must also be
    * the APZ controller thread.
    */
-  void DispatchTouchInput(mozilla::MultiTouchInput& aInput);
+  ContentAndAPZEventStatus DispatchTouchInput(mozilla::MultiTouchInput& aInput);
 
   void MayStartSwipeForTouchInput(
       const mozilla::MultiTouchInput& aInput,
@@ -1506,15 +1534,6 @@ class nsIWidget : public nsSupportsWeakReference {
    */
   virtual bool DispatchWindowEvent(mozilla::WidgetGUIEvent& event);
 
-  // A structure that groups the statuses from APZ dispatch and content
-  // dispatch.
-  struct ContentAndAPZEventStatus {
-    // Either of these may not be set if the event was not dispatched
-    // to APZ or to content.
-    nsEventStatus mApzStatus = nsEventStatus_eIgnore;
-    nsEventStatus mContentStatus = nsEventStatus_eIgnore;
-  };
-
   /**
    * Dispatches an event that must be handled by APZ first, when APZ is
    * enabled. If invoked in the child process, it is forwarded to the
@@ -1564,6 +1583,13 @@ class nsIWidget : public nsSupportsWeakReference {
   virtual void SetWindowClass(const nsAString& xulWinType,
                               const nsAString& xulWinClass,
                               const nsAString& xulWinName) {}
+
+  /**
+   * Changes the window class given to SetWindowClass, leaving the window type
+   * and name as they are. Used when the window class changes after the window
+   * has been shown.
+   */
+  virtual void UpdateWindowClass(const nsAString& aXulWinClass) {}
 
   virtual void SetIsEarlyBlankWindow(bool) {}
 
@@ -1751,7 +1777,7 @@ class nsIWidget : public nsSupportsWeakReference {
   }
 
   /*
-   * TouchpadGesturePhase states for SynthesizeNativeTouchPadPinch and
+   * TouchpadGesturePhase states for SynthesizeNativeTouchpadPinch and
    * SynthesizeNativeTouchpadPan. Match phase states in nsIDOMWindowUtils.idl.
    */
   enum TouchpadGesturePhase {
@@ -1784,10 +1810,10 @@ class nsIWidget : public nsSupportsWeakReference {
   /*
    * See nsIDOMWindowUtils.sendNativeTouchpadPinch().
    */
-  virtual nsresult SynthesizeNativeTouchPadPinch(
+  virtual nsresult SynthesizeNativeTouchpadPinch(
       TouchpadGesturePhase aEventPhase, float aScale,
       LayoutDeviceIntPoint aPoint, int32_t aModifierFlags) {
-    MOZ_CRASH("SynthesizeNativeTouchPadPinch not implemented on this platform");
+    MOZ_CRASH("SynthesizeNativeTouchpadPinch not implemented on this platform");
     return NS_ERROR_UNEXPECTED;
   }
 

@@ -213,11 +213,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_more_shortcuts).apply {
-            isChecked = settings.showMoreShortcuts
-            onPreferenceChangeListener = SharedPreferenceUpdater()
-        }
-
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_picture_in_picture_window).apply {
             isChecked = settings.enablePictureInPictureWindow
             onPreferenceChangeListener = SharedPreferenceUpdater()
@@ -355,12 +350,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_shake_to_summarize).apply {
-            isVisible = Config.channel.isNightlyOrDebug
-            isChecked = settings.shakeToSummarizeFeatureFlagEnabled
-            onPreferenceChangeListener = SharedPreferenceUpdater()
-        }
-
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_listen_to_page).apply {
             isVisible = Config.channel.isNightlyOrDebug || Config.channel.isBeta
             isChecked = settings.listenToPageFeatureFlagEnabled
@@ -427,11 +416,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_oled_theme).apply {
-            isChecked = settings.enableOledTheme
-            onPreferenceChangeListener = SharedPreferenceUpdater()
-        }
-
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_account_settings_new_ui).apply {
             isChecked = settings.accountSettingsNewUi
             onPreferenceChangeListener = SharedPreferenceUpdater()
@@ -442,9 +426,9 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_open_links_in_youtube_feature_enabled).apply {
+        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_open_links_in_video_sharing_feature_enabled).apply {
             isVisible = Config.channel.isDebug
-            isChecked = settings.openLinksInYoutubeFeatureEnabled
+            isChecked = settings.openLinksInVideoSharingFeatureEnabled
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
@@ -610,11 +594,6 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_longfox).apply {
-            isChecked = settings.longfoxEnabled
-            onPreferenceChangeListener = SharedPreferenceUpdater()
-        }
-
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_google_lens_integration).apply {
             isVisible = Config.channel.isNightlyOrDebug || Config.channel.isBeta
             isChecked = settings.googleLensIntegrationEnabled
@@ -650,6 +629,7 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
                         if (enabled) {
                             context.components.menuCustomizationRepository.warmUp()
                         }
+
                         return super.onPreferenceChange(preference, newValue)
                     }
                 }

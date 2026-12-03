@@ -508,13 +508,20 @@ HashNumber MUnaryInstruction::valueHash() const {
 }
 
 HashNumber MBinaryInstruction::valueHash() const {
+  // Order commutative operands as in binaryCongruentTo.
+  uint32_t lhsId = getOperand(0)->id();
+  uint32_t rhsId = getOperand(1)->id();
+  bool swap = isCommutative() && lhsId > rhsId;
+  if (swap) {
+    std::swap(lhsId, rhsId);
+  }
   HashNumber hash = HashNumber(op());
-  hash = addU32ToHash(hash, getOperand(0)->id());
-  hash = addU32ToHash(hash, getOperand(1)->id());
+  hash = addU32ToHash(hash, lhsId);
+  hash = addU32ToHash(hash, rhsId);
   if (MDefinition* dep = dependency()) {
     hash = addU32ToHash(hash, dep->id());
   }
-  MOZ_ASSERT(hash == MDefinition::valueHash());
+  MOZ_ASSERT_IF(!swap, hash == MDefinition::valueHash());
   return hash;
 }
 
@@ -527,6 +534,22 @@ HashNumber MTernaryInstruction::valueHash() const {
     hash = addU32ToHash(hash, dep->id());
   }
   MOZ_ASSERT(hash == MDefinition::valueHash());
+  return hash;
+}
+
+HashNumber MBigIntMulMod::valueHash() const {
+  uint32_t lhsId = lhs()->id();
+  uint32_t rhsId = rhs()->id();
+  if (lhsId > rhsId) {
+    std::swap(lhsId, rhsId);
+  }
+  HashNumber hash = HashNumber(op());
+  hash = addU32ToHash(hash, lhsId);
+  hash = addU32ToHash(hash, rhsId);
+  hash = addU32ToHash(hash, modulus()->id());
+  if (MDefinition* dep = dependency()) {
+    hash = addU32ToHash(hash, dep->id());
+  }
   return hash;
 }
 
@@ -3646,6 +3669,20 @@ MDefinition* MPow::foldsTo(TempAllocator& alloc) {
   return this;
 }
 
+MDefinition* MBigIntMod::foldsTo(TempAllocator& alloc) {
+  // Fuse `(x * y) % m`, so that the product isn't allocated.
+  if (lhs()->isBigIntMul() && lhs()->hasOneDefUse()) {
+    MBigIntMul* mul = lhs()->toBigIntMul();
+    auto* mulMod = MBigIntMulMod::New(alloc, mul->lhs(), mul->rhs(), rhs());
+    if (mulMod->isEffectful()) {
+      MOZ_ASSERT(resumePoint());
+      mulMod->stealResumePoint(this);
+    }
+    return mulMod;
+  }
+  return this;
+}
+
 MDefinition* MBigIntPow::foldsTo(TempAllocator& alloc) {
   auto* base = lhs();
   MOZ_ASSERT(base->type() == MIRType::BigInt);
@@ -6741,6 +6778,12 @@ MDefinition::AliasType MLoadFixedSlotAndUnbox::mightAlias(
   return AliasType::MayAlias;
 }
 
+HashNumber MLoadFixedSlotAndUnbox::valueHash() const {
+  HashNumber hash = MUnaryInstruction::valueHash();
+  hash = addU32ToHash(hash, slot());
+  return hash;
+}
+
 MDefinition* MLoadFixedSlotAndUnbox::foldsTo(TempAllocator& alloc) {
   if (MDefinition* def = foldsToStore(alloc)) {
     return def;
@@ -6778,6 +6821,12 @@ MDefinition* MLoadDynamicSlot::foldsTo(TempAllocator& alloc) {
   }
 
   return this;
+}
+
+HashNumber MLoadDynamicSlotAndUnbox::valueHash() const {
+  HashNumber hash = MUnaryInstruction::valueHash();
+  hash = addU32ToHash(hash, slot());
+  return hash;
 }
 
 #ifdef JS_JITSPEW

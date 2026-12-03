@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.byValue
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,7 +33,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import java.text.DateFormatSymbols
 import java.util.Calendar
@@ -40,16 +41,19 @@ import mozilla.components.compose.base.button.FilledButton
 import mozilla.components.compose.base.button.OutlinedButton
 import mozilla.components.compose.base.menu.MenuItem
 import mozilla.components.compose.base.text.Text
+import mozilla.components.compose.base.textfield.SecureTextField
 import mozilla.components.compose.base.textfield.TextField
+import mozilla.components.compose.base.textfield.rememberSyncedTextFieldState
 import mozilla.components.compose.base.theme.AcornTheme
 import mozilla.components.concept.storage.CreditCardEntry
 import mozilla.components.feature.prompts.R
+import mozilla.components.support.utils.AMEX_SECURITY_CODE_LENGTH
 import mozilla.components.support.utils.creditCardIIN
 import mozilla.components.support.utils.ext.toCreditCardNumber
+import mozilla.components.support.utils.isAmexCardNumber
+import mozilla.components.support.utils.requiredSecurityCodeLength
 import mozilla.components.support.utils.validateCreditCardNumber
 
-private const val MAX_SECURITY_CODE_LENGTH = 4
-private const val MIN_SECURITY_CODE_LENGTH = 3
 private const val EXPIRY_YEARS_AHEAD = 20
 private const val MONTHS_IN_YEAR = 12
 private const val CARD_NUMBER_GROUP_SIZE = 4
@@ -79,7 +83,7 @@ internal fun CreditCardEditContent(
 
     val isNumberValid = number.toCreditCardNumber().validateCreditCardNumber()
     val isNumberChanged = number.filter { it.isDigit() } != creditCard.number.filter { it.isDigit() }
-    val isSecurityCodeValid = securityCode.isEmpty() || securityCode.length >= MIN_SECURITY_CODE_LENGTH
+    val isSecurityCodeValid = isSecurityCodeValid(securityCode, creditCard.cardCvv.orEmpty(), number)
 
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(
@@ -117,6 +121,7 @@ internal fun CreditCardEditContent(
                 SecurityCodeField(
                     securityCode = securityCode,
                     isInvalid = !isSecurityCodeValid,
+                    isAmexCard = number.isAmexCardNumber(),
                     onSecurityCodeChange = { securityCode = it },
                 )
             }
@@ -231,25 +236,23 @@ private fun ExpiryDateRow(
 private fun SecurityCodeField(
     securityCode: String,
     isInvalid: Boolean,
+    isAmexCard: Boolean,
     onSecurityCodeChange: (String) -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    var hasLostFocus by rememberSaveable { mutableStateOf(false) }
 
-    TextField(
-        value = securityCode,
-        onValueChange = { input -> onSecurityCodeChange(input.filter { it.isDigit() }.take(MAX_SECURITY_CODE_LENGTH)) },
+    SecureTextField(
+        state = rememberSyncedTextFieldState(value = securityCode, onValueChange = onSecurityCodeChange),
         placeholder = "",
-        errorText = stringResource(R.string.mozac_feature_prompts_edit_credit_card_security_code_error),
-        modifier =
-            Modifier.fillMaxWidth().onFocusChanged { state ->
-                if (isFocused && !state.isFocused) {
-                    hasLostFocus = true
-                }
-                isFocused = state.isFocused
+        errorText =
+            if (isAmexCard) {
+                stringResource(R.string.mozac_feature_prompts_edit_credit_card_security_code_amex_error)
+            } else {
+                stringResource(R.string.mozac_feature_prompts_edit_credit_card_security_code_length_error)
             },
+        modifier = Modifier.fillMaxWidth().onFocusChanged { isFocused = it.isFocused },
         label = stringResource(R.string.mozac_feature_prompts_edit_credit_card_security_code),
-        isError = isInvalid && hasLostFocus && !isFocused,
+        isError = isInvalid && !isFocused,
         trailingIcon =
             if (securityCode.isNotEmpty()) {
                 {
@@ -262,7 +265,10 @@ private fun SecurityCodeField(
             } else {
                 null
             },
-        visualTransformation = PasswordVisualTransformation(),
+        inputTransformation =
+            InputTransformation.byValue { _, proposed ->
+                proposed.filter { it.isDigit() }.take(AMEX_SECURITY_CODE_LENGTH)
+            },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
     )
 }
@@ -297,6 +303,15 @@ private fun String.groupedForDisplay(): String = filter {
 }
     .chunked(CARD_NUMBER_GROUP_SIZE)
     .joinToString(" ")
+
+/**
+ * Returns whether [securityCode] can be saved: it is unchanged from [storedSecurityCode], it is empty, or it has the
+ * length required for [cardNumber]. An unchanged security code is kept as stored, so it is not validated.
+ */
+internal fun isSecurityCodeValid(securityCode: String, storedSecurityCode: String, cardNumber: String): Boolean =
+    securityCode == storedSecurityCode ||
+        securityCode.isEmpty() ||
+        securityCode.length == requiredSecurityCodeLength(cardNumber = cardNumber)
 
 /** Returns the years offered in the expiry year dropdown, always including [selectedYear]. */
 private fun expiryYears(currentYear: Int, selectedYear: Int): List<Int> =
@@ -337,19 +352,24 @@ internal fun CreditCardEntry.withEdits(
 @Composable
 private fun CreditCardEditContentPreview() {
     AcornTheme {
-        CreditCardEditContent(
-            creditCard =
-                CreditCardEntry(
-                    guid = null,
-                    name = "Firstname Lastname",
-                    number = "5555555555551881",
-                    expiryMonth = "8",
-                    expiryYear = "2031",
-                    cardType = "mastercard",
-                    cardCvv = "123",
-                ),
-            onSave = {},
-            onCancel = {},
-        )
+        CreditCardSheet(
+            onRequestDismiss = {},
+            contentDescription = stringResource(R.string.mozac_feature_prompts_cancel),
+        ) {
+            CreditCardEditContent(
+                creditCard =
+                    CreditCardEntry(
+                        guid = null,
+                        name = "Firstname Lastname",
+                        number = "5555555555551881",
+                        expiryMonth = "8",
+                        expiryYear = "2031",
+                        cardType = "mastercard",
+                        cardCvv = "123",
+                    ),
+                onSave = {},
+                onCancel = {},
+            )
+        }
     }
 }

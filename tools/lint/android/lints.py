@@ -26,6 +26,9 @@ EXCLUSION_FILES = [
     os.path.join("tools", "rewriting", "ThirdPartyPaths.txt"),
 ]
 
+DEFAULT_LINT_REPORTS = ("lint-results-debug.sarif", "lint-results-geckoDebug.sarif")
+DEFAULT_LINT_MODULES = ("*", "*/*", "*/*/*")
+
 
 def setup(root, **setupargs):
     if setupargs.get("substs", {}).get("MOZ_BUILD_APP") != "mobile/android":
@@ -40,7 +43,9 @@ def setup(root, **setupargs):
     return 0
 
 
-def gradle(log, topsrcdir=None, topobjdir=None, tasks=[], extra_args=[], verbose=True):
+def gradle(
+    log, topsrcdir=None, topobjdir=None, tasks=[], extra_args=[], verbose=True, env=None
+):
     sys.path.insert(0, os.path.join(topsrcdir, "mobile", "android"))
     from gradle import gradle_lock
 
@@ -66,7 +71,7 @@ def gradle(log, topsrcdir=None, topobjdir=None, tasks=[], extra_args=[], verbose
 
         # Gradle and mozprocess do not get along well, so we use subprocess
         # directly.
-        proc = subprocess.Popen(cmd_args, cwd=topsrcdir)
+        proc = subprocess.Popen(cmd_args, cwd=topsrcdir, env=env)
         status = None
         # Leave it to the subprocess to handle Ctrl+C. If it terminates as a result
         # of Ctrl+C, proc.wait() will return a status code, and, we get out of the
@@ -156,6 +161,8 @@ def fenix_format(_paths, config, fix=None, **lintargs):
         os.path.join("mobile", "android", "fenix"),
         project_name="fenix",
         lint_tasks=[":fenix:lintDebug"],
+        lint_modules=("app",),
+        variants=("debug", "nightly", "beta", "release", "benchmark"),
         disable_android_components_tasks=True,
         **lintargs,
     )
@@ -179,9 +186,54 @@ def focus_format(_paths, config, fix=None, **lintargs):
         os.path.join("mobile", "android", "focus-android"),
         project_name="focus-android",
         lint_tasks=[":focus-android:lint"],
+        lint_modules=("app",),
+        lint_reports=("lint-results-focusDebug.sarif",),
+        variants=[
+            f + b
+            for f in ("focus", "klar")
+            for b in ("Debug", "Nightly", "Beta", "Release")
+        ],
         disable_android_components_tasks=True,
         **lintargs,
     )
+
+
+def report_lint_variants(config, subdir, project_name, variants, **lintargs):
+    reports = os.path.join(
+        lintargs["topobjdir"], "gradle", "build", subdir, "app", "reports"
+    )
+    names = [f"lint-results-{v}.sarif" for v in variants]
+    for name in names:
+        if os.path.exists(report := os.path.join(reports, name)):
+            os.remove(report)
+
+    ret = gradle(
+        lintargs["log"],
+        topsrcdir=lintargs["root"],
+        topobjdir=lintargs["topobjdir"],
+        tasks=[f":{project_name}:lint{v[0].upper()}{v[1:]}" for v in variants],
+        extra_args=(lintargs.get("extra_args") or [])
+        + ["-PdisableAndroidComponentsTasks=true", "--continue"],
+        env={"MOZ_GRADLE_MAX_HEAP": "16g", **os.environ},
+    )
+
+    results = parse_lint_report(config, subdir, names, ("app",), **lintargs)
+    missing = [
+        v
+        for v, name in zip(variants, names)
+        if not os.path.exists(os.path.join(reports, name))
+    ]
+    if missing or ret != 0:
+        results = [r for r in results if r.rule != "build-failure"]
+        err = {
+            "level": "error",
+            "rule": "build-failure",
+            "message": f"Gradle failed linting {missing or variants} - Please check logs for more information",
+            "path": os.path.join(lintargs["root"], subdir),
+            "lineno": 0,
+        }
+        results.append(result.from_config(config, **err))
+    return results
 
 
 def report_gradlew(
@@ -190,9 +242,14 @@ def report_gradlew(
     subdir,
     project_name,
     lint_tasks=[],
+    lint_reports=DEFAULT_LINT_REPORTS,
+    lint_modules=DEFAULT_LINT_MODULES,
     disable_android_components_tasks=False,
+    variants=(),
     **lintargs,
 ):
+    if variants and lintargs.get("all_variants") and not fix:
+        return report_lint_variants(config, subdir, project_name, variants, **lintargs)
     topsrcdir = lintargs["root"]
     topobjdir = lintargs["topobjdir"]
 
@@ -271,7 +328,9 @@ def report_gradlew(
             )
         )
 
-    results.extend(parse_lint_report(config, subdir, **lintargs))
+    results.extend(
+        parse_lint_report(config, subdir, lint_reports, lint_modules, **lintargs)
+    )
 
     if ret != 0 and not results:
         # One of the tasks failed without emitting anything we could parse.
@@ -440,7 +499,12 @@ def lint(_paths, config, **lintargs):
             ):
                 continue
             err = {
-                "level": issue.get("severity").lower(),
+                # mozlint fails on every level but warning, informational findings included.
+                "level": (
+                    "error"
+                    if issue.get("severity") in ("Error", "Fatal")
+                    else "warning"
+                ),
                 "rule": issue.get("id"),
                 "message": issue.get("message"),
                 "path": location.get("file"),
@@ -448,15 +512,8 @@ def lint(_paths, config, **lintargs):
             }
             results.append(result.from_config(config, **err))
 
-    collect(
-        os.path.join(
-            gradle_build,
-            "geckoview/reports",
-            "lint-results-{}.xml".format(
-                lintargs["substs"]["GRADLE_ANDROID_GECKOVIEW_VARIANT_NAME"]
-            ),
-        )
-    )
+    for report in lintargs["substs"]["GRADLE_ANDROID_LINT_REPORTS"]:
+        collect(os.path.join(topobjdir, report))
 
     # The included Gradle plugin builds carry the AndroidX lint-gradle checks and
     # each emit their own lint report.
@@ -473,10 +530,10 @@ def lint(_paths, config, **lintargs):
     return results
 
 
-def parse_lint_report(config, subdir, **lintargs):
+def parse_lint_report(config, subdir, lint_reports, lint_modules, **lintargs):
     topsrcdir = lintargs["root"]
 
-    reports = os.path.join(topsrcdir, subdir, "build", "reports")
+    build = os.path.join(lintargs["topobjdir"], "gradle", "build", subdir)
 
     excludes = []
     for path in EXCLUSION_FILES:
@@ -488,20 +545,23 @@ def parse_lint_report(config, subdir, **lintargs):
                     excludes.append(f.strip())
 
     try:
-        files = os.listdir(
-            os.path.join(
-                reports,
-                "lint",
+        files = [
+            report
+            for module in lint_modules
+            for reports in glob.glob(
+                os.path.join(glob.escape(build), module, "reports")
             )
-        )
+            for name in lint_reports
+            if os.path.exists(report := os.path.join(reports, name))
+        ]
+        if not files:
+            raise FileNotFoundError(build)
 
         results = []
+        seen = set()
         for file in files:
-            data = json.load(
-                open(
-                    os.path.join(reports, "lint", file),
-                )
-            ).get("runs", [{}])[0]
+            with open(file) as fh:
+                data = json.load(fh).get("runs", [{}])[0]
 
             issues = data.get("results", [])
             rules = data.get("tool", {}).get("driver", {}).get("rules", [])
@@ -548,8 +608,12 @@ def parse_lint_report(config, subdir, **lintargs):
                     .get("region", {})
                     .get("startColumn"),
                     "message": issue.get("message", {}).get("text"),
-                    "level": level,
+                    # SARIF reports informational findings as "note".
+                    "level": "error" if level == "error" else "warning",
                 }
+                if (key := tuple(err.values())) in seen:
+                    continue
+                seen.add(key)
                 results.append(result.from_config(config, **err))
 
         return results

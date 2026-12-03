@@ -5,20 +5,18 @@
  */
 
 /**
- * Self-contained flow backing the search_the_web tool. Three paths:
+ * Self-contained flow backing the search_the_web tool. Two paths:
  *
- * - Answers (SEARCH_THE_WEB_ANSWERS_PREF on and no custom endpoint, checked
- *   first): one call to Exa's /answers service, which does the retrieval and
- *   the writing itself and returns the answer plus the sources it cited.
- * - Grounded (both prefs off, the default): one Exa retrieval, an on-demand
+ * - Grounded (SEARCH_THE_WEB_FAST_PREF off): one Exa retrieval, an on-demand
  *   page-read loop (bounded), grounded answer generation on a pinned model, and
  *   a non-LLM schema validation.
  * - Fast (SEARCH_THE_WEB_FAST_PREF on): one Exa retrieval whose sanitized
  *   snippets go straight back to the main assistant, which answers from them or
  *   reads a page itself.
  *
- * Whichever runs, the main assistant uses the result to decide whether to
- * answer in chat or fall back to a Google handoff. The paths are deliberately
+ * Whichever runs, the main assistant answers from the result or searches
+ * again, within the per-response limit. Only a search provider failure falls
+ * back to a Google handoff. The paths are deliberately
  * kept as separate entrypoints so that whichever ones lose can be deleted
  * whole. All the logic lives here as functions — there is no separate agent
  * object because there is no state to carry between calls.
@@ -32,11 +30,9 @@ import {
   renderPrompt,
   MODEL_FEATURES,
   parseAndExtractJSON,
-  SERVICE_TYPES,
 } from "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs";
 import { sanitizeUntrustedContent } from "moz-src:///browser/components/aiwindow/models/ChatUtils.sys.mjs";
 import { AuthProvider } from "moz-src:///browser/components/aiwindow/models/AuthProvider.sys.mjs";
-import { openAIEngine } from "moz-src:///browser/components/aiwindow/models/openAIEngine.sys.mjs";
 import { ExaSearchProvider } from "moz-src:///browser/components/aiwindow/models/search/SearchProviders.sys.mjs";
 import {
   GetPageContent,
@@ -44,15 +40,14 @@ import {
   SEARCH_THE_WEB_PATH,
   selectSearchTheWebPath,
 } from "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs";
+import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
-const lazy = {};
-ChromeUtils.defineLazyGetter(lazy, "console", () =>
-  console.createInstance({
-    logModule: "WebSearchFlow",
-    maxLogLevelPref: "browser.smartwindow.conversation.logLevel",
-  })
-);
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
+  console: () =>
+    console.createInstance({
+      logModule: "WebSearchFlow",
+      maxLogLevelPref: "browser.smartwindow.conversation.logLevel",
+    }),
   buildConversation:
     "moz-src:///browser/components/aiwindow/models/PromptLoader.sys.mjs",
   loadPrompt:
@@ -61,6 +56,28 @@ ChromeUtils.defineESModuleGetters(lazy, {
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
   JsonSchema: "resource://gre/modules/JsonSchema.sys.mjs",
 });
+
+// How many times search_the_web may reach the search provider while the
+// assistant writes one response.
+export const SEARCH_THE_WEB_MAX_CALLS_PREF =
+  "browser.smartwindow.searchTheWebMaxCalls";
+XPCOMUtils.defineLazyPreferenceGetter(
+  lazy,
+  "maxSearchTheWebCalls",
+  SEARCH_THE_WEB_MAX_CALLS_PREF
+);
+
+// search_the_web calls that reached the search provider during the current
+// response, per conversation.
+const searchTheWebCalls = new WeakMap();
+
+// Added to the result of the search that uses up the budget, so the assistant
+// answers instead of making a search that would only be refused. Worded like
+// the refusal in Chat.sys.mjs.
+export const LAST_SEARCH_NOTE =
+  "This was your last search for this message. Do not call search_the_web " +
+  "again. Answer the user now using the results you have, and if something " +
+  "is still missing, say what you could not look up.";
 
 // Total result pages that may be read in a turn (the V0 "up to 3" cap).
 const MAX_PAGES = 3;
@@ -90,35 +107,6 @@ const MAX_SNIPPET_LENGTH = 2000;
 // Shorter than this and the snippet is a stub ("Sign in", "404") with nothing
 // for the assistant to answer from, so the result is dropped.
 const MIN_SNIPPET_LENGTH = 25;
-
-// Answers path only. The model name and service type that route an MLPA request
-// to Exa's /answers service instead of chat completion.
-const ANSWERS_MODEL = "exa";
-
-// Answers path only.
-// TODO: move ANSWERS_SYSTEM_PROMPT to remote settings: Bug id=2070307
-const ANSWERS_SYSTEM_PROMPT =
-  "Return only the answer text. Do not include inline citations, footnote " +
-  "markers, bracketed reference numbers, or a list of sources: the sources " +
-  "are shown separately. When asked for recommendations, give several examples. " +
-  "format your responses nicely using markdown.";
-
-// Answers path only. Pacing for replaying the buffered answer (answerAsStream).
-// The window is what the whole reply should take to appear, and the step cap
-// keeps a short answer from crawling out a few characters at a time. Chunks are
-// deliberately coarser than a token: the text is already in hand, so the replay
-// is there to avoid a wall of text appearing at once, not to imitate typing.
-const ANSWER_REPLAY_CHUNK_RE = /[\s\S]{1,64}/g;
-const ANSWER_REPLAY_TOTAL_MS = 500;
-const ANSWER_REPLAY_MAX_STEP_MS = 40;
-
-// Answers path only. The answer is model-written prose over untrusted web
-// content, so it follows the get_page_content model rather than the metadata
-// one: bound the length and rely on the security flags this flow sets. It is
-// not whitespace-collapsed the way a snippet is, because it is rendered to the
-// user as markdown; links inside it that the conversation has not seen still
-// get the untrusted-link treatment in ai-chat-message.
-const MAX_ANSWER_LENGTH = 8000;
 
 /**
  * Canonical values for the `error` extra on the search_the_web Glean event
@@ -211,6 +199,7 @@ const GET_PAGE_CONTENT_TOOL = {
  * @property {string[]} read_urls - URLs the flow actually fetched (code-tracked).
  * @property {boolean} requiresSearchHandoff - Boolean indicating whether to route to search handoff
  * @property {string} [error] - Present when the flow could not run.
+ * @property {string} [note] - LAST_SEARCH_NOTE, when this search used up the budget.
  */
 
 /**
@@ -220,6 +209,7 @@ const GET_PAGE_CONTENT_TOOL = {
  * @property {SearchResult[]} results - Sanitized Exa results (empty on failure).
  * @property {boolean} requiresSearchHandoff - Whether to route to search handoff.
  * @property {string} [error] - Present when the flow could not run.
+ * @property {string} [note] - LAST_SEARCH_NOTE, when this search used up the budget.
  */
 
 /**
@@ -238,30 +228,12 @@ const GET_PAGE_CONTENT_TOOL = {
  */
 
 /**
- * The result returned by the answers path. Unlike the other two paths this one
- * is not something the assistant answers *from*: /answers writes the reply
- * itself, so `directAnswerStream` is delivered to the user as the assistant
- * turn (see Chat.sys.mjs). It is absent on failure, which puts the model back
- * in charge so it can fall back to search handoff.
+ * The result that routes the turn to search handoff. Chat.sys.mjs performs the
+ * handoff unless the response was stopped.
  *
- * @typedef {object} AnswersSearchWorkflowResult
- * @property {AsyncGenerator<object>} [directAnswerStream] - Reply to deliver.
- * @property {boolean} [directAnswer] - True alongside `directAnswerStream`.
- *   Unlike the stream it stays in the persisted tool body, so the action log
- *   can say that Exa wrote the reply.
- * @property {string[]} read_urls - URLs /answers cited (code-tracked).
- * @property {boolean} requiresSearchHandoff - Whether to route to search handoff.
- * @property {string} [error] - Present when the flow could not run.
- */
-
-/**
- * One entry of the `citations` array Exa returns in
- * `provider_specific_fields`. Only `url` and `title` are consumed; the rest of
- * the fields (author, image, favicon, publishedDate) are ignored.
- *
- * @typedef {object} AnswerCitation
- * @property {string} url - Raw url of the citation
- * @property {string} [title] - Title of the citatation page
+ * @typedef {object} SearchHandoffResult
+ * @property {true} requiresSearchHandoff - Always true.
+ * @property {string} error - Why the search provider failed.
  */
 
 /**
@@ -355,13 +327,13 @@ function buildUserMessage({ query, context, nowISO, results }) {
  * On any schema mismatch (missing/extra/wrong-typed fields, out-of-range
  * confidence) or a semantically unusable answer (claiming an answer with no
  * text), it returns the conservative fallback (could_answer false, confidence
- * 0) so a malformed result routes to the Google handoff.
+ * 0) so a malformed result is treated as unanswered.
  *
  * @param {object|null} parsed - Raw parsed model output.
  * @returns {{answer: string, could_answer: boolean, confidence: number}}
  */
 export function validateSearchAnswer(parsed) {
-  // Conservative fallback: an unusable answer routes to the Google handoff.
+  // Conservative fallback: an unusable answer is treated as unanswered.
   const fallback = { answer: "", could_answer: false, confidence: 0 };
 
   // Structural validation against the same schema we request from the model.
@@ -524,7 +496,7 @@ async function generateAnswer({
 }
 
 /**
- * Builds a failure result that routes the main assistant to fallback.
+ * Builds a failure result that returns the turn to the main assistant.
  *
  * @param {string[]} searchedUrls
  * @param {string[]} readUrls
@@ -544,7 +516,8 @@ function failure(searchedUrls, readUrls, message) {
 }
 
 /**
- * Builds a fast-path failure result that routes the main assistant to fallback.
+ * Builds a fast-path failure result that returns the turn to the main
+ * assistant.
  *
  * @param {string} message
  * @returns {FastSearchWorkflowResult}
@@ -558,29 +531,60 @@ function fastFailure(message) {
 }
 
 /**
- * Builds an answers-path failure result that routes the main assistant to
- * fallback.
+ * Builds the result for a search provider failure, such as a timeout or an
+ * HTTP, network or configuration error, which routes the turn to search
+ * handoff.
  *
  * @param {string} message
- * @returns {AnswersSearchWorkflowResult}
+ * @returns {SearchHandoffResult}
  */
-function answersFailure(message) {
+function providerFailure(message) {
   return {
-    read_urls: [],
     error: message,
-    requiresSearchHandoff: false,
+    requiresSearchHandoff: true,
   };
 }
 
-function shouldCallSearchHandoff(conversation) {
-  return conversation._searchTheWebTurn === conversation.currentTurnIndex();
+/**
+ * Starts a new count of search_the_web calls. Chat.sys.mjs calls this once per
+ * response, so a retry of the same message starts with a full budget.
+ *
+ * @param {ChatConversation} conversation
+ */
+export function beginSearchTheWebRequest(conversation) {
+  searchTheWebCalls.set(conversation, 0);
+}
+
+/**
+ * Whether search_the_web has reached the search provider as many times as one
+ * response allows.
+ *
+ * @param {ChatConversation} conversation
+ * @returns {boolean}
+ */
+export function hasReachedSearchLimit(conversation) {
+  return (
+    (searchTheWebCalls.get(conversation) ?? 0) >= lazy.maxSearchTheWebCalls
+  );
+}
+
+/**
+ * Counts a search_the_web call that is about to reach the search provider.
+ *
+ * @param {ChatConversation} conversation
+ */
+function countSearchTheWebCall(conversation) {
+  searchTheWebCalls.set(
+    conversation,
+    (searchTheWebCalls.get(conversation) ?? 0) + 1
+  );
 }
 
 /**
  * Tool entrypoint for search_the_web. Dispatches to the path selected by the
- * prefs, answers first. The paths return different shapes, so Chat.sys.mjs
- * offers the model a matching tool config for whichever is on — keep the
- * precedence here and in its `searchTheWebToolConfig` in step.
+ * prefs. The paths return different shapes, so Chat.sys.mjs offers the model a
+ * matching tool config for whichever is on — keep the selection here and in its
+ * `searchTheWebToolConfig` in step.
  *
  * @param {object} toolParams
  * @param {string} toolParams.query - Search query (may be rewritten by the assistant).
@@ -588,215 +592,28 @@ function shouldCallSearchHandoff(conversation) {
  * @param {ChatConversation} conversation - Originating conversation.
  * @param {AbortSignal} [signal] - Cancels the in-flight answer generation.
  * @param {string} [mode] - Surface the tool ran on, for telemetry.
- * @param {boolean} [shouldHandoff] - Whether a search ran before this batch.
- * @returns {Promise<SearchWorkflowResult|FastSearchWorkflowResult|AnswersSearchWorkflowResult>}
+ * @returns {Promise<SearchWorkflowResult|FastSearchWorkflowResult|SearchHandoffResult>}
  */
-export async function runSearchTheWeb(
-  toolParams,
-  conversation,
-  signal,
-  mode,
-  shouldHandoff = shouldCallSearchHandoff(conversation)
-) {
-  // The handoff retrieves nothing of its own and is covered by search_handoff,
-  // so it returns before any path runs and before the flags below are set.
-  if (shouldHandoff) {
-    return {
-      requiresSearchHandoff: true,
-    };
-  }
-
+export async function runSearchTheWeb(toolParams, conversation, signal, mode) {
   // Every path answers from live web pages, so the conversation has seen
   // private and untrusted content whatever comes back.
   conversation.securityProperties.setPrivateData();
   conversation.securityProperties.setUntrustedInput();
 
-  switch (selectSearchTheWebPath(conversation)) {
-    case SEARCH_THE_WEB_PATH.ANSWERS:
-      return runAnswersSearch(toolParams, conversation, signal);
+  let result;
+  switch (selectSearchTheWebPath()) {
     case SEARCH_THE_WEB_PATH.FAST:
-      return runFastSearch(toolParams, conversation, mode);
+      result = await runFastSearch(toolParams, conversation, mode);
+      break;
     default:
-      return runGroundedSearch(toolParams, conversation, signal);
-  }
-}
-
-/**
- * Records the citations Exa returns alongside an /answers response, in
- * `provider_specific_fields`.
- *
- * Each source is registered the way a page read is on the grounded path: marked
- * seen, added to the anonymous-fetch ledger so a follow-up get_page_content is
- * allowed, and added to the conversation's citations so the reply renders its
- * source chips.
- *
- * @param {unknown} citations - Raw `citations` array, when the service sent one.
- * @param {ChatConversation} conversation
- * @returns {string[]} The cited URLs, de-duplicated.
- */
-function recordAnswerCitations(citations, conversation) {
-  if (!Array.isArray(citations)) {
-    return [];
+      result = await runGroundedSearch(toolParams, conversation, signal);
+      break;
   }
 
-  const seen = new Set();
-  /** @type {AnswerCitation[]} */
-  const records = [];
-  for (const citation of citations) {
-    if (!isValidHttpUrl(citation?.url) || seen.has(citation.url)) {
-      continue;
-    }
-    seen.add(citation.url);
-    records.push(
-      typeof citation.title === "string" && citation.title
-        ? { url: citation.url, title: citation.title }
-        : { url: citation.url }
-    );
+  if (!result.requiresSearchHandoff && hasReachedSearchLimit(conversation)) {
+    result.note = LAST_SEARCH_NOTE;
   }
-
-  if (!records.length) {
-    return [];
-  }
-  const urls = records.map(citation => citation.url);
-  conversation.addSeenUrls(urls);
-  conversation.addSerpUrlsForAnonymousFetch(urls);
-  conversation.addCitations(records);
-  return urls;
-}
-
-/**
- * Runs one /answers request and returns the answer with the URLs it cited.
- *
- * Non-streaming, unlike every other LLM call in this component: MLPA only
- * populates `provider_specific_fields` on a complete response, so streaming the
- * request would deliver the answer without the citations that make it useful.
- * The answer is buffered here and replayed to the UI by answerAsStream.
- *
- * @param {object} params
- * @param {string} params.query
- * @param {ChatConversation} params.conversation
- * @param {AbortSignal} [params.signal]
- * @returns {Promise<{answer: string, readUrls: string[]}>}
- * @throws {Error} When the request fails, or comes back with no answer.
- */
-async function requestAnswer({ query, conversation, signal }) {
-  // Built directly rather than through buildConversation: the model and service
-  // type are pinned by this flow.
-  const engine = await openAIEngine.build({
-    model: ANSWERS_MODEL,
-    serviceType: SERVICE_TYPES.SW_ANSWER,
-    feature: MODEL_FEATURES.SEARCH_ANSWERS,
-  });
-
-  if (signal?.aborted) {
-    throw new DOMException("Aborted", "AbortError");
-  }
-
-  const response = await engine.run({
-    args: [
-      { role: "system", content: ANSWERS_SYSTEM_PROMPT },
-      { role: "user", content: query },
-    ],
-    token: await AuthProvider.getToken(),
-    chatId: conversation.id,
-  });
-
-  const answer = (response?.finalOutput ?? "").trim();
-  if (!answer) {
-    throw new Error("no answer");
-  }
-
-  return {
-    answer:
-      answer.length > MAX_ANSWER_LENGTH
-        ? answer.slice(0, MAX_ANSWER_LENGTH) + "…"
-        : answer,
-    readUrls: recordAnswerCitations(
-      response?.providerSpecificFields?.citations,
-      conversation
-    ),
-  };
-}
-
-/**
- * Replays the buffered answer as a stream, the shape
- * Conversation.receiveResponse consumes. Going through receiveResponse is what
- * gets this reply the same rendering, persistence and completion handling as
- * one the model wrote.
- *
- * The answer is already complete (see requestAnswer), so this paces the replay:
- * yielding it in one piece would land in a single tick and appear all at once.
- * Chunks split mid-word the way a real token stream does.
- *
- * @param {string} text
- * @param {AbortSignal} [signal] - Stops the replay when the turn is cancelled.
- * @yields {object}
- */
-async function* answerAsStream(text, signal) {
-  const chunks = text.match(ANSWER_REPLAY_CHUNK_RE) ?? [text];
-  // Scaled to the whole reply rather than fixed per chunk, so a long answer
-  // replays in smaller steps instead of taking proportionally longer.
-  const stepMs = Math.min(
-    ANSWER_REPLAY_MAX_STEP_MS,
-    ANSWER_REPLAY_TOTAL_MS / chunks.length
-  );
-
-  for (const [index, chunk] of chunks.entries()) {
-    if (signal?.aborted) {
-      return;
-    }
-    if (index) {
-      await new Promise(resolve => lazy.setTimeout(resolve, stepMs));
-    }
-    yield { text: chunk, tokens: null, isPrompt: false, toolCalls: null };
-  }
-}
-
-/**
- * Answers path. Hands the query to Exa's /answers service, which runs its own
- * retrieval and writes the answer, and returns that answer as a stream for the
- * chat loop to deliver as the assistant turn. A failed request returns a result
- * carrying no stream rather than throwing, so the main assistant regains the
- * turn and can fall back to the Google handoff.
- *
- * @param {object} toolParams
- * @param {string} toolParams.query - Search query (may be rewritten by the assistant).
- * @param {ChatConversation} conversation - Originating conversation; owns the
- *   anonymous-fetch ledger and security state a follow-up page read depends on.
- * @param {AbortSignal} [signal] - Cancels the in-flight request.
- * @returns {Promise<AnswersSearchWorkflowResult>}
- */
-async function runAnswersSearch(toolParams, conversation, signal) {
-  const query = toolParams?.query;
-  if (typeof query !== "string" || !query.trim()) {
-    return answersFailure("a non-empty query is required");
-  }
-  conversation._searchTheWebTurn = conversation.currentTurnIndex();
-
-  let answer;
-  let readUrls;
-  try {
-    ({ answer, readUrls } = await requestAnswer({
-      query: query.trim(),
-      conversation,
-      signal,
-    }));
-  } catch (e) {
-    lazy.console.error("answers request failed:", e);
-    return answersFailure(e.message);
-  }
-
-  lazy.console.log("[Tool] searchTheWeb (answers)", {
-    query,
-    cited: readUrls.length,
-  });
-
-  return {
-    directAnswerStream: answerAsStream(answer, signal),
-    directAnswer: true,
-    read_urls: readUrls,
-    requiresSearchHandoff: false,
-  };
+  return result;
 }
 
 /**
@@ -833,9 +650,9 @@ function recordFastSearchTelemetry({
 
 /**
  * Fast path. Runs one Exa retrieval and returns the sanitized results for the
- * main assistant to answer from. Errors are returned as a result with no
- * results rather than thrown, so the assistant can fall back to the Google
- * handoff.
+ * main assistant to answer from. Errors are returned rather than thrown: a
+ * failed retrieval routes the turn to the Google handoff, and any other error
+ * comes back as a result with no results for the assistant to handle.
  *
  * Telemetry is recorded in a `finally` so every early return in the flow is
  * covered without repeating the call at each one.
@@ -845,7 +662,7 @@ function recordFastSearchTelemetry({
  * @param {ChatConversation} conversation - Originating conversation; owns the
  *   anonymous-fetch ledger and security state a follow-up page read depends on.
  * @param {string} [mode] - Surface the tool ran on, for telemetry.
- * @returns {Promise<FastSearchWorkflowResult>}
+ * @returns {Promise<FastSearchWorkflowResult|SearchHandoffResult>}
  */
 async function runFastSearch(toolParams, conversation, mode) {
   /** @type {FastSearchStats} */
@@ -885,7 +702,7 @@ async function runFastSearch(toolParams, conversation, mode) {
  * @param {object} toolParams
  * @param {ChatConversation} conversation
  * @param {FastSearchStats} stats - Mutated in place as the flow progresses.
- * @returns {Promise<FastSearchWorkflowResult>}
+ * @returns {Promise<FastSearchWorkflowResult|SearchHandoffResult>}
  */
 async function runFastSearchFlow(toolParams, conversation, stats) {
   const query = toolParams?.query;
@@ -893,7 +710,7 @@ async function runFastSearchFlow(toolParams, conversation, stats) {
     stats.error = SEARCH_TELEMETRY_ERRORS.INVALID_QUERY;
     return fastFailure("a non-empty query is required");
   }
-  conversation._searchTheWebTurn = conversation.currentTurnIndex();
+  countSearchTheWebCall(conversation);
 
   let retrieved;
   const retrievalStart = ChromeUtils.now();
@@ -910,7 +727,7 @@ async function runFastSearchFlow(toolParams, conversation, stats) {
     stats.error =
       e?.searchErrorCategory ?? SEARCH_TELEMETRY_ERRORS.RETRIEVAL_FAILED;
     stats.httpStatus = e?.httpStatus ?? 0;
-    return fastFailure(e.message);
+    return providerFailure(e.message);
   } finally {
     stats.retrieval = ChromeUtils.now() - retrievalStart;
     ChromeUtils.addProfilerMarker(
@@ -986,9 +803,9 @@ async function runFastSearchFlow(toolParams, conversation, stats) {
 /**
  * Grounded path. Runs one Exa retrieval, drives the on-demand page reads
  * (bounded by MAX_PAGES), generates and validates the grounded answer, and
- * returns the structured result. Errors are returned as a result with
- * could_answer false rather than thrown, so the main assistant can fall back to
- * the Google handoff.
+ * returns the structured result. Errors are returned rather than thrown: a
+ * failed retrieval routes the turn to the Google handoff, and any other error
+ * comes back as a result with could_answer false for the assistant to handle.
  *
  * @param {object} toolParams
  * @param {string} toolParams.query - Search query (may be rewritten by the assistant).
@@ -996,14 +813,14 @@ async function runFastSearchFlow(toolParams, conversation, stats) {
  * @param {ChatConversation} conversation - Originating conversation; owns the
  *   anonymous-fetch ledger and security state the page reads depend on.
  * @param {AbortSignal} [signal] - Cancels the in-flight answer generation.
- * @returns {Promise<SearchWorkflowResult>}
+ * @returns {Promise<SearchWorkflowResult|SearchHandoffResult>}
  */
 async function runGroundedSearch(toolParams, conversation, signal) {
   const query = toolParams?.query;
   if (typeof query !== "string" || !query.trim()) {
     return failure([], [], "a non-empty query is required");
   }
-  conversation._searchTheWebTurn = conversation.currentTurnIndex();
+  countSearchTheWebCall(conversation);
 
   const context =
     typeof toolParams?.context === "string" ? toolParams.context : "";
@@ -1017,7 +834,7 @@ async function runGroundedSearch(toolParams, conversation, signal) {
     results = response.results;
   } catch (e) {
     lazy.console.error("retrieval failed:", e);
-    return failure([], [], e.message);
+    return providerFailure(e.message);
   }
 
   results = results.filter(item => isValidHttpUrl(item?.url));
@@ -1103,6 +920,7 @@ async function runGroundedSearch(toolParams, conversation, signal) {
       token: await AuthProvider.getToken(),
       readPage,
       signal,
+      flowId: conversation.id,
     });
   } catch (e) {
     lazy.console.error("answer generation failed:", e);

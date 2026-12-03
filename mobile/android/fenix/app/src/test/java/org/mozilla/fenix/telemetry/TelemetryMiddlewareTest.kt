@@ -16,6 +16,7 @@ import io.mockk.mockk
 import io.mockk.runs
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.test.runTest
+import mozilla.components.browser.state.action.AppLifecycleAction
 import mozilla.components.browser.state.action.ContentAction
 import mozilla.components.browser.state.action.EngineAction
 import mozilla.components.browser.state.action.ExtensionsProcessAction
@@ -24,11 +25,14 @@ import mozilla.components.browser.state.action.TabListAction
 import mozilla.components.browser.state.action.TranslationsAction
 import mozilla.components.browser.state.engine.EngineMiddleware
 import mozilla.components.browser.state.state.BrowserState
+import mozilla.components.browser.state.state.PictureInPictureSession
+import mozilla.components.browser.state.state.PictureInPictureWindowState
 import mozilla.components.browser.state.state.createTab
 import mozilla.components.browser.state.state.recover.RecoverableTab
 import mozilla.components.browser.state.state.recover.TabState
 import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.concept.engine.Engine
+import mozilla.components.concept.engine.media.PictureInPictureVideoDetails
 import mozilla.components.concept.engine.translate.TranslationError
 import mozilla.components.concept.engine.translate.TranslationOperation
 import mozilla.components.feature.tabs.TabsUseCases
@@ -47,6 +51,7 @@ import org.mozilla.fenix.GleanMetrics.Addons
 import org.mozilla.fenix.GleanMetrics.EngineTab as EngineMetrics
 import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.Metrics
+import org.mozilla.fenix.GleanMetrics.Pip
 import org.mozilla.fenix.GleanMetrics.Translations
 import org.mozilla.fenix.components.AppStore
 import org.mozilla.fenix.components.appstate.AppAction
@@ -770,6 +775,38 @@ class TelemetryMiddlewareTest {
         store.dispatch(TranslationsAction.SetEngineSupportedAction(isEngineSupported = false))
 
         assertNotNull(Translations.engineUnsupported.testGetValue())
+    }
+
+    @Test
+    fun `WHEN Firefox resumes while a picture-in-picture window is open THEN record firefox foregrounded`() {
+        val store =
+            BrowserStore(
+                middleware = listOf(telemetryMiddleware),
+                initialState =
+                    BrowserState(
+                        pictureInPictureWindow =
+                            PictureInPictureWindowState(
+                                session =
+                                    PictureInPictureSession(
+                                        tabId = "tab",
+                                        engineSession = mockk(),
+                                        videoDetails =
+                                            PictureInPictureVideoDetails(videoWidth = 1920, videoHeight = 1080),
+                                    )
+                            )
+                    ),
+            )
+
+        store.dispatch(AppLifecycleAction.ResumeAction)
+
+        assertEquals(1, Pip.appForegrounded.testGetValue()?.size)
+    }
+
+    @Test
+    fun `WHEN Firefox resumes without a picture-in-picture window THEN do not record firefox foregrounded`() {
+        store.dispatch(AppLifecycleAction.ResumeAction)
+
+        assertNull(Pip.appForegrounded.testGetValue())
     }
 }
 

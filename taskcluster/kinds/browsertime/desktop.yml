@@ -142,15 +142,12 @@ browsertime-tp6:
         run-visual-metrics: true
         subtests:
             - buzzfeed
-            - ebay
             - espn
-            - expedia
             - [google-docs, gdocs]
             - [google-search, gsearch]
             - imdb
             - microsoft
             - reddit
-            - wikia
             - youtube
     tier:
         by-app:
@@ -159,37 +156,6 @@ browsertime-tp6:
                     linux.*clang-trunk.*: 2
                     default: 1
             default: 3
-
-browsertime-responsiveness:
-    <<: *tp6-defaults
-    raptor:
-        apps: [firefox, chrome]
-        test: tp6
-        run-visual-metrics: true
-        subtests:
-            - cnn-nav
-            - [reddit-billgates-ama, rdt-ama]
-            - [reddit-billgates-post-1, rdt-post-1]
-            - [reddit-billgates-post-2, rdt-post-2]
-    mozharness:
-        extra-options:
-            by-test-platform:
-                windows.*:
-                    - --cold
-                    - --browsertime-no-ffwindowrecorder
-                    - --conditioned-profile=settled
-                    - --extra-profiler-run
-                default:
-                    - --cold
-                    - --conditioned-profile=settled
-                    - --extra-profiler-run
-    run-on-projects:
-        by-app:
-            firefox:
-                by-test-platform:
-                    .*64(?!.*nightlyasrelease).*shippable.*: [autoland]
-                    default: []
-            default: []
 
 browsertime-tp6-essential:
     <<: *tp6-defaults
@@ -379,6 +345,7 @@ browsertime-benchmark:
                         safari-tp: []
                         default:
                             - [speedometer3, sp3]
+                            - [speedometer3-a11y, sp3-a11y]
                             - [speedometer-experimental, sp-exp]
                 default:
                     by-app:
@@ -391,6 +358,7 @@ browsertime-benchmark:
                             - [motionmark-htmlsuite-1-3, mm-h-1.3]
                             - [speedometer2, sp2]
                             - [speedometer3, sp3]
+                            - [speedometer3-a11y, sp3-a11y]
                             - [speedometer-experimental, sp-exp]
                             - [stylebench, sb]
                             - [twitch-animation, tw-a]
@@ -410,6 +378,7 @@ browsertime-benchmark:
                         custom-car:
                             - [speedometer2, sp2]
                             - [speedometer3, sp3]
+                            - [speedometer3-a11y, sp3-a11y]
                             - [speedometer-experimental, sp-exp]
                             - [motionmark-1-3, mm-1.3]
                             - [motionmark-htmlsuite-1-3, mm-h-1.3]
@@ -423,6 +392,7 @@ browsertime-benchmark:
                             - [motionmark-htmlsuite-1-3, mm-h-1.3]
                             - [speedometer2, sp2]
                             - [speedometer3, sp3]
+                            - [speedometer3-a11y, sp3-a11y]
                             - [speedometer-experimental, sp-exp]
                             - [stylebench, sb]
                             - [unity-webgl, ugl]
@@ -444,6 +414,7 @@ browsertime-benchmark:
             firefox:
                 by-subtest:
                     jetstream3: 2
+                    speedometer3-a11y: 2
                     speedometer-experimental: 3
                     default:
                         by-test-platform:
@@ -492,6 +463,7 @@ browsertime-benchmark:
                             default: []
                     default: []
             speedometer2: []
+            speedometer3-a11y: []
             # There is no safari-tp entry because the experimental workloads
             # aren't in the safari-tp subtest lists.
             speedometer-experimental:
@@ -538,7 +510,7 @@ browsertime-benchmark:
             motionmark-1-3: 3000
             motionmark-htmlsuite-1-3: 3000
             unity-webgl: 2400
-            speedometer3:
+            speedometer3(-a11y)?:
                 by-test-platform:
                     macosx1500.*shippable.*: 4200
                     macosx1500.*nightlyasrelease.*: 4200
@@ -560,7 +532,7 @@ browsertime-benchmark:
                         macosx1500.*shippable.*:
                             - --page-timeout=900000
                         default: []
-                speedometer(3|-experimental):
+                speedometer(3|3-a11y|-experimental):
                     by-test-platform:
                         linux.*shippable.*:
                             - --power-profile=performance
@@ -730,7 +702,6 @@ browsertime-tp6-live:
         subtests:
             - amazon
             - [bing-search, bing]
-            - ebay
             - fandom
             - [google-docs, gdocs]
             - [google-search, gsearch]
@@ -744,37 +715,6 @@ browsertime-tp6-live:
     run-on-projects: []
     treeherder-symbol: Btime-live(tp6)
     tier: 3
-
-browsertime-tp6-live-sheriffed:
-    <<: *tp6-defaults
-    raptor:
-        apps: [firefox]
-        test: tp6
-        run-visual-metrics: true
-        subtests:
-            - cnn
-    description: Raptor (browsertime) tp6 on live-sites
-    mozharness:
-        extra-options:
-            - --browser-cycles=5
-            - --chimera
-            - --live-sites
-            - --extra-profiler-run
-            - --browsertime-arg=maxLoadTime=240000
-    run-on-projects:
-        by-test-platform:
-            linux.*: []
-            windows.*-64.*: []
-            macosx.*: []
-            default: []
-    tier:
-        by-app:
-            firefox:
-                by-test-platform:
-                    linux.*clang-trunk.*: 2
-                    default: 1
-            default: 2
-    treeherder-symbol: Btime-live(tp6)
 
 browsertime-tp6-profiling:
     <<: *tp6-defaults
@@ -1063,6 +1003,39 @@ browsertime-nav-bench:
                 default:
                     - --conditioned-profile=settled
 
+browsertime-nav-bench-a11y:
+    raptor:
+        apps: [firefox]
+        subtests: [[nav-bench-a11y, navb-a11y]]
+        run-visual-metrics: true
+    description: Raptor (browsertime) navigation benchmark across 9 sites with accessibility enabled
+    max-run-time: 3600
+    run-on-projects:
+        by-app:
+            firefox:
+                by-test-platform:
+                    linux.*shippable.*: [autoland]
+                    macosx1500.*shippable.*: [autoland]
+                    windows11-64-24h2-shippable/opt: [autoland]
+                    default: []
+            default: []
+    tier: 3
+    treeherder-symbol: Btime(navb-a11y)
+    mozharness:
+        extra-options:
+            by-test-platform:
+                windows.*:
+                    - --browsertime-no-ffwindowrecorder
+                    - --conditioned-profile=settled
+                linux.*shippable.*:
+                    - --conditioned-profile=settled
+                    - --power-profile=performance
+                linux.*nightlyasrelease.*:
+                    - --conditioned-profile=settled
+                    - --power-profile=performance
+                default:
+                    - --conditioned-profile=settled
+
 browsertime-video-playback-latency:
     <<: *tp6-defaults
     raptor:
@@ -1292,6 +1265,8 @@ browsertime-speculation-rules:
             - [prefetch-list-moderate, pfl-mod]
             - [prefetch-list-conservative, pfl-con]
             - [prefetch-list-inflight, pfl-inf]
+            - [prefetch-list-slowbody, pfl-slow]
+            - [prefetch-none-slowbody, pfn-slow]
     description: Raptor (browsertime) Speculation Rules prefetch pageload test
     limit-platforms:
         by-app:

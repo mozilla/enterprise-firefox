@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -32,6 +33,7 @@ import mozilla.components.compose.base.button.IconButton
 import mozilla.components.compose.base.theme.AcornTheme
 import mozilla.components.feature.listentopage.ArticleProgress
 import mozilla.components.feature.listentopage.ListenAction
+import mozilla.components.feature.listentopage.PlayerMode
 import mozilla.components.feature.listentopage.R
 import mozilla.components.ui.icons.R as iconsR
 
@@ -41,8 +43,7 @@ internal fun PlayerCompact(
     article: ArticleDetails,
     articleProgressState: State<ArticleProgress>,
     playbackUiState: PlaybackUiState,
-    onAction: (ListenAction) -> Unit,
-    onExpandClicked: () -> Unit,
+    onAction: (ListenAction.User) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -56,9 +57,10 @@ internal fun PlayerCompact(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
-                onClick = { onAction(ListenAction.Session.StopRequested()) },
+                onClick = { onAction(ListenAction.User.Session.StopRequested()) },
                 colors = IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                 contentDescription = stringResource(R.string.mozac_feature_listentopage_close),
+                modifier = Modifier.testTag(PlayerControl.Close.testTag),
             ) {
                 Icon(
                     painter = painterResource(iconsR.drawable.mozac_ic_cross_24),
@@ -70,11 +72,12 @@ internal fun PlayerCompact(
                 article = article,
                 modifier =
                     Modifier.weight(1f)
+                        .testTag(PlayerControl.Heading.testTag)
                         .heightIn(min = AcornTheme.layout.size.static600)
                         .clickable(
                             onClickLabel = stringResource(R.string.mozac_feature_listentopage_expand_player),
                             role = Role.Button,
-                            onClick = onExpandClicked,
+                            onClick = { onAction(ListenAction.User.ModeChanged(PlayerMode.Expanded)) },
                         ),
                 shouldScrollTitle =
                     playbackUiState is PlaybackUiState.Playing || playbackUiState is PlaybackUiState.Buffering,
@@ -88,7 +91,7 @@ internal fun PlayerCompact(
             )
             PlayPauseButton(
                 playbackUiState = playbackUiState,
-                onButtonClicked = { onAction(ListenAction.Controls.PlayPauseClicked) },
+                onButtonClicked = { onAction(ListenAction.User.Controls.PlayPauseClicked) },
             )
         }
         // Reserves the space the progress bar occupies, since the bar itself is drawn as
@@ -124,7 +127,6 @@ private fun PlayerCompactPreview(@PreviewParameter(PlaybackUIStatePreviewProvide
                     remember { mutableStateOf(ArticleProgress(positionMs = 84_000, durationMs = 360_000)) },
                 playbackUiState = state,
                 onAction = {},
-                onExpandClicked = {},
             )
         }
     }

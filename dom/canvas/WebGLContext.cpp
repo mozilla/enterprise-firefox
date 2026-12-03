@@ -36,6 +36,7 @@
 #include "mozilla/SVGObserverUtils.h"
 #include "mozilla/ScopeExit.h"
 #include "mozilla/Services.h"
+#include "mozilla/StaticPrefs_gfx.h"
 #include "mozilla/StaticPrefs_webgl.h"
 #include "mozilla/dom/BindingUtils.h"
 #include "mozilla/dom/ContentChild.h"
@@ -774,13 +775,12 @@ void WebGLContext::FinishInit() {
 void WebGLContext::InitUploadableSdTypes() {
   webgl::EnumMask<layers::SurfaceDescriptor::Type> types;
   types[layers::SurfaceDescriptor::TSurfaceDescriptorBuffer] = true;
-  // Only support canvas surface interchange if using AC2D. This guarantees
-  // that WebGL and AC2D commands are sequenced and processed on the same
-  // thread, so that there is no mal-ordering between AC2D and WebGL
-  // processing. We can flush out AC2D commands to produce a surface in time
-  // for WebGL to use without requiring any blocking to occur.
+  // CanvasTranslator resolves these descriptors by replaying pending AC2D
+  // events on the canvas render thread. The translator event queue must be
+  // enabled for this to work.
   types[layers::SurfaceDescriptor::TSurfaceDescriptorCanvasSurface] =
-      gfx::gfxVars::UseAcceleratedCanvas2D();
+      gfx::gfxVars::UseAcceleratedCanvas2D() &&
+      StaticPrefs::gfx_canvas_remote_use_canvas_translator_event_AtStartup();
   // This is conditional on not using the Compositor thread because we may
   // need to synchronize with the RDD process over the PVideoBridge protocol
   // to wait for the texture to be available in the compositor process. We
@@ -1362,8 +1362,9 @@ bool WebGLContext::PushRemoteTexture(
       if (!mHost) {
         return onFailure();
       }
-      auto pid = mHost->mOwner->OtherPid();
-      mRemoteTextureOwner = MakeRefPtr<layers::RemoteTextureOwnerClient>(pid);
+      auto childID = mHost->mOwner->OtherChildID();
+      mRemoteTextureOwner =
+          MakeRefPtr<layers::RemoteTextureOwnerClient>(childID);
     }
     ownerClient = mRemoteTextureOwner;
   }
@@ -1488,8 +1489,8 @@ void WebGLContext::EnsureContextLostRemoteTextureOwner(
     if (!mHost) {
       return;
     }
-    auto pid = mHost->mOwner->OtherPid();
-    mRemoteTextureOwner = MakeRefPtr<layers::RemoteTextureOwnerClient>(pid);
+    auto childID = mHost->mOwner->OtherChildID();
+    mRemoteTextureOwner = MakeRefPtr<layers::RemoteTextureOwnerClient>(childID);
   }
 
   layers::RemoteTextureOwnerId ownerId = options.remoteTextureOwnerId;
@@ -2003,8 +2004,11 @@ const gl::MozFramebuffer* WebGLContext::GetDefaultFBForRead(
 
 bool WebGLContext::BindDefaultFBForRead() {
   const auto fb = GetDefaultFBForRead();
-  if (!fb) return false;
-  gl->fBindFramebuffer(LOCAL_GL_READ_FRAMEBUFFER, fb->mFB);
+  if (!fb) {
+    return false;
+  }
+  // Bind draw too, NVIDIA is very slow at CopyTexSubImage2D with draw FB 0.
+  gl->fBindFramebuffer(LOCAL_GL_FRAMEBUFFER, fb->mFB);
   return true;
 }
 
@@ -2487,9 +2491,11 @@ static std::vector<std::string> ExplodeName(const std::string& str) {
 // #define DUMP_MakeLinkResult
 
 webgl::LinkActiveInfo GetLinkActiveInfo(
-    gl::GLContext& gl, const GLuint prog, const bool webgl2,
+    mozilla::WebGLContext& webgl, const GLuint prog, const bool webgl2,
     const std::unordered_map<std::string, std::string>& nameUnmap) {
   webgl::LinkActiveInfo ret;
+  gl::GLContext& gl = *webgl.gl;
+
   [&]() {
     const auto fnGetProgramui = [&](const GLenum pname) {
       GLint ret = 0;
@@ -2551,11 +2557,42 @@ webgl::LinkActiveInfo GetLinkActiveInfo(
             std::string(stringBuffer.data(), lengthWithoutNull);
         const auto userName = fnUnmapName(mappedName);
 
-        auto loc = gl.fGetAttribLocation(prog, mappedName.c_str());
+        auto locationIndex = gl.fGetAttribLocation(prog, mappedName.c_str());
         if (mappedName.starts_with("gl_")) {
           // Bug 1328559: Appears problematic on ANGLE and OSX, but not Linux or
           // Win+GL.
-          loc = -1;
+          locationIndex = -1;
+        }
+
+        // when location is valid, check that it is not larger than max vertex
+        // attributes
+        if (locationIndex >= 0) {
+          GLint maxVertexAttribs;
+          gl.fGetIntegerv(LOCAL_GL_MAX_VERTEX_ATTRIBS, &maxVertexAttribs);
+          // An example:
+          // Base location is 3
+          // locations used is 2
+          // maxVertexAttribs is 5
+          // The attrib occupies these indices:
+          //         [3, 4]
+          // The available slots:
+          // 0, 1, 2, 3, 4
+          // The outcome is: OK
+          const size_t maxLocationOffset =
+              MaxLocationIndexOffsetByElemType(elemType);
+          const size_t locationBaseIndex = static_cast<size_t>(locationIndex);
+          const size_t lastLocationIndex =
+              locationBaseIndex + maxLocationOffset;
+
+          // last location index must be in the range of [0..maxVertexAttribs-1]
+          const bool lastLocationIndexValid =
+              lastLocationIndex < static_cast<size_t>(maxVertexAttribs);
+          if (!lastLocationIndexValid) {
+            gfxCriticalNote
+                << "Driver assigned attribute last location index "
+                << lastLocationIndex
+                << " is larger than maxVertexAttribs: " << maxVertexAttribs;
+          }
         }
 
 #ifdef DUMP_MakeLinkResult
@@ -2566,7 +2603,7 @@ webgl::LinkActiveInfo GetLinkActiveInfo(
         info.elemType = elemType;
         info.elemCount = elemCount;
         info.name = userName;
-        info.location = loc;
+        info.location = locationIndex;
         info.baseType = webgl::ToAttribBaseType(info.elemType);
         ret.activeAttribs.push_back(std::move(info));
       }

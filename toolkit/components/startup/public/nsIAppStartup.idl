@@ -80,6 +80,12 @@ interface nsIAppStartup : nsISupports
                                    [optional] in Array<AString> aArgs);
 
     /**
+     * Run a new instance of this app with the given command line arguments.
+     * On macOS, an app inside a .app bundle is started through LaunchServices.
+     */
+    void launchNewInstance(in Array<AString> aArgs);
+
+    /**
      * If the last startup crashed then increment a counter.
      * Set a flag so on next startup we can detect whether TrackStartupCrashEnd
      * was called (and therefore the application crashed).
@@ -154,6 +160,16 @@ interface nsIAppStartup : nsISupports
      * see whether the shutdown started.
      */
     void quit(in uint32_t aMode, [optional] in int32_t aExitCode);
+
+    /**
+     * Ask observers whether the application may quit, by notifying
+     * "quit-application-requested". Returns false if an observer vetoed.
+     *
+     * @param aReason
+     *        Passed through as the notification's aData. Used by some observers
+     *        to suppress the front end's "closing multiple tabs" warning.
+     */
+    boolean canQuit([optional] in AString aReason);
 
     /**
     * These values must match the xpcom/base/ShutdownPhase.h values.

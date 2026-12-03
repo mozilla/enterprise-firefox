@@ -318,8 +318,8 @@ sccache:
     fetch:
         type: git
         repo: https://github.com/mozilla/sccache
-        # 0.18.0 release
-        revision: 01c35e69b97f516c2ebfbdb418b5cd6277bde280
+        # 0.20.0 release
+        revision: 62773e73fd071fd94cc15a8a1b8bc837953f6559
 
 fxc2:
     description: fxc2 source code
@@ -333,7 +333,7 @@ mingw-w64:
     fetch:
         type: git
         repo: https://git.code.sf.net/p/mingw-w64/mingw-w64
-        revision: ae5227f620699c8d532609ae30dc66432b903dab
+        revision: 7e515116e12194c0417cd80a51a52c1c60fcbb63
 
 mingw-w64-trunk:
     description: mingw-w64 master branch source code
@@ -372,11 +372,11 @@ clang-22:
         revision: ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
 
 clang-23:
-    description: clang 23.1.5 source code
+    description: clang 23.1.6 source code
     fetch:
         type: git
         repo: https://github.com/llvm/llvm-project
-        revision: 392dfff97d29b59d77e5cac6d4b6ef2585fe7117
+        revision: 5b10d2d74929eae78912771222c9855af97496f4
 
 clang-trunk:
     description: clang main branch source code
@@ -390,13 +390,13 @@ clang-trunk:
 # We build stable rust from source so the resulting compiler acts as a nightly
 # rust compiler, allowing to use unstable features like -Zbuild-std and
 # sanitizers.
-rust-1.95.0:
-    description: Rust 1.95.0 source code
+rust-1.99.1:
+    description: Rust 1.99.1 source code
     fetch:
         type: git
         include-dot-git: true
         repo: https://github.com/rust-lang/rust/
-        revision: 59807616e1fa2540724bfbac14d7976d7e4a3860
+        revision: 58cf8f9c35b355199727627d07ae34a4e2846d67
 
 rust-nightly:
     description: Rust nightly source code
@@ -534,9 +534,9 @@ jdk-8-linux64:
     description: Java 8 JDK
     fetch:
         type: static-url
-        url: https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u502-b07/OpenJDK8U-jdk_x64_linux_hotspot_8u502b07.tar.gz
-        sha256: b8f5440f64f50193c01f67dacba55c9660caffe13b908baf6bd1955f4dd4c3ea
-        size: 103536381
+        url: https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jdk_x64_linux_hotspot_8u514b01.tar.gz
+        sha256: 27eda854481d20806d918b30cdd417c6bed4fd15882e24f3595dc8ae7fb5d095
+        size: 103576533
         artifact-name: jdk-8.tar.zst
         strip-components: 1
         add-prefix: jdk-8/
@@ -826,7 +826,7 @@ dxc-src:
     fetch:
         type: git
         repo: https://github.com/FirefoxGraphics/DirectXShaderCompiler
-        revision: 9c26d96149925760ca86cd43610d9d32b6ec70c2
+        revision: 7a5a442b8a7c62f97e5e9ad0b2d2538907038fb8
 
 jj:
     # Keep minimum supported version in sync:
@@ -878,12 +878,12 @@ stmo-cli:
         add-prefix: stmo-cli/
 
 treeherder-cli:
-    description: treeherder-cli 0.3.2 source code
+    description: treeherder-cli 0.4.0 source code
     fetch:
         type: static-url
-        url: https://crates.io/api/v1/crates/treeherder-cli/0.3.2/download
-        sha256: d13af2a7de01c8b0097f266bd54461cf83d422c5845faeaec3037f2b41b02993
-        size: 138024
+        url: https://crates.io/api/v1/crates/treeherder-cli/0.4.0/download
+        sha256: a3ed8a3e16a0106b08910c55808f325a7e570baee50da9c7fd8d17bebae932c1
+        size: 182898
         artifact-name: treeherder-cli.tar.zst
         strip-components: 1
         add-prefix: treeherder-cli/
@@ -904,7 +904,7 @@ firefox-profiler:
     fetch:
         type: git
         repo: https://github.com/firefox-devtools/profiler
-        revision: e777c6dc0dea48da47c38d340df782aecb02e8a4
+        revision: b0963c87c850fabc7344a07167f8733ce6e6b716
 
 # See https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads
 # We can't catch regressions from these updates in CI. Testing should focus on

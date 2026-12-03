@@ -198,6 +198,7 @@ class Editor extends EventEmitter {
     json: { name: "json" },
     text: { name: "text" },
     vs: { name: "x-shader/x-vertex" },
+    vue: { name: "vue" },
     wasm: { name: "wasm" },
   };
 
@@ -766,6 +767,7 @@ class Editor extends EventEmitter {
       codemirrorLangHtml,
       codemirrorLangXml,
       codemirrorLangCss,
+      codemirrorLangVue,
     } = this.#CodeMirror6;
 
     this.#languageModes.set(
@@ -776,6 +778,7 @@ class Editor extends EventEmitter {
     this.#languageModes.set(Editor.modes.html, codemirrorLangHtml.html());
     this.#languageModes.set(Editor.modes.xml, codemirrorLangXml.xml());
     this.#languageModes.set(Editor.modes.css, codemirrorLangCss.css());
+    this.#languageModes.set(Editor.modes.vue, codemirrorLangVue.vue());
   }
 
   /**
@@ -2357,8 +2360,13 @@ class Editor extends EventEmitter {
     }
     const cm = editors.get(this);
     if (this.config.cm6) {
-      if (!this.#currentDocument) {
-        // A key for caching the WASM content in the WeakMap
+      if (
+        !this.#currentDocument ||
+        this.#currentDocument.id !== this.#currentDocumentId
+      ) {
+        // A key for caching the WASM content in the WeakMap. It must be
+        // unique per document, so that the WASM state of a previously
+        // displayed source is never used for the current one.
         this.#currentDocument = { id: this.#currentDocumentId };
       }
       return this.#currentDocument;
@@ -2374,8 +2382,17 @@ class Editor extends EventEmitter {
     return wasm.getWasmLineNumberFormatter(this.getDoc());
   }
 
-  wasmOffsetToLine(offset) {
-    return wasm.wasmOffsetToLine(this.getDoc(), offset);
+  /**
+   * Converts a WASM offset to a 0-based line.
+   *
+   * @param {number} offset
+   * @param {object} content
+   *        Optional source content of a WASM source, rendered with `renderWasmText`.
+   *        Defaults to the document currently displayed in the editor.
+   * @returns {number|undefined}
+   */
+  wasmOffsetToLine(offset, content = this.getDoc()) {
+    return wasm.wasmOffsetToLine(content, offset);
   }
 
   lineToWasmOffset(number) {
@@ -2390,7 +2407,7 @@ class Editor extends EventEmitter {
   }
 
   renderWasmText(content) {
-    return wasm.renderWasmText(this.getDoc(), content);
+    return wasm.renderWasmText(content);
   }
 
   /**
@@ -2872,8 +2889,13 @@ class Editor extends EventEmitter {
    *                 Will be null for loading and error messages.
    * @param {boolean} options.saveTransactionToHistory
    *                 This determines if the transaction for this specific text change should be added to the undo/redo history.
+   * @param {string} options.mode
+   *                 This is the language type which determines the syntax highlighting to apply to the text content
    */
-  async setText(value, { documentId, saveTransactionToHistory = true } = {}) {
+  async setText(
+    value,
+    { documentId, saveTransactionToHistory = true, mode } = {}
+  ) {
     const cm = editors.get(this);
     const isWasm = typeof value !== "string" && "binary" in value;
 
@@ -2913,7 +2935,10 @@ class Editor extends EventEmitter {
     }
 
     if (this.config.cm6) {
-      if (cm.state.doc.toString() == value) {
+      if (
+        this.#currentDocumentId == documentId &&
+        cm.state.doc.toString() == value
+      ) {
         return;
       }
 
@@ -2928,7 +2953,19 @@ class Editor extends EventEmitter {
         annotations: [Transaction.addToHistory.of(saveTransactionToHistory)],
       });
 
-      const effects = [];
+      // The language has to be reconfigured in a separate dispatch, once the view
+      // holds the new document, as marker decorations get rebuilt from the view's
+      // viewport for any non marker effect.
+      const editorEffects = [];
+      if (mode) {
+        // Fallback to using js syntax highlighting if there is none found
+        const languageMode =
+          this.#languageModes.get(mode) ??
+          this.#languageModes.get(Editor.modes.javascript);
+        editorEffects.push(
+          this.#compartments.languageCompartment.reconfigure([languageMode])
+        );
+      }
       if (this.config?.lineNumbers) {
         const lineNumbersConfig = {
           domEventHandlers: this.#gutterDOMEventHandlers,
@@ -2936,7 +2973,7 @@ class Editor extends EventEmitter {
         if (isWasm) {
           lineNumbersConfig.formatNumber = this.getWasmLineNumberFormatter();
         }
-        effects.push(
+        editorEffects.push(
           this.#compartments.lineNumberCompartment.reconfigure(
             this.config.lineNumbers ? lineNumbers(lineNumbersConfig) : []
           )
@@ -2949,11 +2986,11 @@ class Editor extends EventEmitter {
       // is the exact document it was saved on.
       const scrollSnapshot = this.#scrollSnapshots.get(documentId);
 
-      effects.push(
+      editorEffects.push(
         scrollSnapshot ? scrollSnapshot : EditorView.scrollIntoView(0)
       );
 
-      await cm.dispatch({ effects });
+      await cm.dispatch({ effects: editorEffects });
 
       if (this.currentDocumentId) {
         // If there is no scroll snapshot explicitly cache the snapshot set as no scroll

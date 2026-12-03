@@ -144,8 +144,7 @@
     fill-opacity: var(--toolbarbutton-opacity-disabled);
   }
 
-  > .toolbarbutton-icon,
-  > .toolbarbutton-badge-stack > .toolbarbutton-icon {
+  .toolbarbutton-icon-image {
     width: var(--icon-size-small);
   }
 }
@@ -541,8 +540,10 @@ toolbarbutton.bookmark-item:not(.subviewbutton) {
 }
 
 .bookmark-item > .toolbarbutton-icon {
-  width: var(--icon-size-small);
-  height: var(--icon-size-small);
+  > .toolbarbutton-icon-image {
+    width: var(--icon-size-small);
+    height: var(--icon-size-small);
+  }
 
   #PlacesToolbarItems > & {
     margin-inline-end: 0;
@@ -742,9 +743,13 @@ toolbar[keyNav]:not([collapsed], [customizing]) toolbartabstop,
   gap: var(--smartwindow-ask-btn-text-icon-gap);
   height: var(--size-item-medium);
   padding-inline: var(--smartwindow-ask-btn-inner-padding-inline);
-  --toolbarbutton-outline-color-hover: none;
-  --toolbarbutton-background-color-hover: transparent;
-  --toolbarbutton-background-color-active: transparent;
+  @media not (prefers-contrast) {
+    --toolbarbutton-outline-color-hover: none;
+  }
+  @media not (forced-colors) {
+    --toolbarbutton-background-color-hover: transparent;
+    --toolbarbutton-background-color-active: transparent;
+  }
   --toolbarbutton-border-radius: 0;
   --toolbarbutton-padding-outer: var(--toolbarbutton-padding-inner);
 
@@ -828,17 +833,7 @@ toolbar[keyNav]:not([collapsed], [customizing]) toolbartabstop,
 
 /* Smart Window auto tab grouping button */
 #smartwindow-group-tabs-button {
-  align-items: center;
   -moz-user-focus: normal;
-  align-self: center;
-
-  &:focus-visible {
-    outline: var(--focus-outline);
-
-    > .toolbarbutton-icon {
-      outline: none;
-    }
-  }
 
   & > .toolbarbutton-icon {
     -moz-context-properties: fill, fill-opacity;

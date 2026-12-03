@@ -186,6 +186,7 @@
                 xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
                 id="browser"
                 type="content"
+                usercontextid="0"
                 disablehistory="true"
                 disableglobalhistory="true"
                 remote="true"
@@ -200,6 +201,7 @@
                 xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
                 id="portal-browser"
                 type="content"
+                usercontextid="1"
                 disablehistory="true"
                 disableglobalhistory="true"
                 maychangeremoteness="true"
@@ -307,6 +309,12 @@
           <moz-message-bar
             class="felt-error-sdr-token-unlock-failed is-hidden"
             data-l10n-id="felt-error-sdr-token-unlock-failed"
+            type="error"
+            dismissable="true"
+          ></moz-message-bar>
+          <moz-message-bar
+            class="felt-error-invalid-login-source is-hidden"
+            data-l10n-id="felt-error-invalid-login-source"
             type="error"
             dismissable="true"
           ></moz-message-bar>

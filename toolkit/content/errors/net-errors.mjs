@@ -224,6 +224,28 @@ export const NET_ERRORS = [
     hasNoUserFix: false,
   },
   {
+    id: "httpAuthSchemeDisabled",
+    errorCode: "NS_ERROR_HTTP_AUTH_SCHEME_DISABLED",
+    category: "net",
+    bodyTitleL10nId: "neterror-http-auth-scheme-disabled-title",
+    introContent: {
+      dataL10nId: "fp-neterror-http-auth-scheme-disabled-intro",
+      dataL10nArgs: { hostname: null },
+    },
+    descriptionParts: [
+      { tag: "li", dataL10nId: "neterror-http-auth-scheme-disabled" },
+    ],
+    buttons: {
+      showTryAgain: false,
+      showGoBack: true,
+    },
+    customNetError: {
+      titleL10nId: "neterror-http-auth-scheme-disabled-title",
+      whatCanYouDoItems: ["neterror-http-auth-scheme-disabled"],
+    },
+    hasNoUserFix: true,
+  },
+  {
     id: "nssBadCert",
     errorCode: "nssBadCert",
     category: "cert",
@@ -904,13 +926,15 @@ export const NET_ERRORS = [
     id: "vpnFailure",
     errorCode: "vpnFailure",
     category: "net",
-    bodyTitleL10nId: "proxyConnectFailure-title",
+    bodyTitleL10nId: "fp-neterror-vpn-error-title",
     introContent: {
-      dataL10nId: "fp-neterror-vpn-error-description",
+      dataL10nId: "fp-neterror-vpn-error-description-1",
+      dataL10nArgs: { hostname: null },
     },
 
     buttons: {
       showTryAgain: true,
+      showContinueWithoutVPN: true,
     },
     customNetError: {
       titleL10nId: "fp-neterror-vpn-error-title",

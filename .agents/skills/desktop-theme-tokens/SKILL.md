@@ -3,13 +3,13 @@ name: desktop-theme-tokens
 description: Design tokens and CSS variables - picking one for a hard-coded value, *.tokens.json edits, Nova/Figma overrides, buildtokens, value-neutral diffs; one undefined or ineffective on a surface; finding the revision that changed a token's value; a Firefox::Theme or Toolkit::Themes bug, even when the report already names the rule or token.
 allowed-tools:
   - Bash(./mach theme resolve-token:*)
-  - Bash(./mach python --virtualenv wpt .claude/skills/desktop-theme-probing/scripts/firefox-probe.py:*)
-  - Bash(./mach python --virtualenv wpt .agents/skills/desktop-theme-probing/scripts/firefox-probe.py:*)
+  - Bash(./mach python --virtualenv desktop-theme .claude/skills/desktop-probing/scripts/firefox-probe.py:*)
+  - Bash(./mach python --virtualenv desktop-theme .agents/skills/desktop-probing/scripts/firefox-probe.py:*)
 ---
 
 # Verify a design-token change
 
-**Resolve, don't read.** Instruments and displays: load `desktop-theme-probing`
+**Resolve, don't read.** Instruments and displays: load `desktop-probing`
 before the first live launch (a `./mach theme resolve-token` run is not one); it defines
 the host's and the target's platform file that this skill's references cite by
 section.
@@ -26,11 +26,13 @@ change touches a `(forced-colors)` or `(prefers-contrast)` layer,
 `toolkit/themes/shared/design-system/docs/README.design-tokens.stories.md`.
 They're kept up to date with how different parts of the code base interact in
 non-obvious ways; they may differ from what you remember. Before adding,
-renaming or removing a variable, read css_guidelines "Using CSS variables" and
-"Adding new variables".** This skill builds on them and does not repeat them.
+renaming or removing a variable, or reviewing a diff that does, read
+css_guidelines "Using CSS variables" and "Adding new variables".** This skill
+builds on them and does not repeat them.
 
-**Before editing a token, read the README's "JSON format deep dive"** (where the
-generator reads and writes, and where it writes a token's `comment`).
+**Before editing a token, or reviewing a token edit, read the README's "JSON
+format deep dive"** (where the generator reads and writes, and where it writes a
+token's `comment`).
 
 The generated sheets live in `toolkit/themes/shared/design-system/dist/` and
 beside the code they style. A hand edit to a generated sheet
@@ -78,6 +80,8 @@ no build:
 
 Both sides of a *diff* have to be generated output, so run `./mach buildtokens`
 first; an unbuilt `*.tokens.json` edit diffs empty and reads as value-neutral.
+The script reads the working tree, so in a review it reflects the patch only
+once the patch is applied.
 Apart from `--declared`, which reads the files it is given, the script reads
 only the three `dist/` sheets: a component
 `*.tokens.css`, New Tab's `_tokens.scss` and a hand-written redefinition
@@ -212,14 +216,14 @@ manifest: under `browser/themes/addons/`
 for a theme built from the tree, and to the theme's author for one hosted on
 addons.mozilla.org.
 
-**A redefinition of a token name outranks the whole generated stack,
-forced-colors values included.** On the element the token sheet declares on
-(`:root`, or a component's `:host`), an unlayered redefinition beats every
-layer. On a descendant element a redefinition wins in any layer, because a
-declaration on the element beats the value it inherits, so wrapping it in a
-layer fixes nothing. When a surface misbehaves under one condition only (e.g.
-forced colors, prefers-contrast, Nova, the in-app theme) or a token change has
-no effect there, grep the surface's sheets for a redefinition before suspecting
+**A redefinition of a token name outranks the whole generated stack.** On the
+element the token sheet declares on (`:root`, or a component's `:host`), an
+unlayered redefinition beats every layer. On a descendant element a
+redefinition wins in any layer, because a declaration on the element beats the
+value it inherits, so wrapping it in a layer fixes nothing. When a surface
+misbehaves under one condition only (e.g. forced colors, prefers-contrast, Nova,
+the in-app theme) or a token change has no effect there, grep the surface's
+sheets for a redefinition before suspecting
 the token, and for every name in its `var()` chain in that layer
 (`./mach theme resolve-token --name`): a redefinition of a base token on the root reaches
 every token that references it there, including a reference only one layer
@@ -227,7 +231,7 @@ makes. Prove it at the live document by finding the rule, not by toggling a
 class on the root, which can switch a whole layered token set: remove the
 property from the unlayered rule alone and re-read, and if the value snaps to
 the layered one, the redefinition is the defect. §7 "Find the layer a
-declaration sits in" in `desktop-theme-probing`'s `references/probe-recipes.md`
+declaration sits in" in `desktop-probing`'s `references/probe-recipes.md`
 has the probe that finds the rule and its layer.
 
 ## 4. Where a token's value belongs
@@ -243,13 +247,14 @@ changes every surface. The rule covers design tokens (§2's `isDesignToken`
 check); a sheet-local custom property is not one, whatever its casing suggests.
 In review, ask for this move before discussing the override's media query or
 comment. Under a condition with no key (e.g. a `-moz-platform` or other
-platform media feature, a `[uidensity]` attribute), or one that combines a keyless
-condition with a keyed one, the value stays in the consumer sheet; scope it with
-the token layer's own conditions, plus `prefers-contrast` and `forced-colors`
-where that layer has them as separate layers, so the unlayered rule does not
-outrank the accessibility values. Judge the reverse patch, which adds tokens and
-new consumer rules for them, by `desktop-theme-colors` §4's pairing by state and
-by selector. Before writing a high-contrast value into a token's JSON, read §1
+platform media feature, a `[uidensity]` attribute), or one that combines a
+keyless condition with a keyed one, the value stays in the consumer sheet;
+scope it with the token layer's own conditions. The
+`no-unguarded-high-contrast-token-overrides` stylelint rule reports an override
+that also needs a high-contrast guard, and names the guard. Judge the reverse
+patch, which adds tokens and new consumer rules for them, by
+`desktop-theme-colors` §4's pairing by state and by selector. Before writing a
+high-contrast value into a token's JSON, read §1
 "Writing a high-contrast value into the token's JSON" in
 [`references/token-layers.md`](references/token-layers.md).
 
@@ -367,9 +372,14 @@ When a rebase conflicts only in generated files, resolve the source
 `git add` what it wrote and continue; never hand-merge the generated files.
 Build with `./mach buildtokens`, never `npm run build`, which skips the
 `build-figma-nova` step that rewrites the `*.nova.tokens.json` files. Before
-submitting, also run the CI check (`node tests/try-runner.js` from
-`toolkit/themes/shared/design-system/`); it does not cover Nova pruning, so it
-does not replace the fixed-point check (README "Testing").
+submitting, also run the CI checks: `node tests/try-runner.js` from
+`toolkit/themes/shared/design-system/`, and `./mach python-test --subsuite
+desktop-theme`, which fails on a token in `tokens-shared.css`,
+`tokens-platform.css`, `tokens-brand.css` or a component `*.tokens.css` that,
+in any environment with Nova on, puts a CSS-wide keyword inside a function such
+as `light-dark()`, references an undeclared token without a fallback, forms a
+cycle or exceeds the depth limit. Neither covers Nova pruning, so they do not
+replace the fixed-point check (README "Testing").
 
 Before accepting or writing a `nova` or `ignoreFigma` key, read §1 "A `nova`
 block replaces Figma's Nova values for its token" in
@@ -437,7 +447,7 @@ shadowing the objdir copy; New Tab's docs,
 how to find and clear one.
 
 For a live pre-patch baseline, revert the paths by hand as
-`desktop-theme-probing` §6 "Leave the tree clean" describes, to the commit §2
+`desktop-probing` §6 "Leave the tree clean" describes, to the commit §2
 "Diff resolved values, not diff lines" names; `./mach theme resolve-token --before` needs
 no baseline in the tree. Never `git stash` in a shared checkout. If you must
 detach, verify the branch ref and a clean tree afterwards.

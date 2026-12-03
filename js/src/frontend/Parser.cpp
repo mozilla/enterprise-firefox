@@ -82,7 +82,6 @@ namespace js::frontend {
 using DeclaredNamePtr = ParseContext::Scope::DeclaredNamePtr;
 using AddDeclaredNamePtr = ParseContext::Scope::AddDeclaredNamePtr;
 using BindingIter = ParseContext::Scope::BindingIter;
-using UsedNamePtr = UsedNameTracker::UsedNameMap::Ptr;
 
 using ParserBindingNameVector = Vector<ParserBindingName, 6>;
 
@@ -118,8 +117,27 @@ static bool GetInlinableNumber(ParseNode* node, double* initialValue) {
   return true;
 }
 
+// FunctionScriptEmitter::prepareForParameters() emits inlined fields before the
+// body scopes are entered, so only the function scope can hide the class name.
+static bool ConstructorDeclaresName(FunctionBox* ctorbox,
+                                    TaggedParserAtomIndex name) {
+  auto* data = ctorbox->functionScopeBindings();
+  if (!data) {
+    return false;
+  }
+  for (const auto& binding : GetScopeDataTrailingNames(data)) {
+    if (binding.name() == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static bool GetInlinableValue(ParseNode* node, InlinedFieldValueKind* kind,
-                              double* initialValue) {
+                              double* initialValue,
+                              TaggedParserAtomIndex className,
+                              TaggedParserAtomIndex* staticMember,
+                              bool* staticMemberIsPrivate) {
   switch (node->getKind()) {
     case ParseNodeKind::TrueExpr:
       *kind = InlinedFieldValueKind::True;
@@ -139,6 +157,30 @@ static bool GetInlinableValue(ParseNode* node, InlinedFieldValueKind* kind,
     case ParseNodeKind::ObjectExpr:
       *kind = InlinedFieldValueKind::EmptyObject;
       return node->as<ListNode>().empty();
+    case ParseNodeKind::DotExpr: {
+      auto& access = node->as<PropertyAccess>();
+      if (!className || !access.expression().isKind(ParseNodeKind::Name) ||
+          access.expression().as<NameNode>().name() != className) {
+        return false;
+      }
+
+      *kind = InlinedFieldValueKind::StaticRead;
+      *staticMember = access.name();
+      *staticMemberIsPrivate = false;
+      return true;
+    }
+    case ParseNodeKind::PrivateMemberExpr: {
+      auto& access = node->as<PrivateMemberAccess>();
+      if (!className || !access.expression().isKind(ParseNodeKind::Name) ||
+          access.expression().as<NameNode>().name() != className) {
+        return false;
+      }
+
+      *kind = InlinedFieldValueKind::StaticRead;
+      *staticMember = access.privateName().name();
+      *staticMemberIsPrivate = true;
+      return true;
+    }
     default:
       *kind = InlinedFieldValueKind::Number;
       return GetInlinableNumber(node, initialValue);
@@ -968,17 +1010,16 @@ bool PerHandlerParser<ParseHandler>::
   uint32_t slotCount = 0;
   for (BindingIter bi = scope.bindings(pc_); bi; bi++) {
     bool closedOver = false;
-    if (UsedNamePtr p = usedNames_.lookup(bi.name())) {
-      p->value().noteBoundInScope(scriptId, scopeId, &closedOver);
-      if (closedOver) {
-        bi.setClosedOver();
+    usedNames_.noteBindingInScope(bi.name(), scriptId, scopeId, &closedOver);
 
-        if constexpr (isSyntaxParser) {
-          if (!pc_->closedOverBindingsForLazy().append(
-                  TrivialTaggedParserAtomIndex::from(bi.name()))) {
-            ReportOutOfMemory(fc_);
-            return false;
-          }
+    if (closedOver) {
+      bi.setClosedOver();
+
+      if constexpr (isSyntaxParser) {
+        if (!pc_->closedOverBindingsForLazy().append(
+                TrivialTaggedParserAtomIndex::from(bi.name()))) {
+          ReportOutOfMemory(fc_);
+          return false;
         }
       }
     }
@@ -7782,7 +7823,7 @@ bool GeneralParser<ParseHandler, Unit>::classMember(
     FunctionNodeType initializer;
     MOZ_TRY_VAR_OR_RETURN(
         initializer,
-        fieldInitializerOpt(propNamePos, propName, propAtom,
+        fieldInitializerOpt(propNamePos, propName, propAtom, className,
                             classInitializedMembers, isStatic, hasHeritage),
         false);
 
@@ -8052,19 +8093,34 @@ bool GeneralParser<ParseHandler, Unit>::finishClassConstructor(
     mozilla::Span<const InlinedField> inlinedFields;
     if (!hasPrivateBrand && !hasInstanceDecorators &&
         hasHeritage == HasHeritage::No && ctorbox->emitBytecode &&
-        classInitializedMembers.hasOnlyInlinableFields &&
         !classInitializedMembers.inlinableFields.empty()) {
       const auto& fields = classInitializedMembers.inlinableFields;
-      MOZ_ASSERT(fields.length() == classInitializedMembers.instanceFields);
-      InlinedField* copy =
-          this->alloc_.template newArrayUninitialized<InlinedField>(
-              fields.length());
-      if (!copy) {
-        js::ReportOutOfMemory(fc_);
-        return false;
+      MOZ_ASSERT(fields.length() <= classInitializedMembers.instanceFields);
+
+      // A constructor binding with the same name as the class would hide the
+      // class from a static read, so stop before the first one. Inlined
+      // fields must stay a prefix: .initializers is indexed by skipping them.
+      size_t numInlined = fields.length();
+      if (ConstructorDeclaresName(ctorbox, className)) {
+        for (size_t i = 0; i < fields.length(); i++) {
+          if (fields[i].valueKind == InlinedFieldValueKind::StaticRead) {
+            numInlined = i;
+            break;
+          }
+        }
       }
-      std::copy(fields.begin(), fields.end(), copy);
-      inlinedFields = mozilla::Span(copy, fields.length());
+
+      if (numInlined > 0) {
+        InlinedField* copy =
+            this->alloc_.template newArrayUninitialized<InlinedField>(
+                numInlined);
+        if (!copy) {
+          js::ReportOutOfMemory(fc_);
+          return false;
+        }
+        std::copy(fields.begin(), fields.begin() + numInlined, copy);
+        inlinedFields = mozilla::Span(copy, numInlined);
+      }
     }
     MemberInitializers initializers(
         hasPrivateBrand,
@@ -8718,6 +8774,7 @@ template <class ParseHandler, typename Unit>
 typename ParseHandler::FunctionNodeResult
 GeneralParser<ParseHandler, Unit>::fieldInitializerOpt(
     TokenPos propNamePos, Node propName, TaggedParserAtomIndex propAtom,
+    TaggedParserAtomIndex className,
     ClassInitializedMembers& classInitializedMembers, bool isStatic,
     HasHeritage hasHeritage) {
   if (!abortIfSyntaxParser()) {
@@ -8781,7 +8838,7 @@ GeneralParser<ParseHandler, Unit>::fieldInitializerOpt(
   }
 
   if constexpr (!std::is_same_v<ParseHandler, SyntaxParseHandler>) {
-    if (!isStatic && classInitializedMembers.hasOnlyInlinableFields &&
+    if (!isStatic && classInitializedMembers.inlinedPrefixOpen &&
         JS::Prefs::experimental_inline_simple_field_initializers()) {
       // Computed names (`[expr] = 0;`) leave propAtom null. Index-like names
       // need different bytecode than a plain InitProp.
@@ -8792,20 +8849,25 @@ GeneralParser<ParseHandler, Unit>::fieldInitializerOpt(
 
       InlinedFieldValueKind valueKind;
       double literalValue = 0;
+      TaggedParserAtomIndex staticMember;
+      bool staticMemberIsPrivate = false;
       bool isInlinableValue =
-          GetInlinableValue(initializerExpr, &valueKind, &literalValue);
+          GetInlinableValue(initializerExpr, &valueKind, &literalValue,
+                            className, &staticMember, &staticMemberIsPrivate);
       bool hasMaxInlinedFields =
           classInitializedMembers.inlinableFields.length() >=
           MemberInitializers::MaxInlinedFields;
       if (isPlainName && isInlinableValue && !hasMaxInlinedFields) {
         if (!classInitializedMembers.inlinableFields.append(
-                InlinedField{propAtom, isPrivate, valueKind, literalValue})) {
+                InlinedField{propAtom, isPrivate, valueKind, literalValue,
+                             staticMember, staticMemberIsPrivate})) {
           js::ReportOutOfMemory(fc_);
           return errorResult();
         }
       } else {
-        classInitializedMembers.hasOnlyInlinableFields = false;
-        classInitializedMembers.inlinableFields.clearAndFree();
+        // Every field is parsed into its own initializer function, so this
+        // field and the ones after it can run through .initializers.
+        classInitializedMembers.inlinedPrefixOpen = false;
       }
     }
   }

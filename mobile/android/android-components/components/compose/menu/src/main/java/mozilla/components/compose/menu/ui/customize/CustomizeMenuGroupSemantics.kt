@@ -8,12 +8,12 @@ import android.icu.text.ListFormatter
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.text.intl.Locale
 import mozilla.components.compose.base.text.value
 import mozilla.components.compose.menu.R
 import mozilla.components.compose.menu.data.MenuItemsGroup
@@ -28,12 +28,14 @@ import mozilla.components.compose.menu.ui.displayedInGrid
  * @param groups The groups of the screen, as last saved.
  * @param onMove Called with the groups as moved by one of the custom actions, to save them, and what to tell the user
  *   about the move.
+ * @param onEdit Called by the custom action editing the items of the group, or `null` to not offer it.
  */
 @Composable
 internal fun Modifier.customizeMenuGroupSemantics(
     group: MenuItemsGroup,
     groups: CustomizeMenuGroups,
     onMove: (movedGroups: CustomizeMenuGroups, announcement: String) -> Unit,
+    onEdit: (() -> Unit)? = null,
 ): Modifier {
     val itemNames = group.itemNames()
     val groupName = group.name?.value
@@ -48,15 +50,24 @@ internal fun Modifier.customizeMenuGroupSemantics(
         } else {
             stringResource(R.string.mozac_menu_customize_shown_section, label, shownIndex + 1, shownCount)
         }
+    val editLabel = stringResource(R.string.mozac_menu_customize_edit_items)
     val actions =
         customizeMenuSectionActions(group, groups).mapNotNull { action ->
-            action.movedGroups?.let {
+            action.result?.let {
                 CustomAccessibilityAction(action.label) {
                     onMove(it, action.announcement)
                     true
                 }
             }
-        }
+        } +
+            listOfNotNull(
+                onEdit?.let {
+                    CustomAccessibilityAction(editLabel) {
+                        it()
+                        true
+                    }
+                }
+            )
     return this.clearAndSetSemantics {
         contentDescription = description
         if (actions.isNotEmpty()) customActions = actions
@@ -71,7 +82,10 @@ internal fun MenuItemsGroup.itemNames(): String {
             is MenuItemsGroup.Grid -> items.displayedInGrid()
             is MenuItemsGroup.Row -> items
         }
-    return formatList(namedItems.map { (it.contentDescription ?: it.title.text).value }, Locale.current.platformLocale)
+    return formatList(
+        namedItems.map { (it.contentDescription ?: it.title.text).value },
+        LocalLocale.current.platformLocale,
+    )
 }
 
 /** The [names] as a list in the [locale], in its narrow style (without "and" in English) from API 33 on. */

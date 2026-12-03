@@ -1483,7 +1483,7 @@ static void Deallocate(BaseCompiler* bc, RegI32 rv, const Temps& temps) {
   bc->maybeFree(temps.t2);
 }
 
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 using Temps = Nothing;
 
@@ -1699,7 +1699,7 @@ static void Deallocate(BaseCompiler* bc, AtomicOp op, RegI64 rv, RegI64 temp) {
   MOZ_ASSERT(temp.isInvalid());
 }
 
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 static void PopAndAllocate(BaseCompiler*, AtomicOp, RegI64*, RegI64*, RegI64*) {
 }
@@ -1944,7 +1944,7 @@ static void Deallocate(BaseCompiler* bc, RegI32 rv, const Temps& temps) {
   bc->maybeFree(temps.t2);
 }
 
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 using Temps = Nothing;
 
@@ -2080,7 +2080,7 @@ static void Deallocate(BaseCompiler* bc, RegI64 rd, RegI64 rv) {
   bc->freeI64(rv);
   bc->maybeFree(rd);
 }
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 static void PopAndAllocate(BaseCompiler*, RegI64*, RegI64*) {}
 static void Deallocate(BaseCompiler*, RegI64, RegI64) {}
@@ -2356,7 +2356,7 @@ static void Deallocate(BaseCompiler* bc, RegI32 rexpect, RegI32 rnew,
   bc->maybeFree(temps.t2);
 }
 
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 using Temps = Nothing;
 
@@ -2597,7 +2597,7 @@ static void Deallocate(BaseCompiler* bc, RegI64 rexpect, RegI64 rnew) {
   bc->freeI64(rnew);
 }
 
-#elif defined(JS_CODEGEN_NONE) || defined(JS_CODEGEN_WASM32)
+#elif defined(JS_CODEGEN_NONE)
 
 template <typename RegAddressType>
 static void PopAndAllocate(BaseCompiler* bc, RegI64* rexpect, RegI64* rnew,
@@ -2732,7 +2732,7 @@ bool BaseCompiler::atomicNotify(MemoryAccessDesc* access) {
 //
 // Bulk memory.
 
-void BaseCompiler::memCopyInlineM32() {
+bool BaseCompiler::memCopyInlineM32() {
   MOZ_ASSERT(MaxInlineMemoryCopyLength != 0);
 
   // This function assumes a memory index of zero
@@ -2747,22 +2747,34 @@ void BaseCompiler::memCopyInlineM32() {
 
   // Compute the number of copies of each width we will need to do
   size_t remainder = length;
+  // Each copy will push the result onto the stack, so keep track of it
+  size_t numPushes = 0;
 #ifdef ENABLE_JIT_SIMD
   size_t numCopies16 = 0;
   if (MacroAssembler::SupportsFastUnalignedFPAccesses()) {
     numCopies16 = remainder / sizeof(V128);
+    numPushes += numCopies16;
     remainder %= sizeof(V128);
   }
 #endif
 #ifdef JS_64BIT
   size_t numCopies8 = remainder / sizeof(uint64_t);
+  numPushes += numCopies8;
   remainder %= sizeof(uint64_t);
 #endif
   size_t numCopies4 = remainder / sizeof(uint32_t);
+  numPushes += numCopies4;
   remainder %= sizeof(uint32_t);
   size_t numCopies2 = remainder / sizeof(uint16_t);
+  numPushes += numCopies2;
   remainder %= sizeof(uint16_t);
   size_t numCopies1 = remainder;
+  numPushes += numCopies1;
+
+  // A transient address slot is needed for the address.
+  if (!stk_.reserve(stk_.length() + numPushes + 1)) {
+    return false;
+  }
 
   // Load all source bytes onto the value stack from low to high using the
   // widest transfer width we can for the system. We will trap without writing
@@ -2947,6 +2959,8 @@ void BaseCompiler::memCopyInlineM32() {
 
   freeI32(dest);
   freeI32(src);
+
+  return true;
 }
 
 void BaseCompiler::memFillInlineM32() {

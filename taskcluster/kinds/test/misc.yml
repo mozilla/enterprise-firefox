@@ -74,20 +74,11 @@ test-verify: &test-verify
     allow-software-gl-layers: false
     variants:
         - no-fission
-        - geckoview-isolated-process+no-fission
+        - geckoview-isolated-process
     run-on-projects:
         by-variant:
-            no-fission:
-                by-test-platform:
-                    # do not run on ccov or asan or shippable or wayland
-                    .*-ccov.*: []
-                    .*-asan.*: []
-                    .*-shippable.*: []
-                    .*-wayland.*: []
-                    # do not run on mozilla-central, beta or release: usually just confirms earlier results
-                    android.*: ['integration']
-                    default: []
-            geckoview-isolated-process+no-fission:
+            no-fission: []
+            geckoview-isolated-process:
                 by-test-platform:
                     # do not run on mozilla-central, beta or release: usually just confirms earlier results
                     android.*/debug: ['integration']
@@ -100,7 +91,6 @@ test-verify: &test-verify
                     .*-shippable.*: []
                     .*-wayland.*: []
                     # do not run on mozilla-central, beta or release: usually just confirms earlier results
-                    android.*: []
                     default: ['integration']
     built-projects-only: true
     target:
@@ -170,7 +160,7 @@ test-verify: &test-verify
             - tr8ns.T.esen.model
             - tr8ns.T.esen.vocab
 
-# Runs on the projects test-verify runs on, to be in the set `mach try` offers,
+# Runs on the projects test-verify runs on, to be in the set `mach try --full` offers,
 # and is dropped outside of try by set_test_verify_path_chunks.
 test-verify-path:
     <<: *test-verify

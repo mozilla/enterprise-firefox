@@ -11,6 +11,7 @@ LOCAL_INCLUDES += [
     "!/xpcom/components",
     "/dom/media/driftcontrol",
     "/dom/media/mediasink",
+    "/dom/media/platforms/android",
     "/dom/media/systemservices",
     "/dom/media/webrtc",
     "/dom/media/webrtc/common",
@@ -56,6 +57,7 @@ UNIFIED_SOURCES += [
     "TestDeviceInputTrack.cpp",
     "TestDriftCompensation.cpp",
     "TestFFmpegDecodeStats.cpp",
+    "TestFFmpegVideoUtils.cpp",
     "TestGMPUtils.cpp",
     "TestGMPVideoEncodedFrame.cpp",
     "TestGMPVideoi420Frame.cpp",
@@ -131,6 +133,7 @@ if CONFIG["MOZ_WEBRTC"]:
         "TestCamerasParent.cpp",
         "TestH264FmtpParser.cpp",
         "TestRTCStatsTimestampMaker.cpp",
+        "TestVideoStreamFactory.cpp",
         "TestWebrtcCodecFactory.cpp",
         "TestWebrtcTaskQueueWrapper.cpp",
     ]
@@ -166,6 +169,15 @@ if CONFIG["OS_TARGET"] == "WINNT":
     SOURCES += [
         "TestWMFDeadlock.cpp",
         "TestWMFEncoderModule.cpp",
+    ]
+
+if CONFIG["MOZ_WMF_CDM"]:
+    LOCAL_INCLUDES += [
+        "/dom/media/ipc",
+    ]
+    # Not in UNIFIED_SOURCES, for the same <windows.h> reason as above.
+    SOURCES += [
+        "TestMFCDMStorage.cpp",
     ]
 
 if CONFIG["MOZ_WEBRTC"] and CONFIG["OS_TARGET"] != "Android":
@@ -251,6 +263,7 @@ LOCAL_INCLUDES += [
     "/dom/media/webm",
     "/dom/media/webrtc",
     "/gfx/2d/",
+    "/media/ffvpx",
     "/security/certverifier",
 ]
 

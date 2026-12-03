@@ -948,11 +948,13 @@ if (AppConstants.MOZ_ENTERPRISE && Services.felt?.isFeltUI()) {
     safeForUntrustedWebProcess: true,
   };
 
+  // Parent process only. Content goes through FeltWindowParent.
   JSPROCESSACTORS.FeltProcess = {
     parent: {
       esModuleURI: "chrome://felt/content/FeltProcessParent.sys.mjs",
     },
-    safeForUntrustedWebProcess: true,
+    includeParent: true,
+    remoteTypes: ["parent"],
   };
 }
 

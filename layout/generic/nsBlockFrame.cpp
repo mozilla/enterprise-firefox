@@ -1001,10 +1001,6 @@ nscoord nsBlockFrame::PrefISize(const IntrinsicSizeInput& aInput) {
 }
 
 nsRect nsBlockFrame::ComputeTightBounds(DrawTarget* aDrawTarget) const {
-  // be conservative
-  if (Style()->HasTextDecorationLines()) {
-    return InkOverflowRect();
-  }
   return ComputeSimpleTightBounds(aDrawTarget);
 }
 
@@ -1151,10 +1147,7 @@ static SetsLineClamp IsLineClampStyle(const nsStyleDisplay* aStyleDisplay) {
   return SetsLineClamp::YesLegacy;
 }
 
-static bool IsLineClampRoot(const nsBlockFrame* aFrame) {
-  if (!aFrame->HasAnyStateBits(NS_BLOCK_BFC)) {
-    return false;
-  }
+static bool IsLineClampStyleAndFrame(const nsBlockFrame* aFrame) {
   const auto setsLineClamp = IsLineClampStyle(aFrame->StyleDisplay());
   if (setsLineClamp != SetsLineClamp::YesLegacy) {
     return setsLineClamp == SetsLineClamp::Yes;
@@ -1181,6 +1174,11 @@ static bool IsLineClampRoot(const nsBlockFrame* aFrame) {
     return aFrame->StyleDisplay()->mOriginalDisplay;
   }();
   return origDisplay.Inside() == StyleDisplayInside::WebkitBox;
+}
+
+static bool IsLineClampRoot(const nsBlockFrame* aFrame) {
+  return aFrame->HasAnyStateBits(NS_BLOCK_BFC) &&
+         IsLineClampStyleAndFrame(aFrame);
 }
 
 const mozilla::StyleBlockEllipsis* nsBlockFrame::GetLineClampBlockEllipsis()
@@ -1312,6 +1310,12 @@ class MOZ_RAII LineClampLineIterator {
                "Tried getting descendants' block end margins before entering a "
                "descendant.");
     return GetBEndMargins() - mMarginsUntilLastFrame;
+  }
+  nscoord GetOffsetBetweenGivenFrames() const {
+    MOZ_ASSERT(mEnteredLastFrameToExit,
+               "Tried getting offset between aFrame and aLastFrameToExit "
+               "before reaching aLastFrameToExit.");
+    return mOffsetBetweenFrames;
   }
 
   Boundary GetPreviousBoundary() const {
@@ -1502,7 +1506,7 @@ class MOZ_RAII LineClampLineIterator {
           // Both BStart, and BEnd border and padding contribute to this block's
           // BSize. BStart border and padding are included in a line's BEnd.
           mCurrentFrameOffset.mCurrentBlockBStart +=
-              child->BStart(mCurrentFrameOffset.mFrame->GetSize());
+              child->BStart(blockLine->mContainerSize);
           mCurrentFrameOffset.mAccumulatedBEndBP +=
               child->GetLogicalUsedBorderAndPadding(mWm).BEnd(mWm);
 
@@ -1519,6 +1523,7 @@ class MOZ_RAII LineClampLineIterator {
                 mCurrentFrameOffset.mCollapsedMargins +
                 mCurrentFrameOffset.mCurrentCollapsingMargin.Get();
             mBPUntilLastFrame = mCurrentFrameOffset.mAccumulatedBEndBP;
+            mOffsetBetweenFrames = mCurrentFrameOffset.mCurrentBlockBStart;
           }
 
           mCurrentFrameOffset.mCurrentLine = child->LinesBegin();
@@ -1569,6 +1574,9 @@ class MOZ_RAII LineClampLineIterator {
 
   // Same as above but for block end border and padding.
   nscoord mBPUntilLastFrame;
+
+  // Block offset between aFrame and aLastFrameToExit
+  nscoord mOffsetBetweenFrames = 0;
 
   // Collection of values that are used to determine where we are in the frame
   // tree, and calculate BSize.
@@ -2659,12 +2667,6 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampAutoTarget(
   nscoord rootMaxBSize = aLineClampRoot->GetLineClampRootMaxHeight().value();
   nscoord thisMinBSize = aReflowInput.ComputedMinBSize();
 
-  // This is currently not ready for BlockDir::RL, since that requires us to
-  // check the right side offset (which may change in this reflow)
-  nscoord bOffsetToRoot = wm.GetBlockDir() == WritingMode::BlockDir::TB
-                              ? GetOffsetTo(aLineClampRoot).Y()
-                              : GetOffsetTo(aLineClampRoot).X();
-
   nsBlockFrame* prevFrame = nullptr;
   LineClampLineIterator iter(aLineClampRoot, this, Some(rootMaxBSize));
 
@@ -2678,7 +2680,8 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampAutoTarget(
       // When the first line doesn't fit, clamp out the whole container.
       return Some(LineClampTarget{nullptr, nullptr, 0});
     }
-    const nscoord clampedBSize = boundary.mBEnd - bOffsetToRoot;
+    const nscoord clampedBSize =
+        boundary.mBEnd - iter.GetOffsetBetweenGivenFrames();
     return Some(LineClampTarget{boundary.mFrame, boundary.mLine, clampedBSize});
   };
 
@@ -2768,17 +2771,11 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampNumberedTarget(
         // calculate its offset to this frame by using its offset to root and
         // this frame's offset to root.
         const WritingMode wm = targetFrame->GetWritingMode();
-        // This is currently not ready for BlockDir::RL, since that requires us
-        // to check the right side offset (which may change in this reflow)
-        const nscoord offsetToRoot =
-            wm.GetBlockDir() == WritingMode::BlockDir::TB
-                ? GetOffsetTo(aLineClampRoot).Y()
-                : GetOffsetTo(aLineClampRoot).X();
-        targetBEnd = targetFrame->BSize(targetFrame->GetWritingMode()) +
-                     iter.GetCurrentFrameBStart() - offsetToRoot +
-                     iter.GetDescendantBEndMargins() +
-                     iter.GetDescendantBEndBP() -
-                     targetFrame->GetLogicalUsedBorderAndPadding(wm).BEnd(wm);
+        targetBEnd =
+            targetFrame->BSize(targetFrame->GetWritingMode()) +
+            iter.GetCurrentFrameBStart() - iter.GetOffsetBetweenGivenFrames() +
+            iter.GetDescendantBEndMargins() + iter.GetDescendantBEndBP() -
+            targetFrame->GetLogicalUsedBorderAndPadding(wm).BEnd(wm);
       }
     }
   }
@@ -5731,7 +5728,10 @@ bool nsBlockFrame::ReflowInlineFrames(BlockReflowState& aState,
       aState.GetFloatAvailableSpace(GetWritingMode());
 
   LineReflowStatus lineReflowStatus;
+  AutoTArray<const nsIFrame*, 2> disabledNegativeMargins;
   do {
+    // A different band may have a different available size.
+    disabledNegativeMargins.Clear();
     nscoord availableSpaceBSize = 0;
     aState.mLineBSize.reset();
     do {
@@ -5752,7 +5752,8 @@ bool nsBlockFrame::ReflowInlineFrames(BlockReflowState& aState,
         // no longer makes sense.  Now we always allocate on the stack.
         nsLineLayout lineLayout(aState.mPresContext, aState.FloatManager(),
                                 aState.mReflowInput, &aLine, nullptr);
-        lineLayout.Init(&aState, aState.mMinLineHeight, aState.mLineNumber);
+        lineLayout.Init(&aState, aState.mMinLineHeight, aState.mLineNumber,
+                        &disabledNegativeMargins);
         if (forceBreakInFrame) {
           lineLayout.ForceBreakAtPosition(forceBreakInFrame, forceBreakOffset);
         }
@@ -5764,7 +5765,8 @@ bool nsBlockFrame::ReflowInlineFrames(BlockReflowState& aState,
         if (LineReflowStatus::RedoNoPull == lineReflowStatus ||
             LineReflowStatus::RedoMoreFloats == lineReflowStatus ||
             LineReflowStatus::RedoNextBand == lineReflowStatus) {
-          if (lineLayout.NeedsBackup()) {
+          if (lineLayout.NeedsBackup() &&
+              !lineLayout.NeedsRedoForNegativeMargin()) {
             NS_ASSERTION(!forceBreakInFrame,
                          "Backing up twice; this should never be necessary");
             // If there is no saved break position, then this will set
@@ -5962,7 +5964,11 @@ void nsBlockFrame::DoReflowInlineFrames(
         "even though there were better break opportunities before it");
     needsBackup = false;
   }
-  if (needsBackup) {
+  if (aLineLayout.NeedsRedoForNegativeMargin() &&
+      (lineReflowStatus == LineReflowStatus::Stop ||
+       lineReflowStatus == LineReflowStatus::OK)) {
+    lineReflowStatus = LineReflowStatus::RedoNoPull;
+  } else if (needsBackup) {
     // We need to try backing up to before a text run
     // XXX It's possible, in fact not unusual, for the break opportunity to
     // already be the end of the line. We should detect that and optimize to not
@@ -6879,7 +6885,13 @@ bool nsBlockFrame::DrainOverflowLines() {
           }
         }
         ReparentFrames(oofs.mList, prevBlock, this);
-        EnsureFloats()->InsertFrames(nullptr, nullptr, std::move(oofs.mList));
+
+        // The placeholders of these floats are in the overflow lines that we
+        // prepend to our lines below, so put these floats after our pushed
+        // floats.
+        nsIFrame* lastPushedFloat = GetLastPushedFloat();
+        EnsureFloats()->InsertFrames(nullptr, lastPushedFloat,
+                                     std::move(oofs.mList));
         if (!pushedFloats.IsEmpty()) {
           nsFrameList* pf = EnsurePushedFloats();
           pf->InsertFrames(nullptr, nullptr, std::move(pushedFloats));
@@ -6982,13 +6994,7 @@ void nsBlockFrame::DrainSelfPushedFloats() {
     // When we pull back floats, we want to put them with the pushed
     // floats, which must live at the start of our float list, but we
     // want them at the end of those pushed floats.
-    // FIXME: This isn't quite right!  What if they're all pushed floats?
-    nsIFrame* insertionPrevSibling = nullptr; /* beginning of list */
-    for (nsIFrame* f = floats ? floats->FirstChild() : nullptr;
-         f && f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW);
-         f = f->GetNextSibling()) {
-      insertionPrevSibling = f;
-    }
+    nsIFrame* insertionPrevSibling = GetLastPushedFloat();
 
     nsIFrame* f = ourPushedFloats->LastChild();
     while (f) {
@@ -7194,6 +7200,17 @@ nsFrameList* nsBlockFrame::StealFloats() {
   return list;
 }
 
+nsIFrame* nsBlockFrame::GetLastPushedFloat() const {
+  nsIFrame* last = nullptr;
+  for (nsIFrame* f : GetChildList(FrameChildListID::Float)) {
+    if (!f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW)) {
+      break;
+    }
+    last = f;
+  }
+  return last;
+}
+
 bool nsBlockFrame::HasPushedFloats() const {
   const bool isStateBitSet = HasAnyStateBits(NS_BLOCK_HAS_PUSHED_FLOATS);
   MOZ_ASSERT(
@@ -7381,6 +7398,21 @@ static bool ShouldPutNextSiblingOnNewLine(nsIFrame* aLastFrame) {
 
 void nsBlockFrame::AddFrames(nsFrameList&& aFrameList, nsIFrame* aPrevSibling,
                              const nsLineList::iterator* aPrevSiblingLine) {
+  // Frames tend to be added next to the previous change to our lines, e.g.
+  // when siblings are reframed one after the other, so look for aPrevSibling
+  // there first rather than searching the line list from the end. That search
+  // finds our last frame right away though.
+  nsLineBox* const queryCursor = GetLineCursorForQuery();
+  const bool hadQueryCursor = queryCursor;
+  LineIterator lineNearCursor;
+  const bool prevSiblingLineIsNearCursor =
+      aFrameList.NotEmpty() && !aPrevSiblingLine && aPrevSibling &&
+      queryCursor && aPrevSibling != mFrames.LastChild() &&
+      FindLineNear(queryCursor, aPrevSibling, &lineNearCursor);
+  if (prevSiblingLineIsNearCursor) {
+    aPrevSiblingLine = &lineNearCursor;
+  }
+
   // Clear our line cursor, since our lines may change.
   ClearLineCursors();
 
@@ -7393,6 +7425,7 @@ void nsBlockFrame::AddFrames(nsFrameList&& aFrameList, nsIFrame* aPrevSibling,
   nsFrameList* frames = &mFrames;
   nsLineList::iterator prevSibLine;
   int32_t prevSiblingIndex;
+  bool searchWasLong = false;
   if (aPrevSiblingLine) {
     MOZ_ASSERT(aPrevSibling);
     prevSibLine = *aPrevSiblingLine;
@@ -7401,7 +7434,8 @@ void nsBlockFrame::AddFrames(nsFrameList&& aFrameList, nsIFrame* aPrevSibling,
                    (overflowLines &&
                     prevSibLine.IsInSameList(overflowLines->mLines.begin())),
                "must be one of our line lists");
-    if (overflowLines) {
+    // The query cursor is always on one of our normal lines.
+    if (overflowLines && !prevSiblingLineIsNearCursor) {
       // We need to find out which list it's actually in.  Assume that
       // *if* we have overflow lines, that our primary lines aren't
       // huge, but our overflow lines might be.
@@ -7435,9 +7469,18 @@ void nsBlockFrame::AddFrames(nsFrameList&& aFrameList, nsIFrame* aPrevSibling,
       // which is appending content.
 
       // Find the line that contains the previous sibling
-      if (!nsLineBox::RFindLineContaining(aPrevSibling, lineList->begin(),
-                                          prevSibLine, mFrames.LastChild(),
-                                          &prevSiblingIndex)) {
+      if (nsLineBox::RFindLineContaining(aPrevSibling, lineList->begin(),
+                                         prevSibLine, mFrames.LastChild(),
+                                         &prevSiblingIndex)) {
+        int32_t linesSearched = 0;
+        for (LineIterator line = prevSibLine;
+             line != lineList->end() &&
+             linesSearched < MIN_LINES_NEEDING_CURSOR;
+             ++line) {
+          ++linesSearched;
+        }
+        searchWasLong = linesSearched >= MIN_LINES_NEEDING_CURSOR;
+      } else {
         // Not in mLines - try overflow lines.
         FrameLines* overflowLines = GetOverflowLines();
         bool found = false;
@@ -7529,6 +7572,12 @@ void nsBlockFrame::AddFrames(nsFrameList&& aFrameList, nsIFrame* aPrevSibling,
     }
 
     aPrevSibling = newFrame;
+  }
+
+  // Keeping the query cursor up to date only pays off when it's already in use,
+  // or when the next insertion could otherwise take a long search too.
+  if (lineList == &mLines && (hadQueryCursor || searchWasLong)) {
+    SetLineCursorForQuery(prevSibLine.get());
   }
 
 #ifdef DEBUG
@@ -7763,7 +7812,7 @@ static bool EstablishesBFC(const nsBlockFrame* aFrame) {
       return true;
     }
   }
-  return StyleEstablishesBFC(style);
+  return StyleEstablishesBFC(style) || IsLineClampStyleAndFrame(aFrame);
 }
 
 void nsBlockFrame::DidSetComputedStyle(ComputedStyle* aOldStyle) {
@@ -7791,15 +7840,16 @@ void nsBlockFrame::DidSetComputedStyle(ComputedStyle* aOldStyle) {
       MarkSameFloatManagerLinesDirty(this);
     }
     AddOrRemoveStateBits(NS_BLOCK_BFC, isBFC);
-    const bool wasLineClampRoot =
-        wasBFC &&
-        IsLineClampStyle(aOldStyle->StyleDisplay()) != SetsLineClamp::No;
-    // `IsLineClampRoot` checks NS_BLOCK_BFC, so it must be called after
-    // the frame bit is set above.
-    const bool isLineClampRoot = isBFC && IsLineClampRoot(this);
-    if (wasLineClampRoot != isLineClampRoot) {
-      ClearLineClampEllipsis();
-    }
+  }
+
+  const bool wasLineClampRoot =
+      wasBFC &&
+      IsLineClampStyle(aOldStyle->StyleDisplay()) != SetsLineClamp::No;
+  // `IsLineClampRoot` checks NS_BLOCK_BFC, so it must be called after
+  // the frame bit is set above.
+  const bool isLineClampRoot = isBFC && IsLineClampRoot(this);
+  if (wasLineClampRoot != isLineClampRoot) {
+    ClearLineClampEllipsis();
   }
 }
 
@@ -8029,6 +8079,28 @@ bool nsBlockInFlowLineIterator::FindValidLine() {
   }
 }
 
+bool nsBlockFrame::FindLineNear(nsLineBox* aNearLine, const nsIFrame* aFrame,
+                                LineIterator* aLine) {
+  LineIterator line = LinesBeginFrom(aNearLine);
+  if (line->Contains(aFrame)) {
+    *aLine = line;
+    return true;
+  }
+  LineIterator next = line.next();
+  if (next != LinesEnd() && next->Contains(aFrame)) {
+    *aLine = next;
+    return true;
+  }
+  if (line != LinesBegin()) {
+    LineIterator prev = line.prev();
+    if (prev->Contains(aFrame)) {
+      *aLine = prev;
+      return true;
+    }
+  }
+  return false;
+}
+
 // This function removes aDeletedFrame and all its continuations.  It
 // is optimized for deleting a whole series of frames. The easy
 // implementation would invoke itself recursively on
@@ -8043,27 +8115,37 @@ void nsBlockFrame::DoRemoveFrame(DestroyContext& aContext,
              "DoRemoveFrame() does not support removing out-of-flow frames or "
              "overflow containers!");
 
-  // Find the line that contains deletedFrame. Start from the line cursor
-  // (if available) and search to the end of the normal line list, then
-  // from the start to the line cursor, and last the overflow lines.
+  // Find the line that contains aDeletedFrame. Siblings tend to be removed one
+  // after the other, e.g. when a run of them is reframed, so start around the
+  // line of the previous change to our lines, if we left it in the query
+  // cursor. Failing that, search from the display cursor (if available) to the
+  // end of the normal line list, then from the start to the display cursor, and
+  // last the overflow lines.
   nsLineList::iterator line_start = mLines.begin(), line_end = mLines.end();
   nsLineList::iterator line = line_start;
 
-  // We use the line cursor to attempt to optimize removal, but must ensure
+  nsLineBox* const queryCursor = GetLineCursorForQuery();
+  const bool hadQueryCursor = queryCursor;
+  bool found = queryCursor && FindLineNear(queryCursor, aDeletedFrame, &line);
+  int32_t linesSearched = 0;
+
+  // We use the display cursor to attempt to optimize removal, but must ensure
   // it is cleared if lines change such that it may become invalid.
-  bool found = false;
-  if (nsLineBox* cursor = GetLineCursorForDisplay()) {
-    for (line.SetPosition(cursor); line != line_end; ++line) {
-      if (line->Contains(aDeletedFrame)) {
-        found = true;
-        break;
+  if (!found) {
+    if (nsLineBox* cursor = GetLineCursorForDisplay()) {
+      for (line.SetPosition(cursor); line != line_end; ++line) {
+        ++linesSearched;
+        if (line->Contains(aDeletedFrame)) {
+          found = true;
+          break;
+        }
       }
-    }
-    if (!found) {
-      // Setup for a shorter TryAllLines normal line search to avoid searching
-      // the [cursor .. line_end] range again.
-      line = line_start;
-      line_end.SetPosition(cursor);
+      if (!found) {
+        // Setup for a shorter TryAllLines normal line search to avoid
+        // searching the [cursor .. line_end] range again.
+        line = line_start;
+        line_end.SetPosition(cursor);
+      }
     }
   }
 
@@ -8075,6 +8157,7 @@ void nsBlockFrame::DoRemoveFrame(DestroyContext& aContext,
     TryAllLines(&line, &line_start, &line_end, &searchingOverflowList,
                 &overflowLines);
     while (line != line_end) {
+      ++linesSearched;
       if (line->Contains(aDeletedFrame)) {
         break;
       }
@@ -8276,6 +8359,16 @@ void nsBlockFrame::DoRemoveFrame(DestroyContext& aContext,
   if (!(aFlags & FRAMES_ARE_EMPTY) && line.next() != line_end) {
     line.next()->MarkDirty();
     line.next()->SetInvalidateTextRuns(true);
+  }
+
+  // Keeping the query cursor up to date only pays off when it's already in use,
+  // or when the next removal could otherwise take a long search too.
+  if (!searchingOverflowList && !mLines.empty() &&
+      (hadQueryCursor || linesSearched >= MIN_LINES_NEEDING_CURSOR)) {
+    nsLineBox* changedLine = line != mLines.end() ? line.get() : mLines.back();
+    if (changedLine != GetLineCursorForQuery()) {
+      SetLineCursorForQuery(changedLine);
+    }
   }
 
 #ifdef DEBUG
@@ -8498,8 +8591,12 @@ UsedClear nsBlockFrame::FindTrailingClear() {
 
 void nsBlockFrame::ReflowPushedFloats(BlockReflowState& aState,
                                       OverflowAreas& aOverflowAreas) {
+#ifdef DEBUG
+  VerifyPushedFloatsAtStart();
+#endif
+
   // Pushed floats live at the start of our float list; see comment
-  // above nsBlockFrame::DrainPushedFloats.
+  // above nsBlockFrame::DrainSelfPushedFloats().
   nsFrameList* floats = GetFloats();
   nsIFrame* f = floats ? floats->FirstChild() : nullptr;
   nsIFrame* prev = nullptr;
@@ -9974,6 +10071,18 @@ void nsBlockFrame::VerifyLines(bool aFinalCheckOK) {
     }
   }
   NS_ASSERTION(!cursor, "stale LineCursorProperty");
+}
+
+void nsBlockFrame::VerifyPushedFloatsAtStart() const {
+  bool seenNonPushedFloat = false;
+  for (const nsIFrame* f : GetChildList(FrameChildListID::Float)) {
+    if (f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW)) {
+      NS_ASSERTION(!seenNonPushedFloat,
+                   "Pushed floats must be at the start of the floats list");
+    } else {
+      seenNonPushedFloat = true;
+    }
+  }
 }
 
 void nsBlockFrame::VerifyOverflowSituation() {

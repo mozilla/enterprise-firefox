@@ -141,6 +141,13 @@ class CanonicalBrowsingContext final : public BrowsingContext {
   UniquePtr<LoadingSessionHistoryInfo> ReplaceLoadingSessionHistoryEntryForLoad(
       LoadingSessionHistoryInfo* aInfo, nsIChannel* aNewChannel);
 
+  // For a load retargeted from aSource into this new context: drops the loading
+  // entry of aInfo from aSource, if it still has it, and creates a new one here
+  // from aChannel. Returns the info the load must commit with.
+  UniquePtr<LoadingSessionHistoryInfo> RetargetLoadingSessionHistoryEntry(
+      CanonicalBrowsingContext* aSource, const LoadingSessionHistoryInfo& aInfo,
+      nsIChannel* aChannel);
+
   using PrintPromise =
       MozPromise<MaybeDiscardedBrowsingContext, nsresult, false>;
   MOZ_CAN_RUN_SCRIPT RefPtr<PrintPromise> Print(nsIPrintSettings*);
@@ -206,7 +213,7 @@ class CanonicalBrowsingContext final : public BrowsingContext {
   // Validates `aInfo` that has been sent over IPC: its shared state must be
   // bound to the current document, and its URI one the current document's
   // process could itself have loaded.
-  bool ValidateSessionHistoryInfo(SessionHistoryInfo* aInfo) const;
+  bool ValidateSessionHistoryInfo(SessionHistoryInfo* aInfo);
 
   // The active entry's shared state keeps the principals of the load that
   // created it, e.g. a system triggering principal for a URL typed into the URL
@@ -723,6 +730,8 @@ class CanonicalBrowsingContext final : public BrowsingContext {
   struct LoadingSessionHistoryEntry {
     uint64_t mLoadId = 0;
     RefPtr<SessionHistoryEntry> mEntry;
+    // Whether mEntry was the active entry when the load started.
+    bool mWasActiveEntry = false;
   };
   nsTArray<LoadingSessionHistoryEntry> mLoadingEntries;
   RefPtr<SessionHistoryEntry> mActiveEntry;

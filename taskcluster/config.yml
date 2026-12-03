@@ -114,6 +114,8 @@ treeherder:
         'M-rp-1proc-cf': 'Mochitest with each test repeated and e10s disabled for confirm failure'
         'M-sa': 'Mochitest with a browser restart between every test'
         'M-sa-cf': 'Mochitest with a browser restart between every test for confirm failure'
+        'M-sa-1proc': 'Mochitest with a browser restart between every test and e10s disabled'
+        'M-sa-1proc-cf': 'Mochitest with a browser restart between every test and e10s disabled for confirm failure'
         'M-ioi-cf': 'Mochitests tagged with inc-origin-init for confirm failure'
         'Mn': 'Marionette tests'
         'Mn-ioi': 'Marionette tests tagged with inc-origin-init'
@@ -215,8 +217,6 @@ treeherder:
         'langpack': 'Langpack sigatures and uploads'
         'TPS': 'Sync tests'
         'UpInt': 'MAR integrity tests'
-        'UV': 'Update verify'
-        'UVnext': 'Update verify for esr-next'
         'pydep': 'python dependency update'
         'WR': 'WebRender standalone'
         'Wgpu': 'WebGPU standalone'
@@ -537,7 +537,6 @@ release-promotion:
             rebuild-kinds:
                 - release-partner-repack
                 - release-partner-repack-chunking-dummy
-                - release-partner-repack-signing
                 - release-partner-repack-mac-signing
                 - release-partner-repack-mac-notarization
                 - release-partner-repack-repackage
@@ -742,7 +741,7 @@ workers:
             implementation: generic-worker
             os: windows
             worker-type: '{alias}'
-        b-win2025(|-xxlarge):
+        b-win2025(|-xxlarge|-gpu):
             provisioner: '{trust-domain}-{level}'
             implementation: generic-worker
             os: windows
@@ -1068,7 +1067,6 @@ mac-signing:
                   entitlements: public/build/security/security-module-helper.xml
                   globs:
                       - "/Contents/MacOS/security-module-helper.app"
-                  only-if-milestone-is-nightly: true
 
                 - deep: false
                   runtime: true
@@ -1127,7 +1125,6 @@ mac-signing:
                   entitlements: public/build/security/security-module-helper.xml
                   globs:
                       - "/Contents/MacOS/security-module-helper.app"
-                  only-if-milestone-is-nightly: true
 
                 - deep: false
                   runtime: true

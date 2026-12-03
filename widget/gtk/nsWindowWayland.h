@@ -91,6 +91,9 @@ class nsWindowWaylandToplevel : public nsWindowWayland {
 
   // Use xdg-activation protocol to transfer focus from gFocusWindow.
   void TransferFocusTo();
+  // Ask the compositor to flag this window as demanding attention (taskbar
+  // highlight) without raising it or taking focus.
+  void RequestAttention();
   virtual void FocusWaylandWindow(const char* aTokenID) = 0;
 
   void GetWorkspaceID(nsAString& aWorkspaceID) override;
@@ -103,10 +106,7 @@ class nsWindowWaylandToplevel : public nsWindowWayland {
   void CreateCompositorVsyncDispatcher() override;
   RefPtr<mozilla::VsyncDispatcher> GetVsyncDispatcher() override;
 
-  bool IsPipWindow() const;
-  virtual bool PIPMove() = 0;
-  virtual bool PIPResize(GdkWindowEdge aEdge) = 0;
-  virtual void ClearPipResources() = 0;
+  bool IsNativePipWindow() const;
 
   // The popup chain is rooted at the toplevel window itself, so the first
   // popup attached to us is simply our next link.

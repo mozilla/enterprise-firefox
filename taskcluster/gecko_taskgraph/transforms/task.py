@@ -333,6 +333,22 @@ def get_branch_repo(config):
     ]
 
 
+def get_source_git_env(config):
+    prefix = config.graph_config["project-repo-param-prefix"]
+    if config.params["repository_type"] == "git":
+        git_repo = get_branch_repo(config)
+        git_rev = get_branch_rev(config)
+    else:
+        git_repo = config.params.get(f"{prefix}head_git_repository")
+        git_rev = config.params.get(f"{prefix}head_git_rev")
+    if not (git_repo and git_rev):
+        return {}
+    return {
+        "MOZ_SOURCE_GIT_REPO": git_repo,
+        "MOZ_SOURCE_GIT_CHANGESET": git_rev,
+    }
+
+
 def get_project_alias(config):
     # --project from mach taskgraph decision
     project = config.params["project"]
@@ -2402,7 +2418,7 @@ def set_task_and_artifact_expiry(config, jobs):
 
     These values are read from ci/config.yml
     """
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc)
     # We don't want any configuration leading to anything with an expiry longer
     # than 28 days on try.
     cap = "28 days" if config.params["level"] == "1" else None
@@ -2674,14 +2690,7 @@ def build_task(config, tasks):
                     "MOZ_SOURCE_CHANGESET": get_branch_rev(config),
                     "MOZ_SOURCE_REPO": get_branch_repo(config),
                 })
-                prefix = config.graph_config["project-repo-param-prefix"]
-                git_repo = config.params.get(f"{prefix}head_git_repository")
-                git_rev = config.params.get(f"{prefix}head_git_rev")
-                if git_repo and git_rev:
-                    env.update({
-                        "MOZ_SOURCE_GIT_REPO": git_repo,
-                        "MOZ_SOURCE_GIT_CHANGESET": git_rev,
-                    })
+                env.update(get_source_git_env(config))
 
         dependencies = task.get("dependencies", {})
         if_dependencies = task.get("if-dependencies", [])

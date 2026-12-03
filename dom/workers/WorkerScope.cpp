@@ -592,7 +592,7 @@ already_AddRefed<WorkerLocation> WorkerGlobalScope::Location() {
   AssertIsOnWorkerThread();
 
   if (!mLocation) {
-    mLocation = WorkerLocation::Create(mWorkerPrivate->GetLocationInfo());
+    mLocation = WorkerLocation::Create(mWorkerPrivate->GetBaseURI());
     MOZ_ASSERT(mLocation);
   }
 
@@ -1021,6 +1021,14 @@ void WorkerGlobalScope::ReportToConsole(
     const mozilla::SourceLocation& aLocation) {
   WorkerPrivate::ReportErrorToConsole(aErrorFlags, aCategory, aFile,
                                       aMessageName, aParams, aLocation);
+}
+
+void WorkerGlobalScope::ReportToConsole(
+    uint32_t aErrorFlags, const nsCString& aCategory, FluentResourceFile aFile,
+    const nsCString& aL10nId, const nsTArray<intl::FluentArg>& aArgs,
+    const mozilla::SourceLocation& aLocation) {
+  WorkerPrivate::ReportErrorToConsole(aErrorFlags, aCategory, aFile, aL10nId,
+                                      aArgs, aLocation);
 }
 
 void WorkerGlobalScope::StorageAccessPermissionGranted() {

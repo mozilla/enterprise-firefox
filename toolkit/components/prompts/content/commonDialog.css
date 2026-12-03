@@ -6,6 +6,13 @@
   min-width: 29em;
 }
 
+/* Relax the min-width for WebExtension popups, which can be narrower than 29em.
+ * Do not use a vw-based min-width: the outer frame is sized from this document
+ * and so it may end up shrinking the dialog (bug 2098045). */
+:root[inextensionpopup] {
+  min-width: 0;
+}
+
 dialog[insecureauth] {
   --icon-url: url("chrome://global/skin/icons/security-broken.svg");
   --icon-stroke: var(--icon-color-critical);

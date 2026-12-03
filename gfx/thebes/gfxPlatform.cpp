@@ -85,6 +85,7 @@
 #endif
 #if defined(MOZ_WIDGET_ANDROID)
 #  include "mozilla/java/HardwareCodecCapabilityUtilsWrappers.h"
+#  include "mozilla/layers/AndroidImageReader.h"
 #endif
 
 #ifdef XP_WIN
@@ -773,6 +774,7 @@ WebRenderMemoryReporter::CollectReports(nsIHandleReportCallback* aHandleReport,
 #undef REPORT_DL_STORE
 
 std::atomic<int8_t> gfxPlatform::sHasVariationFontSupport = -1;
+std::atomic<int8_t> gfxPlatform::sHasNativeAvar2Support = -1;
 
 bool gfxPlatform::HasVariationFontSupport() {
   // We record the status here: 0 for not supported, 1 for supported.
@@ -792,6 +794,26 @@ bool gfxPlatform::HasVariationFontSupport() {
 #endif
   }
   return sHasVariationFontSupport > 0;
+}
+
+bool gfxPlatform::HasNativeAvar2Support() {
+  if (StaticPrefs::gfx_font_rendering_avar2_force_polyfill()) {
+    return false;
+  }
+  if (sHasNativeAvar2Support < 0) {
+#if defined(XP_WIN)
+    sHasNativeAvar2Support = gfxWindowsPlatform::CheckAvar2Support();
+#elif defined(XP_DARWIN)
+    sHasNativeAvar2Support = gfxPlatformMac::CheckAvar2Support();
+#elif defined(MOZ_WIDGET_GTK)
+    sHasNativeAvar2Support = gfxPlatformGtk::CheckAvar2Support();
+#elif defined(ANDROID)
+    sHasNativeAvar2Support = gfxAndroidPlatform::CheckAvar2Support();
+#else
+#  error "No gfxPlatform implementation available"
+#endif
+  }
+  return sHasNativeAvar2Support > 0;
 }
 
 void gfxPlatform::Init() {
@@ -1359,6 +1381,11 @@ void gfxPlatform::InitLayersIPC() {
 #endif
       RemoteTextureMap::Init();
       wr::RenderThread::Start(GPUProcessManager::Get()->AllocateNamespace());
+#ifdef MOZ_WIDGET_ANDROID
+      if (gfxVars::ForceAImageReaderAndroid()) {
+        layers::GpuProcessAndroidImageReaderMap::Init();
+      }
+#endif
       image::ImageMemoryReporter::InitForWebRender();
     }
 
@@ -1395,6 +1422,11 @@ void gfxPlatform::ShutdownLayersIPC() {
     gfx::CanvasRenderThread::Shutdown();
     // This has to happen after shutting down the child protocols.
     layers::CompositorThreadHolder::Shutdown();
+#ifdef MOZ_WIDGET_ANDROID
+    if (layers::GpuProcessAndroidImageReaderMap::Get()) {
+      layers::GpuProcessAndroidImageReaderMap::Shutdown();
+    }
+#endif
     RemoteTextureMap::Shutdown();
     image::ImageMemoryReporter::ShutdownForWebRender();
     // There is a case that RenderThread exists when UseWebRender() is
@@ -2487,6 +2519,10 @@ void gfxPlatform::InitWebRenderConfig() {
 
   if (gfxConfig::IsEnabled(Feature::WEBRENDER_ANGLE)) {
     gfxVars::SetUseWebRenderANGLE(true);
+  }
+
+  if (gfxConfig::IsEnabled(Feature::WEBRENDER_ANGLE_VULKAN)) {
+    gfxVars::SetAllowVulkanANGLE(true);
   }
 
   if (gfxConfig::IsEnabled(Feature::WEBRENDER_SHADER_CACHE)) {
@@ -4173,6 +4209,12 @@ void gfxPlatform::DisableGPUProcess() {
   // We need to initialize the parent process to prepare for WebRender if we
   // did not end up disabling it, despite losing the GPU process.
   wr::RenderThread::Start(GPUProcessManager::Get()->AllocateNamespace());
+#ifdef MOZ_WIDGET_ANDROID
+  if (gfxVars::ForceAImageReaderAndroid() &&
+      !layers::GpuProcessAndroidImageReaderMap::Get()) {
+    layers::GpuProcessAndroidImageReaderMap::Init();
+  }
+#endif
   gfx::CanvasRenderThread::Start();
   image::ImageMemoryReporter::InitForWebRender();
 }

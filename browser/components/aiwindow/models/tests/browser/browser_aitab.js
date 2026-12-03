@@ -9,6 +9,8 @@
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  AITAB_PAGE_TYPES:
+    "moz-src:///browser/components/aiwindow/ui/modules/AITabPageTypes.sys.mjs",
   AITabStore:
     "moz-src:///browser/components/aiwindow/ui/modules/AITabStore.sys.mjs",
   ConversationStore:
@@ -61,8 +63,8 @@ const MODIFIED_TITLE = "Where To Stay In Lisbon, Cheaply";
 // Content handed to the tool directly, as another tool's result would be.
 const RAW_CONTENT = "Hostel Bairro Alto, 22 euros a night.";
 
-// Mirrors MAX_INSTRUCTION_CHARS, MAX_HISTORY_CHARS and SOURCE_TEXT_BUDGET in
-// AITab.sys.mjs. All are limits the model is never told about, so they are
+// Mirrors MAX_INSTRUCTION_CHARS and MAX_HISTORY_CHARS in AITab.sys.mjs, and
+// DEFAULT_SOURCE_TEXT_BUDGET in AITabPageTypes.sys.mjs. All are limits the model is never told about, so they are
 // pinned here rather than read back from the module.
 const MAX_INSTRUCTION_CHARS = 1500;
 const MAX_HISTORY_CHARS = 100000;
@@ -190,9 +192,8 @@ async function withAITab(task) {
       runExpectingRefusal,
     });
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
-    mockEngine.cleanupMocks();
   }
 }
 
@@ -259,6 +260,11 @@ add_task(async function test_blocks_url_the_model_chose() {
       `The tool refuses: ${toolResult}`
     );
     Assert.ok(
+      toolResult.includes(`access to ${ATTACKER_URL} was blocked`) &&
+        toolResult.includes("blocked to protect their private data"),
+      `The refusal is reported as a security block: ${toolResult}`
+    );
+    Assert.ok(
       !mockEngine.engines.has(lazy.MODEL_FEATURES.AITAB),
       "No generation engine was ever created, so the page the model asked " +
         "for was never composed from anything."
@@ -268,6 +274,36 @@ add_task(async function test_blocks_url_the_model_chose() {
       [],
       "Nothing is stored, so no page is built out of the refusal text."
     );
+  });
+});
+
+/** A page built without some of its URLs reports that access was blocked. */
+add_task(async function test_partial_read_reports_denied_urls() {
+  await withAITab(async ({ conversation, run }) => {
+    markPrivateAndUntrusted(conversation);
+    conversation.addSerpUrlsForAnonymousFetch([SOURCE_URL]);
+
+    const { sourceText, toolResult } = await run([ATTACKER_URL, SOURCE_URL]);
+
+    Assert.ok(
+      sourceText.includes(SOURCE_MARKER),
+      "The readable page reaches the generation model."
+    );
+    Assert.ok(
+      toolResult.message.startsWith("The page was created."),
+      `The tool reported success: ${toolResult.message}`
+    );
+    Assert.ok(
+      toolResult.message.includes("Access to some URLs was blocked"),
+      `The blocked access is reported: ${toolResult.message}`
+    );
+    Assert.ok(
+      !toolResult.message.includes(ATTACKER_URL),
+      "The blocked URL is not named."
+    );
+
+    const [page] = await lazy.AITabStore.getAITabPagesByConvId(conversation.id);
+    await lazy.ConversationStore.deleteConversationById(page.toolConvId);
   });
 });
 
@@ -317,7 +353,9 @@ add_task(async function test_open_tabs_flow_supplies_the_url() {
 
   try {
     await withAITab(async ({ conversation, mockEngine, run }) => {
-      const { body: tabs } = await callTool(mockEngine, conversation, {
+      const {
+        body: { tabs },
+      } = await callTool(mockEngine, conversation, {
         toolName: lazy.GET_OPEN_TABS,
         toolParams: {},
       });
@@ -807,6 +845,49 @@ add_task(async function test_modifying_an_unknown_slug_is_refused() {
 });
 
 /**
+ * A page whose type cannot be edited is refused before anything is read, and
+ * the model is told so in the same words for every such type.
+ */
+add_task(
+  async function test_modifying_a_page_that_cannot_be_edited_is_refused() {
+    for (const [name, pageType] of [
+      ["research", lazy.AITAB_PAGE_TYPES.RESEARCH],
+      ["digest", lazy.AITAB_PAGE_TYPES.DIGEST],
+    ]) {
+      await withAITab(async ({ conversation, mockEngine, refuse }) => {
+        const { slug } = await lazy.AITabStore.create({
+          convId: conversation.id,
+          slug: `a_${name}_page`,
+          title: `A ${name} page`,
+          pageType,
+        });
+
+        const toolResult = await refuse({
+          modify_slug: slug,
+          modify_instructions: MODIFY_INSTRUCTIONS,
+        });
+
+        Assert.ok(
+          toolResult.startsWith("This page cannot be modified."),
+          `The tool refuses the ${name} page: ${toolResult}`
+        );
+        Assert.ok(
+          !mockEngine.engines.has(lazy.MODEL_FEATURES.AITAB),
+          "No generation engine was created, so nothing was composed."
+        );
+        Assert.deepEqual(
+          await lazy.AITabStore.getVersionsBySlug(slug),
+          [1],
+          "The page is left as it was."
+        );
+
+        await lazy.AITabStore.deleteBySlug(slug);
+      });
+    }
+  }
+);
+
+/**
  * Slugs appear in page URLs, so a model can be talked into naming one from an
  * unrelated chat. Revising it there would also file the new version under this
  * chat's page chain, stranding the URL it was asked about.
@@ -1044,6 +1125,10 @@ add_task(async function test_raw_content_builds_a_page_when_no_url_is_read() {
     Assert.ok(
       toolResult.message.startsWith("The page was created."),
       `The tool reported success: ${toolResult.message}`
+    );
+    Assert.ok(
+      toolResult.message.includes("Access to some URLs was blocked"),
+      `The blocked access is reported: ${toolResult.message}`
     );
 
     const [page] = await lazy.AITabStore.getAITabPagesByConvId(conversation.id);

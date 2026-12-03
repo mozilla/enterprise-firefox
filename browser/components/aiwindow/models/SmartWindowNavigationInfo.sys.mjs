@@ -11,8 +11,9 @@
  * Run that script and commit the result whenever preferences.js or FTL files change.
  */
 
-const lazy = {};
-ChromeUtils.defineESModuleGetters(lazy, {
+import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
+
+const lazy = XPCOMUtils.declareLazy({
   cosSim: "chrome://global/content/ml/NLPUtils.sys.mjs",
   embeddingsGeneratorFactory:
     "chrome://global/content/ml/EmbeddingsGenerator.sys.mjs",
@@ -74,13 +75,15 @@ class NavigationInfoImpl {
 
     if (!this.#navEmbeddings) {
       const result = await this.#embeddingsGenerator.embedMany(
-        this.#navEntries.map(e => e.embeddingText)
+        this.#navEntries.map(e => e.embeddingText),
+        { purpose: "tool-navigation:index" }
       );
       this.#navEmbeddings = result.output ?? result;
     }
 
     const queryResult = await this.#embeddingsGenerator.embed(
-      query.toLowerCase()
+      query.toLowerCase(),
+      { purpose: "tool-navigation:query" }
     );
     let queryEmbedding = queryResult.output ?? queryResult;
     if (Array.isArray(queryEmbedding) && queryEmbedding.length === 1) {

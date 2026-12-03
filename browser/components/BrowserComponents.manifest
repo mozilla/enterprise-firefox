@@ -11,12 +11,15 @@ category app-startup nsBrowserGlue @mozilla.org/browser/browserglue;1 applicatio
 
 category first-startup-new-profile resource:///modules/AboutNewTabResourceMapping.sys.mjs AboutNewTabResourceMapping.firstStartupNewProfile
 
+#ifdef NIGHTLY_BUILD
+category addon-provider-module GeneratedWidgetsProvider moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs
+category browser-idle-startup moz-src:///browser/components/widgets/GeneratedWidgetsFeature.sys.mjs GeneratedWidgetsFeature.init
+#endif
+
 # Browser global components initializing before UI startup
 category browser-before-ui-startup moz-src:///browser/components/sessionstore/SessionStore.sys.mjs SessionStore.init
 category browser-before-ui-startup resource:///modules/BuiltInThemes.sys.mjs BuiltInThemes.maybeInstallActiveBuiltInTheme
-#ifdef MOZ_NORMANDY
-category browser-before-ui-startup resource://normandy/Normandy.sys.mjs Normandy.init
-#endif
+category browser-before-ui-startup resource://nimbus/ExperimentAPI.sys.mjs ExperimentAPI.initAfterUIStartup
 category browser-before-ui-startup moz-src:///browser/components/privatebrowsing/ResetPBMPanel.sys.mjs ResetPBMPanel.init
 #ifdef NIGHTLY_BUILD
 category browser-before-ui-startup moz-src:///browser/components/remotecontrol/RemoteControlPanel.sys.mjs RemoteControlPanel.init
@@ -29,6 +32,9 @@ category browser-before-ui-startup moz-src:///toolkit/components/enterprise/modu
 category browser-before-ui-startup moz-src:///toolkit/components/enterprise/modules/EnterpriseStorageEncryption.sys.mjs EnterpriseStorageEncryption.init
 category browser-before-ui-startup moz-src:///browser/components/enterprise/EnterpriseThemeMigration.sys.mjs EnterpriseThemeMigration.migrate
 #endif
+#if defined(XP_MACOSX) || defined(XP_WIN)
+category browser-before-ui-startup moz-src:///browser/modules/WindowLock.sys.mjs WindowLock.init
+#endif
 #ifdef XP_WIN
 category browser-before-ui-startup moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs StartupOSIntegration.applyCustomIconOnStartup
 #endif
@@ -39,7 +45,7 @@ category browser-quit-application-granted moz-src:///browser/modules/ASWebAuthSe
 #endif
 
 # Browser window lifecycle consumers
-category browser-window-before-initial-xul-layout-document-preparation chrome://browser/content/browser-customization.js AutoHideMenubar.init
+category browser-window-before-initial-xul-layout-document-preparation moz-src:///browser/components/customizableui/BrowserCustomization.sys.mjs AutoHideMenubar.init
 
 category browser-window-before-initial-xul-layout resource://gre/modules/LightweightThemeConsumer.sys.mjs LightweightThemeConsumer.init
 category browser-window-before-initial-xul-layout moz-src:///browser/themes/ToolbarIconColor.sys.mjs ToolbarIconColor.init
@@ -57,7 +63,6 @@ category browser-window-domcontentloaded chrome://browser/content/browser.js Fir
 #ifdef MOZ_ENTERPRISE
 category browser-window-domcontentloaded moz-src:///toolkit/components/enterprise/modules/EnterpriseBadge.sys.mjs EnterpriseBadge.init
 category browser-window-domcontentloaded moz-src:///browser/components/enterprise/EnterpriseHandler.sys.mjs EnterpriseHandler.init
-category browser-window-domcontentloaded moz-src:///browser/components/enterprise/AccessConnectorButton.sys.mjs AccessConnectorButtonHandler.init
 #endif
 
 category browser-window-load-before-sessionstore-init chrome://browser/content/browser-captivePortal.js CaptivePortalWatcher.init
@@ -73,6 +78,9 @@ category browser-window-load chrome://browser/content/browser.js#gUIDensity gUID
 category browser-window-load chrome://browser/content/browser.js#Win10TabletModeUpdater Win10TabletModeUpdater.init
 category browser-window-load chrome://browser/content/browser.js#CombinedStopReload CombinedStopReload.ensureInitialized
 category browser-window-load moz-src:///browser/modules/PrivateBrowsingUI.sys.mjs PrivateBrowsingUI.init
+#if defined(XP_MACOSX) || defined(XP_WIN)
+category browser-window-load moz-src:///browser/modules/WindowLock.sys.mjs WindowLock.initWindow
+#endif
 category browser-window-load moz-src:///browser/components/taskbartabs/TaskbarTabsChrome.sys.mjs TaskbarTabsChrome.init
 category browser-window-load chrome://browser/content/browser-pageActions.js BrowserPageActions.init
 category browser-window-load chrome://browser/content/browser-toolbarKeyNav.js ToolbarKeyboardNavigator.init
@@ -90,22 +98,22 @@ category browser-window-delayed-startup resource://gre/modules/RosettaUtils.sys.
 #endif
 category browser-window-delayed-startup resource:///modules/ReducedProtectionNotification.sys.mjs ReducedProtectionNotification.observePref
 category browser-window-delayed-startup chrome://browser/content/browser.js#BrowserOffline BrowserOffline.init
-category browser-window-delayed-startup chrome://browser/content/tabbrowser/browser-fullZoom.js FullZoom.init
+category browser-window-delayed-startup moz-src:///browser/components/tabbrowser/FullZoom.sys.mjs FullZoom.init
 category browser-window-delayed-startup chrome://browser/content/customizableui/panelUI.js PanelUI.init
 category browser-window-delayed-startup chrome://browser/content/browser-places.js#BookmarkingUI BookmarkingUI.init
 category browser-window-delayed-startup chrome://browser/content/browser-siteProtections.js gProtectionsHandler.init
 category browser-window-delayed-startup chrome://browser/content/browser-trustPanel.js gTrustPanelHandler.init
 category browser-window-delayed-startup chrome://browser/content/browser-places.js#PlacesToolbarHelper PlacesToolbarHelper.init
-category browser-window-delayed-startup chrome://browser/content/tabbrowser/browser-ctrlTab.js ctrlTab.observePref
+category browser-window-delayed-startup chrome://browser/content/browser.js#ctrlTab ctrlTab.observePref
 # The object handling the downloads indicator is initialized here in the delayed startup function,
 # but the actual indicator element is not loaded unless there are downloads to be displayed.
 category browser-window-delayed-startup chrome://browser/content/downloads/indicator.js DownloadsButton.initializeIndicator
 category browser-window-delayed-startup chrome://browser/content/browser-fullScreenAndPointerLock.js FullScreen.init
 #ifdef MOZ_DATA_REPORTING
-category browser-window-delayed-startup chrome://browser/content/browser-data-submission-info-bar.js gDataNotificationInfoBar.init
+category browser-window-delayed-startup moz-src:///browser/modules/DataNotificationInfoBar.sys.mjs DataNotificationInfoBar.init
 #endif
 #ifndef MOZILLA_OFFICIAL
-category browser-window-delayed-startup chrome://browser/content/browser-development-helpers.js DevelopmentHelpers.init
+category browser-window-delayed-startup moz-src:///browser/modules/DevelopmentHelpers.sys.mjs DevelopmentHelpers.init
 #endif
 category browser-window-delayed-startup chrome://browser/content/browser-addons.js gExtensionsNotifications.init
 category browser-window-delayed-startup chrome://browser/content/browser-captivePortal.js CaptivePortalWatcher.delayedStartup
@@ -122,12 +130,12 @@ category browser-window-sessionstore-initialized chrome://browser/content/browse
 category browser-window-idle-tasks chrome://browser/content/browser.js#gReduceMotionManager gReduceMotionManager.init
 category browser-window-idle-tasks chrome://browser/content/browser.js#Win7Features Win7Features.onOpenWindow
 category browser-window-idle-tasks chrome://browser/content/browser-sync.js gSync.init
-category browser-window-idle-tasks chrome://browser/content/browser-thumbnails.js gBrowserThumbnails.init
+category browser-window-idle-tasks moz-src:///browser/modules/BrowserThumbnails.sys.mjs BrowserThumbnails.init
 category browser-window-idle-tasks chrome://browser/content/browser-gestureSupport.js#gGestureSupport gGestureSupport.init
 category browser-window-idle-tasks chrome://browser/content/browser-gestureSupport.js#gHistorySwipeAnimation gHistorySwipeAnimation.init
 category browser-window-idle-tasks moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs NewTabPagePreloading.maybeCreatePreloadedBrowser
 category browser-window-idle-tasks chrome://browser/content/browser-graphics-utils.js gGfxUtils.init
-category browser-window-idle-tasks chrome://browser/content/browser-profiles.js gProfiles.init
+category browser-window-idle-tasks moz-src:///browser/components/profiles/BrowserProfiles.sys.mjs BrowserProfiles.init
 category browser-window-idle-tasks moz-src:///browser/components/downloads/DownloadsCommon.sys.mjs DownloadsCommon.initializeForWindow
 
 category browser-window-location-change chrome://browser/content/browser-places.js BookmarkingUI.onLocationChange
@@ -167,14 +175,14 @@ category browser-window-unload chrome://browser/content/browser-sync.js gSync.un
 
 # Teardown for `browser-window-delayed-startup` consumers. Fired only when the
 # window's delayed startup actually ran.
-category browser-window-unload-delayed-startup chrome://browser/content/tabbrowser/browser-ctrlTab.js ctrlTab.stopObservingPref
+category browser-window-unload-delayed-startup chrome://browser/content/browser.js#ctrlTab ctrlTab.stopObservingPref
 category browser-window-unload-delayed-startup chrome://browser/content/browser-siteProtections.js gProtectionsHandler.uninit
 category browser-window-unload-delayed-startup chrome://browser/content/browser-trustPanel.js gTrustPanelHandler.uninit
-category browser-window-unload-delayed-startup chrome://browser/content/tabbrowser/browser-fullZoom.js FullZoom.destroy
+category browser-window-unload-delayed-startup moz-src:///browser/components/tabbrowser/FullZoom.sys.mjs FullZoom.destroy
 category browser-window-unload-delayed-startup chrome://browser/content/browser.js BrowserOffline.uninit
 category browser-window-unload-delayed-startup chrome://browser/content/customizableui/panelUI.js PanelUI.uninit
 category browser-window-unload-delayed-startup chrome://browser/content/browser.js#Win7Features Win7Features.onCloseWindow
-category browser-window-unload-delayed-startup chrome://browser/content/browser-thumbnails.js gBrowserThumbnails.uninit
+category browser-window-unload-delayed-startup moz-src:///browser/modules/BrowserThumbnails.sys.mjs BrowserThumbnails.uninit
 
 # The category below is specific to Tabbrowser destruction. For consumers that need to uninitialize during
 # window unload, use 'browser-window-unload' instead.
@@ -221,6 +229,9 @@ category browser-idle-startup moz-src:///browser/components/search/SERPCategoriz
 category browser-idle-startup moz-src:///toolkit/components/contentrelevancy/ContentRelevancyManager.sys.mjs ContentRelevancyManager.init
 category browser-idle-startup resource://gre/modules/AppServicesTracing.sys.mjs RustLogForwarder.init
 category browser-idle-startup moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs ContextualIdentityService.load
+#ifdef XP_WIN
+category browser-idle-startup resource:///modules/BrowserUsageTelemetry.sys.mjs BrowserUsageTelemetry.initNewProfileInstallationTelemetry
+#endif
 category browser-idle-startup resource:///modules/asrouter/ASRouterTargeting.sys.mjs WebPushTargeting.init
 category browser-idle-startup resource://autofill/FormAutofillParent.sys.mjs FormAutofillStatus.loadStorageOnIdle
 #ifdef MOZ_UPDATER
@@ -239,6 +250,8 @@ category browser-idle-startup moz-src:///browser/components/defaultlaunchonlogin
 category browser-idle-startup moz-src:///browser/components/shell/StartupOSIntegration.sys.mjs StartupOSIntegration.onStartupIdle
 #endif
 
+category browser-best-effort-idle-startup resource://passwordmgr/passwordstorage.sys.mjs LoginManagerStorage.recordDecryptability
+
 # Note that these telemetry entries schedule their own idle tasks,
 # so they are guaranteed to run after everything else.
 category browser-idle-startup moz-src:///browser/components/StartupTelemetry.sys.mjs StartupTelemetry.browserIdleStartup
@@ -250,7 +263,6 @@ category browser-quit-application-granted moz-src:///browser/components/places/I
 category browser-quit-application-granted moz-src:///browser/components/pagedata/PageDataService.sys.mjs PageDataService.uninit
 category browser-quit-application-granted resource://gre/modules/PageThumbs.sys.mjs PageThumbs.uninit
 category browser-quit-application-granted resource://gre/modules/NewTabUtils.sys.mjs NewTabUtils.uninit
-category browser-quit-application-granted resource://normandy/Normandy.sys.mjs Normandy.uninit
 category browser-quit-application-granted resource://gre/modules/RFPHelper.sys.mjs RFPHelper.uninit
 category browser-quit-application-granted resource:///modules/asrouter/ASRouterNewTabHook.sys.mjs ASRouterNewTabHook.destroy
 category browser-quit-application-granted moz-src:///browser/components/search/SERPCategorization.sys.mjs SERPCategorization.uninit

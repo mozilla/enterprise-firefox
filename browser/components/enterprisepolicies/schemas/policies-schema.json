@@ -555,7 +555,7 @@
         "firefox_enterprise": { "version_added": "149" }
       },
       "x-restart-required": true,
-      "description": "Configure sites that support integrated authentication.",
+      "description": "Configure sites that support integrated authentication, and which HTTP authentication schemes are disabled.",
       "examples": [
         {
           "SPNEGO": ["mydomain.com", "https://myotherdomain.com"],
@@ -570,7 +570,8 @@
             "NTLM": true
           },
           "Locked": true,
-          "PrivateBrowsing": true
+          "PrivateBrowsing": true,
+          "DisabledSchemes": ["basic"]
         }
       ],
       "properties": {
@@ -638,6 +639,18 @@
             "firefox": { "version_added": "77" },
             "firefox_esr": { "version_added": "68.9.0" },
             "firefox_enterprise": { "version_added": "149" }
+          }
+        },
+        "DisabledSchemes": {
+          "type": "array",
+          "x-compatibility": {
+            "firefox": { "version_added": "162" },
+            "firefox_esr": { "version_added": false },
+            "firefox_enterprise": { "version_added": "162" }
+          },
+          "items": {
+            "type": "string",
+            "enum": ["basic", "digest", "ntlm", "negotiate"]
           }
         }
       }
@@ -2719,7 +2732,7 @@
           "Snippets": true,
           "Widgets": {
             "Enabled": true,
-            "Blocked": ["crossword", "stocks"]
+            "Blocked": ["crossword", "clocks"]
           },
           "Locked": true
         }
@@ -3611,6 +3624,12 @@
             "Block": ["https://example.edu"],
             "BlockNewRequests": true,
             "Locked": true
+          },
+          "Clipboard": {
+            "Allow": ["https://example.org"],
+            "Block": ["https://example.edu"],
+            "BlockNewRequests": true,
+            "Locked": true
           }
         }
       ],
@@ -3776,6 +3795,34 @@
             "BlockNewRequests": {
               "type": "boolean"
             },
+            "Locked": {
+              "type": "boolean"
+            }
+          }
+        },
+
+        "Clipboard": {
+          "type": "object",
+          "x-compatibility": {
+            "firefox": { "version_added": "162" },
+            "firefox_esr": { "version_added": false },
+            "firefox_enterprise": { "version_added": "162" }
+          },
+          "properties": {
+            "Allow": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/origin" }
+            },
+
+            "Block": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/origin" }
+            },
+
+            "BlockNewRequests": {
+              "type": "boolean"
+            },
+
             "Locked": {
               "type": "boolean"
             }
@@ -4022,11 +4069,11 @@
         {
           "Mode": "autoConfig",
           "Locked": true,
-          "HTTPProxy": "example.com",
+          "HTTPProxy": "example.com:8080",
           "UseHTTPProxyForAllProtocols": true,
-          "SSLProxy": "example.com",
-          "FTPProxy": "example.com",
-          "SOCKSProxy": "example.com",
+          "SSLProxy": "example.com:8080",
+          "FTPProxy": "example.com:8080",
+          "SOCKSProxy": "example.com:8080",
           "SOCKSVersion": 5,
           "Passthrough": "<local>",
           "AutoConfigURL": "https://example.com/proxy",

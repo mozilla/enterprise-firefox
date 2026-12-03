@@ -5,18 +5,12 @@
 ChromeUtils.defineESModuleGetters(this, {
   BrowserUsageTelemetry: "resource:///modules/BrowserUsageTelemetry.sys.mjs",
   MockRegistrar: "resource://testing-common/MockRegistrar.sys.mjs",
-  sinon: "resource://testing-common/Sinon.sys.mjs",
-  TelemetryTestUtils: "resource://testing-common/TelemetryTestUtils.sys.mjs",
-  WindowsInstallsInfo:
-    "resource://gre/modules/components-utils/WindowsInstallsInfo.sys.mjs",
 });
 
 const TIMESTAMP_TEST_VALUE = "007357735773577357";
 
 let jsonPath = Services.dirsvc.get("XREExeF", Ci.nsIFile).parent;
 jsonPath.append("installation_telemetry.json");
-
-let scalarSnapshot = null;
 
 let testDataJSON = null;
 if (Services.sysinfo.getProperty("hasWinPackageId")) {
@@ -32,8 +26,6 @@ if (Services.sysinfo.getProperty("hasWinPackageId")) {
     from_msi: undefined,
     default_path: undefined,
     install_existed: false,
-    other_inst: false,
-    other_msix_inst: false,
     profdir_existed: false,
   };
 } else {
@@ -44,8 +36,6 @@ if (Services.sysinfo.getProperty("hasWinPackageId")) {
     install_existed: false,
     profdir_existed: false,
     installer_type: "full",
-    other_inst: false,
-    other_msix_inst: false,
     silent: false,
     from_msi: false,
     default_path: true,
@@ -68,18 +58,13 @@ async function createTestInstallationTelemetry() {
   });
 }
 
-// Make sure that we don't use the state of the current system, so pretend
-// there are never any other installations.
-sinon.stub(WindowsInstallsInfo, "getInstallPaths").callsFake(() => new Set());
 MockRegistrar.register("@mozilla.org/windows-package-manager;1", {
   QueryInterface: ChromeUtils.generateQI(["nsIWindowsPackageManager"]),
   findUserInstalledPackages(_prefixes) {
-    // If the tests are themselves under MSIX, pretend this is the only app on
-    // the system. Otherwise, pretend there are none.
-    if (Services.sysinfo.getProperty("hasWinPackageId")) {
-      return [Services.sysinfo.getProperty("winPackageFamilyName")];
-    }
-
+    Assert.ok(
+      false,
+      "Installation telemetry must not enumerate installed packages"
+    );
     return [];
   },
   getInstalledDate() {
@@ -98,13 +83,8 @@ add_setup(function () {
 });
 
 add_setup(async function () {
-  Services.telemetry.clearScalars();
   await createTestInstallationTelemetry();
   await BrowserUsageTelemetry.reportInstallationTelemetry();
-  scalarSnapshot = Services.telemetry.getSnapshotForScalars(
-    "new-profile",
-    false
-  ).parent;
 });
 
 add_task(async function test_new_profile_ping() {
@@ -114,31 +94,9 @@ add_task(async function test_new_profile_ping() {
     Number(TIMESTAMP_TEST_VALUE),
     "app.installation.timestamp is updated with this installation's timestamp"
   );
-
-  Object.entries(testDataJSON).forEach(([key, value]) => {
-    // We don't log "build_id" as a scalar
-    if (key == "build_id") {
-      return;
-    }
-    // We must not log install_timestamp as a scalar due
-    // to fingerprinting risk. Verify that we don't.
-    if (key == "install_timestamp") {
-      Assert.ok(
-        !(`installation.firstSeen.${key}` in scalarSnapshot),
-        "Must not record " + key + " as a scalar"
-      );
-      return;
-    }
-    TelemetryTestUtils.assertScalar(
-      scalarSnapshot,
-      `installation.firstSeen.${key}`,
-      value,
-      `installation.firstSeen.${key} was recorded accurately`
-    );
-  });
 });
 
-add_task(async function test_new_profile_gifft_mirror() {
+add_task(async function test_new_profile_metrics() {
   Assert.equal(
     testDataJSON.installer_type,
     Glean.installationFirstSeen.installerType.testGetValue()
@@ -158,14 +116,6 @@ add_task(async function test_new_profile_gifft_mirror() {
   Assert.equal(
     testDataJSON.profdir_existed,
     Glean.installationFirstSeen.profdirExisted.testGetValue()
-  );
-  Assert.equal(
-    testDataJSON.other_inst,
-    Glean.installationFirstSeen.otherInst.testGetValue()
-  );
-  Assert.equal(
-    testDataJSON.other_msix_inst,
-    Glean.installationFirstSeen.otherMsixInst.testGetValue()
   );
   // These fields are only recorded on the full installer.
   if (!Services.sysinfo.getProperty("hasWinPackageId")) {

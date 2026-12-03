@@ -98,6 +98,7 @@ class PerfParser(CompareParser):
         "path",
         "pushdate",
         "rebuild",
+        "worker-overrides",
     ]
 
     provider = ClassificationProvider()
@@ -175,6 +176,17 @@ class PerfParser(CompareParser):
                 "action": "store_true",
                 "default": False,
                 "help": "Run tasks without a comparison",
+            },
+        ],
+        [
+            ["--worker-override-new-only"],
+            {
+                "action": "append",
+                "default": [],
+                "metavar": "WORKER_OVERRIDE",
+                "help": "Like --worker-override, but only for the new revision. The "
+                "base revision runs on the default worker pool. The argument should "
+                "be `<alias>=<worker-pool>`. Can be specified multiple times.",
             },
         ],
         [
@@ -311,6 +323,12 @@ class PerfParser(CompareParser):
         ],
     ]
 
+    def validate(self, args):
+        super().validate(args)
+        args.worker_overrides = (
+            args.worker_overrides or []
+        ) + args.worker_override_new_only
+
     def get_tasks(base_cmd, queries, query_arg=None, candidate_tasks=None):
         query_args = query_arg if isinstance(query_arg, list) else [query_arg]
 
@@ -337,7 +355,7 @@ class PerfParser(CompareParser):
         for category, category_info in perf_categories.items():
             if category not in selected_categories:
                 continue
-            print("Gathering tasks for %s category" % category)
+            print(f"Gathering tasks for {category} category")
 
             category_tasks = set()
             for suite in PerfParser.suites:
@@ -347,9 +365,7 @@ class PerfParser(CompareParser):
 
                 category_suite_tasks = set()
                 if suite_queries:
-                    print(
-                        "Executing %s queries: %s" % (suite, ", ".join(suite_queries))
-                    )
+                    print(f"Executing {suite} queries: {', '.join(suite_queries)}")
 
                     for perf_query in suite_queries:
                         if not category_suite_tasks:
@@ -364,7 +380,7 @@ class PerfParser(CompareParser):
                             )
 
                         if len(category_suite_tasks) == 0:
-                            print("Failed to find any tasks for query: %s" % perf_query)
+                            print(f"Failed to find any tasks for query: {perf_query}")
                             break
 
                     if category_suite_tasks:
@@ -374,12 +390,12 @@ class PerfParser(CompareParser):
                 category_tasks = set(category_info["tasks"]) & all_tg_tasks
                 if category_tasks != set(category_info["tasks"]):
                     print(
-                        "Some expected tasks could not be found: %s"
-                        % ", ".join(category_info["tasks"] - category_tasks)
+                        "Some expected tasks could not be found: "
+                        + ", ".join(category_info["tasks"] - category_tasks)
                     )
 
             if not category_tasks:
-                print("Could not find any tasks for category %s" % category)
+                print(f"Could not find any tasks for category {category}")
             else:
                 # Add the new tasks to the currently selected ones
                 selected_tasks |= category_tasks
@@ -950,6 +966,17 @@ class PerfParser(CompareParser):
 
         return max(set.intersection(*map(__substrings, tasks)), key=len)
 
+    def filter_tasks_by_worker_type(full_task_set_path, tasks, worker_types):
+        """Returns the tasks whose worker type is in worker_types."""
+        with full_task_set_path.open() as f:
+            full_task_set = json.load(f)
+        return [
+            task
+            for task in tasks
+            if full_task_set.get(task, {}).get("task", {}).get("workerType")
+            in worker_types
+        ]
+
     def set_categories_for_test(full_task_set_path, tests):
         """Parses the full task set to find all tasks that run this test.
 
@@ -1118,24 +1145,12 @@ class PerfParser(CompareParser):
         with cache_file.open(mode="w") as f:
             json.dump(cache_data, f, indent=4)
 
-    def found_android_tasks(selected_tasks):
-        """
-        Check if any of the selected tasks are android.
-
-        :param selected_tasks list: List of tasks selected.
-        :return bool: True if android tasks were found, False otherwise.
-        """
-        return any("android" in task for task in selected_tasks)
-
-    def setup_try_config(try_config_params, extra_args, selected_tasks):
+    def setup_try_config(try_config_params, extra_args):
         """
         Setup the try config for a push.
 
         :param try_config_params dict: The current try config to be modified.
         :param extra_args list: A list of extra options to add to the tasks being run.
-        :param selected_tasks list: List of tasks selected. Used for determining if android
-            tasks are selected to disable artifact mode.
-        :param base_revision_treeherder str: The base revision of treeherder to save
         :return: None
         """
         if try_config_params is None:
@@ -1158,18 +1173,31 @@ class PerfParser(CompareParser):
                 PerfParser.push_info.base_lando_commit_id
                 or PerfParser.push_info.base_revision
             )
-        if PerfParser.found_android_tasks(selected_tasks) and try_config.get(
-            "use-artifact-builds", False
-        ):
-            # XXX: Fix artifact mode on android (no bug)
-            try_config["use-artifact-builds"] = False
-            print("Disabling artifact mode due to android task selection")
 
-            if try_config.get("disable-pgo", False):
-                print(
-                    "WARNING: PGO builds are disabled as artifact mode is "
-                    "enabled by default from your mozconfig."
-                )
+    def get_base_push_info(push_to_vcs):
+        """
+        Get the base push info to add to the commit message so we can link to
+        perfcompare from treeherder.
+
+        :param push_to_vcs bool: True if the pushes bypass Lando.
+        :return str: The lines to add, empty if we can't find a base push.
+        """
+        push_info = PerfParser.push_info
+        if push_to_vcs:
+            if not push_info.base_revision:
+                return ""
+            base = f"Perf base revision={push_info.base_revision}"
+        else:
+            if not push_info.base_lando_commit_id:
+                return ""
+            lando_instance = (
+                push_info.lando_instance
+                or PerfParser.determine_lando_instance(push_to_vcs)
+            )
+            base = (
+                f"Perf base lando job={lando_instance}/{push_info.base_lando_commit_id}"
+            )
+        return f"\n\n{base}\nPerf framework={push_info.framework}"
 
     def get_majority_framework(selected_tasks):
         suite_counts = {suite: 0 for suite in PerfParser.suites.keys()}
@@ -1200,6 +1228,7 @@ class PerfParser(CompareParser):
         alert_summary_id,
         push_to_vcs,
         metrics,
+        worker_override_new_only=None,
     ):
         """Perf-specific push to try method.
 
@@ -1234,6 +1263,12 @@ class PerfParser(CompareParser):
         if comparator_klass.__name__ != "BasePerfComparator":
             base_comparator = False
 
+        worker_overrides = (
+            (try_config_params or {}).get("try_task_config", {}).get("worker-overrides")
+        )
+        use_cache = base_comparator and not worker_overrides
+        base_run_flag = None
+
         try:
             # redirect_stdout allows us to feed each line into
             # a processor that we can use to catch the revision
@@ -1243,9 +1278,9 @@ class PerfParser(CompareParser):
             # Push the base revision first. This lets the new revision appear
             # first in the Treeherder view, and it also lets us enhance the new
             # revision with information about the base run.
-            if base_comparator:
-                # Don't cache the base revision when a custom comparison is being performed
-                # since the base revision is now unique and not general to all pushes
+            # Don't cache the base revision when a custom comparison is being performed
+            # or workers are overridden, since the base revision is then unique
+            if use_cache:
                 if not push_to_vcs:
                     PerfParser.push_info.base_lando_commit_id = (
                         PerfParser.check_cached_revision(
@@ -1268,10 +1303,14 @@ class PerfParser(CompareParser):
                 # we run the tests with through the PERF_FLAGS environment variable.
                 base_extra_args = list(extra_args)
                 base_try_config_params = copy.deepcopy(try_config_params)
+                if worker_override_new_only:
+                    base_task_config = base_try_config_params["try_task_config"]
+                    for override in worker_override_new_only:
+                        base_task_config["worker-overrides"].pop(override.split("=")[0])
+                    if not base_task_config["worker-overrides"]:
+                        del base_task_config["worker-overrides"]
                 comparator_obj.setup_base_revision(base_extra_args)
-                PerfParser.setup_try_config(
-                    base_try_config_params, base_extra_args, selected_tasks
-                )
+                PerfParser.setup_try_config(base_try_config_params, base_extra_args)
 
                 # When pushing to lando, capturing the log can trigger failures
                 # if the user has not logged in yet
@@ -1323,7 +1362,7 @@ class PerfParser(CompareParser):
 
                     PerfParser.push_info.base_revision = log_processor.revision
 
-                if base_comparator:
+                if use_cache:
                     PerfParser.save_revision_treeherder(
                         selected_tasks, compare_commit, push_to_vcs
                     )
@@ -1332,11 +1371,9 @@ class PerfParser(CompareParser):
 
             new_extra_args = list(extra_args)
             comparator_obj.setup_new_revision(new_extra_args)
-            PerfParser.setup_try_config(
-                try_config_params,
-                new_extra_args,
-                selected_tasks,
-            )
+            PerfParser.setup_try_config(try_config_params, new_extra_args)
+            if not single_run:
+                new_commit_message += PerfParser.get_base_push_info(push_to_vcs)
 
             if not push_to_vcs:
                 push_data = push_to_try(
@@ -1492,6 +1529,17 @@ class PerfParser(CompareParser):
                 print("Could not find any tasks for the requested tests")
                 return
 
+        worker_types = (
+            (try_config_params or {}).get("try_task_config", {}).get("worker-types")
+        )
+        if worker_types:
+            all_tasks = PerfParser.filter_tasks_by_worker_type(
+                full_task_set, all_tasks, worker_types
+            )
+            if not all_tasks:
+                print(f"Could not find any tasks running on workers: {worker_types}")
+                return
+
         # Perform the selection, then push to try and return the revisions
         queries = []
         selected_categories = []
@@ -1566,6 +1614,7 @@ class PerfParser(CompareParser):
             alert_summary_id,
             push_to_vcs,
             kwargs.get("metrics"),
+            kwargs.get("worker_override_new_only"),
         )
 
     def run_category_checks():

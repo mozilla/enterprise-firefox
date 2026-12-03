@@ -3960,6 +3960,21 @@ void CodeGenerator::visitOsiPoint(LOsiPoint* lir) {
 
   MOZ_ASSERT(masm.framePushed() == frameSize());
 
+#ifdef DEBUG
+  // Validate that the previous OSI point can't clobber an OOL rejoin point.
+  if (!osiIndices_.empty() && !masm.oom()) {
+    for (OutOfLineCode* ool : currentInstructionOols_) {
+      Label* rejoin = ool->rejoin();
+      if (rejoin->bound()) {
+        MOZ_ASSERT(uint32_t(rejoin->offset()) - lastOsiPointOffset_ >=
+                       Assembler::PatchWrite_NearCallSize(),
+                   "Invalidation patch for the previous OsiPoint overwrites "
+                   "an OOL rejoin");
+      }
+    }
+  }
+#endif
+
   uint32_t osiCallPointOffset = markOsiPoint(lir);
 
   LSafepoint* safepoint = lir->associatedSafepoint();
@@ -4157,7 +4172,6 @@ void CodeGenerator::visitOsrEntry(LOsrEntry* lir) {
   Register temp = ToRegister(lir->temp());
 
   // Remember the OSR entry offset into the code buffer.
-  masm.flushBuffer();
   setOsrEntryOffset(masm.indirectTarget(TargetKind::Jump).offset());
 
   // Allocate the full frame for this function
@@ -6616,6 +6630,17 @@ void CodeGenerator::visitCallGetIntrinsicValue(LCallGetIntrinsicValue* lir) {
 
   using Fn = bool (*)(JSContext* cx, Handle<PropertyName*>, MutableHandleValue);
   callVM<Fn, GetIntrinsicValue>(lir);
+}
+
+void CodeGenerator::visitCallGetWasmMutableGlobal(
+    LCallGetWasmMutableGlobal* lir) {
+  pushArg(ImmGCPtr(lir->mir()->name()));
+  pushArg(Imm32(lir->mir()->slot()));
+  pushArg(ImmGCPtr(lir->mir()->environment()));
+
+  using Fn = bool (*)(JSContext*, HandleObject, uint32_t, Handle<PropertyName*>,
+                      MutableHandleValue);
+  callVM<Fn, GetWasmMutableGlobalValue>(lir);
 }
 
 void CodeGenerator::emitCallInvokeFunction(
@@ -9126,6 +9151,12 @@ bool CodeGenerator::generateBlock(LBlock* current, size_t blockNumber,
     }
 #endif
 
+#ifdef DEBUG
+    if (!iter->isOsiPoint()) {
+      currentInstructionOols_.clear();
+    }
+#endif
+
     if (!compilingWasm) {
       if (MDefinition* mir = iter->mirRaw()) {
         if (!addNativeToBytecodeEntry(mir->trackedSite())) {
@@ -10819,6 +10850,7 @@ void CodeGenerator::visitWasmCall(LWasmCall* lir) {
 
   const wasm::CallSiteDesc& desc = callBase->desc();
   const wasm::CalleeDesc& callee = callBase->callee();
+  ReturnCallFallback retCallFallback(&returnLabel_, frameSize());
   CodeOffset retOffset;
   CodeOffset secondRetOffset;
   switch (callee.which()) {
@@ -10840,7 +10872,7 @@ void CodeGenerator::visitWasmCall(LWasmCall* lir) {
       if (isReturnCall) {
         ReturnCallAdjustmentInfo retCallInfo(
             callBase->stackArgAreaSizeUnaligned(), inboundStackArgBytes_);
-        masm.wasmReturnCallImport(desc, callee, retCallInfo);
+        masm.wasmReturnCallImport(desc, callee, retCallInfo, retCallFallback);
         // The rest of the method is unnecessary for a return call.
         return;
       }
@@ -10871,7 +10903,7 @@ void CodeGenerator::visitWasmCall(LWasmCall* lir) {
         // Discard the FaultingCodeRange returned by the following; we won't
         // want to generate a stackmap here.
         (void)masm.wasmReturnCallIndirect(desc, callee, nullCheckFailed,
-                                          retCallInfo);
+                                          retCallInfo, retCallFallback);
         // The rest of the method is unnecessary for a return call.
         return;
       }
@@ -10913,7 +10945,8 @@ void CodeGenerator::visitWasmCall(LWasmCall* lir) {
       if (isReturnCall) {
         ReturnCallAdjustmentInfo retCallInfo(
             callBase->stackArgAreaSizeUnaligned(), inboundStackArgBytes_);
-        masm.wasmReturnCallRef(desc, callee, retCallInfo, nullptr, nullptr);
+        masm.wasmReturnCallRef(desc, callee, retCallInfo, retCallFallback,
+                               nullptr, nullptr);
         // The rest of the method is unnecessary for a return call.
         return;
       }
@@ -12456,6 +12489,15 @@ void CodeGenerator::visitBigIntMod(LBigIntMod* ins) {
 
   using Fn = BigInt* (*)(JSContext*, HandleBigInt, HandleBigInt);
   callVM<Fn, BigInt::mod>(ins);
+}
+
+void CodeGenerator::visitBigIntMulMod(LBigIntMulMod* ins) {
+  pushArg(ToRegister(ins->modulus()));
+  pushArg(ToRegister(ins->rhs()));
+  pushArg(ToRegister(ins->lhs()));
+
+  using Fn = BigInt* (*)(JSContext*, HandleBigInt, HandleBigInt, HandleBigInt);
+  callVM<Fn, BigInt::mulMod>(ins);
 }
 
 void CodeGenerator::visitBigIntPow(LBigIntPow* ins) {
@@ -21305,17 +21347,17 @@ void CodeGenerator::emitAssertRangeD(const Range* r, FloatRegister input,
 }
 
 void CodeGenerator::visitAssertClass(LAssertClass* ins) {
-  Register obj = ToRegister(ins->input());
+  Register obj = ToRegister(ins->object());
   Register temp = ToRegister(ins->temp0());
 
   Label success;
-  if (ins->mir()->getClass() == &FunctionClass) {
+  if (ins->mir()->clasp() == &FunctionClass) {
     // Allow both possible function classes here.
     masm.branchTestObjIsFunctionNoSpectreMitigations(Assembler::Equal, obj,
                                                      temp, &success);
   } else {
     masm.branchTestObjClassNoSpectreMitigations(
-        Assembler::Equal, obj, ins->mir()->getClass(), temp, &success);
+        Assembler::Equal, obj, ins->mir()->clasp(), temp, &success);
   }
   masm.assumeUnreachable("Wrong KnownClass during run-time");
   masm.bind(&success);
@@ -22183,16 +22225,26 @@ void CodeGenerator::visitCheckThisReinit(LCheckThisReinit* ins) {
 void CodeGenerator::visitGenerator(LGenerator* lir) {
   Register callee = ToRegister(lir->callee());
   Register environmentChain = ToRegister(lir->environmentChain());
-  Register argsObject = ToRegister(lir->argsObject());
+  ValueOperand argsObject = ToValue(lir->argsObject());
 
   pushArg(argsObject);
   pushArg(environmentChain);
-  pushArg(ImmGCPtr(current->mir()->info().script()));
   pushArg(callee);
 
-  using Fn = JSObject* (*)(JSContext * cx, HandleFunction, HandleScript,
-                           HandleObject, HandleObject);
+  using Fn =
+      JSObject* (*)(JSContext * cx, HandleFunction, HandleObject, HandleValue);
   callVM<Fn, CreateGenerator>(lir);
+}
+
+void CodeGenerator::visitModuleGenerator(LModuleGenerator* lir) {
+  Register module = ToRegister(lir->module());
+  Register environmentChain = ToRegister(lir->environmentChain());
+
+  pushArg(environmentChain);
+  pushArg(module);
+
+  using Fn = JSObject* (*)(JSContext * cx, Handle<ModuleObject*>, HandleObject);
+  callVM<Fn, CreateModuleGenerator>(lir);
 }
 
 void CodeGenerator::visitAsyncResolve(LAsyncResolve* lir) {
@@ -22357,14 +22409,14 @@ void CodeGenerator::visitCanSkipAwait(LCanSkipAwait* lir) {
   Register scratch = ToRegister(lir->temp0());
 
   // The await can only be skipped when this is the first frame of its
-  // activation. See js::CanSkipAwait.
+  // activation. See js::CanSkipAwaitFromOp.
   Label notEntryFrame, done;
   masm.branchIfNotActivationEntryFrame(scratch, &notEntryFrame);
 
   pushArg(value);
 
   using Fn = bool (*)(JSContext*, HandleValue, bool* canSkip);
-  callVM<Fn, js::CanSkipAwait>(lir);
+  callVM<Fn, js::CanSkipAwaitFromOp>(lir);
   masm.jump(&done);
 
   masm.bind(&notEntryFrame);
@@ -22384,7 +22436,7 @@ void CodeGenerator::visitMaybeExtractAwaitValue(LMaybeExtractAwaitValue* lir) {
   pushArg(value);
 
   using Fn = bool (*)(JSContext*, HandleValue, MutableHandleValue);
-  callVM<Fn, js::ExtractAwaitValue>(lir);
+  callVM<Fn, js::ExtractAwaitValueFromOp>(lir);
   masm.jump(&finished);
   masm.bind(&cantExtract);
 
@@ -22416,6 +22468,16 @@ void CodeGenerator::visitRandom(LRandom* ins) {
   if (js::SupportDifferentialTesting()) {
     masm.loadConstantDouble(0.0, output);
   }
+}
+
+void CodeGenerator::visitBitAndNotI(LBitAndNotI* lir) {
+  masm.andNot32(ToRegister(lir->lhs()), ToRegister(lir->rhs()),
+                ToRegister(lir->output()));
+}
+
+void CodeGenerator::visitBitAndNotI64(LBitAndNotI64* lir) {
+  masm.andNot64(ToRegister64(lir->lhs()), ToRegister64(lir->rhs()),
+                ToOutRegister64(lir));
 }
 
 void CodeGenerator::visitSignExtendInt32(LSignExtendInt32* ins) {

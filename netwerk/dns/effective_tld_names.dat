@@ -5,8 +5,8 @@
 // Please pull this list from, and only from https://publicsuffix.org/list/public_suffix_list.dat,
 // rather than any other VCS sites. Pulling from any other URL is not guaranteed to be supported.
 
-// VERSION: 2026-12-01_18-26-48_UTC
-// COMMIT: c65e8b3e1e823bd6027a6532769b51d05e6c107e
+// VERSION: 2026-12-01_11-48-35_UTC
+// COMMIT: 5859c65f0bb9644f1e1c885281644491d08fd776
 
 // Instructions on pulling and using this list can be found at https://publicsuffix.org/list/.
 
@@ -13164,11 +13164,6 @@ shop.th
 co.scot
 me.scot
 org.scot
-
-// Draftbit : https://draftbit.com/
-// Submitted by Brian Luerssen <help@draftbit.com>
-draftbit.dev
-draftbit.page
 
 // DrayTek Corp. : https://www.draytek.com/
 // Submitted by Paul Fang <mis@draytek.com>

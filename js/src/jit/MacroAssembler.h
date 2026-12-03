@@ -23,8 +23,6 @@
 #  include "jit/loong64/MacroAssembler-loong64.h"
 #elif defined(JS_CODEGEN_RISCV64)
 #  include "jit/riscv64/MacroAssembler-riscv64.h"
-#elif defined(JS_CODEGEN_WASM32)
-#  include "jit/wasm32/MacroAssembler-wasm32.h"
 #elif defined(JS_CODEGEN_NONE)
 #  include "jit/none/MacroAssembler-none.h"
 #else
@@ -93,8 +91,8 @@
 //   }
 //   ////}}} check_macroassembler_style
 
-#define ALL_ARCH mips64, arm, arm64, x86, x64, loong64, riscv64, wasm32
-#define ALL_SHARED_ARCH arm, arm64, loong64, mips64, riscv64, x86_shared, wasm32
+#define ALL_ARCH mips64, arm, arm64, x86, x64, loong64, riscv64
+#define ALL_SHARED_ARCH arm, arm64, loong64, mips64, riscv64, x86_shared
 
 // * How this macro works:
 //
@@ -140,7 +138,6 @@
 #define DEFINED_ON_mips64
 #define DEFINED_ON_loong64
 #define DEFINED_ON_riscv64
-#define DEFINED_ON_wasm32
 #define DEFINED_ON_none
 
 // Specialize for each architecture.
@@ -169,9 +166,6 @@
 #elif defined(JS_CODEGEN_RISCV64)
 #  undef DEFINED_ON_riscv64
 #  define DEFINED_ON_riscv64 define
-#elif defined(JS_CODEGEN_WASM32)
-#  undef DEFINED_ON_wasm32
-#  define DEFINED_ON_wasm32 define
 #elif defined(JS_CODEGEN_NONE)
 #  undef DEFINED_ON_none
 #  define DEFINED_ON_none crash
@@ -288,6 +282,20 @@ struct ReturnCallAdjustmentInfo {
                            uint32_t oldSlotsAndStackArgBytes)
       : newSlotsAndStackArgBytes(newSlotsAndStackArgBytes),
         oldSlotsAndStackArgBytes(oldSlotsAndStackArgBytes) {}
+};
+
+// A cross-instance return call whose caller cannot restore its own instance
+// state is made as a regular call instead. Once that call returns, the instance
+// state is restored and control jumps to `epilogue`, with the stack freed to
+// `epilogueFramePushed`. The call has no stack map: nothing in the frame making
+// it is live during the call, stack arguments belong to the callee's frame, and
+// the results area belongs to the caller of the frame making it.
+struct ReturnCallFallback {
+  Label* epilogue;
+  uint32_t epilogueFramePushed;
+
+  ReturnCallFallback(Label* epilogue, uint32_t epilogueFramePushed)
+      : epilogue(epilogue), epilogueFramePushed(epilogueFramePushed) {}
 };
 
 struct BranchWasmRefIsSubtypeRegisters {
@@ -561,8 +569,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void Pop(const ValueOperand& val) PER_SHARED_ARCH;
   void Pop(const Register64 reg);
   void PopFlags() DEFINED_ON(x86_shared);
-  void PopStackPtr()
-      DEFINED_ON(arm, mips64, x86_shared, loong64, riscv64, wasm32);
+  void PopStackPtr() DEFINED_ON(arm, mips64, x86_shared, loong64, riscv64);
 
   // Push |regs| in argument order, storing the first at the highest address.
   // Some backends may optimize this to use a single stack adjustment.
@@ -639,10 +646,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void callAndPushReturnAddress(Label* label) DEFINED_ON(x86_shared);
 
   // These do not adjust framePushed().
-  void pushReturnAddress()
-      DEFINED_ON(mips64, arm, arm64, loong64, riscv64, wasm32);
-  void popReturnAddress()
-      DEFINED_ON(mips64, arm, arm64, loong64, riscv64, wasm32);
+  void pushReturnAddress() DEFINED_ON(mips64, arm, arm64, loong64, riscv64);
+  void popReturnAddress() DEFINED_ON(mips64, arm, arm64, loong64, riscv64);
 
   // Useful for dealing with two-valued returns.
   void moveRegPair(Register src0, Register src1, Register dst0, Register dst1,
@@ -1143,6 +1148,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   inline void nor32(Imm32 imm, Register src, Register dest) PER_SHARED_ARCH;
 
+  inline void andNot32(Register lhs, Register rhs,
+                       Register dest) PER_SHARED_ARCH;
+  inline void andNot64(Register64 lhs, Register64 rhs,
+                       Register64 dest) PER_ARCH;
+
   // ===============================================================
   // Swap instructions
 
@@ -1262,7 +1272,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // On ARM, the chip must have hardware division instructions.
   inline void quotient32(Register lhs, Register rhs, Register dest,
                          bool isUnsigned)
-      DEFINED_ON(mips64, arm, arm64, loong64, riscv64, wasm32);
+      DEFINED_ON(mips64, arm, arm64, loong64, riscv64);
 
   inline void quotient64(Register lhs, Register rhs, Register dest,
                          bool isUnsigned)
@@ -1279,7 +1289,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // On ARM, the chip must have hardware division instructions.
   inline void remainder32(Register lhs, Register rhs, Register dest,
                           bool isUnsigned)
-      DEFINED_ON(mips64, arm, arm64, loong64, riscv64, wasm32);
+      DEFINED_ON(mips64, arm, arm64, loong64, riscv64);
 
   inline void remainder64(Register lhs, Register rhs, Register dest,
                           bool isUnsigned)
@@ -1800,7 +1810,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
                           Label* label) PER_SHARED_ARCH;
 
   inline void branchAdd64(Condition cond, Imm64 imm, Register64 dest,
-                          Label* label) DEFINED_ON(x86, arm, wasm32);
+                          Label* label) DEFINED_ON(x86, arm);
 
   template <typename T>
   inline void branchAddPtr(Condition cond, T src, Register dest,
@@ -2009,8 +2019,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
                                            const void* handlerp, Label* label);
 
   inline void branchTestNeedsMarkingBarrier(Condition cond, Label* label);
-  inline void branchTestNeedsMarkingBarrierAnyZone(Condition cond, Label* label,
-                                                   Register scratch);
 
   // Perform a type-test on a tag of a Value (32bits boxing), or the tagged
   // value (64bits boxing).
@@ -3907,10 +3915,10 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   // temp required on x86 and x64; must be undefined on mips64 and loong64.
   void convertUInt64ToFloat32(Register64 src, FloatRegister dest, Register temp)
-      DEFINED_ON(arm64, mips64, loong64, riscv64, wasm32, x64, x86);
+      DEFINED_ON(arm64, mips64, loong64, riscv64, x64, x86);
 
   void convertInt64ToFloat32(Register64 src, FloatRegister dest)
-      DEFINED_ON(arm64, mips64, loong64, riscv64, wasm32, x64, x86);
+      DEFINED_ON(arm64, mips64, loong64, riscv64, x64, x86);
 
   bool convertUInt64ToDoubleNeedsTemp() PER_ARCH;
 
@@ -4152,11 +4160,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void wasmTruncateDoubleToInt64(FloatRegister input, Register64 output,
                                  bool isSaturating, Label* oolEntry,
                                  Label* oolRejoin, FloatRegister tempDouble)
-      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64, wasm32);
+      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64);
   void wasmTruncateDoubleToUInt64(FloatRegister input, Register64 output,
                                   bool isSaturating, Label* oolEntry,
                                   Label* oolRejoin, FloatRegister tempDouble)
-      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64, wasm32);
+      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64);
   void oolWasmTruncateCheckF64ToI64(
       FloatRegister input, Register64 output, TruncFlags flags,
       const wasm::TrapSiteDesc& trapSiteDesc, Label* rejoin,
@@ -4166,11 +4174,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void wasmTruncateFloat32ToInt64(FloatRegister input, Register64 output,
                                   bool isSaturating, Label* oolEntry,
                                   Label* oolRejoin, FloatRegister tempDouble)
-      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64, wasm32);
+      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64);
   void wasmTruncateFloat32ToUInt64(FloatRegister input, Register64 output,
                                    bool isSaturating, Label* oolEntry,
                                    Label* oolRejoin, FloatRegister tempDouble)
-      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64, wasm32);
+      DEFINED_ON(arm64, x86, x64, mips64, loong64, riscv64);
   void oolWasmTruncateCheckF32ToI64(
       FloatRegister input, Register64 output, TruncFlags flags,
       const wasm::TrapSiteDesc& trapSiteDesc, Label* rejoin,
@@ -4183,16 +4191,23 @@ class MacroAssembler : public MacroAssemblerSpecific {
   CodeOffset wasmCallImport(const wasm::CallSiteDesc& desc,
                             const wasm::CalleeDesc& callee);
 
-  CodeOffset wasmReturnCallImport(const wasm::CallSiteDesc& desc,
-                                  const wasm::CalleeDesc& callee,
-                                  const ReturnCallAdjustmentInfo& retCallInfo);
+  // Cross-instance return calls take a `retCallFallback` for when the caller
+  // cannot restore its own instance state; see ReturnCallFallback.
+  void wasmReturnCallImport(const wasm::CallSiteDesc& desc,
+                            const wasm::CalleeDesc& callee,
+                            const ReturnCallAdjustmentInfo& retCallInfo,
+                            const ReturnCallFallback& retCallFallback);
 
   CodeOffset wasmReturnCall(const wasm::CallSiteDesc& desc,
                             uint32_t funcDefIndex,
                             const ReturnCallAdjustmentInfo& retCallInfo);
 
-  void wasmCollapseFrameSlow(const ReturnCallAdjustmentInfo& retCallInfo,
-                             wasm::CallSiteDesc desc);
+  // Makes a return call to `callee`, whose instance state has already been
+  // switched to.
+  void wasmCrossInstanceReturnCall(const wasm::CallSiteDesc& desc,
+                                   Register callee,
+                                   const ReturnCallAdjustmentInfo& retCallInfo,
+                                   const ReturnCallFallback& retCallFallback);
 
   void wasmCollapseFrameFast(const ReturnCallAdjustmentInfo& retCallInfo);
 
@@ -4240,7 +4255,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
   [[nodiscard]]
   FaultingCodeRange wasmReturnCallIndirect(
       const wasm::CallSiteDesc& desc, const wasm::CalleeDesc& callee,
-      Label* nullCheckFailedLabel, const ReturnCallAdjustmentInfo& retCallInfo);
+      Label* nullCheckFailedLabel, const ReturnCallAdjustmentInfo& retCallInfo,
+      const ReturnCallFallback& retCallFallback);
 
   // This function takes care of loading the callee's instance and address from
   // pinned reg.
@@ -4252,6 +4268,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void wasmReturnCallRef(const wasm::CallSiteDesc& desc,
                          const wasm::CalleeDesc& callee,
                          const ReturnCallAdjustmentInfo& retCallInfo,
+                         const ReturnCallFallback& retCallFallback,
                          wasm::StackMap* stackMapForTraps,
                          wasm::StackMapRegistry* stackMapRegistry);
 
@@ -4917,13 +4934,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   FaultingCodeRange wasmAtomicLoad64(const wasm::MemoryAccessDesc& access,
                                      const Address& mem, Register64 temp,
-                                     Register64 output)
-      DEFINED_ON(arm, x86, wasm32);
+                                     Register64 output) DEFINED_ON(arm, x86);
 
   FaultingCodeRange wasmAtomicLoad64(const wasm::MemoryAccessDesc& access,
                                      const BaseIndex& mem, Register64 temp,
-                                     Register64 output)
-      DEFINED_ON(arm, x86, wasm32);
+                                     Register64 output) DEFINED_ON(arm, x86);
 
   // x86: `expected` must be the same as `output`, and must be edx:eax.
   // x86: `replacement` must be ecx:ebx.
@@ -5483,7 +5498,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // needs a barrier. Callers must have done that check themselves.
   template <typename T>
   void unguardedCallPreBarrier(const T& address, MIRType type) {
-    Label done;
+    NearLabel done;
     if (type == MIRType::Value) {
       branchTestGCThing(Assembler::NotEqual, address, &done);
     } else if (type == MIRType::Object || type == MIRType::String) {
@@ -5504,20 +5519,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   template <typename T>
   void guardedCallPreBarrier(const T& address, MIRType type) {
-    Label done;
+    NearLabel done;
     branchTestNeedsMarkingBarrier(Assembler::Zero, &done);
-    unguardedCallPreBarrier(address, type);
-    bind(&done);
-  }
-
-  // Like guardedCallPreBarrier, but unlike guardedCallPreBarrier this can be
-  // called from runtime-wide trampolines because it loads cx->zone (instead of
-  // baking in the current Zone) if JitContext::realm is nullptr.
-  template <typename T>
-  void guardedCallPreBarrierAnyZone(const T& address, MIRType type,
-                                    Register scratch) {
-    Label done;
-    branchTestNeedsMarkingBarrierAnyZone(Assembler::Zero, &done, scratch);
     unguardedCallPreBarrier(address, type);
     bind(&done);
   }
@@ -6183,7 +6186,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   inline void addStackPtrTo(T t);
 
   void subFromStackPtr(Imm32 imm32)
-      DEFINED_ON(mips64, loong64, riscv64, wasm32, arm, x86, x64);
+      DEFINED_ON(mips64, loong64, riscv64, arm, x86, x64);
   void subFromStackPtr(Register reg);
 
   template <typename T>
@@ -6244,7 +6247,12 @@ class MacroAssembler : public MacroAssemblerSpecific {
     emitProfilingInstrumentation_ = true;
   }
 
-  void instrumentProfilerCallSite();
+  // Update cx->profilingActivation()->lastProfilingCallSite.
+  // The `IfEnabled` versions skip the update if the profiler isn't enabled.
+  void storeProfilerCallSiteIfEnabled(Register callSite);
+  void storeProfilerCallSiteIfEnabled(const Address& callSiteAddr,
+                                      Register scratch);
+  void storeProfilerCallSite(const Address& callSiteAddr, Register scratch);
 
  private:
   // This class is used to surround call sites throughout the assembler. This

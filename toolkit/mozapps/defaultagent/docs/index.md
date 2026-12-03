@@ -44,8 +44,10 @@ It registers, or deletes, the task through `TaskScheduler.sys.mjs`. On packaged 
 When the trigger fires, Windows loads `msixcomserver.dll` into `backgroundtaskhost.exe` and activates the background task class:
 
 1. `msixcomserver.dll` is a WinRT in-process server. Its logic, including the exported `DllGetActivationFactory` and `DllCanUnloadNow`, lives in the Rust static library `toolkit/mozapps/msixcomserver-rust`.
-2. The DLL's `IBackgroundTask::Run` reads the task name and turns its colon-separated segments into a command line. `defaultagent:do-task` becomes `--backgroundtask defaultagent do-task`. The task name is the only data a WinRT background task registration can carry, so the name encodes the command.
-3. `backgroundtaskhost.exe` runs in an AppContainer at low integrity, which does not have the access the agent needs, such as writing to the registry. So the DLL does not start Firefox directly. Instead it calls `FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppWithArgumentsAsync`, which asks the shell to start the package's full trust process, Firefox, with those arguments. This requires the `windows.fullTrustProcess` extension in the manifest.
+2. The DLL's `IBackgroundTask::Run` reads the task name. The task name is the only data a WinRT background task registration can carry, so the name identifies the command.
+3. `backgroundtaskhost.exe` runs in an AppContainer at low integrity, which does not have the access the agent needs, such as writing to the registry. So the DLL does not start Firefox directly. Instead it calls `FullTrustProcessLauncher::LaunchFullTrustProcessForCurrentAppWithParametersAsync`, which asks the shell to start the package's full trust process, Firefox, with the parameters of a `desktop:ParameterGroup` from the manifest. This requires the `windows.fullTrustProcess` extension in the manifest.
+4. The group ID is the task name with `:` replaced by `-`, and its `Parameters` hold the command line. `defaultagent:do-task` uses the group `defaultagent-do-task`, which launches `--backgroundtask defaultagent do-task`. Any new task therefore needs its own `ParameterGroup` in `AppxManifest.xml.in`. The variant that takes free arguments is not used because it needs `FullTrustAppContract` v2, which Windows 10 does not have.
+5. `Run` never returns an error. An error from `Run` makes `backgroundtaskhost.exe` fail fast and report a crash, so failures are only written with `OutputDebugStringW`.
 
 From there, `BackgroundTask_defaultagent.sys.mjs` runs `do-task` exactly as it does for non-MSIX installs. The same COM server and activatable class can serve other background tasks: each one is a separate registration whose name encodes its own command line.
 
@@ -72,3 +74,17 @@ In addition, the following Firefox Remote Settings pref is reflected: `services.
 ### Default Browser Setting
 
 The agent is responsible for reporting both the user's current default browser and their previous default browser. Nothing in the operating system records past associations, so the agent must do this for itself. First, it gets the current default browser by calling [IApplicationAssociationRegistration::QueryCurrentDefault](https://docs.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationassociationregistration-querycurrentdefault) for the `http` protocol. It then checks that against a value stored in its own registry key and, if those are different, it knows that the default browser has changed, and records the new and old defaults.
+
+## Logging
+
+C++ code in Firefox logs to the `DefaultAgent` log module. Turn it on with `MOZ_LOG=DefaultAgent:5` or with the `logging.DefaultAgent` pref. The module is off by default, so normal users get no log output.
+
+The JS code of the background task logs through the console with the `DefaultAgent` prefix. The level comes from the `app.defaultagent.loglevel` pref.
+
+`default-browser-agent.exe` runs outside Firefox, so it still logs errors to the Windows Event Log (Windows Logs > Application, source "`MOZ_APP_DISPLAYNAME` Default Browser Agent").
+
+For example, to see the C++ logs of a run:
+
+```
+MOZ_LOG=DefaultAgent:5 firefox --backgroundtask defaultagent do-task --force
+```

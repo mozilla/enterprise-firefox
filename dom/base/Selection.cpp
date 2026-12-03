@@ -1755,8 +1755,8 @@ nsresult Selection::StyledRanges::ReorderRangesIfNecessary() {
               startRef, previousStartRef, &cache);
       // If the nodes are in different subtrees, the Maybe is empty.
       // Since CompareToRangeStart pretends ranges to be ordered, this aligns
-      // to that behavior.
-      if (compareResult.valueOr(1) != 1) {
+      // to that behavior. Ranges with equal starts are in order already.
+      if (compareResult.valueOr(1) < 0) {
         rangeOrderHasChanged = true;
         break;
       }
@@ -1956,7 +1956,7 @@ void Selection::SelectFramesOf(nsIContent* aContent, bool aSelected) const {
     nsTextFrame* textFrame = static_cast<nsTextFrame*>(frame);
     textFrame->SelectionStateChanged(
         0, textFrame->CharacterDataBuffer().GetLength(), aSelected,
-        mSelectionType);
+        mSelectionType, mHighlightData.mHighlightName);
   } else {
     frame->SelectionStateChanged();
   }
@@ -2037,7 +2037,8 @@ nsresult Selection::SelectFrames(nsPresContext* aPresContext,
             RefPtr{frame->GetContent()});
         static_cast<nsTextFrame*>(frame)->SelectionStateChanged(
             aRange.MayCrossShadowBoundaryStartOffset(),
-            aRange.MayCrossShadowBoundaryEndOffset(), aSelect, mSelectionType);
+            aRange.MayCrossShadowBoundaryEndOffset(), aSelect, mSelectionType,
+            mHighlightData.mHighlightName);
         return NS_OK;
       }
       MOZ_LOG_FMT(sSelectFramesLog, LogLevel::Info,
@@ -2092,7 +2093,8 @@ nsresult Selection::SelectFrames(nsPresContext* aPresContext,
             "    frame->SelectionStateChanged({}, {}) (frame->GetContent()={})",
             startOffset, endOffset, RefPtr{frame->GetContent()});
         static_cast<nsTextFrame*>(frame)->SelectionStateChanged(
-            startOffset, endOffset, aSelect, mSelectionType);
+            startOffset, endOffset, aSelect, mSelectionType,
+            mHighlightData.mHighlightName);
       } else {
         MOZ_LOG_FMT(
             sSelectFramesLog, LogLevel::Info,
@@ -2150,7 +2152,8 @@ nsresult Selection::SelectFrames(nsPresContext* aPresContext,
                   "{}) (endNode={})",
                   aRange.MayCrossShadowBoundaryEndOffset(), RefPtr{endNode});
       static_cast<nsTextFrame*>(frame)->SelectionStateChanged(
-          0, aRange.MayCrossShadowBoundaryEndOffset(), aSelect, mSelectionType);
+          0, aRange.MayCrossShadowBoundaryEndOffset(), aSelect, mSelectionType,
+          mHighlightData.mHighlightName);
       return NS_OK;
     }
     MOZ_LOG_FMT(sSelectFramesLog, LogLevel::Verbose,
@@ -2565,9 +2568,23 @@ void Selection::RemoveAllRanges(ErrorResult& aRv) {
   RemoveAllRangesInternal(aRv);
 }
 
+// Moves a point in chrome-only access content to offset 0 of its closest
+// non-chrome-only access ancestor, or of the document if there is none.
+static void RetargetOutOfChromeOnlyAccessContent(nsINode*& aNode,
+                                                 uint32_t& aOffset) {
+  if (!aNode->ChromeOnlyAccess()) {
+    return;
+  }
+  nsIContent* const content =
+      aNode->AsContent()->FindFirstNonChromeOnlyAccessContent();
+  aNode = content ? static_cast<nsINode*>(content) : aNode->OwnerDoc();
+  aOffset = 0;
+}
+
 already_AddRefed<StaticRange> Selection::GetComposedRange(
     const AbstractRange* aRange,
-    const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots) const {
+    const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots,
+    CallerType aCallerType) const {
   // If aIsEndNode is true, this method does the Step 5.1 and 5.2
   // in https://www.w3.org/TR/selection-api/#dom-selection-getcomposedranges,
   // otherwise it does the Step 3.1 and 3.2.
@@ -2608,6 +2625,10 @@ already_AddRefed<StaticRange> Selection::GetComposedRange(
   uint32_t startOffset = aRange->MayCrossShadowBoundaryStartOffset();
   nsINode* endNode = aRange->GetMayCrossShadowBoundaryEndContainer();
   uint32_t endOffset = aRange->MayCrossShadowBoundaryEndOffset();
+  if (aCallerType != CallerType::System) {
+    RetargetOutOfChromeOnlyAccessContent(startNode, startOffset);
+    RetargetOutOfChromeOnlyAccessContent(endNode, endOffset);
+  }
 
   reScope(startNode, startOffset, false /* aIsEndNode */);
   reScope(endNode, endOffset, true /* aIsEndNode */);
@@ -2621,14 +2642,15 @@ void Selection::GetComposedRanges(
     const ShadowRootOrGetComposedRangesOptions&
         aShadowRootOrGetComposedRangesOptions,
     const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots,
-    nsTArray<RefPtr<StaticRange>>& aComposedRanges) {
+    nsTArray<RefPtr<StaticRange>>& aComposedRanges, CallerType aCallerType) {
   aComposedRanges.SetCapacity(mStyledRanges.Length());
 
   auto GetComposedRangesForAllRanges =
-      [this, &aComposedRanges](
-          const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots) {
+      [this, &aComposedRanges,
+       aCallerType](const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots) {
         for (const auto& range : this->mStyledRanges.Ranges()) {
-          aComposedRanges.AppendElement(GetComposedRange(range, aShadowRoots));
+          aComposedRanges.AppendElement(
+              GetComposedRange(range, aShadowRoots, aCallerType));
         }
       };
 
@@ -2776,11 +2798,9 @@ void Selection::AddRangeAndSelectFramesAndNotifyListenersInternal(
   SelectFrames(presContext, *range, true);
 
   // Be aware, this instance may be destroyed after this call.
-  NotifySelectionListeners();
-  // Range order is guaranteed after adding a range.
-  // Therefore, this flag can be reset to avoid
-  // another unnecessary and costly reordering.
-  mStyledRanges.mRangesMightHaveChanged = false;
+  // Range order is guaranteed after adding a range, so avoid another
+  // unnecessary and costly reordering.
+  NotifySelectionListeners(RangesAreOrdered::Yes);
 }
 
 void Selection::AddHighlightRangeAndSelectFramesAndNotifyListeners(
@@ -2800,11 +2820,9 @@ void Selection::AddHighlightRangeAndSelectFramesAndNotifyListeners(
 
   // Be aware, this instance may be destroyed after this call.
   RefPtr<Selection> kungFuDeathGrip(this);
-  NotifySelectionListeners();
-  // Range order is guaranteed after adding a range.
-  // Therefore, this flag can be reset to avoid
-  // another unnecessary and costly reordering.
-  mStyledRanges.mRangesMightHaveChanged = false;
+  // Range order is guaranteed after adding a range, so avoid another
+  // unnecessary and costly reordering.
+  NotifySelectionListeners(RangesAreOrdered::Yes);
 }
 
 // Selection::RemoveRangeAndUnselectFramesAndNotifyListeners
@@ -3151,14 +3169,28 @@ void Selection::GetType(nsAString& aOutType) const {
   }
 }
 
-dom::Range* Selection::GetRangeAt(uint32_t aIndex, ErrorResult& aRv) {
-  Range* range = GetRangeAt(aIndex);
+already_AddRefed<dom::Range> Selection::GetRangeAt(uint32_t aIndex,
+                                                   CallerType aCallerType,
+                                                   ErrorResult& aRv) {
+  RefPtr<Range> range = GetRangeAt(aIndex);
   if (!range) {
     aRv.ThrowIndexSizeError(nsPrintfCString("%u is out of range", aIndex));
     return nullptr;
   }
 
-  return range;
+  if (aCallerType == CallerType::System ||
+      (!range->GetStartContainer()->ChromeOnlyAccess() &&
+       !range->GetEndContainer()->ChromeOnlyAccess())) {
+    return range.forget();
+  }
+
+  nsINode* startNode = range->GetStartContainer();
+  uint32_t startOffset = range->StartOffset();
+  nsINode* endNode = range->GetEndContainer();
+  uint32_t endOffset = range->EndOffset();
+  RetargetOutOfChromeOnlyAccessContent(startNode, startOffset);
+  RetargetOutOfChromeOnlyAccessContent(endNode, endOffset);
+  return Range::Create(startNode, startOffset, endNode, endOffset, aRv);
 }
 
 AbstractRange* Selection::GetAbstractRangeAt(uint32_t aIndex) const {
@@ -4146,7 +4178,7 @@ void Selection::NotifySelectionListeners(
   }
 }
 
-void Selection::NotifySelectionListeners() {
+void Selection::NotifySelectionListeners(RangesAreOrdered aRangesAreOrdered) {
   if (!mFrameSelection) {
     return;  // nothing to do
   }
@@ -4155,7 +4187,9 @@ void Selection::NotifySelectionListeners() {
               static_cast<void*>(this));
   SelectionChangeGuard::DidChange();
 
-  mStyledRanges.mRangesMightHaveChanged = true;
+  // Listeners which change the ranges notify again, which sets this again.
+  mStyledRanges.mRangesMightHaveChanged =
+      aRangesAreOrdered == RangesAreOrdered::No;
 
   // This flag will be set to Double or Triple if a selection by double click or
   // triple click is detected. As soon as the selection is modified, it needs to

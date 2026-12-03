@@ -4,7 +4,8 @@
 "use strict";
 
 /**
- * Tests a basic panel open, translation, and restoration to the original language.
+ * This test case ensures that a pending translation shows the panel's loading
+ * view and that restoring the page returns its text to the original language.
  */
 add_task(async function test_translations_panel_basics() {
   const { cleanup, resolveDownloads, runInPage } = await loadTestPage({
@@ -18,7 +19,7 @@ add_task(async function test_translations_panel_basics() {
       "The button is available."
     );
 
-  is(button.getAttribute("data-l10n-id"), "urlbar-translations-button-intro");
+  is(button.getAttribute("data-l10n-id"), "urlbar-translations-button-intro-2");
 
   await FullPageTranslationsTestUtils.assertPageIsNotTranslated(runInPage);
 

@@ -528,6 +528,7 @@ installation.first_seen:
       depending on the failure reason.
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -539,7 +540,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_FAILURE_REASON
 
   installer_type:
     type: string
@@ -548,6 +548,7 @@ installation.first_seen:
       The value is one of "stub", "full", or "msix"
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -559,7 +560,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_INSTALLER_TYPE
 
   version:
     type: string
@@ -568,6 +568,7 @@ installation.first_seen:
       (not necessarily the current version)
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -579,7 +580,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_VERSION
 
   admin_user:
     type: boolean
@@ -587,6 +587,7 @@ installation.first_seen:
       Whether the installer is running from an elevated admin user
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -598,7 +599,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_ADMIN_USER
 
   install_existed:
     type: boolean
@@ -606,6 +606,7 @@ installation.first_seen:
       Whether there was already an install in this location
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -617,7 +618,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_INSTALL_EXISTED
 
   profdir_existed:
     type: boolean
@@ -625,6 +625,7 @@ installation.first_seen:
       Whether the top-level profile directory existed
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -636,45 +637,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_PROFDIR_EXISTED
-
-  other_inst:
-    type: boolean
-    description: >
-      Whether there was already any non-MSIX install on this system
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
-    data_reviews:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
-    data_sensitivity:
-      - technical
-    send_in_pings:
-      - metrics
-      - new-profile
-    notification_emails:
-      - rtestard@mozilla.com
-      - application-update-telemetry-alerts@mozilla.com
-    expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_OTHER_INST
-
-  other_msix_inst:
-    type: boolean
-    description: >
-      Whether there was already any MSIX install on this system
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
-    data_reviews:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
-    data_sensitivity:
-      - technical
-    send_in_pings:
-      - metrics
-      - new-profile
-    notification_emails:
-      - rtestard@mozilla.com
-      - application-update-telemetry-alerts@mozilla.com
-    expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_OTHER_MSIX_INST
 
   silent:
     type: boolean
@@ -683,6 +645,7 @@ installation.first_seen:
       Whether this was a silent install
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -694,7 +657,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_SILENT
 
   from_msi:
     type: boolean
@@ -703,6 +665,7 @@ installation.first_seen:
       Whether this was an MSI install
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -714,7 +677,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_FROM_MSI
 
   default_path:
     type: boolean
@@ -723,6 +685,7 @@ installation.first_seen:
       Whether the default path was used
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2091916
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1811374
     data_sensitivity:
@@ -734,7 +697,6 @@ installation.first_seen:
       - rtestard@mozilla.com
       - application-update-telemetry-alerts@mozilla.com
     expires: never
-    telemetry_mirror: INSTALLATION_FIRSTSEEN_DEFAULT_PATH
 
 browser.usage:
   interaction:
@@ -923,14 +885,6 @@ installation:
       install_existed:
         description: >
           Whether there was already an install in this location
-        type: string
-      other_inst:
-        description: >
-          Whether there was already any non-MSIX install on this system
-        type: string
-      other_msix_inst:
-        description: >
-          Whether there was already any MSIX install on this system
         type: string
       profdir_existed:
         description: >
@@ -2282,3 +2236,55 @@ theme_picker:
       - mstriemer@mozilla.com
       - athomas@mozilla.com
     expires: never
+
+window_lock:
+  locked:
+    type: event
+    description: >
+      Recorded when private windows get locked because the OS session got
+      locked, started the screensaver or went to sleep, or because the user
+      pressed the keyboard shortcut.
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2082471
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2086029
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2082471
+    data_sensitivity:
+      - interaction
+    notification_emails:
+      - mraiber@mozilla.com
+    expires: never
+    extra_keys:
+      trigger:
+        description: >
+          What caused the lock. `"screen_lock"` if the OS session got locked,
+          `"screensaver"` if the screensaver started (macOS only),
+          `"sleep"` if the system went to sleep, or `"shortcut"` if the user
+          pressed the keyboard shortcut.
+        type: string
+
+  authenticate:
+    type: event
+    description: >
+      Recorded when the OS authentication prompt shown to unlock windows that
+      got locked because the OS session got locked, started the screensaver
+      or went to sleep, gets completed or dismissed, or when the user closes
+      a locked window without authenticating.
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2082471
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2082471
+    data_sensitivity:
+      - interaction
+    notification_emails:
+      - mraiber@mozilla.com
+    expires: never
+    extra_keys:
+      result:
+        description: >
+          The outcome of the prompt. `"success"` if the user authenticated,
+          `"success_no_password"` if the OS account has no password,
+          `"failed"` if the user canceled the prompt or authentication failed,
+          or `"window_closed"` if the user closed a locked window. Windows
+          closed because Firefox shuts down are not recorded.
+        type: string

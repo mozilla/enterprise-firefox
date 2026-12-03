@@ -194,6 +194,41 @@ public class GeckoMediaDrmBridgeTest {
   }
 
   @Test
+  public void notProvisionedKeyRequestRejectsTheSessionWithoutProvisioning() throws Exception {
+    doReturn(new byte[] {4, 5, 6}, new byte[] {1, 2, 3}).when(mDrm).openSession();
+    doThrow(new NotProvisionedException("reprovisioning needed"))
+        .when(mDrm)
+        .getKeyRequest(any(), any(), any(), anyInt(), any());
+    createBridge(HttpURLConnection.HTTP_OK);
+    mBridge.createSession(1, 2, "cenc", new byte[] {0});
+
+    verify(mCallbacks).onRejectPromise(eq(2), anyString());
+    verify(mDrm).closeSession(aryEq(new byte[] {1, 2, 3}));
+    verify(mDrm, never()).getProvisionRequest();
+    verify(mCallbacks, never()).onSessionCreated(anyInt(), anyInt(), any(), any());
+  }
+
+  @Test
+  public void keyRequiredEventOnAKnownSessionRequestsALicense() throws Exception {
+    doReturn(new byte[] {4, 5, 6}, new byte[] {1, 2, 3}).when(mDrm).openSession();
+    createBridge(HttpURLConnection.HTTP_OK);
+    final ArgumentCaptor<MediaDrm.OnEventListener> listener =
+        ArgumentCaptor.forClass(MediaDrm.OnEventListener.class);
+    verify(mDrm).setOnEventListener(listener.capture());
+    mBridge.createSession(1, 2, "cenc", new byte[] {0});
+    verify(mCallbacks).onSessionMessage(any(), anyInt(), any());
+    final MediaDrm.OnEventListener events = listener.getValue();
+
+    events.onEvent(mDrm, new byte[] {1, 2, 3}, MediaDrm.EVENT_VENDOR_DEFINED, 0, new byte[] {0});
+    events.onEvent(mDrm, new byte[] {7, 7, 7}, MediaDrm.EVENT_KEY_REQUIRED, 0, new byte[] {0});
+    verify(mCallbacks).onSessionMessage(any(), anyInt(), any());
+
+    events.onEvent(mDrm, new byte[] {1, 2, 3}, MediaDrm.EVENT_KEY_REQUIRED, 0, new byte[] {0});
+    verify(mCallbacks, times(2)).onSessionMessage(aryEq(new byte[] {1, 2, 3}), anyInt(), any());
+    verify(mDrm, times(2)).getKeyRequest(any(), any(), eq("cenc"), anyInt(), any());
+  }
+
+  @Test
   public void failedProvisioningForASessionRejectsItOnce() throws Exception {
     doReturn(new byte[] {4, 5, 6})
         .doThrow(new NotProvisionedException("not provisioned"))

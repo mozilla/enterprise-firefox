@@ -109,6 +109,7 @@ export class UrlbarView {
     // This is used by autoOpen to avoid flickering results when reopening
     // previously abandoned searches.
     this.queryContextCache = new QueryContextCache(5);
+    UrlbarPrefs.addObserver(this);
 
     // We cache l10n strings to avoid Fluent's async lookup.
     this.#l10nCache = new L10nCache();
@@ -157,6 +158,7 @@ export class UrlbarView {
    */
   #canReuseResults(queryContext) {
     return (
+      !this.#resultsInvalidated &&
       queryContext.searchString == this.input.value &&
       queryContext.currentPage == this.#currentPage
     );
@@ -722,7 +724,7 @@ export class UrlbarView {
     // implicitly unselected.
     if (this.input.searchMode?.isPreview) {
       this.input.searchMode = null;
-      this.input.userTypedValue = null;
+      this.input.overrideValue = null;
     }
 
     this.resultMenu.hide?.();
@@ -1039,6 +1041,7 @@ export class UrlbarView {
   onQueryResults(queryContext) {
     this.queryContextCache.put(queryContext);
     this.#queryContext = queryContext;
+    this.#resultsInvalidated = false;
 
     if (!this.isOpen) {
       this.clear();
@@ -1165,14 +1168,12 @@ export class UrlbarView {
    * and attempts to select the new result on the same row.
    *
    * @param {number} id The id of the UrlbarResult that has been removed.
-   * @param {object} [acknowledgeDismissalL10n]
-   *   The dismissal-acknowledgment l10n the dismissing provider set on the
-   *   result, supplied by the caller. It isn't read from this row's result
-   *   because the provider sets it after the results were serialized to this
-   *   process, so this row's result -- a query-time snapshot -- never received
-   *   it. Undefined when the row is removed without acknowledgment.
+   * @param {object} [options]
+   * @param {boolean} [options.acknowledgeDismissal]
+   *   Whether the result should be replaced with a dismissal-acknowledgment
+   *   tip.
    */
-  onQueryResultRemoved(id, acknowledgeDismissalL10n) {
+  onQueryResultRemoved(id, { acknowledgeDismissal = false } = {}) {
     let removedIndex = -1;
     let rowToRemove = null;
     for (let i = 0; i < this.#rows.children.length; i++) {
@@ -1189,9 +1190,10 @@ export class UrlbarView {
     }
 
     let { result } = rowToRemove;
-    if (acknowledgeDismissalL10n) {
-      // Replace the result's row with a dismissal acknowledgment tip.
-      this.#acknowledgeDismissal(result, acknowledgeDismissalL10n);
+    if (acknowledgeDismissal) {
+      this.#acknowledgeDismissal(result, {
+        id: "urlbar-feedback-acknowledgment",
+      });
       return;
     }
 
@@ -1246,6 +1248,27 @@ export class UrlbarView {
   }
 
   /**
+   * Called when a urlbar or urlbar related pref changes.
+   *
+   * @param {string} pref
+   *   The name of the pref. Relative to `browser.urlbar` for urlbar prefs.
+   */
+  onPrefChanged(pref) {
+    if (UrlbarPrefs.affectsResults(pref)) {
+      this.invalidateResults();
+    }
+  }
+
+  /**
+   * Discards the cached query contexts and marks the current results as stale,
+   * so that the view runs a new query the next time it opens.
+   */
+  invalidateResults() {
+    this.queryContextCache.clear();
+    this.#resultsInvalidated = true;
+  }
+
+  /**
    * Passes DOM events for the view to the on_<event type> methods.
    *
    * @param {Event} event
@@ -1284,6 +1307,7 @@ export class UrlbarView {
   #queryWasCancelled = false;
   /** @type {?number} */
   #removeStaleRowsTimer = null;
+  #resultsInvalidated = false;
   /** @type {?UrlbarResult} */
   #resultMenuResult = null;
   /** @type {WeakMap<UrlbarResult, UrlbarResultCommand[]>} */
@@ -1293,6 +1317,12 @@ export class UrlbarView {
   /** @type {SelectableElement} */
   #rawSelectedElement;
   #tail150 = null;
+  /**
+   * The latest localized title set on each title element, until it's cached.
+   *
+   * @type {WeakMap<Element, object>}
+   */
+  #titleL10nRequests = new WeakMap();
   /** @type {WeakMap<HTMLElement, string>} */
   #tooltips = new WeakMap();
 
@@ -2631,7 +2661,9 @@ export class UrlbarView {
 
     this.#updateOverflowTooltip(
       title,
-      result.getDisplayableValueAndHighlights("title").value
+      result.payload.titleL10n
+        ? null
+        : result.getDisplayableValueAndHighlights("title").value
     );
 
     let tagsContainer = item._elements.get("tagsContainer");
@@ -3290,10 +3322,6 @@ export class UrlbarView {
         : { id: "urlbar-group-firefox-suggest" };
     }
 
-    if (row.result.isBestMatch) {
-      return { id: "urlbar-group-best-match" };
-    }
-
     // Show "Shortcuts" if there's another result before that group.
     if (
       row.result.providerName == "UrlbarProviderTopSites" &&
@@ -3700,6 +3728,68 @@ export class UrlbarView {
   }
 
   /**
+   * Sets a localized title in `titleNode`'s DOM.
+   *
+   * The string is set on a child element, so that Fluent doesn't remove the
+   * title's overflow tooltip when it translates it. If the title already shows
+   * the same string for a result with the same host, e.g. while typing a
+   * bookmark keyword search, the child element is reused, and it keeps the
+   * previous text until the new one is translated. Otherwise the title is
+   * cleared, and the new child element is added only once it has text, so that
+   * the title stays `:empty` meanwhile. Once the string is cached, the title's
+   * overflow state and tooltip are recomputed.
+   *
+   * @param {Element} titleNode
+   *   The DOM node for the result's title.
+   * @param {UrlbarResult} result
+   *   The result, with a `titleL10n` payload property.
+   */
+  async #setResultTitleL10n(titleNode, result) {
+    let { titleL10n } = result.payload;
+    this.#titleL10nRequests.set(titleNode, titleL10n);
+    let host = URL.parse(result.payload.url ?? "")?.host ?? "";
+    let l10nNode = /** @type {HTMLElement} */ (
+      titleNode.querySelector(":scope > .urlbarView-title-l10n")
+    );
+    let reused =
+      !titleNode.hasAttribute("data-l10n-id") &&
+      l10nNode?.dataset.l10nId == titleL10n.id &&
+      l10nNode.dataset.host == host;
+    if (!reused) {
+      this.#l10nCache.removeElementL10n(titleNode);
+      l10nNode = titleNode.ownerDocument.createElement("span");
+      l10nNode.className = "urlbarView-title-l10n";
+      l10nNode.dataset.host = host;
+    }
+    let cached = this.#l10nCache.setElementL10n(l10nNode, titleL10n);
+    if (!reused && l10nNode.textContent) {
+      titleNode.append(l10nNode);
+    }
+
+    await cached;
+    // Skip it if the title was set to something else meanwhile.
+    if (this.#titleL10nRequests.get(titleNode) != titleL10n) {
+      return;
+    }
+    this.#titleL10nRequests.delete(titleNode);
+    let added = l10nNode.parentNode == titleNode;
+    if (!added && titleNode.hasChildNodes()) {
+      return;
+    }
+    this.#l10nCache.setElementL10n(l10nNode, titleL10n);
+    if (!added) {
+      titleNode.append(l10nNode);
+    }
+    // The overflow state and tooltip may have been computed from the
+    // previous text, and the title's box doesn't necessarily change size,
+    // so observe it again to recompute them once it's laid out.
+    if (this.#isElementVisible(/** @type {HTMLElement} */ (titleNode))) {
+      this.#overflowObserver.unobserve(titleNode);
+      this.#overflowObserver.observe(titleNode);
+    }
+  }
+
+  /**
    * Sets `result`'s title in `titleNode`'s DOM.
    *
    * @param {UrlbarResult} result
@@ -3708,8 +3798,9 @@ export class UrlbarView {
    *   The DOM node for the result's tile.
    */
   #setResultTitle(result, titleNode) {
+    this.#titleL10nRequests.delete(titleNode);
     if (result.payload.titleL10n) {
-      this.#l10nCache.setElementL10n(titleNode, result.payload.titleL10n);
+      this.#setResultTitleL10n(titleNode, result);
       return;
     }
 
@@ -4128,15 +4219,19 @@ export class UrlbarView {
    *
    * @param {HTMLElement} element
    *   The element
-   * @param {string} [tooltip]
+   * @param {string|null} [tooltip]
    *   The string that should be used in the tooltip. This will be stored and
-   *   re-used next time the element overflows.
+   *   re-used next time the element overflows. Pass null to use the element's
+   *   text content at that time, e.g. for localized content.
    */
   #updateOverflowTooltip(element, tooltip) {
-    if (typeof tooltip == "string") {
+    if (typeof tooltip == "string" || tooltip === null) {
       this.#tooltips.set(element, tooltip);
     } else {
       tooltip = this.#tooltips.get(element);
+    }
+    if (tooltip === null) {
+      tooltip = element.textContent;
     }
 
     if (element.hasAttribute("overflow") && tooltip) {
@@ -4213,7 +4308,6 @@ export class UrlbarView {
 
     if (UrlbarPrefs.get("groupLabels.enabled")) {
       idArgs.push({ id: "urlbar-group-firefox-suggest" });
-      idArgs.push({ id: "urlbar-group-best-match" });
     }
 
     let suggestSponsoredEnabled =
@@ -4665,10 +4759,17 @@ export class UrlbarView {
       // result; otherwise, remove such styling. For restyled results, we
       // override the usual result-picking behaviour in UrlbarInput.pickResult.
       if (result.heuristic) {
-        title.textContent =
-          localSearchMode || engine
-            ? this.#queryContext.searchString
-            : result.getDisplayableValueAndHighlights("title").value;
+        if (localSearchMode || engine) {
+          this.#titleL10nRequests.delete(title);
+          this.#l10nCache.removeElementL10n(title);
+          title.textContent = this.#queryContext.searchString;
+        } else if (result.payload.titleL10n) {
+          this.#setResultTitle(result, title);
+        } else {
+          title.textContent =
+            result.getDisplayableValueAndHighlights("title").value;
+        }
+        this.#updateOverflowTooltip(title, null);
 
         // Set the restyled-search attribute so the action text and title
         // separator are shown or hidden via CSS as appropriate.

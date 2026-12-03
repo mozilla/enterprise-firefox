@@ -3,6 +3,9 @@
   "target_dir": "angle",
   "moz_build_flag": "build_mozilla_angle",
   "mozilla_add_override_dir": "",
+  "moz_config_gn_args": {
+    "MOZ_ANGLE_METAL_SHADER_COMPILATION": "angle_enable_metal_internal_shader_compilation"
+  },
   "gn_target": {
     "*": "//:translator",
     "android": "//:libEGL",
@@ -35,7 +38,9 @@
     "android": {
       "angle_enable_gl": true,
       "angle_build_vulkan_system_info": true,
-      "angle_shared_libvulkan": false
+      "angle_enable_vulkan": true,
+      "angle_enable_vulkan_validation_layers": false,
+      "vma_vulkan_headers_dir": "//angle/third_party/vulkan-headers/src"
     },
     "mac": {
       "angle_enable_metal": true,
@@ -57,7 +62,10 @@
       "ANGLE_SKIP_DXGI_1_2_CHECK": true
     }
   },
-  "mozilla_flags": ["-Wno-unguarded-availability"],
+  "mozilla_flags": [
+    "-Wno-nullability-completeness",
+    "-Wno-unguarded-availability"
+  ],
   "write_mozbuild_variables": {
     "INCLUDE_GECKO_ZLIB_HANDLING": [
       "third_party/angle/third_party/zlib/zlib_gn"
@@ -81,6 +89,7 @@
     "third_party/angle/src/compiler/translator/tree_ops/msl/RewriteCaseDeclarations.cpp",
     "third_party/angle/src/compiler/translator/tree_ops/msl/RewriteOutArgs.cpp",
     "third_party/angle/src/compiler/translator/tree_ops/msl/TransposeRowMajorMatrices.cpp",
+    "third_party/angle/src/compiler/translator/tree_ops/spirv/RewriteSamplerExternalTexelFetch.cpp",
     "third_party/angle/src/libANGLE/Context.cpp",
     "third_party/angle/src/libANGLE/Context_gles_1_0.cpp",
     "third_party/angle/src/libANGLE/Device.cpp",
@@ -97,6 +106,8 @@
     "third_party/angle/src/libGLESv2/entry_points_gles_3_0_autogen.cpp",
     "third_party/angle/src/libGLESv2/entry_points_gles_3_1_autogen.cpp",
     "third_party/angle/src/libGLESv2/entry_points_gles_3_2_autogen.cpp",
-    "third_party/angle/src/libGLESv2/entry_points_gles_ext_autogen.cpp"
+    "third_party/angle/src/libGLESv2/entry_points_gles_ext_autogen.cpp",
+    "third_party/angle/third_party/spirv-tools/src/source/spirv_fuzzer_options.cpp",
+    "third_party/angle/third_party/spirv-tools/src/source/val/validate_ray_tracing_reorder.cpp"
   ]
 }

@@ -77,7 +77,7 @@ addAboutKbTask(async function testInit(tab) {
       "No shortcuts are customized"
     );
     const unassigned = content.document.querySelectorAll(".key:not(.assigned)");
-    is(unassigned.length, 5, "Five keys are unassigned");
+    is(unassigned.length, 7, "Seven keys are unassigned");
     is(
       unassigned[0].dataset.id,
       "key_duplicateTab",
@@ -90,18 +90,28 @@ addAboutKbTask(async function testInit(tab) {
     );
     is(
       unassigned[2].dataset.id,
+      "key_undoCloseTab",
+      "key_undoCloseTab is unassigned"
+    );
+    is(
+      unassigned[3].dataset.id,
       "key_addTabSplitView",
       "key_addTabSplitView is unassigned"
     );
     is(
-      unassigned[3].dataset.id,
+      unassigned[4].dataset.id,
       "key_separateTabSplitView",
       "key_separateTabSplitView is unassigned"
     );
     is(
-      unassigned[4].dataset.id,
-      "key_undoCloseTab",
-      "key_undoCloseTab is unassigned"
+      unassigned[5].dataset.id,
+      "key_reverseTabsSplitView",
+      "key_reverseTabsSplitView is unassigned"
+    );
+    is(
+      unassigned[6].dataset.id,
+      "key_closeTabsSplitView",
+      "key_closeTabsSplitView is unassigned"
     );
     is(
       content.document.querySelectorAll(".editing").length,
@@ -1504,4 +1514,68 @@ addAboutKbTask(async function testAltGraphAloneInvalid(tab) {
       "key_openDownloads is not customized"
     );
   });
+});
+
+addAboutKbTask(async function testCopyTabURLInspectorConflict(tab) {
+  const inspectorId = isMac ? "key_inspectorMac" : "key_inspector";
+  try {
+    const shortcut = await SpecialPowers.spawn(tab, [inspectorId], async id => {
+      await ContentTaskUtils.waitForCondition(
+        () => content.document.querySelector(`.key[data-id="${id}"]`),
+        "Inspector shortcut is available"
+      );
+      const row = content.document.querySelector(
+        '.key[data-id="key_copyTabURL"]'
+      );
+      const category = row.closest(".category").wrappedJSObject;
+      category.expanded = true;
+      await category.updateComplete;
+      const focused = ContentTaskUtils.waitForEvent(
+        row.querySelector(".newKey"),
+        "focus"
+      );
+      row.querySelector(".change").click();
+      await focused;
+      return content.document.querySelector(
+        `.key[data-id="${id}"] .currentShortcut`
+      ).wrappedJSObject.value;
+    });
+    const handled = PromptTestUtils.handleNextPrompt(
+      window,
+      { modalType: Services.prompt.MODAL_TYPE_CONTENT },
+      { buttonNumClick: 0 }
+    );
+    EventUtils.synthesizeKey("C", { accelKey: true, shiftKey: true }, window);
+    await handled;
+    await SpecialPowers.spawn(
+      tab,
+      [inspectorId, shortcut],
+      async (id, expected) => {
+        await ContentTaskUtils.waitForCondition(
+          () =>
+            content.document.querySelector(
+              '.key[data-id="key_copyTabURL"].customized:not(.editing)'
+            ),
+          "Copy Tab URL has been assigned"
+        );
+        is(
+          content.document.querySelector(
+            '.key[data-id="key_copyTabURL"] .currentShortcut'
+          ).wrappedJSObject.value,
+          expected,
+          "Copy Tab URL uses the reassigned shortcut"
+        );
+        is(
+          content.document.querySelector(
+            `.key[data-id="${id}"] .currentShortcut`
+          ).wrappedJSObject.value,
+          "",
+          "The conflicting Inspector shortcut is cleared"
+        );
+      }
+    );
+  } finally {
+    CustomKeys.resetKey("key_copyTabURL");
+    CustomKeys.resetKey(inspectorId);
+  }
 });

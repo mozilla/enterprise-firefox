@@ -46,6 +46,7 @@ const { sinon } = ChromeUtils.importESModule(
 // Prefs for aiwindow
 const PREF_API_KEY = "browser.smartwindow.apiKey";
 const PREF_ENDPOINT = "browser.smartwindow.endpoint";
+const SEARCH_ENDPOINT_PREF = "browser.smartwindow.searchQuery.endpointURL";
 const PREF_CUSTOM_ENDPOINT = "browser.smartwindow.customEndpoint";
 const PREF_MODEL = "browser.smartwindow.model";
 const PREF_MODEL_CHOICE = "browser.smartwindow.firstrun.modelChoice";
@@ -1018,11 +1019,11 @@ add_task(async function test_Chat_fetchWithHistory_uses_modelId_from_pref() {
 });
 
 add_task(
-  async function test_Chat_fetchWithHistory_search_the_web_escalates_to_handoff() {
-    // A repeat search_the_web in the same turn escalates: runSearchTheWeb
-    // returns { requiresSearchHandoff: true }, the Chat loop reroutes to
-    // executeToolByName(RUN_SEARCH), fires the handoff, and ends the turn —
-    // while the tool-result stays labeled search_the_web.
+  async function test_Chat_fetchWithHistory_search_the_web_failure_hands_off() {
+    // A search_the_web call whose search provider fails hands off:
+    // runSearchTheWeb returns { requiresSearchHandoff: true }, the Chat loop
+    // reroutes to executeToolByName(RUN_SEARCH), fires the handoff, and ends
+    // the turn — while the tool-result stays labeled search_the_web.
     const sb = sinon.createSandbox();
     Services.fog.initializeFOG();
     Services.fog.testResetFOG();
@@ -1100,9 +1101,9 @@ add_task(
         engine: fakeEngine,
       });
 
-      // A grounded search_the_web has already run this turn, so the model's
-      // next search_the_web call escalates (HANDOFF returns before retrieval).
-      conversation._searchTheWebTurn = conversation.currentTurnIndex();
+      // With no search endpoint configured, the search provider fails before
+      // any request is made, which hands the search off.
+      Services.prefs.setStringPref(SEARCH_ENDPOINT_PREF, "");
 
       await Chat.fetchWithHistory({
         conversation,
@@ -1123,18 +1124,24 @@ add_task(
         "The turn ends at the handoff — the model is not re-invoked"
       );
 
-      // run_search reports failures in its returned string rather than an
-      // `error` property, so the search-specific check must not fire here.
+      // Only a failed search hands off, so the search is still recorded as a
+      // failed tool call.
       const toolCalls = Glean.smartWindow.toolCall.testGetValue();
       Assert.equal(toolCalls?.length, 1, "One tool_call event is recorded");
       Assert.equal(
         toolCalls[0].extra.error,
-        "",
-        "A handoff is not reported as a failed search"
+        "execution_failed",
+        "The search that handed off is reported as failed"
+      );
+      Assert.equal(
+        Glean.smartWindow.searchHandoff.testGetValue()?.[0]?.extra.reason,
+        "search_failed",
+        "The handoff is recorded as caused by the failed search"
       );
 
       origLazy.AIWindow.openSidebarAndContinue = origOpenSidebar;
     } finally {
+      Services.prefs.clearUserPref(SEARCH_ENDPOINT_PREF);
       sb.restore();
     }
   }
@@ -1227,8 +1234,9 @@ add_task(
         engine: fakeEngine,
       });
 
-      // Force the handoff path so run_search (our probe) is invoked.
-      conversation._searchTheWebTurn = conversation.currentTurnIndex();
+      // Fail the search provider so the handoff path, and run_search (our
+      // probe), is invoked.
+      Services.prefs.setStringPref(SEARCH_ENDPOINT_PREF, "");
 
       await Chat.fetchWithHistory({
         conversation,
@@ -1272,6 +1280,7 @@ add_task(
 
       origLazy.AIWindow.openSidebarAndContinue = origOpenSidebar;
     } finally {
+      Services.prefs.clearUserPref(SEARCH_ENDPOINT_PREF);
       sb.restore();
     }
   }
@@ -1643,6 +1652,42 @@ add_task(
     }
   }
 );
+
+add_task(async function test_Chat_executeToolByName_direct_run_search_reason() {
+  // A run_search call that does not come from a search_the_web handoff was
+  // requested by the model directly, and is recorded as such.
+  const sb = sinon.createSandbox();
+  Services.fog.initializeFOG();
+  Services.fog.testResetFOG();
+  try {
+    sb.stub(RunSearch, "runSearch").resolves("search result");
+    const conversation = new ChatConversation({
+      title: "direct run_search test",
+      description: "desc",
+      pageUrl: new URL("https://www.firefox.com"),
+      pageMeta: {},
+    });
+
+    await executeToolByName(
+      "run_search",
+      { query: "test query" },
+      "tool-call-id",
+      conversation,
+      /* browsingContext */ null,
+      "fullpage"
+    );
+
+    const handoffEvents = Glean.smartWindow.searchHandoff.testGetValue();
+    Assert.equal(handoffEvents?.length, 1, "The handoff is recorded once");
+    Assert.equal(
+      handoffEvents[0].extra.reason,
+      "model_request",
+      "A direct run_search is recorded as requested by the model"
+    );
+  } finally {
+    sb.restore();
+  }
+});
 
 add_task(
   async function test_Chat_executeToolByName_throws_unknownTool_clientReason() {

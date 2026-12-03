@@ -11,6 +11,7 @@
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/webrender/WebRenderTypes.h"
 #include "nsAppShell.h"
+#include "nsDragSessionSource.h"
 #include "nsGtkKeyUtils.h"
 #include "nsGtkUtils.h"
 #include "nsMenuPopupFrame.h"
@@ -132,7 +133,7 @@ void nsWindowWaylandToplevelGtk::FocusWaylandWindow(const char* aTokenID) {
 
 void nsWindowWaylandToplevelGtk::MaybeCreatePipResources() {
   LOG("MaybeCreatePipResources()");
-  if (!IsPipWindow()) {
+  if (!IsNativePipWindow()) {
     return;
   }
 
@@ -191,7 +192,7 @@ void nsWindowWaylandToplevelGtk::ClearPipResources() {
   MozClearPointer(mPipResources.mXdgSurface, xdg_surface_destroy);
 }
 
-bool nsWindowWaylandToplevelGtk::PIPMove() {
+bool nsWindowWaylandToplevelGtk::MovePIP() {
   if (!mPipResources.mPipSurface) {
     return false;
   }
@@ -201,7 +202,7 @@ bool nsWindowWaylandToplevelGtk::PIPMove() {
   return true;
 }
 
-bool nsWindowWaylandToplevelGtk::PIPResize(GdkWindowEdge aEdge) {
+bool nsWindowWaylandToplevelGtk::ResizePIP(GdkWindowEdge aEdge) {
   if (!mPipResources.mPipSurface) {
     return false;
   }
@@ -241,7 +242,7 @@ void nsWindowWaylandToplevelGtk::CreateNative() {
 
   mSurfaceProvider.Initialize(this);
 
-  if (IsPipWindow()) {
+  if (IsNativePipWindow()) {
     // This avoids GTK from managing our top level surface role.
     // We'll handle it manually in OnMap().
     gdk_wayland_window_set_use_custom_surface(GetToplevelGdkWindow());
@@ -387,6 +388,36 @@ void nsWindowWaylandToplevelGtk::HideAndRemoveAppPopups() {
                            /* aRemoveFromPopupList */ true);
     popup = prev;
   }
+}
+
+bool nsWindowWaylandToplevelGtk::IsFullscreenSupported() {
+  return !IsNativePipWindow();
+}
+
+void nsWindowWaylandToplevelGtk::StartWindowDrag(int aX, int aY, int aTime) {
+  if (IsNativePipWindow()) {
+    if (MovePIP()) {
+      // The ungrab is needed because the compositor won't send a button
+      // release event. GDK may get stuck thinking that the implicit grab is
+      // still active.
+      GdkSeatUngrab(GdkDeviceGetSeat(GdkGetPointer()));
+    }
+    return;
+  }
+  gdk_window_begin_move_drag(GetToplevelGdkWindow(), 1, aX, aY, aTime);
+}
+
+void nsWindowWaylandToplevelGtk::ResizeWindowDrag(GdkWindowEdge aEdge,
+                                                  GdkEventButton* aEvent) {
+  if (ResizePIP(aEdge)) {
+    // The ungrab is needed because the compositor won't send a button release
+    // event. GDK may get stuck thinking that the implicit grab is still
+    // active.
+    GdkSeatUngrab(GdkDeviceGetSeat(GdkGetPointer()));
+    return;
+  }
+  gdk_window_begin_resize_drag(GetToplevelGdkWindow(), aEdge, aEvent->button,
+                               aEvent->x_root, aEvent->y_root, aEvent->time);
 }
 
 // ----------------------------------------------------------------------
@@ -1048,7 +1079,7 @@ void nsWindowWaylandPopupGtk::WaylandPopupHierarchyHideByLayout(
   while (popup) {
     // Don't check closed popups and drag source popups and tooltips.
     if (!popup->mPopupClosed && popup->mPopupType != PopupType::Tooltip &&
-        !popup->mSourceDragContext) {
+        !nsDragSessionSource::IsSourceWindow(popup)) {
       if (!popup->IsPopupInLayoutPopupChain(aLayoutWidgetHierarchy,
                                             /* aMustMatchParent */ false)) {
         LOG("  hidding popup [%p]", popup);

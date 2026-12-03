@@ -27,6 +27,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   newConversation: "resource://testing-common/AIWindowTestUtils.sys.mjs",
   PlacesTestUtils: "resource://testing-common/PlacesTestUtils.sys.mjs",
   GENERATE_AITAB: "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs",
+  getLocalIsoTime:
+    "moz-src:///browser/components/aiwindow/models/ChatUtils.sys.mjs",
   expandUrlTokens:
     "moz-src:///browser/components/aiwindow/ui/modules/UrlTokenizer.sys.mjs",
   UrlTokenizer:
@@ -166,8 +168,7 @@ add_task(async function test_createAITab_does_not_save_canceled_page() {
       "The canceled AITab is not saved"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
-    mockEngine.cleanupMocks();
+    await mockEngine.cleanupMocks();
   }
 });
 
@@ -223,10 +224,54 @@ add_task(async function test_generateAITab_success() {
       "the extracted page text is recorded in the generation context"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
+  }
+});
+
+add_task(async function test_generateAITab_renders_environment_placeholders() {
+  await SpecialPowers.pushPrefEnv({
+    set: [
+      [
+        "browser.smartwindow.customPrompts",
+        JSON.stringify({
+          [lazy.MODEL_FEATURES.AITAB]:
+            "Write the page in {locale} for {timezone} on {todayDate}.\n{pageContent}",
+        }),
+      ],
+    ],
+  });
+  const mockEngine = new lazy.MockEngineManager();
+  const { url: GEN_URL, cleanup: stopServing } = servePage();
+  try {
+    const call = generatePage(mockEngine, await lazy.newChatConversation(), {
+      url_list: [GEN_URL],
+    });
+    const { request, respond } = await mockEngine.captureRequest({
+      purpose: lazy.MODEL_FEATURES.AITAB,
+    });
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const todayDate = lazy.getLocalIsoTime().split("T")[0];
+    const expected = `Write the page in ${Services.locale.appLocaleAsBCP47} for ${timezone} on ${todayDate}.`;
+    for (const role of ["system", "user"]) {
+      const content = request.args.find(m => m.role === role)?.content ?? "";
+      Assert.ok(
+        content.includes(expected),
+        `the ${role} prompt has the locale, timezone and date substituted`
+      );
+      Assert.ok(
+        !/\{(locale|timezone|todayDate)\}/.test(content),
+        `no environment placeholder is left in the ${role} prompt`
+      );
+    }
+    respond(JSON.stringify(GENERATED_SURFACE));
+    await storedPage(await call);
+  } finally {
+    await mockEngine.cleanupMocks();
+    await stopServing();
+    await lazy.AITabStore.destroyDatabase();
+    await SpecialPowers.popPrefEnv();
   }
 });
 
@@ -270,6 +315,11 @@ add_task(async function test_generateAITab_telemetry_success() {
       ["Page", "Header", "TextBlock"],
       "components are listed in render order"
     );
+    Assert.equal(
+      complete.extra.components_converted,
+      "[]",
+      "no conversions when every block renders as sent"
+    );
     Assert.greater(
       Number(complete.extra.num_chars_read),
       "some notes".length,
@@ -287,9 +337,8 @@ add_task(async function test_generateAITab_telemetry_success() {
       "a new page is not reported as an edit"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
   }
 });
@@ -308,6 +357,58 @@ add_task(async function test_generateAITab_telemetry_failure() {
     "[]",
     "no components on failure"
   );
+  Assert.equal(
+    complete.extra.components_converted,
+    "[]",
+    "no conversions on failure"
+  );
+});
+
+add_task(async function test_generateAITab_telemetry_conversions() {
+  Services.fog.testResetFOG();
+  const mockEngine = new lazy.MockEngineManager();
+  const { url: GEN_URL, cleanup: stopServing } = servePage();
+  try {
+    const conversation = await lazy.newChatConversation();
+    const call = generatePage(mockEngine, conversation, {
+      url_list: [GEN_URL],
+    });
+    // A Highlights block with one statement renders as a TextBlock.
+    const surface = structuredClone(GENERATED_SURFACE);
+    surface.components[0].children.push("verdict");
+    surface.components.push({
+      id: "verdict",
+      component: "Highlights",
+      title: "Verdict",
+      items: [
+        {
+          title: "Budget Central Hostel is the pick.",
+          body: "It is $72 / night and has free breakfast.",
+        },
+      ],
+    });
+    await mockEngine.respondTo({
+      purpose: lazy.MODEL_FEATURES.AITAB,
+      response: JSON.stringify(surface),
+    });
+    await storedPage(await call);
+
+    const [complete] = Glean.smartWindow.aitabCreateComplete.testGetValue();
+    Assert.deepEqual(
+      JSON.parse(complete.extra.components_used),
+      ["Page", "Header", "TextBlock", "Highlights"],
+      "components_used lists the types that the model sent"
+    );
+    Assert.deepEqual(
+      JSON.parse(complete.extra.components_converted),
+      ["Highlights>TextBlock"],
+      "components_converted lists the block that renders as another type"
+    );
+  } finally {
+    await mockEngine.cleanupMocks();
+    await stopServing();
+    await lazy.AITabStore.destroyDatabase();
+  }
 });
 
 add_task(async function test_generateAITab_includes_page_image() {
@@ -350,9 +451,8 @@ add_task(async function test_generateAITab_includes_page_image() {
       "the preview image URL is recorded on the urlsUsed entry"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await PlacesUtils.history.clear();
   }
@@ -411,9 +511,8 @@ add_task(async function test_generateAITab_omits_image_for_denied_url() {
       "no preview image URL is recorded for a denied URL"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await PlacesUtils.history.clear();
   }
@@ -521,9 +620,8 @@ add_task(async function test_generateAITab_hydrates_link_favicons() {
       "a relatively-bound array is not resolved, so its items are not touched"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await PlacesUtils.history.clear();
   }
@@ -598,9 +696,8 @@ add_task(async function test_generateAITab_hydrates_favicon_for_denied_url() {
       "the visited page's stored favicon hydrates despite the content refusal"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await PlacesUtils.history.clear();
   }
@@ -639,9 +736,8 @@ add_task(async function test_generateAITab_rejects_invalid_page() {
       "no page is stored on validation failure"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
   }
 });
@@ -671,9 +767,8 @@ add_task(async function test_generateAITab_slug_keeps_accented_letters() {
       "accents are dropped but their letters are kept"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await cleanup();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
   }
 });
@@ -708,8 +803,8 @@ add_task(async function test_generateAITab_model_reported_error() {
       "the error code is set"
     );
   } finally {
+    await mockEngine.cleanupMocks();
     await stopServing();
-    mockEngine.cleanupMocks();
   }
 });
 
@@ -748,10 +843,9 @@ add_task(async function test_generateAITab_default_title_is_localized() {
       "the default title comes from ai-tab-default-page-title"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await first.cleanup();
     await second.cleanup();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
   }
 });
@@ -794,10 +888,9 @@ add_task(async function test_createAITab_links_to_the_stored_page() {
     );
     Assert.equal(toolUIData.properties.viewerURL, viewerURL);
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await stopServing();
-    mockEngine.cleanupMocks();
   }
 });
 
@@ -858,10 +951,9 @@ add_task(async function test_modification_is_answered_by_the_model() {
     if (pageTab) {
       BrowserTestUtils.removeTab(pageTab);
     }
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
     await stopServing();
-    mockEngine.cleanupMocks();
   }
 });
 
@@ -936,12 +1028,100 @@ add_task(async function test_generateAITab_persists_its_tool_conversation() {
       "search result URLs come across with their anonymous-fetch exemption"
     );
   } finally {
-    await mockEngine.rejectAllRequests();
+    await mockEngine.cleanupMocks();
     if (convId) {
       await lazy.ConversationStore.deleteConversationById(convId);
     }
     await stopServing();
-    mockEngine.cleanupMocks();
     await lazy.AITabStore.destroyDatabase();
+  }
+});
+
+// Bug 2092513: a Smart Page that was opened and closed is in history. When the
+// chat model finds it with search_browsing_history, it must get a URL token for
+// it, so that the link in its reply resolves to the page.
+add_task(async function test_closed_page_in_history_gets_url_token() {
+  const WEB_URL = "https://example.com/lisbon-hotels";
+  const mockEngine = new lazy.MockEngineManager();
+  const { url, cleanup: stopServing } = servePage();
+  await PlacesUtils.history.clear();
+  let pageTab;
+  try {
+    // Generate a real page, open it so that history records the visit, then
+    // close it.
+    const { body: created } = await (async () => {
+      const call = generatePage(mockEngine, await lazy.newChatConversation(), {
+        url_list: [url],
+      });
+      await mockEngine.respondTo({
+        purpose: lazy.MODEL_FEATURES.AITAB,
+        response: JSON.stringify(GENERATED_SURFACE),
+      });
+      return call;
+    })();
+    const viewerURL = lazy.AITab.buildViewerURL(created.page.slug);
+    pageTab = await BrowserTestUtils.openNewForegroundTab(gBrowser, viewerURL);
+    await TestUtils.waitForCondition(async () => {
+      const visit = await PlacesUtils.history.fetch(viewerURL);
+      return visit?.title?.includes("Hotels in Lisbon");
+    }, "history records the opened page with its title");
+    BrowserTestUtils.removeTab(pageTab);
+    pageTab = null;
+    await lazy.PlacesTestUtils.addVisits([
+      { uri: WEB_URL, title: "Hotels in Lisbon guide" },
+    ]);
+
+    // A new conversation, which has never seen the page.
+    const conversation = await lazy.newChatConversation();
+    conversation.addUserMessage("Find the Lisbon hotels page in my history");
+    conversation.addAssistantMessage("text", "");
+    const turn = lazy.Chat.fetchWithHistory({ conversation });
+    await mockEngine.respondToWithToolCall({
+      toolName: "search_browsing_history",
+      toolParams: { searchTerm: "Hotels in Lisbon" },
+    });
+
+    const { request, respond } = await mockEngine.captureRequest({
+      purpose: lazy.PURPOSES.CHAT,
+    });
+    // What the model reads: the search result, as the real code sent it.
+    const { results } = JSON.parse(
+      request.args.findLast(m => m.role === "tool").content
+    );
+    const pageResult = results.find(r =>
+      r.title.includes('"Hotels in Lisbon"')
+    );
+    Assert.ok(pageResult, "the closed page is in the search results");
+    Assert.equal(results.length, 2, "the web page is in the results too");
+    for (const result of results) {
+      Assert.ok(
+        /^§url_token: \w+§$/.test(result.url),
+        `the model gets a URL token and no raw URL: ${result.url}`
+      );
+    }
+    Assert.equal(
+      lazy.expandUrlTokens(pageResult.url, conversation.tokenToUrl),
+      viewerURL,
+      "the page's token resolves to the page"
+    );
+
+    // The model links the page with the token it was given.
+    respond(`I found it: [Hotels in Lisbon](${pageResult.url})`);
+    await turn;
+    const reply = conversation.messages.at(-1).content.body;
+    Assert.ok(
+      lazy
+        .expandUrlTokens(reply, conversation.tokenToUrl)
+        .includes(`[Hotels in Lisbon](${viewerURL})`),
+      `the link in the reply opens the page: ${reply}`
+    );
+  } finally {
+    if (pageTab) {
+      BrowserTestUtils.removeTab(pageTab);
+    }
+    await mockEngine.cleanupMocks();
+    await PlacesUtils.history.clear();
+    await lazy.AITabStore.destroyDatabase();
+    await stopServing();
   }
 });

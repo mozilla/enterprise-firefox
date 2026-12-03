@@ -120,6 +120,26 @@ The CI task only runs when a file under `toolkit/themes/shared/design-system/`
 changes, so a patch that edits only component token files elsewhere has to run
 the tests locally.
 
+A second check resolves every token in `tokens-shared.css`,
+`tokens-platform.css` and `tokens-brand.css` in every environment those sheets
+query. It fails on a CSS-wide keyword inside a function such as `light-dark()`,
+a `var()` without a fallback to a token no sheet declares, a reference cycle or
+a reference chain past the depth limit. These values parse, so a stylesheet
+loads without an error and the token is unset wherever it is read. A reference
+to a token that only another sheet declares needs a fallback. Run it with:
+
+```sh
+$ ./mach python-test --subsuite desktop-theme
+```
+
+It runs in CI as `theme` when a file under `toolkit/themes/shared/design-system/`
+or `toolkit/themes/tools/`, or a component `*.tokens.css`, changes. To see each
+broken token with the environments it wins in, run
+`./mach theme resolve-token toolkit/themes/shared/design-system/dist --check`.
+It resolves each component `*.tokens.css` on top of the realms it loads in,
+together with the other component sheets in its directory, and skips the
+environments with `browser.nova.enabled` off.
+
 ## JSON format deep dive
 
 Style Dictionary works by ingesting JSON files with tokens data and performing various platform-specific transformations to output token files formatted for different languages. The library has certain quirks and limitations that we had to take into consideration when coming up with a JSON format for representing our tokens. The following is a bit of a "how to" guide for reading and adding to [`src/tokens`](https://searchfox.org/firefox-main/source/toolkit/themes/shared/design-system/src/tokens) for anyone who needs to consume our tokens or add new tokens.
@@ -130,7 +150,7 @@ The generator reads `src/tokens/base/` and the directories listed in `COMPONENT_
 
 A `comment` next to a token's `value` is written as a CSS comment above every declaration of that token, in every layer it is declared in, forced colors and Nova included. A comment about one side's value, such as how a light-mode literal was derived, then sits above the other layers' declarations too, so put such a derivation in the commit message instead. A `comment` inside a `nova` block stays in the JSON and isn't written to the CSS.
 
-Adding one token legitimately dirties four generated files: the component sheet, plus `dist/semantic-categories.mjs`, `dist/tokens-table.mjs` and `dist/tokens-figma-primitives.json`. That is propagation rather than drift - confirm it by checking that each hunk names your token.
+Adding one token legitimately dirties four generated files: the component sheet, plus `dist/semantic-categories.mjs`, `dist/tokens-table.mjs` and `dist/tokens-figma-primitives.json`. A token with a `prefersContrast` or `forcedColors` value also dirties `dist/high-contrast-tokens.mjs`. That is propagation rather than drift - confirm it by checking that each hunk names your token.
 
 ### Naming
 

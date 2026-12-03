@@ -11,6 +11,10 @@ const { Conversation } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/Conversation.sys.mjs"
 );
 
+const { MLTelemetry } = ChromeUtils.importESModule(
+  "chrome://global/content/ml/MLTelemetry.sys.mjs"
+);
+
 /**
  * @type {import("../AIWindowTestUtils.sys.mjs")}
  */
@@ -545,6 +549,93 @@ add_task(async function test_model_source_leaves_other_features_alone() {
       "Chat keeps its own model"
     );
   } finally {
+    await SpecialPowers.popPrefEnv();
+  }
+});
+
+add_task(async function test_buildConversation_on_device_options() {
+  const feature = MODEL_FEATURES.MEMORIES_INITIAL_GENERATION_SYSTEM;
+  /** @type {Partial<PipelineOptions>} */
+  const onDeviceOptions = {
+    backend: "llama.cpp",
+    modelId: "Mozilla/test-model",
+    modelFile: "model.gguf",
+  };
+  const run = sinon.stub().resolves({ finalOutput: "" });
+  const createEngineStub = sinon
+    .stub(openAIEngine, "_createEngine")
+    .resolves({ run, engineStatus: "ready" });
+  try {
+    const conversation = await buildConversation(feature, {
+      onDeviceOptions,
+      flowId: "local-flow",
+    });
+    Assert.ok(conversation.isReady, "A conversation is ready to run");
+    await conversation.run({ inferenceParams: { max_tokens: 8 } });
+    const [options] = createEngineStub.firstCall.args;
+    Assert.equal(options.backend, "llama.cpp");
+    Assert.equal(options.modelId, onDeviceOptions.modelId);
+    Assert.equal(options.flowId, "local-flow");
+    Assert.equal(options.featureId, feature);
+    Assert.ok(!("apiKey" in options), "Cloud credentials stay out");
+    Assert.equal(run.firstCall.args[0].inferenceParams.max_tokens, 8);
+    Assert.equal(
+      run.firstCall.args[1].flowId,
+      "local-flow",
+      "The run names the flow its conversation was built for"
+    );
+    Assert.ok(
+      options.engineId.endsWith(`-${onDeviceOptions.modelId}`),
+      "The engine id names the on-device model"
+    );
+
+    const unauthorized = Object.assign(new Error("401 status code"), {
+      status: 401,
+    });
+    run.rejects(unauthorized);
+    await Assert.rejects(
+      conversation.run({}),
+      error => error === unauthorized,
+      "A 401 on device is not retried"
+    );
+    Assert.ok(createEngineStub.calledOnce, "The engine is not recreated");
+  } finally {
+    createEngineStub.restore();
+  }
+});
+
+add_task(async function test_conversation_runs_name_their_flow() {
+  await SpecialPowers.pushPrefEnv({
+    clear: [[PREF_MODEL], [PREF_ENDPOINT], [PREF_CUSTOM_ENDPOINT]],
+  });
+  const run = sinon.stub().resolves({ finalOutput: "" });
+  const runWithGenerator = sinon.stub().callsFake(async function* () {});
+  const createEngineStub = sinon
+    .stub(openAIEngine, "_createEngine")
+    .resolves({ run, runWithGenerator, engineStatus: "ready" });
+  try {
+    for (const flowId of ["cloud-flow", null]) {
+      run.resetHistory();
+      runWithGenerator.resetHistory();
+      const conversation = await buildConversation(MODEL_FEATURES.CHAT, {
+        flowId,
+      });
+      await conversation.run({});
+      await conversation.runWithGenerator({}).next();
+      const runFlowId = flowId ?? MLTelemetry.NO_FLOW;
+      Assert.equal(
+        run.firstCall.args[1].flowId,
+        runFlowId,
+        `A run names the flow of its conversation (${String(flowId)})`
+      );
+      Assert.equal(
+        runWithGenerator.firstCall.args[1].flowId,
+        runFlowId,
+        `A stream names the flow of its conversation (${String(flowId)})`
+      );
+    }
+  } finally {
+    createEngineStub.restore();
     await SpecialPowers.popPrefEnv();
   }
 });

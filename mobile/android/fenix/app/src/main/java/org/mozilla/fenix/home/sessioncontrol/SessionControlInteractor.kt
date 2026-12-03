@@ -15,7 +15,6 @@ import org.mozilla.fenix.components.appstate.setup.checklist.ChecklistItem
 import org.mozilla.fenix.home.bookmarks.Bookmark
 import org.mozilla.fenix.home.bookmarks.controller.BookmarksController
 import org.mozilla.fenix.home.interactor.HomepageInteractor
-import org.mozilla.fenix.home.logo.LogoController
 import org.mozilla.fenix.home.logo.TrackingProtectionController
 import org.mozilla.fenix.home.pocket.PocketRecommendedStoriesCategory
 import org.mozilla.fenix.home.pocket.controller.PocketStoriesController
@@ -29,6 +28,8 @@ import org.mozilla.fenix.home.recentvisits.RecentlyVisitedItem.RecentHistoryGrou
 import org.mozilla.fenix.home.recentvisits.RecentlyVisitedItem.RecentHistoryHighlight
 import org.mozilla.fenix.home.recentvisits.controller.RecentVisitsController
 import org.mozilla.fenix.home.search.HomeSearchController
+import org.mozilla.fenix.home.sports.LiveMatchRefreshSource
+import org.mozilla.fenix.home.sports.SportsWidgetController
 import org.mozilla.fenix.home.termsofuse.PrivacyNoticeBannerController
 import org.mozilla.fenix.home.toolbar.ToolbarController
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
@@ -49,14 +50,6 @@ interface TabSessionInteractor {
 /** Interface for collection related actions in the [SessionControlInteractor]. */
 @SuppressWarnings("TooManyFunctions")
 interface CollectionInteractor {
-    /**
-     * Shows the Collection Creation fragment for selecting the tabs to add to the given tab collection. Called when a
-     * user taps on the "Add tab" collection menu item.
-     *
-     * @param collection The collection of tabs that will be modified.
-     */
-    fun onCollectionAddTabTapped(collection: TabCollection)
-
     /**
      * Opens the given tab. Called when a user clicks on a tab in the tab collection.
      *
@@ -96,23 +89,12 @@ interface CollectionInteractor {
     fun onDeleteCollectionTapped(collection: TabCollection)
 
     /**
-     * Shows the Collection Creation fragment for renaming the given tab collection. Called when a user taps on the
-     * "Rename collection" collection menu item.
-     *
-     * @param collection The collection of tabs to rename.
-     */
-    fun onRenameCollectionTapped(collection: TabCollection)
-
-    /**
      * Toggles expanding or collapsing the given tab collection. Called when a user clicks on a [CollectionViewHolder].
      *
      * @param collection The collection of tabs that will be collapsed.
      * @param expand True if the given tab collection should be expanded or collapse if false.
      */
     fun onToggleCollectionExpanded(collection: TabCollection, expand: Boolean)
-
-    /** Opens the collection creator */
-    fun onAddTabsToCollectionTapped()
 }
 
 interface MessageCardInteractor {
@@ -148,12 +130,6 @@ interface SetupChecklistInteractor {
 interface TrackingProtectionInteractor {
     /** Invoked when the privacy report card is tapped. */
     fun onPrivacyReportTapped()
-
-    /** Invoked when the longfox entry point text is clicked. */
-    fun onLongfoxEntryPointClicked()
-
-    /** Invoked when the longfox entry point is shown. */
-    fun onLongfoxEntryPointShown()
 }
 
 /**
@@ -175,12 +151,8 @@ class SessionControlInteractor(
     private val topSiteController: TopSiteController,
     private val privacyNoticeBannerController: PrivacyNoticeBannerController,
     private val trackingProtectionController: TrackingProtectionController,
-    private val logoController: LogoController,
+    private val sportsWidgetController: SportsWidgetController,
 ) : HomepageInteractor {
-
-    override fun onCollectionAddTabTapped(collection: TabCollection) {
-        controller.handleCollectionAddTabTapped(collection)
-    }
 
     override fun onCollectionOpenTabClicked(tab: Tab) {
         controller.handleCollectionOpenTabClicked(tab)
@@ -214,10 +186,6 @@ class SessionControlInteractor(
         topSiteController.handleRemoveTopSiteClicked(topSite)
     }
 
-    override fun onRenameCollectionTapped(collection: TabCollection) {
-        controller.handleRenameCollectionTapped(collection)
-    }
-
     override fun onSelectTopSite(topSite: TopSite, position: Int) {
         topSiteController.handleSelectTopSite(topSite, position)
     }
@@ -236,10 +204,6 @@ class SessionControlInteractor(
 
     override fun onTopSiteLongClicked(topSite: TopSite) {
         topSiteController.handleTopSiteLongClicked(topSite)
-    }
-
-    override fun onShowAllTopSitesClicked() {
-        topSiteController.handleShowAllTopSitesClicked()
     }
 
     override fun onExpandToggleClicked(isExpanded: Boolean) {
@@ -278,10 +242,6 @@ class SessionControlInteractor(
 
     override fun onToggleCollectionExpanded(collection: TabCollection, expand: Boolean) {
         controller.handleToggleCollectionExpanded(collection, expand)
-    }
-
-    override fun onAddTabsToCollectionTapped() {
-        controller.handleCreateCollection()
     }
 
     override fun onLearnMoreClicked() {
@@ -412,11 +372,31 @@ class SessionControlInteractor(
         trackingProtectionController.handleProtectionStatusPillClicked()
     }
 
-    override fun onLongfoxEntryPointClicked() {
-        logoController.handleLongfoxEntryPointClicked()
+    override fun onSportsWidgetMatchesAndResultsClicked() {
+        sportsWidgetController.handleSportsWidgetMatchesAndResultsClicked()
     }
 
-    override fun onLongfoxEntryPointShown() {
-        logoController.handleLongfoxEntryPointShown()
+    override fun onSportsWidgetMatchClicked() {
+        sportsWidgetController.handleSportsWidgetMatchClicked()
+    }
+
+    override fun onSportsWidgetWallpapersClicked() {
+        sportsWidgetController.handleSportsWidgetWallpapersClicked()
+    }
+
+    override fun onSportsWidgetRefreshClicked(source: LiveMatchRefreshSource) {
+        sportsWidgetController.handleSportsWidgetRefreshClicked(source)
+    }
+
+    override fun onSportsWidgetShareClicked(label: String?) {
+        sportsWidgetController.handleSportsWidgetShareClicked(label)
+    }
+
+    override fun onSportsWidgetRemoveClicked() {
+        sportsWidgetController.handleSportsWidgetRemoved()
+    }
+
+    override fun onSportsWidgetShown() {
+        sportsWidgetController.handleSportsWidgetShown()
     }
 }

@@ -89,7 +89,6 @@ run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 ["test_PrefsBackup_unenforce.js"]
 # Android does not provide prefs-based backup to the SDK.
 # Nimbus setup requires the messaging-system logger, which isn't available on TB.
-# Enterprise builds lock datareporting.healthreport.uploadEnabled on.
 run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 
 ["test_ProfilerMarkers.js"]

@@ -62,6 +62,8 @@ prefs = [
 
 ["browser_closePipPause.js"]
 
+["browser_closePip_emptiedWhileHidden.js"]
+
 ["browser_closePip_emptySrc.js"]
 
 ["browser_closePip_pageNavigationChanges.js"]
@@ -137,6 +139,11 @@ support-files = ["test-page-with-nan-video-duration.html"]
 ["browser_occludedSelectedTab.js"]
 
 ["browser_occluded_window.js"]
+
+["browser_pipMenuBar_mac.js"]
+run-if = [
+  "os == 'mac'",
+]
 
 ["browser_playbackRate.js"]
 

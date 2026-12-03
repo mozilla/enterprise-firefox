@@ -61,6 +61,11 @@ void DisassembleInstruction(char* buffer, size_t bufsize, const Instruction* ins
 
 class MozBaseAssembler;
 
+// Keep 64-bit literals from straddling cache lines. Code starts CodeAlignment
+// aligned, so aligned buffer offsets are aligned addresses.
+static constexpr size_t kPoolDataAlignment = 8;
+static_assert(js::jit::CodeAlignment % kPoolDataAlignment == 0);
+
 using ARMBuffer = js::jit::AssemblerBufferWithConstantPools<
     Instruction, MozBaseAssembler,
     js::jit::AssemblerBufferSettings{
@@ -72,6 +77,7 @@ using ARMBuffer = js::jit::AssemblerBufferWithConstantPools<
         .alignFillInst = HINT | (NOP << ImmHint_offset),
         .nopFillInst = HINT | (NOP << ImmHint_offset),
         .numShortBranchRanges = NumShortBranchRangeTypes,
+        .poolDataAlignment = kPoolDataAlignment,
     }>;
 
 // Base class for vixl::Assembler, for isolating Moz-specific changes to VIXL.
@@ -298,6 +304,16 @@ class MozBaseAssembler : public js::jit::AssemblerShared {
   // Move the pool into the instruction stream.
   void flushBuffer() {
     armbuffer_.flushPool();
+  }
+
+  // Like flushBuffer(), but only if the pool would have to be moved into the
+  // instruction stream within half its range anyway, and only give veneers to
+  // the branches that would go out of range by then. Callers call this after
+  // code that does not fall through, where the pool is out of the way of
+  // execution, and before code that binds most of the pending labels, where
+  // bind() patches the branches to reach them directly.
+  void flushBufferIfDue() {
+    armbuffer_.flushPoolIfDue(BufferMaxPoolOffset / 2);
   }
 
   // Inhibit pool flushing for the given number of instructions.

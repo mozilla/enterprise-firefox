@@ -543,6 +543,13 @@ export var Policies = {
           locked
         );
       }
+      if ("DisabledSchemes" in param) {
+        lazy.PoliciesUtils.setDefaultPref(
+          "network.http.auth.disabled-schemes",
+          param.DisabledSchemes.join(","),
+          locked
+        );
+      }
     },
   },
 
@@ -903,22 +910,18 @@ export var Policies = {
   ContentAnalysisTelemetry: {
     onBeforeAddons(manager, param) {
       if (param && typeof param === "object") {
-        if (typeof param.Enabled === "boolean") {
-          lazy.PoliciesUtils.setAndLockPref(
-            "browser.contentanalysis.enterprise.telemetry.enabled",
-            param.Enabled
-          );
-        }
-
-        if (
-          typeof param.UrlLogging === "string" &&
+        // A setting left out is locked to the default the recorder assumes
+        // when its pref is unset, so no user pref can alter it.
+        lazy.PoliciesUtils.setAndLockPref(
+          "browser.contentanalysis.enterprise.telemetry.enabled",
+          typeof param.Enabled === "boolean" ? param.Enabled : true
+        );
+        lazy.PoliciesUtils.setAndLockPref(
+          "browser.contentanalysis.enterprise.telemetry.urlLogging",
           ["full", "domain", "none"].includes(param.UrlLogging)
-        ) {
-          lazy.PoliciesUtils.setAndLockPref(
-            "browser.contentanalysis.enterprise.telemetry.urlLogging",
-            param.UrlLogging
-          );
-        }
+            ? param.UrlLogging
+            : "full"
+        );
       }
     },
     onRemove(_manager, _oldParams) {
@@ -2045,6 +2048,20 @@ export var Policies = {
               "normal_installed"
           ) {
             const existingAddon = addons.get(extensionID);
+            if (
+              existingAddon &&
+              existingAddon.pendingOperations &
+                lazy.AddonManager.PENDING_UNINSTALL
+            ) {
+              try {
+                existingAddon.cancelUninstall();
+              } catch (e) {
+                lazy.reportFailure(
+                  "ExtensionSettings",
+                  `Could not restore add-on ${extensionID}: ${e.message}`
+                );
+              }
+            }
             if (extensionSettings[extensionID].install_url) {
               lazy.installAddonFromURL(
                 extensionSettings[extensionID].install_url,
@@ -2992,6 +3009,15 @@ export var Policies = {
         );
         lazy.setDefaultPermission("screen", param.ScreenShare);
       }
+
+      if ("Clipboard" in param) {
+        lazy.addAllowDenyPermissions(
+          "clipboard-read",
+          param.Clipboard.Allow,
+          param.Clipboard.Block
+        );
+        lazy.setDefaultPermission("clipboard-read", param.Clipboard);
+      }
     },
   },
 
@@ -3136,6 +3162,10 @@ export var Policies = {
         "app.update.migrated",
         "browser.vpn_promo.disallowed_regions",
       ];
+      const contentAnalysisTelemetryPrefs = [
+        "browser.contentanalysis.enterprise.telemetry.enabled",
+        "browser.contentanalysis.enterprise.telemetry.urlLogging",
+      ];
 
       for (const preference in param) {
         if (blockedPrefs.includes(preference)) {
@@ -3144,6 +3174,21 @@ export var Policies = {
             `Unable to set preference ${preference}. Preference not allowed for security reasons.`
           );
           continue;
+        }
+        if (AppConstants.MOZ_ENTERPRISE) {
+          let owningPolicy;
+          if (lazy.SecurityLoggingPolicy.managesPref(preference)) {
+            owningPolicy = "SecurityLogging";
+          } else if (contentAnalysisTelemetryPrefs.includes(preference)) {
+            owningPolicy = "ContentAnalysisTelemetry";
+          }
+          if (owningPolicy) {
+            lazy.reportFailure(
+              "Preferences",
+              `Unable to set preference ${preference}. It is managed by the ${owningPolicy} policy.`
+            );
+            continue;
+          }
         }
         if (preference.startsWith("security.")) {
           if (!allowedSecurityPrefs.includes(preference)) {
@@ -4001,7 +4046,7 @@ export var Policies = {
         let matchPatterns;
 
         if (!matches.length || matches.includes("*")) {
-          matchPatterns = [new MatchPattern("<all_urls>")];
+          matchPatterns = [new MatchPattern("*://*/*")];
         } else {
           matchPatterns = matches.map(this.intoMatchPattern);
 

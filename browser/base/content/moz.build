@@ -131,9 +131,6 @@ with Files("browser-unified-extensions.js"):
 with Files("*menu*"):
     BUG_COMPONENT = ("Firefox", "Menus")
 
-with Files("browser-customization.js"):
-    BUG_COMPONENT = ("Firefox", "Toolbars and Customization")
-
 with Files("browser-gestureSupport.js"):
     BUG_COMPONENT = ("Core", "Widget")
 
@@ -142,9 +139,6 @@ with Files("browser-pageActions.js"):
 
 with Files("browser-places.js"):
     BUG_COMPONENT = ("Firefox", "Bookmarks & History")
-
-with Files("browser-profiles.js"):
-    BUG_COMPONENT = ("Toolkit", "Startup and Profile System")
 
 with Files("browser-safebrowsing.js"):
     BUG_COMPONENT = ("Toolkit", "Safe Browsing")

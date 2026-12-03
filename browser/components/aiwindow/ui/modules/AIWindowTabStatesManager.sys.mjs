@@ -5,8 +5,10 @@
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 import { getKeepSidebarOpenState } from "moz-src:///browser/components/aiwindow/ui/modules/ChatUtils.sys.mjs";
 
-const lazy = {};
-ChromeUtils.defineESModuleGetters(lazy, {
+const SIDEBAR_EMPTY_CLOSE_COUNT_PREF =
+  "browser.smartwindow.sidebar.emptyCloseCount";
+
+const lazy = XPCOMUtils.declareLazy({
   AIWINDOW_URL:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
   AIWindowUI:
@@ -17,23 +19,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
     "moz-src:///browser/components/aiwindow/ui/modules/SmartWindowTelemetry.sys.mjs",
   SessionStore:
     "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs",
+  sidebarOpenByDefault: { pref: "browser.smartwindow.sidebar.openByDefault" },
+  sidebarEmptyCloseCount: { pref: SIDEBAR_EMPTY_CLOSE_COUNT_PREF },
 });
-
-const SIDEBAR_EMPTY_CLOSE_COUNT_PREF =
-  "browser.smartwindow.sidebar.emptyCloseCount";
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "sidebarOpenByDefault",
-  "browser.smartwindow.sidebar.openByDefault"
-);
-
-XPCOMUtils.defineLazyPreferenceGetter(
-  lazy,
-  "sidebarEmptyCloseCount",
-  SIDEBAR_EMPTY_CLOSE_COUNT_PREF,
-  0
-);
 
 /**
  * At which count the empty close prompt should be shown.
@@ -942,7 +930,7 @@ export class AIWindowTabStatesManager {
       return;
     }
 
-    lazy.AIWindowUI.updateStarterPrompts(this.#window, false, mode, tab);
+    lazy.AIWindowUI.updateNewChatContent(this.#window, false, mode, tab);
   };
 
   /**
@@ -1096,7 +1084,7 @@ export class AIWindowTabStatesManager {
         const tab = this.#window.gBrowser.selectedTab;
         let tabState = this.#tabStates.get(tab);
 
-        lazy.AIWindowUI.updateStarterPrompts(this.#window, true);
+        lazy.AIWindowUI.updateNewChatContent(this.#window, true);
 
         if (!tabState || !tabState.state?.conversationId) {
           return;

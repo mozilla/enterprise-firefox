@@ -43,11 +43,6 @@ browser.jar:
         content/browser/browser-captivePortal.js      (content/browser-captivePortal.js)
         content/browser/browser-commands.js           (content/browser-commands.js)
         content/browser/browser-context.js            (content/browser-context.js)
-        content/browser/browser-customization.js      (content/browser-customization.js)
-        content/browser/browser-data-submission-info-bar.js (content/browser-data-submission-info-bar.js)
-#ifndef MOZILLA_OFFICIAL
-        content/browser/browser-development-helpers.js (content/browser-development-helpers.js)
-#endif
         content/browser/browser-fullScreenAndPointerLock.js (content/browser-fullScreenAndPointerLock.js)
         content/browser/browser-gestureSupport.js           (content/browser-gestureSupport.js)
         content/browser/browser-init.js                     (content/browser-init.js)
@@ -56,7 +51,6 @@ browser.jar:
         content/browser/browser-pageActions.js              (content/browser-pageActions.js)
         content/browser/browser-pagestyle.js                (content/browser-pagestyle.js)
         content/browser/browser-places.js                   (content/browser-places.js)
-        content/browser/browser-profiles.js                 (content/browser-profiles.js)
         content/browser/browser-safebrowsing.js             (content/browser-safebrowsing.js)
         content/browser/browser-sets.js                     (content/browser-sets.js)
         content/browser/browser-siteIdentity.js             (content/browser-siteIdentity.js)
@@ -65,7 +59,6 @@ browser.jar:
         content/browser/browser-sync.js                     (content/browser-sync.js)
         content/browser/browser-customtitlebar.js           (content/browser-customtitlebar.js)
         content/browser/browser-toolbarKeyNav.js            (content/browser-toolbarKeyNav.js)
-        content/browser/browser-thumbnails.js               (content/browser-thumbnails.js)
         content/browser/browser-trustPanel.js               (content/browser-trustPanel.js)
         content/browser/browser-unified-extensions.js       (content/browser-unified-extensions.js)
         content/browser/browser-graphics-utils.js           (content/browser-graphics-utils.js)

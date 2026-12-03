@@ -46,7 +46,6 @@ UNIFIED_SOURCES += [
     "GeneratorResumeAnalysis.cpp",
     "GraphSpewer.cpp",
     "InlinableNatives.cpp",
-    "InstructionReordering.cpp",
     "InterpreterEntryTrampoline.cpp",
     "Ion.cpp",
     "IonAnalysis.cpp",
@@ -258,12 +257,6 @@ elif CONFIG["JS_CODEGEN_RISCV64"]:
     ]
     if CONFIG["JS_SIMULATOR_RISCV64"]:
         UNIFIED_SOURCES += ["riscv64/Simulator-riscv64.cpp"]
-elif CONFIG["JS_CODEGEN_WASM32"]:
-    UNIFIED_SOURCES += [
-        "wasm32/CodeGenerator-wasm32.cpp",
-        "wasm32/MacroAssembler-wasm32.cpp",
-        "wasm32/Trampoline-wasm32.cpp",
-    ]
 
 # Generate jit/ABIFunctionTypeGenerated.h from jit/ABIFunctionType.yaml
 GeneratedFile(
@@ -280,12 +273,28 @@ GeneratedFile(
     inputs=["MIROps.yaml"],
 )
 
+# Generate jit/MIROpClassesGenerated.h from jit/MIROps.yaml
+GeneratedFile(
+    "MIROpClassesGenerated.h",
+    script="GenerateMIRFiles.py",
+    entry_point="generate_mir_classes_header",
+    inputs=["MIROps.yaml"],
+)
+
 # Generate jit/LIROpsGenerated.h from jit/LIR.h, jit/shared/LIR-shared.h, and
 # platform-specific LIR files.
 GeneratedFile(
     "LIROpsGenerated.h",
     script="GenerateLIRFiles.py",
     entry_point="generate_lir_header",
+    inputs=["LIROps.yaml", "MIROps.yaml"],
+)
+
+# Generate jit/LIROpClassesGenerated.h from jit/LIROps.yaml and jit/MIROps.yaml
+GeneratedFile(
+    "LIROpClassesGenerated.h",
+    script="GenerateLIRFiles.py",
+    entry_point="generate_lir_classes_header",
     inputs=["LIROps.yaml", "MIROps.yaml"],
 )
 
@@ -389,7 +398,6 @@ SOURCE_HEADERS += [
     "InlineList.h",
     "InlineScriptTree-inl.h",
     "InlineScriptTree.h",
-    "InstructionReordering.h",
     "Invalidation.h",
     "InvalidationScriptSet.h",
     "Ion.h",

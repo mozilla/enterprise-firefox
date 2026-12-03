@@ -3251,11 +3251,13 @@ void HTMLInputElement::SetCheckedInternal(bool aChecked, bool aNotify,
     SetStates(ElementState::CHECKED, aChecked, aNotify);
   }
 
-  // No need to update element state, since we're about to call
-  // UpdateState anyway.
-  UpdateAllValidityStatesButNotElementState();
+  // Checkedness only affects the valueMissing validity state.
+  const bool validBefore = IsValid();
+  UpdateValueMissingValidityState();
   UpdateIndeterminateState(aNotify);
-  UpdateValidityElementStates(aNotify);
+  if (validBefore != IsValid()) {
+    UpdateValidityElementStates(aNotify);
+  }
 
   // Notify all radios in the group that value has changed, this is to let
   // radios to have the chance to update its states, e.g., :indeterminate.
@@ -3373,6 +3375,8 @@ void HTMLInputElement::GetEventTargetParent(EventChainPreVisitor& aVisitor) {
   if (IsDisabledForEvents(aVisitor.mEvent)) {
     return;
   }
+
+  aVisitor.mWantsPostHandleEvent = true;
 
   // Initialize the editor if needed.
   if (NeedToInitializeEditorForEvent(aVisitor)) {
@@ -4624,20 +4628,25 @@ void HTMLInputElement::SetupShadowTree(bool aNotify) {
   TextControlElement::SetupShadowTree(*shadow, aNotify);
 }
 
-ShadowRoot* HTMLInputElement::CreateShadowTreeFromLayoutIfNeeded() {
-  if (!CreatesUAShadowTree()) {
+ShadowRoot* HTMLInputElement::CreateShadowTreeBeforeLayoutIfNeeded(
+    FromFrameConstruction aFromFrameConstruction) {
+  if (!CreatesUAShadowTree() || GetShadowRoot()) {
     return nullptr;
   }
-  auto* existing = GetShadowRoot();
-  if (existing) {
-    return nullptr;
-  }
-  if (HasChildren()) [[unlikely]] {
-    // In the unlikely case we have any child, they are guaranteed to not have
-    // frames, but they might still be styled and about to go out of the flat
-    // tree, so need to clear their styles now, before creating the shadow tree.
-    RestyleManager::ClearServoDataFromSubtree(this,
-                                              RestyleManager::IncludeRoot::No);
+  if (HasChildren() && IsInComposedDoc()) [[unlikely]] {
+    if (aFromFrameConstruction == FromFrameConstruction::Yes) {
+      // In the unlikely case we have any child, they are guaranteed to not have
+      // frames if we're running from frame construction, but they might still
+      // be styled and about to go out of the flat tree, so need to clear their
+      // styles now, before creating the shadow tree.
+      RestyleManager::ClearServoDataFromSubtree(
+          this, RestyleManager::IncludeRoot::No);
+    } else if (RefPtr ps = OwnerDoc()->GetPresShell()) {
+      // If we're not running from frame construction, we do need to tear down
+      // the frames now (there could be frames in the case our type dynamically
+      // switched to text).
+      ps->DestroyFramesForAndRestyle(this);
+    }
   }
   SetupShadowTree(/* aNotify = */ false);
   return GetShadowRoot();

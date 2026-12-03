@@ -1410,11 +1410,10 @@ public interface FirefoxAccountInterface {
      *
      * **💾 This method alters the persisted account state.**
      *
-     * Applications may call this method to check with the FxA server about the status
-     * of their authentication tokens. It returns an [`AuthorizationInfo`] struct
-     * with details about whether the tokens are still active.
+     * Call this method to validate the current auth tokens. This checks that all expected tokens
+     * are present and also validates the refresh token with the FxA server.
      */
-    fun `checkAuthorizationStatus`(): AuthorizationInfo
+    fun `checkAuthorizationStatus`(): AuthorizationStatus
     
     /**
      * Disconnect from the user's account.
@@ -2148,14 +2147,12 @@ open class FirefoxAccount: Disposable, AutoCloseable, FirefoxAccountInterface
      *
      * **💾 This method alters the persisted account state.**
      *
-     * Applications may call this method to check with the FxA server about the status
-     * of their authentication tokens. It returns an [`AuthorizationInfo`] struct
-     * with details about whether the tokens are still active.
-     */
-    @Throws(FxaException::class)override fun `checkAuthorizationStatus`(): AuthorizationInfo {
-            return FfiConverterTypeAuthorizationInfo.lift(
+     * Call this method to validate the current auth tokens. This checks that all expected tokens
+     * are present and also validates the refresh token with the FxA server.
+     */override fun `checkAuthorizationStatus`(): AuthorizationStatus {
+            return FfiConverterTypeAuthorizationStatus.lift(
     callWithHandle {
-    uniffiRustCallWithError(FxaException) { _status ->
+    uniffiRustCall() { _status ->
     UniffiLib.uniffi_fxa_client_fn_method_firefoxaccount_check_authorization_status(
         it,
         _status)
@@ -3230,45 +3227,6 @@ public object FfiConverterTypeAttachedClient: FfiConverterRustBuffer<AttachedCli
 
 
 /**
- * Information about the authorization state of the application.
- *
- * This struct represents metadata about whether the application is currently
- * connected to the user's account.
- */
-data class AuthorizationInfo (
-    var `active`: kotlin.Boolean
-    
-){
-    
-
-    
-
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeAuthorizationInfo: FfiConverterRustBuffer<AuthorizationInfo> {
-    override fun read(buf: ByteBuffer): AuthorizationInfo {
-        return AuthorizationInfo(
-            FfiConverterBoolean.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: AuthorizationInfo) = (
-            FfiConverterBoolean.allocationSize(value.`active`)
-    )
-
-    override fun write(value: AuthorizationInfo, buf: ByteBuffer) {
-            FfiConverterBoolean.write(value.`active`, buf)
-    }
-}
-
-
-
-/**
  * Parameters provided in an incoming OAuth request.
  *
  * This struct represents parameters obtained from an incoming OAuth request - that is,
@@ -4172,6 +4130,47 @@ public object FfiConverterTypeAccountEvent : FfiConverterRustBuffer<AccountEvent
 
 
 /**
+ * Result of the `check_authorization_status()` method.
+ */
+
+enum class AuthorizationStatus {
+    
+    VALID,
+    INVALID,
+    /**
+     * The request failed, we don't know if the refresh token is good or bad
+     */
+    UNKNOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAuthorizationStatus: FfiConverterRustBuffer<AuthorizationStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        AuthorizationStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: AuthorizationStatus) = 4UL
+
+    override fun write(value: AuthorizationStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * The result of invoking a "close tabs" command.
  *
  * If [`FirefoxAccount::close_tabs`] is called with more URLs than can fit
@@ -4560,12 +4559,15 @@ sealed class FxaEvent {
     /**
      * Check the authorization status for a connected account.
      *
+     * This event is only valid for the `Connected` state.  In other states, this event is ignored.
+     *
      * Send this when issues are detected with the auth tokens for a connected account.  It will
      * double check for authentication issues with the account.  If it detects them, the state
      * machine will transition to [FxaState::AuthIssues].  From there you can start an OAuth flow
      * again to re-connect the user.
      *
-     * This event is valid for the `Connected` state.
+     * If the request fails, for example from a network error, then the user will stay in the
+     * current state.
      */
     object CheckAuthorizationStatus : FxaEvent()
     

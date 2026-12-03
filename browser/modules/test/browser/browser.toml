@@ -7,6 +7,8 @@ prefs = [
 
 ["browser_BrowserDOMWindow_openURI.js"]
 
+["browser_BrowserThumbnails_windows.js"]
+
 ["browser_BrowserWindowTracker.js"]
 
 ["browser_BrowserWindowTracker_minimize.js"]
@@ -18,6 +20,11 @@ skip-if = [
 run-if = [
   "crashreporter",
 ]
+
+["browser_DataNotificationInfoBar_windows.js"]
+run-if = ["datareporting"]
+
+["browser_DevelopmentHelpers_windows.js"]
 
 ["browser_EveryWindow.js"]
 
@@ -95,6 +102,22 @@ https_first_disabled = true
 https_first_disabled = true
 
 ["browser_UsageTelemetry_window_opening.js"]
+
+["browser_WindowLock.js"]
+run-if = [
+  "os == 'mac'",
+  "os == 'win'",
+]
+support-files = [
+  "!/dom/media/mediacontrol/tests/browser/file_non_autoplay.html",
+  "!/dom/media/test/gizmo.mp4",
+]
+
+["browser_WindowLock_featureGate.js"]
+run-if = [
+  "os == 'mac'",
+  "os == 'win'",
+]
 
 ["browser_aswebauth_session.js"]
 run-if = ["os == 'mac'"]

@@ -10,19 +10,37 @@ import kotlin.test.assertTrue
 import org.junit.Test
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.appstate.SupportedMenuNotifications
+import org.mozilla.fenix.components.menu.CustomizedItemInfo
 import org.mozilla.fenix.components.menu.CustomizedMenuInfo
+import org.mozilla.fenix.components.menu.CustomizedSectionInfo
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.ACCOUNTS_AND_SETTINGS_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.LIBRARY_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.PAGE_CONTROLS_GROUP_ID
+import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.PROMO_BANNER_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.QUIT_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.READER_VIEW_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.TABS_CONTROLS_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.TOOLS_GROUP_ID
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration.VPN_GROUP_ID
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Back
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Bookmark
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.CustomizeHomepage
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.CustomizeMenuBanner
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.DefaultBrowserBanner
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.DesktopSite
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Extensions
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.FindInPage
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Forward
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.More
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.NewPrivateTab
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.NewTab
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.OpenInApp
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Print
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Refresh
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Share
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.SummarizePage
+import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Translate
+import org.mozilla.fenix.components.menu.configuration.MenuPresentationMode.Grid
 import org.mozilla.fenix.components.menu.configuration.MenuPresentationMode.Row
 
 class BrowserMenuConfigurationTest {
@@ -31,6 +49,7 @@ class BrowserMenuConfigurationTest {
         val configuration =
             BrowserMenuConfiguration.sections(isToolbarAtBottom = true, isExpandedToolbarEnabled = false)
 
+        assertEquals(PROMO_BANNER_GROUP_ID, configuration.first().id)
         assertEquals(PAGE_CONTROLS_GROUP_ID, configuration.last().id)
     }
 
@@ -39,7 +58,80 @@ class BrowserMenuConfigurationTest {
         val configuration =
             BrowserMenuConfiguration.sections(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
 
-        assertEquals(PAGE_CONTROLS_GROUP_ID, configuration.first().id)
+        assertEquals(PAGE_CONTROLS_GROUP_ID, configuration.first { it.id != PROMO_BANNER_GROUP_ID }.id)
+    }
+
+    @Test
+    fun `WHEN building the browser menu THEN only the promo banner is shown first among the scrolling sections`() {
+        listOf(true, false).forEach { isToolbarAtBottom ->
+            val configuration =
+                BrowserMenuConfiguration.sections(
+                    isToolbarAtBottom = isToolbarAtBottom,
+                    isExpandedToolbarEnabled = false,
+                )
+
+            assertEquals(
+                listOf(PROMO_BANNER_GROUP_ID),
+                configuration.filter { it.isFirstScrollingSection }.map { it.id },
+            )
+        }
+    }
+
+    @Test
+    fun `WHEN building the browser menu THEN only the navigation block is sticky`() {
+        listOf(true, false).forEach { isToolbarAtBottom ->
+            val configuration =
+                BrowserMenuConfiguration.sections(
+                    isToolbarAtBottom = isToolbarAtBottom,
+                    isExpandedToolbarEnabled = false,
+                )
+
+            assertEquals(listOf(PAGE_CONTROLS_GROUP_ID), configuration.filter { it.isSticky }.map { it.id })
+        }
+    }
+
+    @Test
+    fun `GIVEN the user moved the navigation block away from the top WHEN building the browser menu THEN show the promo banner first`() {
+        val customization =
+            CustomizedMenuInfo(
+                visibleSectionIds =
+                    listOf(READER_VIEW_GROUP_ID, PAGE_CONTROLS_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID),
+                hiddenSectionIds = emptyList(),
+                isNavigationSectionMoved = true,
+            )
+
+        val configuration =
+            BrowserMenuConfiguration.sections(
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+                customizationInfo = customization,
+            )
+
+        assertEquals(
+            listOf(PROMO_BANNER_GROUP_ID, READER_VIEW_GROUP_ID, PAGE_CONTROLS_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID),
+            configuration.map { it.id },
+        )
+    }
+
+    @Test
+    fun `WHEN getting the sections the user can customize THEN don't include the promo banner`() {
+        listOf(true, false).forEach { isToolbarAtBottom ->
+            val customizableSections =
+                BrowserMenuConfiguration.customizableSections(
+                    isToolbarAtBottom = isToolbarAtBottom,
+                    isExpandedToolbarEnabled = false,
+                )
+            val defaultMenuInfo =
+                BrowserMenuConfiguration.defaultMenuInfo(
+                    isToolbarAtBottom = isToolbarAtBottom,
+                    isExpandedToolbarEnabled = false,
+                )
+
+            assertTrue(customizableSections.none { it.id == PROMO_BANNER_GROUP_ID })
+            assertFalse(PROMO_BANNER_GROUP_ID in defaultMenuInfo.visibleSectionIds)
+            assertFalse(PROMO_BANNER_GROUP_ID in defaultMenuInfo.hiddenSectionIds)
+        }
+        assertTrue(BrowserMenuConfiguration.allSections().none { it.id == PROMO_BANNER_GROUP_ID })
     }
 
     @Test
@@ -47,6 +139,7 @@ class BrowserMenuConfigurationTest {
         val configuration =
             BrowserMenuConfiguration.sections(isToolbarAtBottom = false, isExpandedToolbarEnabled = true)
 
+        assertEquals(PROMO_BANNER_GROUP_ID, configuration.first().id)
         assertEquals(PAGE_CONTROLS_GROUP_ID, configuration.last().id)
     }
 
@@ -55,7 +148,7 @@ class BrowserMenuConfigurationTest {
         val configuration =
             BrowserMenuConfiguration.sections(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
 
-        assertTrue(configuration.none { DefaultBrowserBanner in it.items || CustomizeHomepage in it.items })
+        assertTrue(configuration.none { CustomizeHomepage in it.items })
     }
 
     @Test
@@ -63,10 +156,10 @@ class BrowserMenuConfigurationTest {
         val customization =
             menuInfo(shown = listOf(TOOLS_GROUP_ID, READER_VIEW_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID))
         val defaultSections =
-            BrowserMenuConfiguration.sections(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
+            BrowserMenuConfiguration.customizableSections(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
 
         val configuration =
-            BrowserMenuConfiguration.sections(
+            BrowserMenuConfiguration.customizableSections(
                 isToolbarAtBottom = false,
                 isExpandedToolbarEnabled = false,
                 customizationInfo = customization,
@@ -83,7 +176,7 @@ class BrowserMenuConfigurationTest {
         val customization = menuInfo(shown = listOf(READER_VIEW_GROUP_ID, "removed", ACCOUNTS_AND_SETTINGS_GROUP_ID))
 
         val configuration =
-            BrowserMenuConfiguration.sections(
+            BrowserMenuConfiguration.customizableSections(
                 isToolbarAtBottom = false,
                 isExpandedToolbarEnabled = false,
                 customizationInfo = customization,
@@ -98,7 +191,7 @@ class BrowserMenuConfigurationTest {
             menuInfo(shown = listOf(PAGE_CONTROLS_GROUP_ID, READER_VIEW_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID))
 
         val configuration =
-            BrowserMenuConfiguration.sections(
+            BrowserMenuConfiguration.customizableSections(
                 isToolbarAtBottom = true,
                 isExpandedToolbarEnabled = false,
                 customizationInfo = customization,
@@ -116,7 +209,7 @@ class BrowserMenuConfigurationTest {
             menuInfo(shown = listOf(READER_VIEW_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID, PAGE_CONTROLS_GROUP_ID))
 
         val configuration =
-            BrowserMenuConfiguration.sections(
+            BrowserMenuConfiguration.customizableSections(
                 isToolbarAtBottom = false,
                 isExpandedToolbarEnabled = false,
                 customizationInfo = customization,
@@ -139,7 +232,7 @@ class BrowserMenuConfigurationTest {
             )
 
         val configuration =
-            BrowserMenuConfiguration.sections(
+            BrowserMenuConfiguration.customizableSections(
                 isToolbarAtBottom = true,
                 isExpandedToolbarEnabled = false,
                 customizationInfo = customization,
@@ -180,7 +273,8 @@ class BrowserMenuConfigurationTest {
             )
 
         assertEquals(
-            BrowserMenuConfiguration.sections(isToolbarAtBottom = true, isExpandedToolbarEnabled = false).map { it.id },
+            BrowserMenuConfiguration.customizableSections(isToolbarAtBottom = true, isExpandedToolbarEnabled = false)
+                .map { it.id },
             defaultMenuInfo.visibleSectionIds,
         )
         assertEquals(PAGE_CONTROLS_GROUP_ID, defaultMenuInfo.visibleSectionIds.last())
@@ -215,6 +309,15 @@ class BrowserMenuConfigurationTest {
             ),
             BrowserMenuConfiguration.allSections().map { it.id },
         )
+    }
+
+    @Test
+    fun `WHEN checking the page controls section THEN it contains the navigation items in Grid mode and shows their titles`() {
+        val pageControlsSection = BrowserMenuConfiguration.allSections().first { it.id == PAGE_CONTROLS_GROUP_ID }
+        assertEquals(Grid, pageControlsSection.presentationMode)
+        assertEquals(listOf(Back, Forward, Share, Refresh), pageControlsSection.items)
+        assertTrue(pageControlsSection.isSticky)
+        assertTrue(pageControlsSection.showTitles)
     }
 
     @Test
@@ -321,6 +424,34 @@ class BrowserMenuConfigurationTest {
         assertTrue(
             BrowserMenuConfiguration.hasNotificationToShow(listOf(SupportedMenuNotifications.ExtensionUpdate), null)
         )
+        assertTrue(BrowserMenuConfiguration.hasNotificationToShow(listOf(SupportedMenuNotifications.TabGroups), null))
+    }
+
+    @Test
+    fun `GIVEN the user customized the tools items WHEN building the browser menu THEN show the shown ones in the saved order`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items =
+                    listOf(
+                        CustomizedItemInfo(Translate.id),
+                        CustomizedItemInfo("more", subItemIds = listOf(Print.id, SummarizePage.id)),
+                        CustomizedItemInfo(FindInPage.id),
+                    ),
+                hiddenItems = listOf(CustomizedItemInfo(DesktopSite.id), CustomizedItemInfo(Extensions.id)),
+            )
+
+        val configuration =
+            BrowserMenuConfiguration.sections(
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+                customizedSectionsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo),
+            )
+
+        assertEquals(
+            listOf(Translate, More(listOf(Print, SummarizePage)), FindInPage),
+            configuration.first { it.id == TOOLS_GROUP_ID }.items,
+        )
     }
 
     @Test
@@ -348,6 +479,332 @@ class BrowserMenuConfigurationTest {
                 customization,
             )
         )
+        assertTrue(
+            BrowserMenuConfiguration.hasNotificationToShow(listOf(SupportedMenuNotifications.TabGroups), customization)
+        )
+    }
+
+    @Test
+    fun `GIVEN the tools section is hidden WHEN checking a tab groups notification THEN the menu button is not highlighted`() {
+        val customization = menuInfo(shown = listOf(LIBRARY_GROUP_ID), hidden = listOf(TOOLS_GROUP_ID))
+
+        assertFalse(
+            BrowserMenuConfiguration.hasNotificationToShow(listOf(SupportedMenuNotifications.TabGroups), customization)
+        )
+    }
+
+    @Test
+    fun `GIVEN the user hid tools items WHEN checking notifications THEN only the items still shown count`() {
+        val sectionsInfo =
+            mapOf(
+                TOOLS_GROUP_ID to
+                    CustomizedSectionInfo(
+                        sectionId = TOOLS_GROUP_ID,
+                        items =
+                            listOf(
+                                CustomizedItemInfo(FindInPage.id),
+                                CustomizedItemInfo("more", subItemIds = listOf(SummarizePage.id)),
+                            ),
+                        hiddenItems = listOf(CustomizedItemInfo(Extensions.id), CustomizedItemInfo(OpenInApp.id)),
+                    )
+            )
+        val customization = menuInfo(shown = listOf(TOOLS_GROUP_ID))
+
+        assertTrue(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.Summarize),
+                customization,
+                sectionsInfo,
+            )
+        )
+        assertFalse(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.ExtensionUpdate),
+                customization,
+                sectionsInfo,
+            )
+        )
+        assertFalse(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.OpenInApp),
+                customization,
+                sectionsInfo,
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN the Extensions item is hidden WHEN an extension update is pending THEN the menu button is not highlighted`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items = listOf(CustomizedItemInfo(Bookmark.id)),
+                hiddenItems = listOf(CustomizedItemInfo(Extensions.id)),
+            )
+        val itemsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo)
+
+        assertFalse(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.ExtensionUpdate),
+                customizationInfo = null,
+                customizedSectionsInfo = itemsInfo,
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN the Extensions item and Open in app inside More are shown WHEN either has a notification THEN the menu button is highlighted`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items = listOf(CustomizedItemInfo(Extensions.id), CustomizedItemInfo("more", listOf(OpenInApp.id))),
+                hiddenItems = listOf(CustomizedItemInfo(Bookmark.id)),
+            )
+        val itemsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo)
+
+        assertTrue(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.ExtensionUpdate),
+                customizationInfo = null,
+                customizedSectionsInfo = itemsInfo,
+            )
+        )
+        assertTrue(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.OpenInApp),
+                customizationInfo = null,
+                customizedSectionsInfo = itemsInfo,
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN More is hidden WHEN items inside it have notifications THEN the menu button is not highlighted`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items = listOf(CustomizedItemInfo(Bookmark.id)),
+                hiddenItems = listOf(CustomizedItemInfo("more", listOf(OpenInApp.id, SummarizePage.id))),
+            )
+
+        assertFalse(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.OpenInApp, SupportedMenuNotifications.Summarize),
+                customizationInfo = null,
+                customizedSectionsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo),
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN only the Tools items are customized WHEN Downloads has a notification THEN the menu button is highlighted`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items = listOf(CustomizedItemInfo(Bookmark.id)),
+                hiddenItems = emptyList(),
+            )
+
+        assertTrue(
+            BrowserMenuConfiguration.hasNotificationToShow(
+                listOf(SupportedMenuNotifications.Downloads),
+                customizationInfo = null,
+                customizedSectionsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo),
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN the user customized the tools items WHEN building the browser menu THEN show the other sections with their default items`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items = listOf(CustomizedItemInfo(FindInPage.id)),
+                hiddenItems = emptyList(),
+            )
+        val defaultSections =
+            BrowserMenuConfiguration.sections(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
+
+        val configuration =
+            BrowserMenuConfiguration.sections(
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+                customizedSectionsInfo = mapOf(TOOLS_GROUP_ID to toolsInfo),
+            )
+
+        assertEquals(
+            defaultSections.filterNot { it.id == TOOLS_GROUP_ID },
+            configuration.filterNot { it.id == TOOLS_GROUP_ID },
+        )
+    }
+
+    @Test
+    fun `GIVEN the user customized the tools items WHEN getting all the browser menu sections THEN the tools section has the saved items and the others are unchanged`() {
+        val toolsInfo =
+            CustomizedSectionInfo(
+                sectionId = TOOLS_GROUP_ID,
+                items =
+                    listOf(
+                        CustomizedItemInfo(Translate.id),
+                        CustomizedItemInfo("more", subItemIds = listOf(Print.id, SummarizePage.id)),
+                        CustomizedItemInfo(FindInPage.id),
+                    ),
+                hiddenItems = listOf(CustomizedItemInfo(DesktopSite.id), CustomizedItemInfo(Extensions.id)),
+            )
+
+        val sections = BrowserMenuConfiguration.allSections(mapOf(TOOLS_GROUP_ID to toolsInfo))
+
+        assertEquals(
+            listOf(Translate, More(listOf(Print, SummarizePage)), FindInPage),
+            sections.first { it.id == TOOLS_GROUP_ID }.items,
+        )
+        assertEquals(
+            BrowserMenuConfiguration.allSections().filterNot { it.id == TOOLS_GROUP_ID },
+            sections.filterNot { it.id == TOOLS_GROUP_ID },
+        )
+    }
+
+    @Test
+    fun `WHEN getting the default items of the sections THEN return only the tools items with the ids they are saved with`() {
+        assertEquals(
+            mapOf(
+                TOOLS_GROUP_ID to
+                    CustomizedSectionInfo(
+                        sectionId = TOOLS_GROUP_ID,
+                        items =
+                            listOf(
+                                CustomizedItemInfo("bookmark"),
+                                CustomizedItemInfo("find_in_page"),
+                                CustomizedItemInfo("desktop_site"),
+                                CustomizedItemInfo("extensions"),
+                                CustomizedItemInfo(
+                                    id = "more",
+                                    subItemIds =
+                                        listOf(
+                                            "translate",
+                                            "summarize_page",
+                                            "move_to_normal_tabs",
+                                            "report_broken_site",
+                                            "shortcut",
+                                            "add_to_home_screen",
+                                            "tab_group",
+                                            "open_in_app",
+                                            "save_as_pdf",
+                                            "print",
+                                        ),
+                                ),
+                            ),
+                        hiddenItems = emptyList(),
+                    )
+            ),
+            BrowserMenuConfiguration.defaultSectionsInfo(),
+        )
+    }
+
+    @Test
+    fun `WHEN getting the items which can only be directly in their section THEN only extensions is returned`() {
+        assertEquals(setOf(Extensions.id), BrowserMenuConfiguration.topLevelOnlyItemIds())
+    }
+
+    @Test
+    fun `WHEN getting the default items of the sections THEN none which can only be directly in their section is inside another item`() {
+        val topLevelOnlyIds = BrowserMenuConfiguration.topLevelOnlyItemIds()
+        val subItemIds =
+            BrowserMenuConfiguration.defaultSectionsInfo()
+                .values
+                .flatMap { it.items + it.hiddenItems }
+                .flatMap { it.subItemIds }
+
+        assertEquals(emptyList(), subItemIds.filter { it in topLevelOnlyIds })
+    }
+
+    @Test
+    fun `WHEN building browser menu THEN the promo banner declares both banners, leaving to their providers whether to show them`() {
+        listOf(true, false).forEach { isToolbarAtBottom ->
+            val configuration =
+                BrowserMenuConfiguration.sections(
+                    isToolbarAtBottom = isToolbarAtBottom,
+                    isExpandedToolbarEnabled = false,
+                )
+
+            val promoBanner = configuration.single { it.id == PROMO_BANNER_GROUP_ID }
+            assertEquals(Row, promoBanner.presentationMode)
+            assertEquals(listOf(DefaultBrowserBanner, CustomizeMenuBanner), promoBanner.items)
+            assertFalse(promoBanner.isSticky)
+        }
+    }
+
+    @Test
+    fun `WHEN checking allSections, defaultMenuInfo, and hiddenSections THEN promo banner is never included`() {
+        assertTrue(BrowserMenuConfiguration.allSections().none { it.id == PROMO_BANNER_GROUP_ID })
+
+        val defaultInfo =
+            BrowserMenuConfiguration.defaultMenuInfo(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
+        assertFalse(PROMO_BANNER_GROUP_ID in defaultInfo.visibleSectionIds)
+        assertFalse(PROMO_BANNER_GROUP_ID in defaultInfo.hiddenSectionIds)
+
+        val hiddenWithPromo =
+            menuInfo(shown = listOf(ACCOUNTS_AND_SETTINGS_GROUP_ID), hidden = listOf(PROMO_BANNER_GROUP_ID))
+        assertTrue(BrowserMenuConfiguration.hiddenSections(hiddenWithPromo).isEmpty())
+    }
+
+    @Test
+    fun `WHEN checking isCustomized THEN returns false for default structure and true for modified structure`() {
+        val defaultInfo =
+            BrowserMenuConfiguration.defaultMenuInfo(isToolbarAtBottom = false, isExpandedToolbarEnabled = false)
+
+        assertFalse(
+            BrowserMenuConfiguration.isCustomized(
+                customizationInfo = defaultInfo,
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+            )
+        )
+        assertTrue(
+            BrowserMenuConfiguration.isCustomized(
+                customizationInfo = defaultInfo.copy(isNavigationSectionMoved = true),
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+            )
+        )
+        assertTrue(
+            BrowserMenuConfiguration.isCustomized(
+                customizationInfo = menuInfo(shown = listOf(TOOLS_GROUP_ID, ACCOUNTS_AND_SETTINGS_GROUP_ID)),
+                isToolbarAtBottom = false,
+                isExpandedToolbarEnabled = false,
+            )
+        )
+    }
+
+    @Test
+    fun `GIVEN only the items of a section differ from the default WHEN checking isCustomized THEN return true`() {
+        val defaultSectionsInfo = BrowserMenuConfiguration.defaultSectionsInfo()
+        val customizedSectionsInfo = defaultSectionsInfo.mapValues { (_, info) ->
+            info.copy(items = info.items.drop(1), hiddenItems = info.items.take(1))
+        }
+
+        listOf(
+                null,
+                BrowserMenuConfiguration.defaultMenuInfo(isToolbarAtBottom = false, isExpandedToolbarEnabled = false),
+            )
+            .forEach { customizationInfo ->
+                assertFalse(
+                    BrowserMenuConfiguration.isCustomized(
+                        customizationInfo = customizationInfo,
+                        isToolbarAtBottom = false,
+                        isExpandedToolbarEnabled = false,
+                        customizedSectionsInfo = defaultSectionsInfo,
+                    )
+                )
+                assertTrue(
+                    BrowserMenuConfiguration.isCustomized(
+                        customizationInfo = customizationInfo,
+                        isToolbarAtBottom = false,
+                        isExpandedToolbarEnabled = false,
+                        customizedSectionsInfo = customizedSectionsInfo,
+                    )
+                )
+            }
     }
 
     private fun menuInfo(shown: List<String>, hidden: List<String> = emptyList()) =

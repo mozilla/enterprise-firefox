@@ -134,6 +134,7 @@ const POLICIES_TESTS = [
           NTLM: false,
         },
         PrivateBrowsing: true,
+        DisabledSchemes: ["basic", "ntlm"],
       },
     },
     lockedPrefs: {
@@ -145,6 +146,7 @@ const POLICIES_TESTS = [
       "network.automatic-ntlm-auth.allow-proxies": false,
       "network.negotiate-auth.allow-proxies": false,
       "network.auth.private-browsing-sso": true,
+      "network.http.auth.disabled-schemes": "basic,ntlm",
     },
   },
 
@@ -164,6 +166,7 @@ const POLICIES_TESTS = [
           NTLM: false,
         },
         PrivateBrowsing: true,
+        DisabledSchemes: ["basic", "ntlm"],
         Locked: false,
       },
     },
@@ -176,6 +179,7 @@ const POLICIES_TESTS = [
       "network.automatic-ntlm-auth.allow-proxies": false,
       "network.negotiate-auth.allow-proxies": false,
       "network.auth.private-browsing-sso": true,
+      "network.http.auth.disabled-schemes": "basic,ntlm",
     },
   },
 
@@ -597,7 +601,7 @@ const POLICIES_TESTS = [
 
   // POLICY: DisableShield
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       DisableFirefoxStudies: true,
     },
@@ -630,7 +634,7 @@ const POLICIES_TESTS = [
 
   // POLICY: FirefoxHome
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       FirefoxHome: {
         Stories: false,
@@ -661,7 +665,7 @@ const POLICIES_TESTS = [
   // POLICY: FirefoxHome (locking both sponsored settings locks the parent
   // "Support Firefox" toggle to their combined value)
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       FirefoxHome: {
         SponsoredTopSites: false,
@@ -711,12 +715,12 @@ const POLICIES_TESTS = [
     policies: {
       FirefoxHome: {
         Widgets: {
-          Blocked: ["stocks"],
+          Blocked: ["clocks"],
         },
       },
     },
     lockedPrefs: {
-      "browser.newtabpage.activity-stream.widgets.stocks.enabled": false,
+      "browser.newtabpage.activity-stream.widgets.clocks.enabled": false,
     },
   },
 
@@ -742,7 +746,7 @@ const POLICIES_TESTS = [
 
   // POLICY: UserMessaging
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       UserMessaging: {
         SkipOnboarding: true,
@@ -756,7 +760,7 @@ const POLICIES_TESTS = [
 
   // POLICY: UserMessaging->SkipOnboarding false (bug 1697566)
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       UserMessaging: {
         SkipOnboarding: false,
@@ -769,7 +773,7 @@ const POLICIES_TESTS = [
   },
 
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       UserMessaging: {
         ExtensionRecommendations: false,
@@ -782,7 +786,7 @@ const POLICIES_TESTS = [
   },
 
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       UserMessaging: {
         FeatureRecommendations: false,
@@ -1202,7 +1206,7 @@ const POLICIES_TESTS = [
 
   // Bug 1772503
   {
-    skipInEnterprise: true,
+    skipIfEnterprise: true,
     policies: {
       DisableFirefoxStudies: true,
     },
@@ -1447,6 +1451,7 @@ const POLICIES_TESTS = [
 
   // CrashReportsSubmit - enabled
   {
+    runIfEnterprise: true,
     policies: {
       CrashReportsSubmit: {
         Enabled: true,
@@ -1466,6 +1471,7 @@ const POLICIES_TESTS = [
 
   // CrashReportsSubmit - disabled
   {
+    runIfEnterprise: true,
     policies: {
       CrashReportsSubmit: {
         Enabled: false,
@@ -1484,6 +1490,7 @@ const POLICIES_TESTS = [
 
   // POLICY: ContentAnalysisTelemetry
   {
+    runIfEnterprise: true,
     policies: {
       ContentAnalysisTelemetry: {
         Enabled: true,
@@ -1496,6 +1503,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       ContentAnalysisTelemetry: {
         Enabled: false,
@@ -1507,9 +1515,33 @@ const POLICIES_TESTS = [
       "browser.contentanalysis.enterprise.telemetry.urlLogging": "none",
     },
   },
+  // A setting the policy leaves out is locked to its default.
+  {
+    policies: {
+      ContentAnalysisTelemetry: {
+        Enabled: false,
+      },
+    },
+    lockedPrefs: {
+      "browser.contentanalysis.enterprise.telemetry.enabled": false,
+      "browser.contentanalysis.enterprise.telemetry.urlLogging": "full",
+    },
+  },
+  {
+    policies: {
+      ContentAnalysisTelemetry: {
+        UrlLogging: "domain",
+      },
+    },
+    lockedPrefs: {
+      "browser.contentanalysis.enterprise.telemetry.enabled": true,
+      "browser.contentanalysis.enterprise.telemetry.urlLogging": "domain",
+    },
+  },
 
   // POLICY: SignOut
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Shutdown: {
@@ -1523,6 +1555,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Shutdown: {
@@ -1535,6 +1568,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Restart: {
@@ -1549,6 +1583,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Restart: {
@@ -1561,6 +1596,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Crash: {
@@ -1575,6 +1611,7 @@ const POLICIES_TESTS = [
     },
   },
   {
+    runIfEnterprise: true,
     policies: {
       SignOut: {
         Crash: {
@@ -1601,12 +1638,20 @@ add_task(async function test_policy_simple_prefs() {
 
   for (let test of POLICIES_TESTS) {
     // Some policies (or subkeys) are not applied on enterprise
-    // builds, so their cases are marked skipInEnterprise.
-    if (test.skipInEnterprise && AppConstants.MOZ_ENTERPRISE) {
+    // builds, so their cases are marked skipIfEnterprise.
+    if (test.skipIfEnterprise && AppConstants.MOZ_ENTERPRISE) {
       info(
         `Skipping ${Object.keys(test.policies).join(
           ", "
         )}: not supported on enterprise builds`
+      );
+      continue;
+    }
+    if (test.runIfEnterprise && !AppConstants.MOZ_ENTERPRISE) {
+      info(
+        `Skipping ${Object.keys(test.policies).join(
+          ", "
+        )}: only supported on enterprise builds`
       );
       continue;
     }

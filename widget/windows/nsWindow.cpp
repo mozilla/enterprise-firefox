@@ -136,6 +136,7 @@
 #include "nsFont.h"
 #include "nsFontMetrics.h"
 #include "nsHashKeys.h"
+#include "nsIAppStartup.h"
 #include "nsIClipboard.h"
 #include "nsIFile.h"
 #include "nsIFontEnumerator.h"
@@ -1312,6 +1313,16 @@ void nsWindow::Destroy() {
    * cleanup. It also would like to have the HWND intact, so we nullptr it here.
    */
   DestroyLayerManager();
+
+  // Destroying the window doesn't release the GDI objects the Windows App SDK
+  // allocates for a title bar extended into the client area, so undo that
+  // first. Skipped for windows still open once shutdown is confirmed: the
+  // process exit frees them, and resetting it then makes the process exit with
+  // STATUS_INVALID_PARAMETER.
+  if (mCustomNonClient &&
+      !AppShutdown::IsInOrBeyond(ShutdownPhase::AppShutdownConfirmed)) {
+    WindowsUIUtils::SetIsTitlebarCollapsed(mWnd, false);
+  }
 
   // The DestroyWindow function destroys the specified window. The function
   // sends WM_DESTROY and WM_NCDESTROY messages to the window to deactivate it
@@ -4906,19 +4917,15 @@ bool nsWindow::ProcessMessageInternal(UINT msg, WPARAM& wParam, LPARAM& lParam,
     // Otherwise Windows thinks the window can just be killed at will.
     case WM_QUERYENDSESSION: {
       // Ask around if it's ok to quit.
-      nsCOMPtr<nsIObserverService> obsServ =
-          mozilla::services::GetObserverService();
-      nsCOMPtr<nsISupportsPRBool> cancelQuitWrapper =
-          do_CreateInstance(NS_SUPPORTS_PRBOOL_CONTRACTID);
-      cancelQuitWrapper->SetData(false);
-
       const char16_t* quitType = GetQuitType();
-      obsServ->NotifyObservers(cancelQuitWrapper, "quit-application-requested",
-                               quitType);
+      nsDependentString quitReason(quitType ? quitType : u"");
 
-      bool shouldCancelQuit;
-      cancelQuitWrapper->GetData(&shouldCancelQuit);
-      *aRetValue = !shouldCancelQuit;
+      bool mayQuit = true;
+      if (nsCOMPtr<nsIAppStartup> appStartup =
+              mozilla::components::AppStartup::Service()) {
+        appStartup->CanQuit(quitReason, &mayQuit);
+      }
+      *aRetValue = mayQuit;
       result = true;
     } break;
 

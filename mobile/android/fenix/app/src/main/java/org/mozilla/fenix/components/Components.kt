@@ -6,10 +6,13 @@ package org.mozilla.fenix.components
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.getSystemService
 import com.google.android.play.core.review.ReviewManagerFactory
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +21,6 @@ import mozilla.components.concept.ai.controls.AIFeatureRegistry
 import mozilla.components.concept.integrity.RequestHashProvider
 import mozilla.components.feature.addons.AddonManager
 import mozilla.components.feature.addons.amo.AMOAddonsProvider
-import mozilla.components.feature.addons.migration.DefaultSupportedAddonsChecker
 import mozilla.components.feature.addons.update.DefaultAddonUpdater
 import mozilla.components.feature.autofill.AutofillConfiguration
 import mozilla.components.feature.summarize.PageSummaryFeature
@@ -83,6 +85,7 @@ import org.mozilla.fenix.distributions.DistributionIdManager
 import org.mozilla.fenix.ext.asRecentTabs
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.filterState
+import org.mozilla.fenix.ext.isOnline
 import org.mozilla.fenix.ext.isToolbarAtBottom
 import org.mozilla.fenix.ext.sort
 import org.mozilla.fenix.home.PocketMiddleware
@@ -95,6 +98,7 @@ import org.mozilla.fenix.home.middleware.HomeTelemetryMiddleware
 import org.mozilla.fenix.home.setup.store.DefaultSetupChecklistRepository
 import org.mozilla.fenix.home.setup.store.SetupChecklistPreferencesMiddleware
 import org.mozilla.fenix.home.setup.store.SetupChecklistTelemetryMiddleware
+import org.mozilla.fenix.home.sports.SportsWidgetRefreshMiddleware
 import org.mozilla.fenix.ipprotection.store.DefaultIPProtectionPromptRepository
 import org.mozilla.fenix.listentopage.ListenToPageAIControlFeature
 import org.mozilla.fenix.messaging.state.MessagingMiddleware
@@ -226,14 +230,6 @@ class Components(
     @Suppress("MagicNumber")
     val addonUpdater by lazy {
         DefaultAddonUpdater(context, Frequency(12, TimeUnit.HOURS), core.store)
-    }
-
-    @Suppress("MagicNumber")
-    val supportedAddonsChecker by lazy {
-        DefaultSupportedAddonsChecker(
-            context,
-            Frequency(12, TimeUnit.HOURS),
-        )
     }
 
     @Suppress("MagicNumber")
@@ -383,6 +379,20 @@ class Components(
                                 settings.migrateLastReviewPromptTimePrefIfNeeded(nimbus.events)
                             },
                         AppVisualCompletenessMiddleware(performance.visualCompletenessQueue),
+                        SportsWidgetRefreshMiddleware(
+                            merinoSportsUpdater = lazy { sports.merinoSportsUpdater },
+                            merinoMatchesStorage = lazy { sports.merinoMatchesStorage },
+                            merinoSportsUseCases = lazy { sports.merinoSportsUseCases },
+                            isOnline = { context.getSystemService<ConnectivityManager>()?.isOnline() == true },
+                            fetchMinIntervalSeconds = {
+                                FxNimbus.features.homepageWrexhamWidget.value().fetchThrottleSeconds
+                            },
+                            livePollIntervalSeconds = {
+                                FxNimbus.features.homepageWrexhamWidget.value().liveMatchPollIntervalSeconds
+                            },
+                            is24HourFormat = { DateFormat.is24HourFormat(context) },
+                            visualCompletenessQueue = performance.visualCompletenessQueue,
+                        ),
                     ),
             )
             .also {
@@ -439,7 +449,9 @@ class Components(
                     isExpandedToolbarEnabled = settings.shouldUseExpandedToolbar,
                 )
             },
+            defaultSectionsInfo = BrowserMenuConfiguration.defaultSectionsInfo(),
             requiredSectionIds = BrowserMenuConfiguration.REQUIRED_SECTION_IDS,
+            topLevelOnlyItemIds = BrowserMenuConfiguration.topLevelOnlyItemIds(),
             scope = applicationScope,
         )
     }
@@ -477,8 +489,7 @@ class Components(
                 DefaultFenixSettingsIndexer.defaultPreferenceFileInformationList(
                     includeAutofillPreferences = settings.isAutofillSupported
                 ),
-            additionalProviders =
-                settingsSearchProviders(summarizationFeatureConfiguration = core.summarizeFeatureSettings),
+            additionalProviders = settingsSearchProviders(),
             excludedPreferenceKeys = ::createSettingsIndexerExclusions,
         )
     }
@@ -559,9 +570,7 @@ class Components(
 
     val aiFeatureRegistry by lazy {
         AIFeatureRegistry.default(scope = applicationScope, context = context).also {
-            if (settings.shakeToSummarizeFeatureFlagEnabled) {
-                it.register(PageSummaryFeature(summarizationSettings))
-            }
+            it.register(PageSummaryFeature(summarizationSettings))
             if (listenToPage.settings.available) {
                 it.register(ListenToPageAIControlFeature(listenToPage.settings))
             }
@@ -605,6 +614,7 @@ class Components(
                     integrityClient = lazy { integrityClient },
                 ),
             lazyAppStore = lazy { appStore },
+            lazyNimbusController = lazy { nimbus.messaging },
             settings = settings,
             context = context,
         )

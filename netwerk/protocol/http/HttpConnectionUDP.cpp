@@ -390,9 +390,6 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
   }
 
   mIsInTunnel = isInTunnel;
-  if (mIsInTunnel) {
-    mHttp3Session->SetIsInTunnel();
-  }
 
   ChangeConnectionState(ConnectionState::INITED);
   InitCallbacks(callbacks, "HttpConnectionUDP::mCallbacks");
@@ -1062,10 +1059,38 @@ nsresult HttpConnectionUDP::ForceSend() {
   return MaybeForceSendIO();
 }
 
+nsresult HttpConnectionUDP::ForceSendNow() {
+  LOG(("HttpConnectionUDP::ForceSendNow [this=%p]\n", this));
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+
+  if (mForceSendTimer) {
+    mForceSendTimer->Cancel();
+    mForceSendTimer = nullptr;
+    mForceSendPending = false;
+  }
+  if (mForceSendPending) {
+    return NS_OK;
+  }
+  mForceSendPending = true;
+  nsresult rv =
+      DispatchToCurrent(do_AddRef(new HttpConnectionUDPForceIO(this, false)));
+  if (NS_FAILED(rv)) {
+    mForceSendPending = false;
+  }
+  return rv;
+}
+
 HttpVersion HttpConnectionUDP::Version() { return HttpVersion::v3_0; }
 
 PRIntervalTime HttpConnectionUDP::LastWriteTime() {
   return mHttp3Session->LastWriteTime();
+}
+
+uint32_t HttpConnectionUDP::ReadTimeoutTick() {
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+  // Hold a reference, since the session may close this connection.
+  RefPtr<Http3Session> session = mHttp3Session;
+  return session ? session->ReadTimeoutTick() : UINT32_MAX;
 }
 
 //-----------------------------------------------------------------------------

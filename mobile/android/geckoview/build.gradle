@@ -80,12 +80,6 @@ android {
         buildConfigField 'boolean', 'MOZILLA_OFFICIAL', mozconfig.substs.MOZILLA_OFFICIAL ? 'true' : 'false';
     }
 
-    lint {
-        abortOnError = false
-        warningsAsErrors = true
-        lintConfig = file("lint.xml")
-    }
-
     sourceSets {
         main {
             java {
@@ -95,7 +89,6 @@ android {
                     exclude 'org/mozilla/gecko/media/GeckoHlsRendererBase.java'
                     exclude 'org/mozilla/gecko/media/GeckoHlsVideoRenderer.java'
                     exclude 'org/mozilla/gecko/media/HttpChannelDataSource.java'
-                    exclude 'org/mozilla/gecko/media/Utils.java'
                 }
 
                 if (mozconfig.substs.MOZ_WEBRTC) {
@@ -103,6 +96,7 @@ android {
                     srcDir "${topsrcdir}/third_party/libwebrtc/sdk/android/api"
                     srcDir "${topsrcdir}/third_party/libwebrtc/sdk/android/src"
                     srcDir "${topsrcdir}/third_party/libwebrtc/rtc_base/java"
+                    srcDir "${topsrcdir}/third_party/jni_zero/java/src"
                 }
 
                 srcDir "${topobjdir}/mobile/android/geckoview/src/main/java"

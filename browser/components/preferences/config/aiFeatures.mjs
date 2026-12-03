@@ -27,7 +27,7 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/aiwindow/ui/modules/ChatStore.sys.mjs",
   GenAI: "moz-src:///browser/components/genai/GenAI.sys.mjs",
   MemoryStore:
-    "moz-src:///browser/components/aiwindow/services/MemoryStore.sys.mjs",
+    "moz-src:///browser/components/aiwindow/models/memories/MemoryStore.sys.mjs",
   getCachedModelsData:
     "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs",
   getModelDisplayOrder:
@@ -1624,7 +1624,7 @@ SettingGroupManager.registerGroups({
         id: "customWidgetsFieldset",
         control: "moz-fieldset",
         l10nId: "preferences-ai-controls-custom-widgets-group",
-        supportPage: "firefox-ai-controls",
+        supportPage: "firefox-custom-widgets",
         headingLevel: 2,
         controlAttrs: {
           iconsrc: "chrome://browser/skin/topsites.svg",

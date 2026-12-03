@@ -589,6 +589,10 @@ def enable_code_coverage(config, tasks):
             if "jittest" in task["test-name"]:
                 task["instance-size"] = "xlarge"
 
+            # Ensure Android jobs run on an emulator with sufficient memory
+            if task["test-platform"].startswith("android-em-"):
+                task["mozharness"]["config"].append("android/android14-x86_64-ccov.py")
+
             # Temporarily disable Mac tests on mozilla-central
             if "mac" in task["build-platform"]:
                 task["run-on-projects"] = []
@@ -802,6 +806,23 @@ def apply_bug2043540_optimization(config, tasks):
             task.get("test-name") == "mochitest-browser-chrome"
             and "macosx1015-64" in test_platform
         ):
+            task["optimization"] = {"test-backstop": None}
+        yield task
+
+
+@transforms.add
+def run_wayland_on_backstop(config, tasks):
+    """Linux Wayland tasks scheduled only on autoland and mozilla-central are
+    tier 2 and only run on backstop pushes, until they are green enough to
+    run on every push."""
+    for task in tasks:
+        run_on_projects = set(task["run-on-projects"])
+        if (
+            "-wayland" in task["test-platform"]
+            and run_on_projects
+            and run_on_projects <= {"autoland", "mozilla-central"}
+        ):
+            task["tier"] = 2
             task["optimization"] = {"test-backstop": None}
         yield task
 

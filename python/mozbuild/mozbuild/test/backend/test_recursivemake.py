@@ -2,6 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import functools
 import os
 import pickle
 import unittest
@@ -1029,6 +1030,46 @@ class TestRecursiveMakeBackend(BackendTester):
 
         self.assertTrue(os.path.isfile(mozpath.join(p, "Makefile")))
 
+        with open(mozpath.join(p, "my_module.idls.txt")) as fh:
+            self.assertEqual(
+                fh.read().splitlines(),
+                [f"{env.topsrcdir}/bar.idl", f"{env.topsrcdir}/foo.idl"],
+            )
+
+        process_py = "$(topsrcdir)/python/mozbuild/mozbuild/action/xpidl-process.py"
+        code_gen_py = "$(topsrcdir)/xpcom/reflect/xptinfo/xptcodegen.py"
+        generated_files = (
+            "$(topobjdir)/xpcom/reflect/xptinfo/xptdata.cpp $(DIST)/include/xptdata.h"
+        )
+        with open(mozpath.join(p, "backend.mk")) as fh:
+            self.assertEqual(
+                fh.read().splitlines()[2:],
+                [
+                    "xpt_files := my_module.xpt",
+                    "%.xpt: %.idls.txt",
+                    "\t$(REPORT_BUILD)",
+                    "\t$(call py_action,xpidl-process $@,--depsdir .deps"
+                    " --bindings-conf $(topsrcdir)/dom/bindings/Bindings.conf"
+                    f" -I {env.topsrcdir}"
+                    " $(DIST)/include $(DIST)/xpcrs $(@D)"
+                    " $(basename $(notdir $@)) @$<)",
+                    "EXPORT_TARGETS += xpidl",
+                    f"xpidl:: {generated_files}",
+                    f"{generated_files} : xptdata.stub ;",
+                    f"$(xpt_files): {process_py} .deps/.mkdir.done"
+                    " $(DIST)/include/.mkdir.done $(DIST)/xpcrs/.mkdir.done",
+                    f"xptdata.stub : $(xpt_files) {code_gen_py}"
+                    " $(topsrcdir)/xpcom/ds/tools/perfecthash.py",
+                    "\t$(REPORT_BUILD)",
+                    "\t$(call BUILDSTATUS,START_xpt xptdata.cpp xptdata.h)",
+                    f"\t$(PYTHON3) {code_gen_py} {generated_files} $(xpt_files)",
+                    "\t@touch $@",
+                    "\t$(call BUILDSTATUS,END_xpt xptdata.cpp xptdata.h)",
+                    "-include .deps/my_module.pp",
+                    ".PHONY: xpidl",
+                ],
+            )
+
         with open(mozpath.join(env.topobjdir, "root.mk")) as fh:
             export_dirs = [l for l in fh.readlines() if l.startswith("export_dirs")]
         self.assertEqual(export_dirs, ["export_dirs := config/makefiles/xpidl\n"])
@@ -1475,7 +1516,9 @@ class TestRecursiveMakeBackend(BackendTester):
         )
         env = self._consume("rust-library-flags", RecursiveMakeBackend, env=env)
         edge = self._cargo_spec(env, ".cargo-tests-spec.json")["edge"]
-        self.assertEqual(edge["rustflags"], [])
+        self.assertEqual(
+            edge["rustflags"], ["-C", "link-arg=-Wl,-Xlink=-force:unresolved"]
+        )
 
     def test_rust_tests_index(self):
         env = self._consume("rust-library-flags", RecursiveMakeBackend)
@@ -1645,8 +1688,6 @@ class TestRecursiveMakeBackend(BackendTester):
             f"CARGO_TARGET_DIR := {env.topobjdir}",
             "RUST_PROGRAMS += $(DEPTH)/i686-pc-windows-msvc/release/test-program-features.exe",
             "RUST_CARGO_PROGRAMS += test-program-features",
-            "DUMP_SYMS_TARGETS += "
-            "$(DEPTH)/i686-pc-windows-msvc/release/test-program-features.exe",
             self._cargo_deps("CARGO_PROGRAM_DEPS", ".cargo-program-spec.json"),
         ]
 
@@ -1693,7 +1734,6 @@ class TestRecursiveMakeBackend(BackendTester):
             "CARGO_TARGET_DIR := %s" % env.topobjdir,
             "RUST_PROGRAMS += $(DEPTH)/i686-pc-windows-msvc/release/target.exe",
             "RUST_CARGO_PROGRAMS += target",
-            "DUMP_SYMS_TARGETS += $(DEPTH)/i686-pc-windows-msvc/release/target.exe",
             "HOST_RUST_PROGRAMS += $(DEPTH)/i686-pc-windows-msvc/release/host.exe",
             "HOST_RUST_CARGO_PROGRAMS += host",
             self._cargo_deps(
@@ -2138,19 +2178,50 @@ class TestRecursiveMakeBackend(BackendTester):
     def test_cpp_unit_tests_profile_generate(self):
         self.assertEqual(self._cpp_unit_tests_lines({"MOZ_PROFILE_GENERATE": "1"}), [])
 
-    def test_simple_programs_profile_generate(self):
-        def backend_mk(**substs):
-            env = self._get_environment("program-paths", substs=substs)
-            self._consume("program-paths", RecursiveMakeBackend, env=env)
-            with open(
-                os.path.join(env.topobjdir, "dist-bin-simple", "backend.mk")
-            ) as fh:
-                return fh.read()
+    def _simple_programs_backend_mk(self, **substs):
+        env = self._get_environment("program-paths", substs=substs)
+        self._consume("program-paths", RecursiveMakeBackend, env=env)
+        with open(os.path.join(env.topobjdir, "dist-bin-simple", "backend.mk")) as fh:
+            return fh.read()
 
-        self.assertIn("simple.prog_OBJS", backend_mk())
-        profile_generate = backend_mk(MOZ_PROFILE_GENERATE="1")
+    def test_simple_programs_profile_generate(self):
+        self.assertIn("simple.prog_OBJS", self._simple_programs_backend_mk())
+        profile_generate = self._simple_programs_backend_mk(MOZ_PROFILE_GENERATE="1")
         self.assertNotIn("SIMPLE_PROGRAMS", profile_generate)
         self.assertNotIn("simple.prog_OBJS", profile_generate)
+
+    def test_simple_programs_install_profile_generate(self):
+        def track_lines(**substs):
+            backend_mk = self._simple_programs_backend_mk(**substs)
+            return [l for l in backend_mk.splitlines() if ".track" in l]
+
+        manifest = "$(topobjdir)/_build_manifests/built/dist-bin-simple/misc"
+        self.assertEqual(
+            track_lines(),
+            [
+                f"misc:: {manifest}.track",
+                f"{manifest}.track: {manifest}",
+                f"\t$(call py_action,process_install_manifest dist-bin-simple/misc,"
+                f"--track {manifest}.track $(topobjdir) {manifest})",
+                f"{manifest}.track: simple.prog",
+            ],
+        )
+        self.assertEqual(track_lines(MOZ_PROFILE_GENERATE="1"), [])
+
+    def test_simple_programs_bundle_profile_generate(self):
+        def bundle_lines(**substs):
+            backend_mk = self._simple_programs_backend_mk(**substs)
+            return [l for l in backend_mk.splitlines() if "Simple.app" in l]
+
+        spec = "dist_bin_Simple.app.bundle.json"
+        self.assertEqual(
+            bundle_lines(),
+            [
+                f"libs:: $(DEPTH)/dist/bin/simple.prog {spec}",
+                f"\t$(call py_action,assemble_macos_bundle Simple.app,{spec})",
+            ],
+        )
+        self.assertEqual(bundle_lines(MOZ_PROFILE_GENERATE="1"), [])
 
     def test_linkage(self):
         env = self._consume("linkage", RecursiveMakeBackend)
@@ -2260,6 +2331,50 @@ class TestRecursiveMakeBackend(BackendTester):
         # Without the target tier the install defaults to libs, which runs
         # after cargo has already looked for the archive in dist/lib.
         self.assertIn("STATIC_LIB_TARGET := target", backend)
+
+    def _backend_mk_values(self, env, relobjdir, var):
+        """The values of the `var += value` lines of relobjdir/backend.mk."""
+        prefix = f"{var} += "
+        with open(mozpath.join(env.topobjdir, relobjdir, "backend.mk")) as fh:
+            return [l.strip()[len(prefix) :] for l in fh if l.startswith(prefix)]
+
+    def test_rust_library_after_libm(self):
+        """-lm goes between the C/C++ and the Rust static libraries, so
+        compiler_builtins' weak libm functions don't override libm's. A
+        linkable that doesn't link libm doesn't gain it, and the flag is
+        not a prerequisite."""
+        env = self._consume("rust-library-libm", RecursiveMakeBackend)
+        values = functools.partial(self._backend_mk_values, env)
+
+        clib = "$(DEPTH)/clib/libclib.a"
+        rust_lib = "$(DEPTH)/x86_64-unknown-linux-gnu/release/libtest_library.a"
+
+        self.assertEqual(values("shared", "STATIC_LIBS"), [clib, "-lm", rust_lib])
+        self.assertEqual(values("shared", "STATIC_LIB_DEPS"), [clib, rust_lib])
+        self.assertEqual(values("shared-nolibm", "STATIC_LIBS"), [clib, rust_lib])
+        self.assertEqual(values("shared-nolibm", "STATIC_LIB_DEPS"), [clib, rust_lib])
+
+    def test_rust_library_libm_darwin(self):
+        """On Apple targets, libm is libSystem. -lm stays with the OS
+        libraries, after the shared libraries, so that malloc and free keep
+        binding to libmozglue."""
+        env = self._get_environment(
+            "rust-library-libm",
+            substs={
+                "OS_ARCH": "Darwin",
+                "OS_TARGET": "Darwin",
+                "RUST_TARGET": "aarch64-apple-darwin",
+            },
+        )
+        env = self._consume("rust-library-libm", RecursiveMakeBackend, env=env)
+        values = functools.partial(self._backend_mk_values, env)
+
+        clib = "$(DEPTH)/clib/libclib.a"
+        rust_lib = "$(DEPTH)/aarch64-apple-darwin/release/libtest_library.a"
+
+        self.assertEqual(values("shared", "STATIC_LIBS"), [clib, rust_lib])
+        self.assertEqual(values("shared", "STATIC_LIB_DEPS"), [clib, rust_lib])
+        self.assertEqual(values("shared", "OS_LIBS"), ["-lm"])
 
     def test_jar_manifests_non_application(self):
         _, reg = self._dist_bin_registry(
@@ -2576,52 +2691,134 @@ class TestRecursiveMakeBackend(BackendTester):
         self.assertIn("unprofiled.$(OBJ_SUFFIX): COMPUTED_PGO_CFLAGS :=\n", lines)
         self.assertNotIn("profiled.$(OBJ_SUFFIX): COMPUTED_PGO_CFLAGS :=\n", lines)
 
-    def test_dump_syms_targets(self):
-        env = self._consume("program-paths", RecursiveMakeBackend)
+    def _syms_rules(self, name, target):
+        return [
+            f"syms:: {name}_syms.track",
+            f"{name}_syms.track: {target}",
+            "\t$(call py_action,dumpsymbols $@,$(abspath $<) "
+            "$(abspath $@) $(DUMP_SYMBOLS_FLAGS))",
+        ]
 
-        expected = {
-            "dist-bin": "DUMP_SYMS_TARGETS += $(DEPTH)/dist/bin/dist-bin.prog\n",
-            "dist-subdir": "DUMP_SYMS_TARGETS += "
-            "$(DEPTH)/dist/bin/foo/dist-subdir.prog\n",
-            "not-installed": "DUMP_SYMS_TARGETS += not-installed.prog\n",
-            "dist-bin-simple": "DUMP_SYMS_TARGETS += simple.prog\n",
-        }
-        for subdir, line in expected.items():
+    def _syms_lines(self, name, subdirs, **substs):
+        env = self._get_environment(name, substs=substs)
+        self._consume(name, RecursiveMakeBackend, env=env)
+        result = {}
+        for subdir in subdirs:
             with open(os.path.join(env.topobjdir, subdir, "backend.mk")) as fh:
-                self.assertIn(line, fh.readlines())
+                result[subdir] = [
+                    l.rstrip("\n")
+                    for l in fh
+                    if "syms" in l or "PDB" in l or "dumpsymbols" in l
+                ]
+        return result
 
-        for subdir in ("final-target", "dist-bin-sibling"):
-            with open(os.path.join(env.topobjdir, subdir, "backend.mk")) as fh:
-                self.assertNotIn("DUMP_SYMS_TARGETS", fh.read())
+    def test_dump_syms_rules(self):
+        rules = self._syms_rules
+        self.assertEqual(
+            self._syms_lines(
+                "program-paths",
+                (
+                    "dist-bin",
+                    "dist-subdir",
+                    "not-installed",
+                    "dist-bin-simple",
+                    "final-target",
+                    "dist-bin-sibling",
+                ),
+                MOZ_CRASHREPORTER="1",
+            ),
+            {
+                "dist-bin": rules("dist-bin.prog", "$(DEPTH)/dist/bin/dist-bin.prog"),
+                "dist-subdir": rules(
+                    "dist-subdir.prog", "$(DEPTH)/dist/bin/foo/dist-subdir.prog"
+                ),
+                "not-installed": rules("not-installed.prog", "not-installed.prog"),
+                "dist-bin-simple": rules("simple.prog", "simple.prog"),
+                "final-target": [],
+                "dist-bin-sibling": [],
+            },
+        )
+
+    def test_dump_syms_no_crashreporter(self):
+        self.assertEqual(
+            self._syms_lines("program-paths", ("dist-bin", "dist-bin-simple")),
+            {"dist-bin": [], "dist-bin-simple": []},
+        )
+
+    def test_dump_syms_copy_pdbs(self):
+        self.assertEqual(
+            self._syms_lines(
+                "program-paths",
+                ("dist-bin", "dist-bin-simple"),
+                MOZ_CRASHREPORTER="1",
+                MOZ_COPY_PDBS="1",
+            ),
+            {
+                "dist-bin": [
+                    "MAIN_PDB_FILES += $(DEPTH)/dist/bin/dist-bin.pdb",
+                    "MAIN_PDB_DEST ?= $(FINAL_TARGET)",
+                    "MAIN_PDB_TARGET = syms",
+                    "INSTALL_TARGETS += MAIN_PDB",
+                ],
+                "dist-bin-simple": [
+                    "MAIN_PDB_FILES += simple.pdb",
+                    "MAIN_PDB_DEST ?= $(FINAL_TARGET)",
+                    "MAIN_PDB_TARGET = syms",
+                    "INSTALL_TARGETS += MAIN_PDB",
+                ],
+            },
+        )
+
+    def test_dump_syms_copy_pdbs_cpp_unit_tests(self):
+        self.assertEqual(
+            self._syms_lines("cpp-unit-tests", ("",), MOZ_COPY_PDBS="1"),
+            {
+                "": [
+                    "CPP_UNIT_TESTS_PDB_FILES += TestOne.pdb",
+                    "CPP_UNIT_TESTS_PDB_DEST = $(DIST)/cppunittests",
+                    "CPP_UNIT_TESTS_PDB_TARGET = syms",
+                    "INSTALL_TARGETS += CPP_UNIT_TESTS_PDB",
+                    "MAIN_PDB_FILES += TestOne.pdb",
+                    "MAIN_PDB_DEST ?= $(FINAL_TARGET)",
+                    "MAIN_PDB_TARGET = syms",
+                    "INSTALL_TARGETS += MAIN_PDB",
+                    "CPP_UNIT_TESTS_PDB_FILES += TestTwo.pdb",
+                    "MAIN_PDB_FILES += TestTwo.pdb",
+                ]
+            },
+        )
 
     def test_dump_syms_profile_generate(self):
-        env = self._get_environment(
-            "program-paths", substs={"MOZ_PROFILE_GENERATE": "1"}
+        self.assertEqual(
+            self._syms_lines(
+                "program-paths",
+                ("dist-bin-simple", "dist-bin"),
+                MOZ_CRASHREPORTER="1",
+                MOZ_PROFILE_GENERATE="1",
+            ),
+            {
+                "dist-bin-simple": [],
+                "dist-bin": self._syms_rules(
+                    "dist-bin.prog", "$(DEPTH)/dist/bin/dist-bin.prog"
+                ),
+            },
         )
-        self._consume("program-paths", RecursiveMakeBackend, env=env)
-
-        with open(os.path.join(env.topobjdir, "dist-bin-simple", "backend.mk")) as fh:
-            self.assertNotIn("DUMP_SYMS_TARGETS", fh.read())
-        with open(os.path.join(env.topobjdir, "dist-bin", "backend.mk")) as fh:
-            self.assertIn(
-                "DUMP_SYMS_TARGETS += $(DEPTH)/dist/bin/dist-bin.prog\n",
-                fh.readlines(),
-            )
 
     def test_dump_syms_output_category(self):
-        env = self._consume("shared-library-output-category", RecursiveMakeBackend)
-
-        with open(
-            os.path.join(env.topobjdir, "without-output-category", "backend.mk")
-        ) as fh:
-            self.assertIn(
-                "DUMP_SYMS_TARGETS += $(DEPTH)/dist/bin/libwithout-category.so\n",
-                fh.readlines(),
-            )
-        with open(
-            os.path.join(env.topobjdir, "with-output-category", "backend.mk")
-        ) as fh:
-            self.assertNotIn("DUMP_SYMS_TARGETS", fh.read())
+        self.assertEqual(
+            self._syms_lines(
+                "shared-library-output-category",
+                ("without-output-category", "with-output-category"),
+                MOZ_CRASHREPORTER="1",
+            ),
+            {
+                "without-output-category": self._syms_rules(
+                    "libwithout-category.so",
+                    "$(DEPTH)/dist/bin/libwithout-category.so",
+                ),
+                "with-output-category": [],
+            },
+        )
 
     def test_lto_object_path(self):
         env = self._consume("lto-object-path", RecursiveMakeBackend)
@@ -2803,6 +3000,13 @@ class TestRecursiveMakeBackend(BackendTester):
         self.assertEqual(mylib["paths"], [])
         self.assertEqual(mylib["acknowledgement"], "Portions are copyright Somebody.")
         self.assertIsNone(mit["acknowledgement"])
+
+    def test_sbom_inputs_json(self):
+        """The traversed directories are listed for the SBOM."""
+        env = self._consume("licenses", RecursiveMakeBackend)
+
+        with open(mozpath.join(env.topobjdir, "sbom-inputs.json")) as fh:
+            self.assertIn("lib", json.load(fh)["directories"])
 
 
 if __name__ == "__main__":

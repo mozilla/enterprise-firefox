@@ -296,14 +296,29 @@ autocfg = { path = "third_party/rust/autocfg" }
 # See also https://github.com/rust-lang/cc-rs/pull/1884
 cc = { path = "third_party/rust/cc" }
 
+# Patch multiversion-macros to make its output deterministic, see
+# https://github.com/calebzulawski/multiversion/pull/50. The fix is only
+# released in 0.9, which depends on syn 3 and target-features 0.2, while the
+# tree only has syn 2 (used by 58 crates) and target-features 0.1: updating
+# would vendor, audit and build a second copy of both. Drop this patch once
+# syn 3 is in the tree anyway, or the fix is released in 0.8.
+multiversion-macros = { path = "third_party/rust/multiversion-macros" }
+
+# Patch uniffi_internal_macros to make its output deterministic, fixed upstream
+# in 0.33. The uniffi crates pin each other to =0.32.2 and application-services
+# requires uniffi 0.32, so updating means moving every uniffi crate,
+# application-services and the uniffi-bindgen-gecko-js bindings together. Drop
+# this patch with that update.
+uniffi_internal_macros = { path = "third_party/rust/uniffi_internal_macros" }
+
 # Patch goblin 0.7.0 to 0.8
 goblin = { path = "build/rust/goblin" }
 
+# Implement num-derive 0.5 in terms of 0.4, to stay on syn 2 (bug 2056545)
+num-derive = { path = "build/rust/num-derive" }
+
 # Implement getrandom 0.2 in terms of 0.3
 getrandom = { path = "build/rust/getrandom" }
-
-# Implement procfs-core 0.17.0 in terms of 0.18.0
-procfs-core = { path = "build/rust/procfs-core" }
 
 # Patch rustc-hash 1.1.0 to 2.1.1
 rustc-hash = { path = "build/rust/rustc-hash" }
@@ -400,6 +415,7 @@ context_id = { path = "third_party/application-services/components/context_id" }
 error-support = { path = "third_party/application-services/components/support/error" }
 filter_adult = { path = "third_party/application-services/components/filter_adult" }
 interrupt-support = { path = "third_party/application-services/components/support/interrupt" }
+metrics-support = { path = "third_party/application-services/components/support/metrics" }
 relevancy = { path = "third_party/application-services/components/relevancy" }
 search = { path = "third_party/application-services/components/search" }
 sql-support = { path = "third_party/application-services/components/support/sql" }
@@ -422,7 +438,7 @@ ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "600931b5a1e9477
 zip = { path = "third_party/rust/zip" }
 
 # Unpublished changes
-cssparser = { git = "https://github.com/servo/rust-cssparser", rev = "2436e4330d8fa0c5208c12c6d2306f5e2a43c71f" }
+cssparser = { git = "https://github.com/servo/rust-cssparser", rev = "f918ac231a8da7ff8c8e7d98a1b9488fa2bdac20" }
 
 # Patch libcrux-traits to avoid unnecessary unused dependencies and conflicts.
 libcrux-traits = { path = "build/rust/libcrux-traits" }
@@ -431,7 +447,7 @@ libcrux-traits = { path = "build/rust/libcrux-traits" }
 libdbus-sys = { path = "third_party/rust/libdbus-sys" }
 
 # Patching to build with windows 0.62.2 dep
-ipc-channel = { git = "https://github.com/mozilla/ipc-channel", rev = "cbc0a688243230cda9b826976affbc9ad237a23c" }
+ipc-channel = { git = "https://github.com/mozilla/ipc-channel", rev = "b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9" }
 
 # Patching to keep only one embeeded-io dependency
 postcard = { git = "https://github.com/mozilla/postcard", rev = "728ed1af0e844733f827e0699bc9c15a621d297c" }

@@ -915,12 +915,12 @@ dom.parentprocess:
       scalar dom.parentprocess.process_launch_errors.
     bugs:
       - https://bugzil.la/1819311
+      - https://bugzil.la/2089152
     data_reviews:
       - https://bugzil.la/1819311
     notification_emails:
       - alissy@mozilla.com
     expires: never
-    telemetry_mirror: DOM_PARENTPROCESS_PROCESS_LAUNCH_ERRORS
 
 dom.fragment_parsing:
   inner_html:
@@ -1182,41 +1182,6 @@ dom:
       - tihuang@mozilla.com
     expires: never
 
-  register_protocol_handler_calls:
-    type: dual_labeled_counter
-    description: >
-      Counts navigator.registerProtocolHandler calls that passed the scheme and
-      URL checks, by the frame they came from and whether it had transient user
-      activation. The site permission gating the prompt is keyed on the
-      top-level origin. Used to judge the web compatibility impact of no longer
-      prompting for calls from cross-origin iframes, or without user
-      activation.
-    dual_labels:
-      key:
-        description: >
-          Whether the call came from the top-level document, an iframe whose
-          ancestors are all same-origin with the top-level document, or any
-          other iframe.
-        labels:
-          - top_level
-          - same_origin_iframe
-          - cross_origin_iframe
-      category:
-        description: >
-          Whether the calling document had transient user activation.
-        labels:
-          - activated
-          - not_activated
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=668577
-    data_reviews:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=668577
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - emz@mozilla.com
-    expires: 165
-
   slow_script_notice_count:
     type: counter
     description: >
@@ -1262,12 +1227,12 @@ dom:
       - AltData
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1362114
+      - https://bugzil.la/2089152
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1362114
     notification_emails:
       - nicolas.b.pierron@mozilla.com
     expires: never
-    telemetry_mirror: h#DOM_SCRIPT_LOADING_SOURCE
 
   script_memory_cache_ever_hit:
     type: custom_distribution
@@ -1372,5 +1337,33 @@ speculation_rules:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2072656
     notification_emails:
       - sning@mozilla.com
+      - acreskey@mozilla.com
+    expires: never
+
+  prefetch_wait_duration:
+    type: labeled_timing_distribution
+    time_unit: millisecond
+    labels:
+      - matched
+      - timed_out
+      - prefetch_unusable
+    description: >
+      Time a navigation spent in "wait for a matching prefetch record"
+      before the PrefetchMatchWaiter resolved. Recorded once per waiter.
+
+      matched: an ongoing prefetch completed and matched the navigation URL.
+      timed_out: dom.speculation_rules.wait_timeout_ms fired first.
+      prefetch_unusable: every ongoing record became unable to satisfy the
+      navigation, a non-2xx final status for instance, so the waiter gave up
+      without using the full timeout.
+
+      Used to tune dom.speculation_rules.wait_timeout_ms (bug 2080290).
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2080290
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2080290
+    data_sensitivity:
+      - technical
+    notification_emails:
       - acreskey@mozilla.com
     expires: never

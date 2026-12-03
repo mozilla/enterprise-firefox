@@ -574,9 +574,12 @@ pref("browser.urlbar.trustPanel.breachAlerts", true);
   pref("browser.urlbar.unifiedSearchButton.always", true);
   // Whether or not history is shown when in search mode.
   pref("browser.urlbar.unifiedSearchButton.historyInSearchMode", true);
+  // Whether an email address typed without a protocol is searched for.
+  pref("browser.urlbar.searchEmailAddresses", true);
 #else
   pref("browser.urlbar.unifiedSearchButton.always", false);
   pref("browser.urlbar.unifiedSearchButton.historyInSearchMode", false);
+  pref("browser.urlbar.searchEmailAddresses", false);
 #endif
 
 // Enable trending suggestions and recent searches.
@@ -604,12 +607,6 @@ pref("browser.urlbar.resultTargetMenu.featureGate", false);
 // the suggestion. 0 means the min length should be taken from Nimbus or remote
 // settings.
 pref("browser.urlbar.weather.minKeywordLength", 0);
-
-// The UI treatment to use for weather suggestions. Possible values:
-// 0: (default) Simplest UI with current temperature and location
-// 1: Simpler UI, adds current conditions, high/low, and URL
-// 2: Full UI, adds forecast
-pref("browser.urlbar.weather.uiTreatment", 0);
 
 // If `browser.urlbar.weather.featureGate` is true, this controls whether
 // weather suggestions are turned on.
@@ -850,20 +847,15 @@ pref("places.semanticHistory.supportedRegions", "[[\"AU\",[\"en-*\"]],[\"CA\",[\
 
 // Embedding family used by Places semantic history. "static" or "contextual".
 // Settable via Nimbus (semanticHistoryEmbeddingType). An empty (or invalid)
-// value lets the family be picked from the home region, the locale and the OS.
+// value uses contextual on Mac/Windows and static elsewhere.
 pref("places.semanticHistory.embeddingType", "");
-
-// Region / locale pairs that get multilingual (contextual) embeddings. Same
-// format as supportedRegions, except a "*" region matches any region, so the
-// entries below read as "France in English or French, or French anywhere".
-pref("places.semanticHistory.multilingualEmbeddingRegions", "[[\"FR\",[\"en-*\",\"fr-*\"]],[\"*\",[\"fr-*\"]]]");
 
 // Dev / debug overrides for the contextual engine. Not exposed via Nimbus.
 pref("browser.ml.embedGen.textEmbeddingSize", 384);
 pref("browser.ml.embedGen.textEmbeddingFeatureModel", "");
 
 // Minimum length threshold for semantic history search
-pref("browser.urlbar.suggest.semanticHistory.minLength", 5);
+pref("browser.urlbar.suggest.semanticHistory.minLength", 8);
 
 // If `browser.urlbar.addons.featureGate` is true, this controls whether
 // addons suggestions are turned on.
@@ -1071,7 +1063,11 @@ pref("browser.search.totalSearches", 0);
 // Feature gate for visual search.
 pref("browser.search.visualSearch.featureGate", true);
 
+#ifdef NIGHTLY_BUILD
+pref("browser.highlightToSearch.featureGate", true);
+#else
 pref("browser.highlightToSearch.featureGate", false);
+#endif
 
 // Whether the actions menu is shown when text is selected on a page.
 pref("browser.highlightToSearch.enabled", true);
@@ -1209,6 +1205,7 @@ pref("browser.tabs.insertAfterCurrent", false);
 // will add such tabs at the end of the tabbar instead.
 pref("browser.tabs.insertAfterCurrentExceptPinned", false);
 pref("browser.tabs.warnOnClose", false);
+pref("browser.tabs.warnOnClose.pbmode", false);
 pref("browser.tabs.warnOnCloseOtherTabs", true);
 pref("browser.tabs.warnOnOpen", true);
 pref("browser.tabs.maxOpenBeforeWarn", 15);
@@ -1516,17 +1513,13 @@ pref("browser.history_swipe_animation.disabled", false);
   // horizontal scroll event. Thus, we can't assign anything other than normal
   // scrolling to shift+wheel.
   pref("mousewheel.with_shift.action", 1);
-  pref("mousewheel.with_alt.action", 2);
   pref("mousewheel.with_control.action", 1);
 #else
   // On the other platforms (non-macOS), user may use legacy mouse which
   // supports only vertical wheel but want to scroll horizontally.  For such
   // users, we should provide horizontal scroll with shift+wheel (same as
-  // Chrome). However, shift+wheel was used for navigating history.  For users
-  // who want to keep using this feature, let's enable it with alt+wheel.  This
-  // is better for consistency with macOS users.
+  // Chrome).
   pref("mousewheel.with_shift.action", 4);
-  pref("mousewheel.with_alt.action", 2);
 #endif
 
 pref("mousewheel.with_meta.action", 1);
@@ -1940,6 +1933,7 @@ pref("services.sync.prefs.sync.browser.startup.page", true);
 pref("services.sync.prefs.sync.browser.startup.upgradeDialog.enabled", true);
 pref("services.sync.prefs.sync.browser.tabs.loadInBackground", true);
 pref("services.sync.prefs.sync.browser.tabs.warnOnClose", true);
+pref("services.sync.prefs.sync.browser.tabs.warnOnClose.pbmode", true);
 pref("services.sync.prefs.sync.browser.tabs.warnOnOpen", true);
 pref("services.sync.prefs.sync.browser.taskbar.previews.enable", true);
 pref("services.sync.prefs.sync.browser.urlbar.maxRichResults", true);
@@ -2131,7 +2125,7 @@ pref("browser.newtabpage.activity-stream.images.smart", true);
 pref("browser.newtabpage.activity-stream.weather.locationSearchEnabled", true);
 
 // List of regions that get weather by default.
-pref("browser.newtabpage.activity-stream.discoverystream.region-weather-config", "AT,BE,BG,CA,CH,CY,CZ,DE,DK,EE,ES,FI,FR,GB,GL,GR,HK,HR,HU,IE,IQ,IS,IT,LI,LT,LV,MT,NL,NO,PL,PT,RO,RU,SE,SI,SK,US");
+pref("browser.newtabpage.activity-stream.discoverystream.region-weather-config", "AT,BE,BG,CA,CH,CY,CZ,DE,DK,EE,ES,FI,FR,GB,GL,GR,HK,HR,HU,IE,IQ,IS,IT,LI,LT,LV,MT,NL,NO,PL,PT,RO,RU,SE,SG,SI,SK,US");
 
 // Regions with no widgets at all. Everywhere else the container is available
 // and on, and each widget's own prefs decide what appears. Blank means no
@@ -2429,6 +2423,19 @@ pref("messaging-system.rsexperimentloader.collection_id", "nimbus-desktop-experi
 pref("nimbus.debug", false);
 pref("nimbus.validation.enabled", true);
 pref("nimbus.firstUpdateComplete", false);
+pref("app.normandy.run_interval_seconds", 21600); // 6 hours
+#if defined(MOZ_ENTERPRISE)
+  pref("app.normandy.shieldLearnMoreUrl", "");
+  // Nimbus studies are disabled on Firefox Enterprise
+  pref("app.shield.optoutstudies.enabled", false, locked);
+#else
+  pref("app.normandy.shieldLearnMoreUrl", "https://support.mozilla.org/1/firefox/%VERSION%/%OS%/%LOCALE%/shield");
+#ifdef MOZ_DATA_REPORTING
+  pref("app.shield.optoutstudies.enabled", true);
+#else
+  pref("app.shield.optoutstudies.enabled", false);
+#endif // MOZ_DATA_REPORTING
+#endif // defined(MOZ_ENTERPRISE)
 
 // Enable the targeting context telemetry by default, but allow it to be
 // disabled, e.g., for artifact builds.
@@ -2498,6 +2505,7 @@ pref("sidebar.backupState", "{}");
 pref("sidebar.expandOnHover", true);
 pref("sidebar.old-sidebar.has-used", false);
 pref("sidebar.new-sidebar.has-used", false);
+pref("sidebar.history.showAllHistory", false);
 pref("sidebar.history.sortOption", "date");
 #ifdef NIGHTLY_BUILD
 pref("sidebar.updatedBookmarks.enabled", true);
@@ -2577,19 +2585,25 @@ pref("browser.smartwindow.actionsToolbar.refreshDelayMs", 400);
 pref("browser.smartwindow.endpoint", "https://mlpa-prod-prod-mozilla.freetls.fastly.net/v1");
 pref("browser.smartwindow.auth.impl", "fxa");
 pref("browser.smartwindow.auth.guest.mode", "fetch");
+pref("browser.smartwindow.auth.guest.token", "");
+pref("browser.smartwindow.tos.consentTime", 0);
+pref("browser.smartwindow.apiKey", "");
+pref("browser.smartwindow.model", "");
 pref("browser.smartwindow.memories.generateFromHistory", true);
 pref("browser.smartwindow.memories.generateFromConversation", true);
 pref("browser.smartwindow.memories.hasSeenMemories", false);
 pref("browser.smartwindow.memories.logLevel", "Warn");
+pref("browser.smartwindow.newtab.focusSmartbar", true);
 // Gates resume-activity ("pick up where you left off") starter generation.
 pref("browser.smartwindow.resumeActivity.enabled", true);
-// TODO Bug 2067871: remove once journey store is available.
-pref("browser.smartwindow.resumeCards.enabled", true);
 pref("browser.smartwindow.firstrun.autoAdvanceMS", 3000);
 pref("browser.smartwindow.firstrun.hasCompleted", false);
+pref("browser.smartwindow.firstrun.modelChoice", "");
 pref("browser.smartwindow.firstrun.singlePageWithAutoModel", true);
 pref("browser.smartwindow.showThemesNotice", true);
 pref("browser.smartwindow.sidebar.openByDefault", true);
+pref("browser.smartwindow.sidebar.emptyCloseCount", 0);
+pref("browser.smartwindow.hideTopSites", false);
 pref("browser.smartwindow.isDefaultWindow", false);
 pref("browser.smartwindow.firstrun.explainerURL", "https://www.firefox.com/smart-window/?v=product");
 pref("places.semanticHistory.smartwindow.featureGate", false);
@@ -2633,6 +2647,7 @@ pref("browser.smartwindow.aitab.menus", true);
 #else
 pref("browser.smartwindow.aitab.menus", false);
 #endif
+pref("browser.smartwindow.aitab.components", "");
 
 // Off until the model's use of manage_tabs' include_chat_tab is evaluated.
 pref("browser.smartwindow.manageTabs.includeChatTab", false);
@@ -2664,14 +2679,17 @@ pref("browser.smartwindow.searchQuery.apiKey", "");
 // main assistant instead of generating an answer from background page reads.
 pref("browser.smartwindow.searchTheWebFast", true);
 
-// Smart Window: when true, search_the_web asks Exa's /answers service for a
-// written answer and its citations in one call. Takes precedence over
-// browser.smartwindow.searchTheWebFast.
-pref("browser.smartwindow.searchTheWebAnswers", false);
+// Smart Window: how many times search_the_web may reach the search provider
+// while the assistant writes one response. Further calls are refused and the
+// assistant is asked to answer with what it found.
+pref("browser.smartwindow.searchTheWebMaxCalls", 3);
 
 // Smart Window: approximate location (city, region, country) from Merino
 // geolocation, kept in memory.
 pref("browser.smartwindow.location.enabled", true);
+
+// Smart Window: how many identical client_error events one session records.
+pref("browser.smartwindow.telemetry.clientErrorCap", 20);
 
 // Smart Window Logging
 pref("browser.smartwindow.agentUI.logLevel", "Error");
@@ -2699,11 +2717,13 @@ pref(
   '{"visibilityPref":"browser.widgets.generated.enabled"}'
 );
 pref("browser.widgets.generated.loglevel", "Warn");
-pref("browser.widgets.generated.endpoint", "");
+pref("browser.widgets.generated.endpoint", "https://mlpa-nonprod-stage-mozilla.freetls.fastly.net/v1");
+pref("browser.widgets.generated.customEndpoint", "");
 pref("browser.widgets.generated.apiKey", "");
 pref("browser.widgets.generated.model", "");
 pref("browser.widgets.generated.maxTurns", 30);
 pref("browser.widgets.generated.localPrompt", false);
+pref("browser.widgets.generated.promptTip.seen", false);
 
 // Block insecure active content on https pages
 pref("security.mixed_content.block_active_content", true);
@@ -2865,6 +2885,9 @@ pref("browser.translations.enable", true);
 // Enable Firefox Select translations powered by Bergamot translations
 // engine https://browser.mt/.
 pref("browser.translations.select.enable", true);
+
+// Show the companion button in the Full-Page Translations panel.
+pref("browser.translations.companionButton.enabled", true);
 
 // Enable the Translations QuickAction in the URL bar.
 pref("browser.translations.quickAction.enabled", true);
@@ -3348,38 +3371,6 @@ pref("doh-rollout.clearModeOnShutdown", false);
 // DoH UI: default the fallback checkbox to on.
 pref("network.trr_ui.fallback_was_checked", true);
 
-// Normandy client preferences
-#ifdef MOZ_ENTERPRISE
-pref("app.normandy.api_url", "");
-#else
-pref("app.normandy.api_url", "https://normandy.cdn.mozilla.net/api/v1");
-#endif
-pref("app.normandy.dev_mode", false);
-#ifdef MOZ_ENTERPRISE
-// Normandy is disabled on Firefox Enterprise
-pref("app.normandy.enabled", false, locked);
-#else
-pref("app.normandy.enabled", true);
-#endif
-pref("app.normandy.first_run", true);
-pref("app.normandy.logging.level", 50); // Warn
-pref("app.normandy.run_interval_seconds", 21600); // 6 hours
-#ifdef MOZ_ENTERPRISE
-pref("app.normandy.shieldLearnMoreUrl", "");
-#else
-pref("app.normandy.shieldLearnMoreUrl", "https://support.mozilla.org/1/firefox/%VERSION%/%OS%/%LOCALE%/shield");
-#endif
-pref("app.normandy.last_seen_buildid", "");
-pref("app.normandy.onsync_skew_sec", 600);
-#if defined(MOZ_ENTERPRISE)
-  // Nimbus studies are disabled on Firefox Enterprise
-  pref("app.shield.optoutstudies.enabled", false, locked);
-#elif defined(MOZ_DATA_REPORTING)
-  pref("app.shield.optoutstudies.enabled", true);
-#else
-  pref("app.shield.optoutstudies.enabled", false);
-#endif
-
 // Multi-lingual preferences:
 //  *.enabled - Are langpacks available for the build of Firefox?
 //  *.downloadEnabled - Langpacks are allowed to be downloaded from AMO. AMO only serves
@@ -3446,13 +3437,11 @@ pref("browser.urlbar.share-button.enabled", false);
 
 // Toggles the availability of the Tab Groups toolbar button.
 // Requires a restart to reflect state changes.
-pref("browser.toolbars.tab-groups.enabled", false);
+pref("browser.toolbars.tab-groups.enabled", true);
 
 pref("security.certerrors.felt-privacy-v1", true);
 
-#ifdef NIGHTLY_BUILD
-  pref("security.utility_pkcs11_module_process.enabled", true);
-#endif
+pref("security.utility_pkcs11_module_process.enabled", true);
 
 // Prefs to control the Firefox Account toolbar menu.
 // This pref will surface existing Firefox Account information
@@ -3636,9 +3625,6 @@ pref("devtools.anti-tracking.enabled", false);
 
 // Session History panel
 pref("devtools.application.sessionHistory.enabled", false);
-
-// Speculative Loads Panel
-pref("devtools.application.speculativeLoads", false);
 
 // Enable the custom formatters feature
 // This preference represents the user's choice to enable the custom formatters feature.
@@ -4018,6 +4004,19 @@ pref("browser.fireButton.enabled", false);
 // Which flow the fire button starts. "panel" shows the confirmation panel;
 // "direct" skips it and opens the clear browsing data dialog straight away.
 pref("browser.fireButton.flow", "panel");
+
+// Whether private windows get covered by a lock screen, requiring OS
+// authentication, when the OS session gets locked, starts the screensaver
+// (macOS only) or goes to sleep. Only supported on macOS and Windows.
+pref("browser.privatebrowsing.lockOnScreenLock.enabled", false);
+// Whether locking windows is available at all. If false, windows never get
+// locked, regardless of browser.privatebrowsing.lockOnScreenLock.enabled, and
+// the setting is hidden.
+#ifdef NIGHTLY_BUILD
+pref("browser.privatebrowsing.lockOnScreenLock.featureGate", true);
+#else
+pref("browser.privatebrowsing.lockOnScreenLock.featureGate", false);
+#endif
 
 // the preferences related to the Nimbus experiment, to activate and deactivate
 // the the entire rollout (see: bug 1864216 - two prompts, 1877500 - set two in one prompt)

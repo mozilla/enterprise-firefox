@@ -207,7 +207,7 @@ add_task(async function test_jump_to_bottom_hidden_on_empty_conversation() {
     }
 
     const conv1Id = await getConversationId(sidebarBrowser);
-    const aichatBrowser = await getAIChatBrowser(sidebarBrowser);
+    const aichatBrowser = await getAichatBrowser(sidebarBrowser);
 
     await SpecialPowers.spawn(aichatBrowser, [], async () => {
       const chatContent = content.document.querySelector("ai-chat-content");
@@ -262,8 +262,7 @@ add_task(async function test_jump_to_bottom_hidden_on_empty_conversation() {
       );
     });
   } finally {
-    await mockEngineManager.rejectAllRequests();
-    mockEngineManager.cleanupMocks();
+    await mockEngineManager.cleanupMocks();
     await BrowserTestUtils.closeWindow(win);
   }
 });

@@ -416,9 +416,8 @@ export class LoginManagerParent extends JSWindowActorParent {
 
   #onFormSubmit() {
     Services.obs.notifyObservers(
-      null,
-      "passwordmgr-form-submission-detected",
-      this.origin
+      this.manager.documentPrincipal,
+      "passwordmgr-form-submission-detected"
     );
   }
 
@@ -1648,6 +1647,7 @@ export class LoginManagerParent extends JSWindowActorParent {
     // Read before awaiting: the prompts below take focus and the actor may be
     // destroyed by the time they resolve.
     const origin = this.origin;
+    const innerWindowID = browser?.innerWindowID;
     const osAuth = await lazy.AutocompleteRemoveRecord.passwordOSAuthStrings();
     const { isAuthorized } = await lazy.LoginHelper.requestReauth(
       browser,
@@ -1660,7 +1660,11 @@ export class LoginManagerParent extends JSWindowActorParent {
     if (!isAuthorized) {
       return;
     }
-    lazy.AutocompleteRemoveRecord.noteAuthorized("password", browser);
+    lazy.AutocompleteRemoveRecord.noteAuthorized(
+      "password",
+      browser,
+      innerWindowID
+    );
     if (!chromeWindow) {
       return;
     }
@@ -1691,6 +1695,8 @@ export class LoginManagerParent extends JSWindowActorParent {
       }
 
       case "PasswordManager:DeleteLogin": {
+        // Prompts return focus to the field; only the reopen below may show it.
+        this.sendAsyncMessage("PasswordManager:removalPending");
         try {
           await this.#confirmLoginRemoval(data?.loginGuid, flowId);
         } catch (ex) {

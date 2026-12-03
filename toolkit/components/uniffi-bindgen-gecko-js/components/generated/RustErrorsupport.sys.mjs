@@ -32,6 +32,35 @@ import {
 export var UnitTestObjs = {
     uniffiObjectPtr,
 };
+/**
+ * Report an unexpected error in a component
+ * 
+ * Call this to report an unexpected error via the rust-component-errors ping.
+ * `type_name` identifies the error, it should be prefixed with `[component_name]-`.
+ * 
+ * The common path for this is through the `GetErrorHandling` trait.
+ * See `handling.rs` for details on that.
+ * @param {string} typeName
+ * @param {string} message
+ */
+export function reportError(
+    typeName, 
+    message) {
+   
+FfiConverterString.checkType(typeName);
+FfiConverterString.checkType(message);
+const result = UniFFIScaffolding.callSync(
+    8, // uniffi_error_support_fn_func_report_error
+    FfiConverterString.lower(typeName),
+    FfiConverterString.lower(message),
+)
+return handleRustResult(
+    result,
+    (result) => undefined,
+    null,
+)
+}
+
 
 
 

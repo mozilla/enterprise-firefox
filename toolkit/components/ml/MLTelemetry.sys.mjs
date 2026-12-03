@@ -13,13 +13,12 @@ ChromeUtils.defineLazyGetter(lazy, "console", () => {
   });
 });
 
-ChromeUtils.defineLazyGetter(lazy, "mlUtils", () => {
-  return Cc["@mozilla.org/ml-utils;1"].getService(Ci.nsIMLUtils);
-});
-
-ChromeUtils.defineESModuleGetters(lazy, {
-  isAddonEngineId: "chrome://global/content/ml/Utils.sys.mjs",
-});
+/**
+ * The step of an engine creation an attempt failed at; see failed_step in
+ * metrics.yaml.
+ *
+ * @typedef {"model-download" | "model-cache" | "runtime-load" | "model-load"} FailedStep
+ */
 
 /**
  * MLTelemetry provides a mechanism tracking a "flow" of operations
@@ -29,16 +28,23 @@ ChromeUtils.defineESModuleGetters(lazy, {
  *
  * This class uses a correlation ID pattern where flowId is passed to each
  * method, allowing flexible tracking across different parts of the system.
- *
- * @example
- * new MLTelemetry({ featureId: "ml-suggest-intent" }).sessionStart({ interaction: "button_click" });
- * @example
- * new MLTelemetry({ featureId: "ml-suggest-intent", flowId: "1234-5678" }).sessionStart({ interaction: "keyboard_shortcut"});
  */
 export class MLTelemetry {
   static #systemMemoryMB = Math.round(
     Services.sysinfo.getProperty("memsize") / 1024 / 1024
   );
+
+  /** Error names come from any thrown value; only identifiers are recorded. */
+  static ERROR_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+  /** Backends report free strings; only short lowercase names are recorded. */
+  static FINISH_REASON_PATTERN = /^[a-z][a-z_-]{0,31}$/;
+
+  /** @type {WeakMap<object, FailedStep>} */
+  static #failedSteps = new WeakMap();
+
+  /** The flowId of a run that belongs to no flow. */
+  static NO_FLOW = Symbol("MLTelemetry.NO_FLOW");
 
   /** @type {string} */
   #flowId;
@@ -46,8 +52,6 @@ export class MLTelemetry {
   #featureId;
   /** @type {string|undefined} */
   #hostProcess;
-  /** @type {number|undefined} */
-  #startTime;
 
   /**
    * Creates a new MLTelemetry instance.
@@ -89,44 +93,65 @@ export class MLTelemetry {
   }
 
   /**
-   * Returns the label used in telemetry for a given engine ID.
-   * Converts addon engine IDs to "webextension" label.
+   * The purpose option of an engine, defaulting to its feature id.
    *
-   * @param {string} engineId - The engine ID to convert.
-   * @returns {string} The Glean label for the engine.
+   * @param {{ purpose?: string | null, featureId?: string | null }} options -
+   *   The options of the engine.
+   * @returns {string | null}
    */
-  static getGleanLabel(engineId) {
-    if (lazy.isAddonEngineId(engineId)) {
-      return "webextension";
-    }
-    return engineId;
+  static enginePurpose(options) {
+    return options.purpose ?? options.featureId ?? null;
   }
 
   /**
-   * Starts a telemetry session for the given flow.
+   * Checks the flowId option of a run, before the run starts.
    *
-   * @param {object} [options] - Session start options.
-   * @param {string} [options.interaction] - The interaction type (e.g., "button_click", "keyboard_shortcut").
-   * @throws {Error} If session already exists for this flowId.
+   * @param {unknown} flowId
+   * @throws {TypeError} Unless it is undefined, a non-empty string or NO_FLOW.
    */
-  sessionStart({ interaction } = {}) {
-    if (this.#startTime) {
-      throw new Error(`Session already started for flowId: ${this.#flowId}`);
+  static checkRunFlowId(flowId) {
+    if (
+      flowId !== undefined &&
+      flowId !== MLTelemetry.NO_FLOW &&
+      !(typeof flowId === "string" && flowId)
+    ) {
+      throw new TypeError(
+        `A run's flowId is a non-empty string or MLTelemetry.NO_FLOW, not ${String(flowId)}`
+      );
     }
+  }
 
-    this.#startTime = ChromeUtils.now();
+  /**
+   * Tags an error with the step of engine creation that threw it.
+   *
+   * @param {unknown} error
+   * @param {FailedStep} step
+   */
+  static setFailedStep(error, step) {
+    if (error && typeof error === "object") {
+      MLTelemetry.#failedSteps.set(error, step);
+    }
+  }
 
-    Glean.firefoxAiRuntime.sessionStart.record({
-      flow_id: this.flowId,
-      feature_id: this.featureId,
-      interaction,
-    });
+  /**
+   * @param {unknown} error
+   * @returns {FailedStep | null} The step setFailedStep tagged `error` with.
+   */
+  static failedStep(error) {
+    return MLTelemetry.#failedSteps.get(/** @type {object} */ (error)) ?? null;
+  }
 
-    this.logEventToConsole(this.sessionStart, {
-      flow_id: this.flowId,
-      feature_id: this.featureId,
-      interaction,
-    });
+  /**
+   * The name of an error, or "Error" when it has no valid name.
+   *
+   * @param {unknown} error
+   * @returns {string}
+   */
+  static errorName(error) {
+    const name = /** @type {any} */ (error)?.name;
+    return typeof name === "string" && MLTelemetry.ERROR_NAME_PATTERN.test(name)
+      ? name
+      : "Error";
   }
 
   /**
@@ -142,231 +167,53 @@ export class MLTelemetry {
   }
 
   /**
-   * Ends the telemetry session and records the final status and duration.
+   * Records the engine_creation event of an attempt to create an engine.
    *
-   * @param {string} status - The final status of the session.
-   * @throws {Error} If no active session found or status parameter is missing.
-   * @returns {number} Duration in milliseconds.
-   */
-  endSession(status) {
-    // Validate status
-    if (!status) {
-      throw new Error("status parameter is required");
-    }
-    // Validate that session was started
-    if (!this.#startTime) {
-      throw new Error(
-        `sessionStart() was not called for flowId: ${this.#flowId}`
-      );
-    }
-
-    const duration_ms = ChromeUtils.now() - this.#startTime;
-    Glean.firefoxAiRuntime.sessionEnd.record({
-      flow_id: this.#flowId,
-      duration: Math.round(duration_ms),
-      status,
-    });
-
-    this.logEventToConsole(this.endSession, {
-      flowId: this.#flowId,
-      feature_id: this.#featureId,
-      status,
-      duration_ms,
-    });
-    return duration_ms;
-  }
-
-  /**
-   * Records a successful engine creation event.
-   *
-   * @param {object} options - Engine creation success options.
+   * @param {object} options
    * @param {string} [options.flowId] - The flow ID. Uses instance flowId if not provided.
-   * @param {string} options.engineId - The engine identifier (e.g., "pdfjs", "ml-suggest-intent").
-   * @param {number} options.duration - Engine creation time in milliseconds.
+   * @param {string | null} options.engineId
+   * @param {string | null} [options.modelId]
+   * @param {string | null} [options.backend]
+   * @param {string | null} [options.purpose] - The purpose the engine is created with.
+   * @param {number | null} [options.duration] - How long the attempt took, in milliseconds.
    * @param {string | null} [options.deviceKind] - Kind of the device that loaded the model.
+   * @param {unknown} [options.error] - The error the attempt threw.
+   * @param {boolean} [options.aborted] - Whether the caller aborted the attempt.
+   * @param {FailedStep | null} [options.failedStep]
    */
-  recordEngineCreationSuccessFlow({
-    flowId,
+  recordEngineCreation({
+    flowId = this.#flowId,
     engineId,
-    duration,
+    modelId = null,
+    backend = null,
+    purpose = null,
+    duration = null,
     deviceKind = null,
+    error = null,
+    aborted = false,
+    failedStep = null,
   }) {
-    const currentFlowId = flowId || this.#flowId;
-    const actualEngineId = engineId;
-    const actualLabel = MLTelemetry.getGleanLabel(engineId);
-
-    Glean.firefoxAiRuntime.engineCreationSuccessFlow.record({
-      flow_id: currentFlowId,
-      engineId: actualEngineId,
-      duration: Math.round(duration),
-      host_process: this.#hostProcess,
-      device_kind: deviceKind,
-    });
-
-    // Also record the old labeled timing distribution metric
-    Glean.firefoxAiRuntime.engineCreationSuccess[
-      actualLabel
-    ].accumulateSingleSample(Math.round(duration));
-
-    this.logEventToConsole(this.recordEngineCreationSuccessFlow, {
-      flowId: currentFlowId,
-      engineId: actualEngineId,
-      label: actualLabel,
-      duration,
-    });
-  }
-
-  /**
-   * Records a failed engine creation event.
-   *
-   * @param {object} options - Engine creation failure options.
-   * @param {string} [options.flowId] - The flow ID. Uses instance flowId if not provided.
-   * @param {string | null} options.modelId - The model identifier.
-   * @param {string | null} options.featureId - The feature identifier.
-   * @param {string | null} options.taskName - The task name.
-   * @param {string | null} options.engineId - The engine identifier.
-   * @param {unknown} options.error - The error class/message or object.
-   */
-  recordEngineCreationFailure({
-    flowId,
-    modelId,
-    featureId,
-    taskName,
-    engineId,
-    error,
-  }) {
-    const currentFlowId = flowId || this.#flowId;
-    // Ensure error is always a string
-    const errorString =
-      typeof error === "object" && error !== null
-        ? String(error.name || error.message || error)
-        : String(error);
-
-    Glean.firefoxAiRuntime.engineCreationFailure.record({
-      flow_id: currentFlowId,
-      modelId,
-      featureId,
-      taskName,
-      engineId,
-      error: errorString,
-      host_process: this.#hostProcess,
-    });
-
-    this.logEventToConsole(this.recordEngineCreationFailure, {
-      flowId: currentFlowId,
-      modelId,
-      featureId,
-      taskName,
-      engineId,
-      error: errorString,
-    });
-  }
-
-  /**
-   * Records a successful inference run event.
-   *
-   * @param {string} engineId - The engine identifier.
-   * @param {object} metrics - The inference metrics object.
-   * @param {number} [metrics.preprocessingTime] - Time spent preprocessing (legacy).
-   * @param {number} [metrics.tokenizingTime] - Time spent tokenizing in milliseconds.
-   * @param {number} [metrics.inferenceTime] - Time spent on inference in milliseconds.
-   * @param {number} [metrics.decodingTime] - Time spent decoding in milliseconds.
-   * @param {number} [metrics.inputTokens] - Number of input tokens.
-   * @param {number} [metrics.outputTokens] - Number of output tokens.
-   * @param {number} [metrics.timeToFirstToken] - Time to first token in milliseconds.
-   * @param {number} [metrics.tokensPerSecond] - Tokens per second.
-   * @param {number} [metrics.timePerOutputToken] - Time per output token in milliseconds.
-   */
-  recordRunInferenceSuccessFlow(engineId, metrics) {
-    try {
-      const currentFlowId = this.#flowId;
-      const EngineId = engineId || undefined;
-      const Label = engineId ? MLTelemetry.getGleanLabel(engineId) : "no-label";
-
-      // Handle legacy preprocessingTime field
-      const tokenizingTime =
-        metrics.preprocessingTime ?? metrics.tokenizingTime;
-
-      // Ensure all metrics are properly rounded/typed for Glean
-      // This will be updated to use the method from revision(D271263)
-      const gleanPayload = {
-        flow_id: currentFlowId,
-        tokenizing_time:
-          tokenizingTime != null ? Math.round(tokenizingTime) : undefined,
-        inference_time:
-          metrics.inferenceTime != null
-            ? Math.round(metrics.inferenceTime)
-            : undefined,
-        decoding_time:
-          metrics.decodingTime != null
-            ? Math.round(metrics.decodingTime)
-            : undefined,
-        input_tokens:
-          metrics.inputTokens != null
-            ? Math.round(metrics.inputTokens)
-            : undefined,
-        output_tokens:
-          metrics.outputTokens != null
-            ? Math.round(metrics.outputTokens)
-            : undefined,
-        time_to_first_token:
-          metrics.timeToFirstToken != null
-            ? Math.round(metrics.timeToFirstToken)
-            : undefined,
-        tokens_per_second:
-          metrics.tokensPerSecond != null
-            ? Math.round(metrics.tokensPerSecond * 100) / 100
-            : undefined,
-        time_per_output_token:
-          metrics.timePerOutputToken != null
-            ? Math.round(metrics.timePerOutputToken * 100) / 100
-            : undefined,
-        host_process: this.#hostProcess,
-      };
-
-      Glean.firefoxAiRuntime.runInferenceSuccessFlow.record(gleanPayload);
-
-      // record the old labeled timing distribution metric
-      const totalTime = Math.round(
-        (tokenizingTime || 0) +
-          (metrics.inferenceTime || 0) +
-          (metrics.decodingTime || 0)
-      );
-
-      Glean.firefoxAiRuntime.runInferenceSuccess[Label].accumulateSingleSample(
-        totalTime
-      );
-
-      this.logEventToConsole(this.recordRunInferenceSuccessFlow, {
-        ...gleanPayload,
-        engineId: EngineId,
-        label: Label,
-      });
-    } catch (telemetryError) {
-      lazy.console.error("Failed to record ML telemetry:", telemetryError);
+    let outcome = "success";
+    if (aborted) {
+      outcome = "aborted";
+    } else if (error !== null) {
+      outcome = "error";
     }
-  }
-
-  /**
-   * Records a failed inference run event.
-   *
-   * @param {string|object} error - The error class/message or object.
-   * @param {string} [flow_id=this.#flowId] - The flow ID. Uses instance flowId if not provided.
-   */
-  recordRunInferenceFailure(error, flow_id = this.flowId) {
-    // Ensure error is always a string
-    const errorString = error instanceof Error ? error.message : String(error);
-
-    Glean.firefoxAiRuntime.runInferenceFailure.record({
-      flow_id,
-      error: errorString,
+    const extra = {
+      flow_id: flowId,
       host_process: this.#hostProcess,
-    });
-
-    this.logEventToConsole(this.recordRunInferenceFailure, {
-      flow_id,
-      error: errorString,
-    });
+      engine_id: engineId,
+      model_id: modelId,
+      backend,
+      purpose,
+      device_kind: deviceKind,
+      duration: duration === null ? null : Math.round(duration),
+      outcome,
+      error: outcome === "error" ? MLTelemetry.errorName(error) : null,
+      failed_step: outcome === "error" ? failedStep : null,
+    };
+    Glean.firefoxAiRuntime.engineCreation.record(extra);
+    this.logEventToConsole(this.recordEngineCreation, extra);
   }
 
   /**
@@ -382,14 +229,20 @@ export class MLTelemetry {
    * @param {number} options.beforeRun
    * @param {{cpuTime: number | null, memory: number | null}} [options.resourcesBefore]
    * @param {{cpuTime: number | null, memory: number | null}} [options.resourcesAfter]
-   * @param {number | null} [options.tokenCount]
-   * @param {number | null} [options.characterCount]
+   * @param {number | null} [options.inputTokens]
+   * @param {number | null} [options.cachedInputTokens]
+   * @param {number | null} [options.outputTokens]
    * @param {number | null} [options.timeToFirstChunk]
    * @param {number | null} [options.averageChunkTime]
+   * @param {string | null} [options.finishReason] - Why the generation
+   *   stopped, as the backend reports it.
    * @param {string | null} [options.backendSourceRevision]
    * @param {string | null} [options.deviceKind]
-   * @param {string} [options.flow_id]
-   * @param {string} [options.feature_id]
+   * @param {string | symbol} [options.flowId] - The flow of the run.
+   *   Defaults to the instance's flow. NO_FLOW records none.
+   * @param {string | null} [options.purpose] - The purpose of the run.
+   * @param {unknown} [options.error] - The error the run threw.
+   * @param {boolean} [options.aborted] - Whether the caller aborted the run.
    */
   recordEngineRun({
     engineId,
@@ -398,23 +251,40 @@ export class MLTelemetry {
     beforeRun,
     resourcesBefore,
     resourcesAfter,
-    tokenCount,
-    characterCount,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
     timeToFirstChunk = null,
     averageChunkTime = null,
+    finishReason = null,
     backendSourceRevision = null,
     deviceKind = null,
-    flow_id = this.#flowId,
-    feature_id = this.#featureId,
+    flowId = this.#flowId,
+    purpose = null,
+    error = null,
+    aborted = false,
   }) {
+    let outcome = "success";
+    let errorName = null;
+    let httpStatus = null;
+    if (aborted) {
+      outcome = "aborted";
+    } else if (error !== null) {
+      const { status } = /** @type {any} */ (error);
+      httpStatus = Number.isInteger(status) ? status : null;
+      if (httpStatus === 429) {
+        outcome = "limited";
+      } else {
+        outcome = "error";
+        errorName = MLTelemetry.errorName(error);
+      }
+    }
+
     let cpuMilliseconds = null;
-    let cpuUtilization = null;
     const wallMilliseconds = ChromeUtils.now() - beforeRun;
-    const cores = lazy.mlUtils.getOptimalCPUConcurrency();
     const memoryBytes = resourcesAfter?.memory ?? null;
     if (resourcesAfter?.cpuTime != null && resourcesBefore?.cpuTime != null) {
       cpuMilliseconds = resourcesAfter.cpuTime - resourcesBefore.cpuTime;
-      cpuUtilization = (cpuMilliseconds / wallMilliseconds / cores) * 100;
     }
 
     /**
@@ -430,13 +300,14 @@ export class MLTelemetry {
     }
 
     const payload = {
-      flow_id,
+      flow_id: flowId === MLTelemetry.NO_FLOW ? null : flowId,
       cpu_milliseconds: round(cpuMilliseconds),
       wall_milliseconds: round(wallMilliseconds),
-      cores: round(cores),
-      cpu_utilization: round(cpuUtilization),
       memory_bytes: round(memoryBytes),
-      feature_id,
+      purpose,
+      outcome,
+      error: errorName,
+      http_status: httpStatus,
       engine_id: engineId,
       model_id: modelId,
       backend,
@@ -445,10 +316,16 @@ export class MLTelemetry {
       // Specifically use the "||" operator since Glean expects "null" rather than
       // "undefined". When the counts are 0, this can mean nothing was generated for
       // the counts. We should count these as null.
-      token_count: tokenCount || null,
-      character_count: characterCount || null,
+      input_tokens: inputTokens || null,
+      cached_input_tokens: cachedInputTokens || null,
+      output_tokens: outputTokens || null,
       time_to_first_chunk: round(timeToFirstChunk),
       average_chunk_time: round(averageChunkTime),
+      finish_reason:
+        typeof finishReason === "string" &&
+        MLTelemetry.FINISH_REASON_PATTERN.test(finishReason)
+          ? finishReason
+          : null,
       system_memory_mb: MLTelemetry.#systemMemoryMB,
       host_process: this.#hostProcess,
     };

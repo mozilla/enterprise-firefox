@@ -685,6 +685,7 @@ void gfxTextRun::Draw(const Range aRange, const gfx::Point aPt,
   params.direction = direction;
   params.strokeOpts = aParams.strokeOpts;
   params.textStrokeColor = aParams.textStrokeColor;
+  params.foregroundColor = aParams.foregroundColor;
   params.fontPalette = aParams.fontPalette;
   params.textStrokePattern = aParams.textStrokePattern;
   params.drawOpts = aParams.drawOpts;
@@ -735,6 +736,11 @@ void gfxTextRun::Draw(const Range aRange, const gfx::Point aPt,
       }
       syntheticBoldBuffer.PushSolidColor(metrics.mBoundingBox, currentColor,
                                          GetAppUnitsPerDevUnit());
+      // The buffer is composited with the text color's alpha, so draw the
+      // glyphs into it with an opaque foreground color.
+      if (params.foregroundColor) {
+        params.foregroundColor->a = 1.0f;
+      }
     }
 
     Range ligatureRange(runRange);
@@ -770,6 +776,7 @@ void gfxTextRun::Draw(const Range aRange, const gfx::Point aPt,
     // composite result when synthetic bolding used
     if (needToRestore) {
       syntheticBoldBuffer.PopAlpha();
+      params.foregroundColor = aParams.foregroundColor;
     }
   }
 
@@ -1659,16 +1666,14 @@ bool gfxTextRun::SetSpaceGlyphIfSimple(gfxFont* aFont, uint32_t aCharIndex,
                                        char16_t aSpaceChar,
                                        gfx::ShapedTextFlags aOrientation) {
   uint32_t spaceGlyph = aFont->GetSpaceGlyph();
-  if (!spaceGlyph || !CompressedGlyph::IsSimpleGlyphID(spaceGlyph)) {
+  if (!spaceGlyph || !CompressedGlyph::IsSimpleGlyphID(spaceGlyph) ||
+      (aOrientation & gfx::ShapedTextFlags::TEXT_ORIENT_VERTICAL_UPRIGHT)) {
     return false;
   }
 
-  gfxFont::Orientation fontOrientation =
-      (aOrientation & gfx::ShapedTextFlags::TEXT_ORIENT_VERTICAL_UPRIGHT)
-          ? nsFontMetrics::eVertical
-          : nsFontMetrics::eHorizontal;
-  uint32_t spaceWidthAppUnits = NS_lroundf(
-      aFont->GetMetrics(fontOrientation).spaceWidth * mAppUnitsPerDevUnit);
+  uint32_t spaceWidthAppUnits =
+      NS_lroundf(aFont->GetMetrics(nsFontMetrics::eHorizontal).spaceWidth *
+                 mAppUnitsPerDevUnit);
   if (!CompressedGlyph::IsSimpleAdvance(spaceWidthAppUnits)) {
     return false;
   }

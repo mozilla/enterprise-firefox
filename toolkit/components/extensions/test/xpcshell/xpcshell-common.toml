@@ -63,9 +63,6 @@ skip-if = [
 ["test_ext_background_early_shutdown.js"]
 requesttimeoutfactor = 3  # Slow on Linux TSan/ASan (replaces manifest 2x)
 run-sequentially = ["os == 'mac'"] # frequent fail in parallel on Mac
-skip-if = [
-  "isolated_process", # Bug 1709961
-]
 
 ["test_ext_background_empty.js"]
 
@@ -287,6 +284,8 @@ requesttimeoutfactor = 3  # Slow on Linux debug (replaces manifest 2x)
 run-sequentially = ["os == 'mac'"] # frequent timeouts in parallel on Mac
 
 ["test_ext_dnr_file_access.js"]
+
+["test_ext_dnr_loadingPrincipal.js"]
 
 ["test_ext_dnr_modifyHeaders.js"]
 
@@ -724,9 +723,6 @@ skip-if = [
 ["test_ext_storage_session.js"]
 
 ["test_ext_storage_session_on_crash.js"]
-skip-if = [
-  "isolated_process", # Bug 1709961
-]
 
 ["test_ext_storage_sync.js"]
 skip-if = [
@@ -861,6 +857,8 @@ skip-if = [
 ["test_ext_webRequest_redirect_mozextension.js"]
 
 ["test_ext_webRequest_redirect_resource_timing.js"]
+
+["test_ext_webRequest_requestBody_no_content_type.js"]
 
 ["test_ext_webRequest_requestSize.js"]
 

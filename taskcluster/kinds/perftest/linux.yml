@@ -18,7 +18,7 @@ task-defaults:
             - artifact: target.condprof.tests.tar.zst
             - artifact: target.perftests.tests.tar.zst
             - artifact: target.xpcshell.tests.tar.zst
-            - artifact: target.mochitest.tests.tar.zst
+            - artifact: target.mochitest-perftest.tests.tar.zst
             - artifact: target.tar.xz
     platform:
         - linux2404-64-shippable/opt
@@ -155,6 +155,25 @@ http3:
             --xpcshell-mozinfo ${MOZ_FETCHES_DIR}/target.mozinfo.json
             --xpcshell-nodejs ${MOZ_FETCHES_DIR}/node/bin/node
             --xpcshell-cycles 13
+            --xpcshell-xre-path ${MOZ_FETCHES_DIR}/firefox
+
+webtransport-datagrams:
+    description: Run WebTransport datagram test
+    treeherder:
+        symbol: perftest(wt-dgram)
+    attributes:
+        batch: false
+    run:
+        command: >-
+            mkdir -p $MOZ_FETCHES_DIR/../artifacts &&
+            cd $MOZ_FETCHES_DIR &&
+            python3 python/mozperftest/mozperftest/runner.py
+            xpcshell/tests/dom/webtransport/test/xpcshell/test_datagram_perf.js
+            --flavor xpcshell
+            --output $MOZ_FETCHES_DIR/../artifacts
+            --xpcshell-binary ${MOZ_FETCHES_DIR}/bin/xpcshell
+            --xpcshell-mozinfo ${MOZ_FETCHES_DIR}/target.mozinfo.json
+            --xpcshell-nodejs ${MOZ_FETCHES_DIR}/node/bin/node
             --xpcshell-xre-path ${MOZ_FETCHES_DIR}/firefox
 
 busy-trr:
@@ -430,6 +449,28 @@ ml-perf-native:
     worker:
         env:
             MOZ_ML_BACKENDS: onnx-native
+
+ml-perf-embeddings-batch-native:
+    description: Run contextual embeddings batch perf tests (native onnxruntime backend)
+    treeherder:
+        symbol: perftest(ml-perf-emb-batch-n)
+        tier: 2
+    attributes:
+        batch: false
+        cron: false
+    run-on-projects: [mozilla-central]
+    worker:
+        env:
+            MOZ_ML_BACKENDS: onnx-native
+    run:
+        command: >-
+            mkdir -p $MOZ_FETCHES_DIR/../artifacts &&
+            cd $MOZ_FETCHES_DIR &&
+            python3 python/mozperftest/mozperftest/runner.py
+            --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
+            --flavor mochitest
+            --output $MOZ_FETCHES_DIR/../artifacts
+            toolkit/components/ml/tests/browser/browser_ml_embeddings_batch_perf.js
 
 speech-recognition-perf:
     fetches:
@@ -1123,7 +1164,17 @@ perftest-accessibility:
             --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
             --flavor mochitest
             --output $MOZ_FETCHES_DIR/../artifacts
+            accessible/tests/browser/performance/browser_shadowHostManyChildren.js
+            && python3 python/mozperftest/mozperftest/runner.py
+            --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
+            --flavor mochitest
+            --output $MOZ_FETCHES_DIR/../artifacts
             accessible/tests/browser/performance/browser_testCSSVisibilityChange.js
+            && python3 python/mozperftest/mozperftest/runner.py
+            --mochitest-binary ${MOZ_FETCHES_DIR}/firefox/firefox-bin
+            --flavor mochitest
+            --output $MOZ_FETCHES_DIR/../artifacts
+            accessible/tests/browser/performance/browser_addClickListenersToHiddenNodes.js
 
 perftest-places:
     description: Run Places related performance tests

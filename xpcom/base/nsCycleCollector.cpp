@@ -140,13 +140,6 @@
 // objects alive during the unlinking.
 //
 
-#if !defined(__MINGW32__)
-#  ifdef WIN32
-#    include <crtdbg.h>
-#    include <errno.h>
-#  endif
-#endif
-
 #include "base/process_util.h"
 #include "mozilla/AutoRestore.h"
 #include "mozilla/CycleCollectedJSContext.h"
@@ -3624,7 +3617,7 @@ void nsCycleCollector::FixGrayBits(bool aIsShutdown, TimeLog& aTimeLog) {
 
   if (!aIsShutdown && !wantAllTraces && !grayBitsInvalid) {
     // No need to GC. We only need to fix up the gray bits.
-    mCCJSRuntime->FixWeakMappingGrayBits();
+    js::FixWeakMappingGrayBits(mCCJSRuntime->Runtime());
     aTimeLog.Checkpoint("FixGrayBits::FixWeakMappingGrayBits");
     return;
   }

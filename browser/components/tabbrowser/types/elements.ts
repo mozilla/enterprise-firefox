@@ -51,6 +51,15 @@ interface MozFindbar extends XULElement {
 interface MozToolbarbutton extends XULElement {
   readonly menupopup: XULPopupElement | null;
   readonly icon: Element | null;
+  readonly iconImage: Element | null;
+  disabled: boolean;
+}
+
+// The base of <menu> and <menuitem> in toolkit/content/widgets/menu.js, which
+// tsc cannot see. `disabled` comes from MozElements.BaseControl in
+// toolkit/content/customElements.js. Declares only the members tabbrowser
+// uses.
+interface MozMenuItemBase extends XULElement {
   disabled: boolean;
 }
 

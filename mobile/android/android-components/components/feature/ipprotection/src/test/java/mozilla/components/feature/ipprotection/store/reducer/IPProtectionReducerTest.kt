@@ -4,10 +4,13 @@
 
 package mozilla.components.feature.ipprotection.store.reducer
 
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import mozilla.components.ExperimentalAndroidComponentsApi
+import mozilla.components.concept.engine.ipprotection.CurrentAuthProvider
 import mozilla.components.concept.engine.ipprotection.IPProtectionHandler
 import mozilla.components.concept.engine.ipprotection.ProxyState
 import mozilla.components.concept.engine.ipprotection.ServiceState
@@ -151,6 +154,64 @@ class IPProtectionReducerTest {
 
             assertEquals(usageQuota, resultState.usageQuota)
         }
+    }
+
+    @Test
+    fun `WHEN the engine reports an auth provider THEN the state's auth provider follows it`() {
+        CurrentAuthProvider.entries.forEach { authProvider ->
+            val resultState =
+                iPProtectionReducer(
+                    buildIPProtectionState(),
+                    IPProtectionAction.ServiceAction.CurrentAuthProviderChanged(authProvider),
+                )
+
+            assertEquals(authProvider, resultState.currentAuthProvider)
+        }
+    }
+
+    @Test
+    fun `GIVEN a prior auth provider WHEN the current auth provider changes to a different provider THEN the usage quota is reset`() {
+        val priorState =
+            iPProtectionReducer(
+                state = buildIPProtectionState(currentAuthProvider = CurrentAuthProvider.Gpi),
+                IPProtectionAction.UsageAction.UsageChanged(1000L, 5000L, "2026-06-01T00:00:00Z"),
+            )
+
+        val resultState =
+            iPProtectionReducer(
+                state = priorState,
+                action = IPProtectionAction.ServiceAction.CurrentAuthProviderChanged(CurrentAuthProvider.Fxa),
+            )
+
+        assertNull(resultState.usageQuota)
+    }
+
+    @Test
+    fun `GIVEN a prior auth provider WHEN another auth provider changed event is received for the same auth provider THEN the usage quota is unchanged`() {
+        val priorState =
+            iPProtectionReducer(
+                state = buildIPProtectionState(currentAuthProvider = CurrentAuthProvider.Gpi),
+                IPProtectionAction.UsageAction.UsageChanged(
+                    remaining = 1000L,
+                    max = 5000L,
+                    resetTime = "2026-06-01T00:00:00Z",
+                ),
+            )
+
+        val resultState =
+            iPProtectionReducer(
+                state = priorState,
+                action = IPProtectionAction.ServiceAction.CurrentAuthProviderChanged(CurrentAuthProvider.Gpi),
+            )
+
+        assertEquals(
+            UsageQuota.Metered(
+                remaining = DataVolume(1000),
+                max = DataVolume(5000),
+                resetTime = Instant.parse("2026-06-01T00:00:00Z"),
+            ),
+            resultState.usageQuota,
+        )
     }
 
     @Test
@@ -904,6 +965,32 @@ class IPProtectionReducerTest {
             )
 
         assertEquals(LocationListUpdateState.Updated, resultState.locationState.updateState)
+    }
+
+    @Test
+    fun `GIVEN usage reset prompt previously pending WHEN UsageResetPromptPending is dispatched with false THEN there is no prompt declared pending`() {
+        val initialState = buildIPProtectionState(usageResetPromptPending = true)
+
+        val resultState =
+            iPProtectionReducer(
+                state = initialState,
+                action = IPProtectionAction.UsageAction.UsageResetPromptPending(pending = false),
+            )
+
+        assertFalse(resultState.usageQuotaResetPromptPending)
+    }
+
+    @Test
+    fun `GIVEN usage reset prompt is pending WHEN UsageResetPromptPending is dispatched THEN there a prompt declared pending`() {
+        val initialState = buildIPProtectionState()
+
+        val resultState =
+            iPProtectionReducer(
+                state = initialState,
+                action = IPProtectionAction.UsageAction.UsageResetPromptPending(pending = true),
+            )
+
+        assertTrue(resultState.usageQuotaResetPromptPending)
     }
 }
 

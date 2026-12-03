@@ -3,6 +3,11 @@
 
 "use strict";
 
+ChromeUtils.defineESModuleGetters(this, {
+  NewTabPagePreloading:
+    "moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs",
+});
+
 const { PromiseTestUtils } = ChromeUtils.importESModule(
   "resource://testing-common/PromiseTestUtils.sys.mjs"
 );
@@ -18,7 +23,6 @@ add_task(async function test_preloaded_browser_removed_on_toggle() {
     set: [
       ["browser.search.suggest.enabled", false],
       ["browser.urlbar.suggest.searches", false],
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.enabled", true],
       ["browser.newtab.preload", true],
     ],
@@ -53,7 +57,6 @@ add_task(async function test_classic_to_ai_newtab_reloads() {
     set: [
       ["browser.search.suggest.enabled", false],
       ["browser.urlbar.suggest.searches", false],
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.enabled", true],
     ],
   });
@@ -92,7 +95,6 @@ add_task(async function test_ai_to_classic_newtab_reloads() {
     set: [
       ["browser.search.suggest.enabled", false],
       ["browser.urlbar.suggest.searches", false],
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.enabled", true],
     ],
   });

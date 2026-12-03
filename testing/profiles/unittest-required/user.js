@@ -6,8 +6,6 @@
 // NOTE: Toggling prefs for testing features should happen in
 // unittest-features/user.js or in harness/test manifests, not here!
 /* globals user_pref */
-// Make sure Shield doesn't hit the network.
-user_pref("app.normandy.api_url", "");
 // Make sure the notification permission migration test doesn't hit the network.
 user_pref("app.support.baseURL", "http://{server}/support-dummy/");
 user_pref("app.update.staging.enabled", false);
@@ -38,9 +36,16 @@ user_pref("browser.safebrowsing.provider.mozilla.updateURL", "http://{server}/sa
 user_pref("browser.ipProtection.guardian.endpoint", "http://{server}/vpn-dummy");
 user_pref("browser.search.suggest.timeout", 10000); // use a 10s suggestion timeout in tests
 user_pref("browser.shell.checkDefaultBrowser", false);
+// Keep Smart Window model requests that no test mocks off the network.
+user_pref("browser.smartwindow.endpoint", "http://localhost:0/v1");
 user_pref("browser.startup.page", 0); // use about:blank, not browser.startup.homepage
 // Don't show a delay when hiding the audio indicator during tests
 user_pref("browser.tabs.delayHidingAudioPlayingIconMS", 0);
+// Don't add the Tab Groups button to the toolbar the first time a tab group is
+// created, or show a hint when it's removed.
+// Tests that exercise this behavior set these prefs explicitly.
+user_pref("browser.tabs.groups.removedHintShown", true);
+user_pref("browser.toolbarbuttons.introduced.tab-groups-button", true);
 // Ensure UITour won't hit the network
 user_pref("browser.uitour.url", "http://{server}/uitour-dummy/tour");
 // Turn off Merino suggestions in the location bar so as not to trigger network
@@ -56,6 +61,7 @@ user_pref("browser.urlbar.suggest.searches", false);
 user_pref("browser.fixup.domainsuffixwhitelist.test", true);
 user_pref("browser.warnOnQuit", false);
 user_pref("captivedetect.canonicalURL", "http://{server}/captive-detect/success.txt");
+user_pref("captivedetect.httpsCheck.url", "http://{server}/captive-detect/https-check");
 // Enable android logcat for better diagnostics on beta/release
 user_pref("consoleservice.logcat", true);
 // Point Firefox Health Report at a local server. We don't care if it actually
@@ -154,6 +160,9 @@ user_pref("places.database.lastMaintenance", 2147483647);
 // Turn off semantic history search as it triggers network connections to
 // download ML models.
 user_pref("places.semanticHistory.featureGate", false);
+// Smart Window enables semantic history, and contextual embeddings would then
+// download their model.
+user_pref("places.semanticHistory.embeddingType", "static");
 // Disable all recommended Remote Protocol preferences for Gecko tests.
 // The prefs recommended by Remote Protocol are typically geared towards
 // consumer automation; not vendor testing.

@@ -613,7 +613,7 @@ class gfxFontEntry {
   already_AddRefed<gfxCharacterMap> GetCharacterMapAddRefed() const
       MOZ_EXCLUDES(mLock) {
     mozilla::AutoReadLock lock(mLock);
-    RefPtr map = static_cast<gfxCharacterMap*>(mCharacterMap);
+    RefPtr map = mCharacterMap.load();
     return map.forget();
   }
 
@@ -736,6 +736,7 @@ class gfxFontEntry {
   bool mIgnoreGDEF : 1;
   bool mIgnoreGSUB : 1;
   bool mSkipDefaultFeatureSpaceCheck : 1;
+  bool mAvar2Polyfilled : 1;
 
   mozilla::Atomic<bool> mSVGInitialized;
   mozilla::Atomic<bool> mGrFaceInitialized;

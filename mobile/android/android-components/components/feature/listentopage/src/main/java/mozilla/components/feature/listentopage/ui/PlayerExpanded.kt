@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -44,9 +45,9 @@ import mozilla.components.compose.base.button.IconButton
 import mozilla.components.compose.base.theme.AcornTheme
 import mozilla.components.feature.listentopage.ArticleProgress
 import mozilla.components.feature.listentopage.ListenAction
-import mozilla.components.feature.listentopage.PlaybackSpeed
 import mozilla.components.feature.listentopage.R
 import mozilla.components.feature.listentopage.VoiceState
+import mozilla.components.feature.listentopage.playback.PlaybackSpeed
 import mozilla.components.feature.listentopage.playback.shownDurationMs
 import mozilla.components.ui.icons.R as iconsR
 
@@ -60,7 +61,7 @@ internal fun PlayerExpanded(
     playbackUiState: PlaybackUiState,
     speed: PlaybackSpeed,
     voiceState: VoiceState,
-    onAction: (ListenAction) -> Unit,
+    onAction: (ListenAction.User) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -75,8 +76,9 @@ internal fun PlayerExpanded(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
-                onClick = { onAction(ListenAction.Session.StopRequested()) },
+                onClick = { onAction(ListenAction.User.Session.StopRequested()) },
                 contentDescription = stringResource(R.string.mozac_feature_listentopage_close),
+                modifier = Modifier.testTag(PlayerControl.Close.testTag),
             ) {
                 Icon(
                     painter = painterResource(iconsR.drawable.mozac_ic_cross_24),
@@ -85,6 +87,7 @@ internal fun PlayerExpanded(
             }
             ArticleHeading(
                 article = article,
+                modifier = Modifier.testTag(PlayerControl.Heading.testTag),
                 playbackUiState = playbackUiState,
                 shouldScrollTitle =
                     playbackUiState is PlaybackUiState.Playing || playbackUiState is PlaybackUiState.Buffering,
@@ -102,7 +105,7 @@ internal fun PlayerExpanded(
         val speedState =
             remember(speed, locale, labelPattern, onAction) {
                 speed.toSpeedState(locale, labelPattern) {
-                    onAction(ListenAction.Controls.PlaybackSpeedSelected(it))
+                    onAction(ListenAction.User.Controls.PlaybackSpeedSelected(it))
                 }
             }
         PlaybackControls(
@@ -119,7 +122,7 @@ internal fun PlayerExpanded(
 private fun AudioProgress(
     articleProgressState: State<ArticleProgress>,
     isEnabled: Boolean,
-    onAction: (ListenAction) -> Unit,
+    onAction: (ListenAction.User) -> Unit,
 ) {
     // Reading articleProgressState here instead of inside the lambda would defeat the point of hoisting it as a State.
     val progress = { articleProgressState.value.fraction }
@@ -156,7 +159,7 @@ private fun AudioProgress(
                 type = AudioProgressBarType.Full,
                 onSeek = {
                     scrubFraction = null
-                    onAction(ListenAction.Playback.SeekRequested(it))
+                    onAction(ListenAction.User.Controls.SeekRequested(it))
                 },
                 modifier =
                     Modifier.extendTrackLength(thumbWidth = AcornTheme.layout.size.static200).semantics {

@@ -924,11 +924,19 @@ bool js::Execute(JSContext* cx, HandleScript script, HandleObject envChain,
                        rval);
 }
 
+bool js::InstanceofOperator(JSContext* cx, HandleObject obj, HandleValue v,
+                            bool* bp) {
+  if (obj->is<ProxyObject>()) {
+    return Proxy::instanceOf(cx, obj, v, bp);
+  }
+  return InstanceofOperatorGeneric(cx, obj, v, bp);
+}
+
 /*
  * ES6 (4-25-16) 12.10.4 InstanceofOperator
  */
-bool js::InstanceofOperator(JSContext* cx, HandleObject obj, HandleValue v,
-                            bool* bp) {
+bool js::InstanceofOperatorGeneric(JSContext* cx, HandleObject obj,
+                                   HandleValue v, bool* bp) {
   /* Step 1. is handled by caller. */
 
   /* Step 2. */
@@ -2104,10 +2112,16 @@ bool MOZ_NEVER_INLINE JS_HAZ_JSNATIVE_CALLER js::Interpret(JSContext* cx,
     }
     END_CASE(DupAt)
 
-    CASE(SetRval) { POP_RETURN_VALUE(); }
+    CASE(SetRval) {
+      MOZ_ASSERT(!script->noScriptRval());
+      POP_RETURN_VALUE();
+    }
     END_CASE(SetRval)
 
-    CASE(GetRval) { PUSH_COPY(REGS.fp()->returnValue()); }
+    CASE(GetRval) {
+      MOZ_ASSERT(!script->noScriptRval());
+      PUSH_COPY(REGS.fp()->returnValue());
+    }
     END_CASE(GetRval)
 
     CASE(EnterWith) {
@@ -2238,7 +2252,8 @@ bool MOZ_NEVER_INLINE JS_HAZ_JSNATIVE_CALLER js::Interpret(JSContext* cx,
         // Stack should be empty for the activation's entry frame, unless we
         // suspended at a yield or await.
         MOZ_ASSERT(REGS.stackDepth() == 0 || JSOp(*REGS.pc) == JSOp::Await ||
-                   JSOp(*REGS.pc) == JSOp::Yield);
+                   JSOp(*REGS.pc) == JSOp::Yield ||
+                   JSOp(*REGS.pc) == JSOp::AwaitThenYield);
       }
       goto exit;
     }
@@ -3773,7 +3788,7 @@ bool MOZ_NEVER_INLINE JS_HAZ_JSNATIVE_CALLER js::Interpret(JSContext* cx,
       // activation.
       bool canSkip = false;
       if (REGS.fp() == activation.entryFrame()) {
-        if (!CanSkipAwait(cx, val, &canSkip)) {
+        if (!CanSkipAwaitFromOp(cx, val, &canSkip)) {
           goto error;
         }
       }
@@ -3787,7 +3802,7 @@ bool MOZ_NEVER_INLINE JS_HAZ_JSNATIVE_CALLER js::Interpret(JSContext* cx,
       ReservedRooted<Value> canSkip(&rootValue0, REGS.sp[-1]);
 
       if (canSkip.toBoolean()) {
-        if (!ExtractAwaitValue(cx, val, val)) {
+        if (!ExtractAwaitValueFromOp(cx, val, val)) {
           goto error;
         }
       }
@@ -4206,6 +4221,7 @@ bool MOZ_NEVER_INLINE JS_HAZ_JSNATIVE_CALLER js::Interpret(JSContext* cx,
     }
 
     CASE(Yield)
+    CASE(AwaitThenYield)
     CASE(Await) {
       MOZ_ASSERT(!cx->isExceptionPending());
       MOZ_ASSERT_IF(script->isModule() && script->isAsync(),

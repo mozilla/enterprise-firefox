@@ -55,6 +55,8 @@ var gExceptionPaths = [
   "chrome://activity-stream/content/data/content/assets/kit-sit-look-up.svg",
   "chrome://activity-stream/content/data/content/assets/pic-cursor.svg",
   "chrome://activity-stream/content/data/content/assets/pic-shield.svg",
+  "chrome://activity-stream/content/data/content/assets/sparkles-ai.svg",
+  "chrome://activity-stream/content/data/content/assets/block.svg",
 
   // toolkit/components/pdfjs/content/build/pdf.js
   "resource://pdf.js/web/images/",
@@ -63,6 +65,8 @@ var gExceptionPaths = [
   "resource://pdf.js/web/wasm/openjpeg_nowasm_fallback.js",
   "resource://pdf.js/web/wasm/jbig2_nowasm_fallback.js",
   "resource://pdf.js/web/wasm/hellbox_nowasm_fallback.js",
+  // Worker chunks loaded on demand using a dynamic import in pdf.worker.mjs.
+  "resource://pdf.js/build/pdf.worker.",
 
   // Exclude the form autofill path that has been moved out of the extensions to
   // toolkit, see bug 1691821.
@@ -72,6 +76,11 @@ var gExceptionPaths = [
 
   // Exclude all services-automation because they are used through webdriver
   "moz-src:///services/automation/",
+
+  // BrowserAIDriver.sys.mjs is only loaded dynamically via ChromeUtils.importESModule
+  // from bootstrap.js, which is injected by the external Python ai driver through
+  // Selenium, similar to services/automation above.
+  "moz-src:///browser/components/ai/driver/",
 
   // Paths from this folder are constructed in NetErrorParent.sys.mjs based on
   // the type of cert or net error the user is encountering.
@@ -86,9 +95,6 @@ var gExceptionPaths = [
 
   // Nimbus schemas are referenced programmatically.
   "resource://nimbus/schemas/",
-
-  // Normandy schemas are referenced programmatically.
-  "resource://normandy/schemas/",
 
   // ASRouter schemas are referenced programmatically.
   "chrome://browser/content/asrouter/schemas/",
@@ -224,24 +230,12 @@ var allowlist = [
 
   // The l10n build system can't package string files only for some platforms.
   {
-    file: "resource://gre/chrome/en-US/locale/en-US/global-platform/mac/accessible.properties",
-    platforms: ["linux", "win"],
-  },
-  {
     file: "resource://gre/chrome/en-US/locale/en-US/global-platform/mac/platformKeys.properties",
     platforms: ["linux", "win"],
   },
   {
-    file: "resource://gre/chrome/en-US/locale/en-US/global-platform/unix/accessible.properties",
-    platforms: ["macosx", "win"],
-  },
-  {
     file: "resource://gre/chrome/en-US/locale/en-US/global-platform/unix/platformKeys.properties",
     platforms: ["macosx", "win"],
-  },
-  {
-    file: "resource://gre/chrome/en-US/locale/en-US/global-platform/win/accessible.properties",
-    platforms: ["linux", "macosx"],
   },
   {
     file: "resource://gre/chrome/en-US/locale/en-US/global-platform/win/platformKeys.properties",
@@ -258,7 +252,7 @@ var allowlist = [
   // Starting from here, files in the allowlist are bugs that need fixing.
   // Bug 1339424 (wontfix?)
   {
-    file: "chrome://browser/locale/taskbar.properties",
+    file: "resource://app/localization/en-US/browser/jumpLists.ftl",
     platforms: ["linux", "macosx"],
   },
   // Bug 1348559
@@ -330,6 +324,15 @@ var allowlist = [
   // dom/xslt/xslt/txMozillaXSLTProcessor.cpp
   { file: "resource://gre/localization/en-US/dom/xslt.ftl" },
 
+  // dom/base/nsContentUtils.cpp
+  { file: "resource://gre/localization/en-US/dom/dom.ftl" },
+  { file: "resource://gre/localization/en-US/dom/deprecations.ftl" },
+  { file: "resource://gre/localization/en-US/dom/dialogs.ftl" },
+  { file: "resource://gre/localization/en-US/dom/form-validation.ftl" },
+
+  // accessible/basetypes/Accessible.cpp
+  { file: "resource://gre/localization/en-US/dom/accessible.ftl" },
+
   // A QA and dev debug tool.
   { file: "chrome://browser/content/places/interactionsViewer.html" },
 
@@ -339,11 +342,28 @@ var allowlist = [
     file: "moz-src:///browser/components/backup/resources/CookiesBackupResource.sys.mjs",
   },
 
-  // Bug 2078933: The widget dashboard will generate widgets with this module.
-  { file: "moz-src:///browser/components/widgets/WidgetGenerator.sys.mjs" },
-  // Bug 2085180 - Implement basics of DigestManager
+  // Bug 2088187: Smart Window Digests will use this form for setup.
   {
-    file: "moz-src:///browser/components/aiwindow/models/memories/digests/DigestManager.sys.mjs",
+    file: "chrome://browser/content/aiwindow/components/smartwindow-digest-form.mjs",
+  },
+
+  // Bug 2088187: Smart Window Digests will use this modal.
+  {
+    file: "chrome://browser/content/aiwindow/components/smartwindow-digest-modal.mjs",
+  },
+  // Bug 2088187: Smart Window Digests Toasts.
+  {
+    file: "chrome://browser/content/aiwindow/components/smartwindow-digest-toast.mjs",
+  },
+  // Bug 2088187: Smart Window Digests will use this to confirm deleting.
+  {
+    file: "chrome://browser/content/aiwindow/components/smartwindow-confirmation-card.mjs",
+  },
+  {
+    file: "chrome://browser/content/aiwindow/components/smartwindow-confirmation-modal.mjs",
+  },
+  {
+    file: "chrome://browser/content/aiwindow/components/smartwindow-digest-delete-modal.mjs",
   },
 ];
 
@@ -441,12 +461,6 @@ if (!isDevtools) {
   if (!AppConstants.ENABLE_WEBDRIVER) {
     allowlist.add("moz-src:///devtools/platform/jsdebugger.sys.mjs");
   }
-}
-
-if (AppConstants.MOZ_CODE_COVERAGE) {
-  allowlist.add(
-    "chrome://remote/content/marionette/PerTestCoverageUtils.sys.mjs"
-  );
 }
 
 const gInterestingCategories = new Set([

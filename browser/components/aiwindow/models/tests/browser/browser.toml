@@ -6,13 +6,13 @@ support-files = [
   "head.js",
 ]
 prefs = [
+  # AIWindowTestUtils.openAIWindow only opens a Smart Window with this set,
+  # and this directory's head.js doesn't set it.
   "browser.smartwindow.enabled=true",
 ]
 
 ["browser_DigestManager.js"]
-["browser_DigestStore.js"]
 ["browser_JourneyManager.js"]
-["browser_JourneyStore.js"]
 ["browser_JourneysGenerationRunTelemetry.js"]
 ["browser_MemoriesGenerationRunTelemetry.js"]
 ["browser_MemoriesMaintenanceRunTelemetry.js"]

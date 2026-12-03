@@ -4,7 +4,8 @@
 
 /* global BrowserCommands, CreateContainerTabMenu, CustomTitlebar,
    DynamicShortcutTooltip, gBrowser, gClickAndHoldListenersOnElement,
-   gMultiProcessBrowser, gSharedTabWarning, MozElements, RTL_UI */
+   gMultiProcessBrowser, gNavigatorBundle, gSharedTabWarning, MozElements,
+   RTL_UI */
 
 import { TabDragAndDrop } from "chrome://browser/content/tabbrowser/drag-and-drop.mjs";
 
@@ -26,6 +27,7 @@ const lazy = XPCOMUtils.declareLazy({
   NewTabPagePreloading:
     "moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs",
   PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+  ShortcutUtils: "resource://gre/modules/ShortcutUtils.sys.mjs",
   showTabHoverPreview: {
     pref: "browser.tabs.hoverPreview.enabled",
     default: false,
@@ -174,10 +176,8 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
 
     this.allTabs[0].label = this.emptyTabTitle;
 
-    this.newTabButton.setAttribute(
-      "aria-label",
-      DynamicShortcutTooltip.getText("tabs-newtab-button")
-    );
+    this.#updateNewTabButtonLabel();
+    window.addEventListener("shortcutchange", this);
 
     let handleResize = () => {
       this._updateCloseButtons();
@@ -924,6 +924,29 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     }
   }
 
+  on_shortcutchange(event) {
+    if (event.target.id == "key_newNavigatorTab") {
+      this.#updateNewTabButtonLabel();
+    }
+  }
+
+  #updateNewTabButtonLabel() {
+    // Not DynamicShortcutTooltip, which gives this button the container
+    // tooltip text when containers are enabled.
+    let key = document.getElementById("key_newNavigatorTab");
+    if (!lazy.ShortcutUtils.hasShortcut(key)) {
+      // The button's label names it.
+      this.newTabButton.removeAttribute("aria-label");
+      return;
+    }
+    this.newTabButton.setAttribute(
+      "aria-label",
+      gNavigatorBundle.getFormattedString("newTabButton.tooltip", [
+        lazy.ShortcutUtils.prettifyShortcut(key),
+      ])
+    );
+  }
+
   on_uidensitychanged() {
     this._updateCloseButtons();
     this._handleTabSelect(true);
@@ -967,6 +990,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     return this.hasAttribute("overflow");
   }
 
+  /** @type {MozTabbrowserTab[] | null} */
   #allTabs;
   get allTabs() {
     if (this.#allTabs) {
@@ -991,7 +1015,10 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
       }
     }
 
-    this.#allTabs = [...pinnedChildren, ...unpinnedChildren];
+    this.#allTabs = /** @type {MozTabbrowserTab[]} */ ([
+      ...pinnedChildren,
+      ...unpinnedChildren,
+    ]);
     return this.#allTabs;
   }
 
@@ -1436,8 +1463,6 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
               "newTabButton.tooltip";
             button.removeAttribute("context");
           }
-          // evict from tooltip cache
-          DynamicShortcutTooltip.cache.delete(button.id);
 
           // If containers and press-hold container menu are both used,
           // add to gClickAndHoldListenersOnElement; otherwise, remove.

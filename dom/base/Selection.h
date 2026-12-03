@@ -296,7 +296,8 @@ class Selection final : public nsSupportsWeakReference,
 
   already_AddRefed<StaticRange> GetComposedRange(
       const AbstractRange* aRange,
-      const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots) const;
+      const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots,
+      CallerType aCallerType) const;
 
  public:
   nsresult RemoveCollapsedRanges();
@@ -526,7 +527,8 @@ class Selection final : public nsSupportsWeakReference,
 
   void GetType(nsAString& aOutType) const;
 
-  Range* GetRangeAt(uint32_t aIndex, mozilla::ErrorResult& aRv);
+  already_AddRefed<Range> GetRangeAt(uint32_t aIndex, CallerType aCallerType,
+                                     mozilla::ErrorResult& aRv);
   MOZ_CAN_RUN_SCRIPT void AddRangeJS(Range& aRange, mozilla::ErrorResult& aRv);
 
   /**
@@ -542,7 +544,7 @@ class Selection final : public nsSupportsWeakReference,
       const ShadowRootOrGetComposedRangesOptions&
           aShadowRootOrGetComposedRangesOptions,
       const Sequence<OwningNonNull<ShadowRoot>>& aShadowRoots,
-      nsTArray<RefPtr<StaticRange>>& aComposedRanges);
+      nsTArray<RefPtr<StaticRange>>& aComposedRanges, CallerType aCallerType);
 
   /**
    * Whether Stringify should flush layout or not.
@@ -931,7 +933,14 @@ class Selection final : public nsSupportsWeakReference,
   MOZ_CAN_RUN_SCRIPT void NotifySelectionListeners(
       bool aCalledByJS, IsFromRangeMutationObserver aIsFromRange =
                             IsFromRangeMutationObserver::No);
-  MOZ_CAN_RUN_SCRIPT void NotifySelectionListeners();
+  enum class RangesAreOrdered : bool { No, Yes };
+  /**
+   * RangesAreOrdered::Yes should only be passed if the ranges are known to be
+   * ordered, so that they're not checked again unless the listeners change
+   * them.
+   */
+  MOZ_CAN_RUN_SCRIPT void NotifySelectionListeners(
+      RangesAreOrdered aRangesAreOrdered = RangesAreOrdered::No);
 
   bool ChangesDuringBatching() const { return mChangesDuringBatching; }
 

@@ -999,6 +999,47 @@ add_task(
   }
 );
 
+add_task(
+  async function test_weightedSampleTopSites_visit_rates_and_ctr2_by_guid() {
+    const { normUpdate, weightedSampleTopSites } = ChromeUtils.importESModule(
+      "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+    );
+    const guid = ["b", "a"];
+    const features = ["follow_on_rate", "redirect_dead_end_rate", "ctr2"];
+    const norms = {
+      follow_on_rate: { beta: 0.1, mean: 0.3, var: 0.2 },
+      redirect_dead_end_rate: { beta: 0.1, mean: 0.4, var: 0.3 },
+      ctr2: { beta: 0.1, mean: 0.1, var: 0.02 },
+    };
+    const { score_map, norms: updatedNorms } = await weightedSampleTopSites({
+      guid,
+      features,
+      norms,
+      follow_on_rate_scores: { a: 0.75, b: 0 },
+      redirect_dead_end_rate_scores: { a: 0, b: 0.5 },
+      ctr2_scores: { a: 0.2, b: 0.05 },
+      weights: {},
+    });
+    const vectors = {
+      follow_on_rate: [0, 0.75],
+      redirect_dead_end_rate: [0.5, 0],
+      ctr2: [0.05, 0.2],
+    };
+    for (const feature of features) {
+      const [expectedScores, expectedNorm] = normUpdate(
+        vectors[feature],
+        norms[feature]
+      );
+      Assert.deepEqual(
+        guid.map(g => score_map[g][feature]),
+        expectedScores,
+        `${feature} uses candidate order for normalization and scoring`
+      );
+      Assert.deepEqual(updatedNorms[feature], expectedNorm);
+    }
+  }
+);
+
 add_task(function test_updateWeights_leaves_non_training_features() {
   const Worker = ChromeUtils.importESModule(
     "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
@@ -1220,6 +1261,64 @@ add_task(
     sandbox.restore();
   }
 );
+
+add_task(async function test_buildFrecencyFeatures_freq2_and_visit_props() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const near = (actual, expected, msg) =>
+    Assert.less(Math.abs(actual - expected), 1e-9, msg);
+  const visit = (visit_type, resolved_type) => ({
+    visit_date_us: Date.now() * 1000,
+    visit_type,
+    resolved_type,
+  });
+
+  // A: 2 typed. B: 6 links and 2 redirects from typed. C: no visits.
+  // Pooled shares: typed 4/10, link 6/10, bookmark and other 0.
+  const visitsByGuid = {
+    A: [visit(2, 2), visit(2, 2)],
+    B: [...Array(6).fill(visit(1, 1)), visit(6, 2), visit(5, 2)],
+    C: [],
+  };
+  const visitCounts = { A: 2, B: 8, C: 0 };
+
+  let out = await Ranker.buildFrecencyFeatures(visitsByGuid, visitCounts);
+  near(out.freq.B, Math.log(9) * 600, "freq scores redirects as 0");
+  near(out.freq2.B, Math.log(9) * 1000, "freq2 scores redirects as typed");
+  near(out.freq2.A, out.freq.A, "freq2 matches freq without redirects");
+
+  near(out.ptyped.A, 6 / 12, "few typed visits are shrunk toward the prior");
+  near(out.plink.A, 6 / 12, "unseen link share is lifted by the prior");
+  near(out.ptyped.B, 6 / 18, "B typed share");
+  near(out.plink.B, 12 / 18, "B link share");
+  near(out.pbmark.B, 0, "no bookmarks anywhere");
+  near(out.pother.B, 0, "every redirect resolved");
+  near(out.ptyped.C, 0.4, "no visits gives the prior");
+  near(out.plink.C, 0.6, "no visits gives the prior");
+
+  out = await Ranker.buildFrecencyFeatures(visitsByGuid, visitCounts, {
+    propPriorStrength: 0,
+  });
+  near(out.ptyped.A, 1, "no prior gives the raw share");
+  near(out.ptyped.B, 0.25, "no prior gives the raw share");
+  near(out.ptyped.C, 0.4, "no visits and no prior still gives the prior");
+
+  out = await Ranker.buildFrecencyFeatures(
+    {
+      D: [visit(9, 9), visit(6, 6), visit(3)],
+    },
+    { D: 3 },
+    { propPriorStrength: 0 }
+  );
+  near(out.pbmark.D, 1 / 3, "missing resolved_type falls back to visit_type");
+  near(out.pother.D, 2 / 3, "reloads and unresolved redirects are other");
+
+  out = await Ranker.buildFrecencyFeatures({ E: [] }, { E: 0 });
+  for (const k of ["ptyped", "plink", "pbmark", "pother"]) {
+    Assert.equal(out[k].E, 0, `${k} is 0 with no visits at all`);
+  }
+});
 
 add_task(
   async function test_weightedSampleTopSites_new_features_scores_and_norms() {
@@ -2078,6 +2177,11 @@ function prefsFor(features, extra = {}) {
     refre_weight: 0,
     open_weight: 0,
     unid_weight: 0,
+    freq2_weight: 0,
+    ptyped_weight: 0,
+    plink_weight: 0,
+    pbmark_weight: 0,
+    pother_weight: 0,
     ctr_weight: 0,
     bias_weight: 100,
   };
@@ -2093,6 +2197,11 @@ function prefsFor(features, extra = {}) {
       refre: "refre_weight",
       open: "open_weight",
       unid: "unid_weight",
+      freq2: "freq2_weight",
+      ptyped: "ptyped_weight",
+      plink: "plink_weight",
+      pbmark: "pbmark_weight",
+      pother: "pother_weight",
       ctr: "ctr_weight",
       bias: "bias_weight",
     }[f];
@@ -2121,8 +2230,18 @@ function prefsFor(features, extra = {}) {
 function stubDB(sinon, NewTabUtils, nowFixed) {
   return sinon
     .stub(NewTabUtils.activityStreamProvider, "executePlacesQuery")
-    .callsFake(async sql => {
+    .callsFake(async (sql, opts) => {
       const s = String(sql);
+
+      // Latest interactions by position (getLatestInteractions). It passes
+      // `columns`, so executePlacesQuery returns objects keyed by name.
+      if (opts?.columns?.includes("position")) {
+        return [
+          { guid: "g1", position: 0, clicks: 1, impressions: 3 },
+          { guid: "g1", position: 9, clicks: 0, impressions: 2 },
+          { guid: "g2", position: 1, clicks: 0, impressions: 4 },
+        ];
+      }
 
       // Bookmarks
       if (s.includes("FROM moz_bookmarks")) {
@@ -2142,15 +2261,15 @@ function stubDB(sinon, NewTabUtils, nowFixed) {
         ];
       }
 
-      // Last 10 visits (guid, visit_date_us, visit_type)
+      // Last 10 visits (guid, visit_date_us, visit_type, resolved_type)
       if (s.includes("LIMIT 10") && s.includes("ORDER BY vv.visit_date DESC")) {
         const us = ms => Math.round(ms * 1000);
         const day = 864e5;
         return [
-          ["g1", us(nowFixed), 2], // typed now
-          ["g1", us(nowFixed - day), 1], // link
-          ["g2", us(nowFixed - 2 * day), 1],
-          ["g3", us(nowFixed - 10 * day), 1],
+          ["g1", us(nowFixed), 2, 2], // typed now
+          ["g1", us(nowFixed - day), 1, 1], // link
+          ["g2", us(nowFixed - 2 * day), 6, 2], // redirect from typed
+          ["g3", us(nowFixed - 10 * day), 1, 1],
         ];
       }
 
@@ -2278,6 +2397,11 @@ add_task(async function test_rankTopSites_feature_matrix() {
     "freq",
     "refre",
     "unid",
+    "freq2",
+    "ptyped",
+    "plink",
+    "pbmark",
+    "pother",
     "ctr",
     "bias",
   ];
@@ -2292,6 +2416,7 @@ add_task(async function test_rankTopSites_feature_matrix() {
   const triples = [
     ["frec", "thom", "bias"],
     ["rece", "freq", "refre"],
+    ["freq2", "ptyped", "plink"],
   ];
 
   const cases = [...singles, ...pairs, ...triples];
@@ -2923,6 +3048,132 @@ add_task(async function test_rankTopSites_split_feature_lists() {
   );
 });
 
+add_task(async function test_rankTopSites_ctr2_and_visit_rate_feature_lists() {
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  await withLocalRanking(
+    { interactions: { b: { clicks: 1, impressions: 1 } } },
+    async ({ provider, rank, workerInputs }) => {
+      const query = NewTabUtils.activityStreamProvider.executePlacesQuery;
+      const visitsQuery = query
+        .withArgs(sinon.match("eligible_visits"))
+        .resolves([["b", 0.75, 0.25]]);
+      const ctr2Query = query
+        .withArgs(sinon.match("exp(-:decay"))
+        .resolves([["b", 2, 10]]);
+      const base = {
+        telem: true,
+        training_features: ["rece"],
+        ranking_features: ["rece"],
+        reporting_features: ["rece", "training", "ranking"],
+      };
+      const { snapshot: baseline } = await rank(base);
+      Assert.ok(
+        visitsQuery.notCalled,
+        "Unselected visit rates are not fetched"
+      );
+      Assert.ok(ctr2Query.notCalled, "Unselected CTR2 is not fetched");
+      await rank({
+        ...base,
+        reporting_features: [
+          ...base.reporting_features,
+          "follow_on_rate",
+          "redirect_dead_end_rate",
+        ],
+      });
+      Assert.ok(visitsQuery.calledOnce, "Both rates share one Places query");
+
+      for (const feature of [
+        "follow_on_rate",
+        "redirect_dead_end_rate",
+        "ctr2",
+      ]) {
+        const featureQuery = feature === "ctr2" ? ctr2Query : visitsQuery;
+        for (const role of ["training", "ranking", "reporting"]) {
+          const featureList = `${role}_features`;
+          const context = `${feature} in ${featureList}`;
+          const config = {
+            ...base,
+            [featureList]: [...base[featureList], feature],
+            [`${feature}_weight`]: 200,
+          };
+          const previousQueries = featureQuery.callCount;
+          const { sites, snapshot } = await rank(config);
+          Assert.equal(
+            featureQuery.callCount,
+            previousQueries + 1,
+            `${context} fetches the feature once`
+          );
+          Assert.deepEqual(
+            workerInputs.weightedSampleTopSites.features,
+            ["rece", feature],
+            context
+          );
+          Assert.deepEqual(
+            workerInputs.updateWeights.features,
+            config.training_features,
+            context
+          );
+          Assert.equal(
+            snapshot.weights[feature],
+            role === "reporting" ? undefined : 2,
+            context
+          );
+          Assert.greater(
+            snapshot.score_map.b[feature],
+            snapshot.score_map.a[feature],
+            context
+          );
+          for (const { guid, scores } of sites) {
+            const score = snapshot.score_map[guid];
+            Assert.ok(Number.isFinite(score[feature]), context);
+            Assert.equal(
+              Object.hasOwn(scores, feature),
+              role === "reporting",
+              context
+            );
+            if (role === "reporting") {
+              Assert.ok(Number.isFinite(scores[feature]), context);
+            }
+            for (const scoreType of ["training", "ranking"]) {
+              Assert.equal(
+                score[scoreType],
+                baseline.score_map[guid][scoreType] +
+                  (role === scoreType ? 2 * score[feature] : 0),
+                `${context} produces the expected ${scoreType} score`
+              );
+            }
+          }
+          if (role !== "reporting") {
+            const { snapshot: withoutTelemetry } = await rank({
+              ...config,
+              telem: false,
+            });
+            Assert.equal(
+              featureQuery.callCount,
+              previousQueries + 2,
+              `${context} still fetches the feature with telemetry disabled`
+            );
+            Assert.deepEqual(
+              withoutTelemetry.score_map,
+              snapshot.score_map,
+              `${context} produces the same scores with telemetry disabled`
+            );
+          }
+          if (role === "training") {
+            provider._acceptedCache = snapshot;
+            const { snapshot: trained } = await rank(config);
+            provider._acceptedCache = null;
+            Assert.ok(Number.isFinite(trained.weights[feature]), context);
+            Assert.notEqual(trained.weights[feature], 2, `${context} learns`);
+          }
+        }
+      }
+    }
+  );
+});
+
 add_task(async function test_rankTopSites_reporting_score_keys() {
   const config = {
     telem: true,
@@ -3326,7 +3577,11 @@ add_task(async function test_fetchLast10VisitsByGuid_database() {
   );
 
   const expected = list =>
-    list.map(v => ({ visit_date_us: v.visitDate, visit_type: v.transition }));
+    list.map(v => ({
+      visit_date_us: v.visitDate,
+      visit_type: v.transition,
+      resolved_type: v.transition,
+    }));
   Assert.deepEqual(
     out[many.guid],
     expected(manyVisits.slice(0, 10)),
@@ -3340,4 +3595,1720 @@ add_task(async function test_fetchLast10VisitsByGuid_database() {
   Assert.deepEqual(out.missingGuid0, [], "No visits for an unknown page");
 
   await PlacesUtils.history.clear();
+});
+
+add_task(async function test_fetchLast10VisitsByGuid_resolves_redirects() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { TRANSITION_TYPED, TRANSITION_LINK, TRANSITION_REDIRECT_TEMPORARY } =
+    PlacesUtils.history;
+  await PlacesUtils.history.clear();
+
+  const src = "https://src.example.com/";
+  const dst = "https://dst.example.com/";
+  const hop = "https://hop.example.com/";
+  const link = "https://link.example.com/";
+  await PlacesTestUtils.addVisits([
+    { url: src, transition: TRANSITION_TYPED },
+    { url: link, transition: TRANSITION_LINK },
+  ]);
+  await PlacesTestUtils.addVisits({
+    url: dst,
+    transition: TRANSITION_REDIRECT_TEMPORARY,
+    referrer: src,
+  });
+  await PlacesTestUtils.addVisits({
+    url: hop,
+    transition: TRANSITION_REDIRECT_TEMPORARY,
+    referrer: dst,
+  });
+
+  const guids = {};
+  for (const url of [dst, hop, link]) {
+    guids[url] = (await PlacesUtils.history.fetch(url)).guid;
+  }
+  const out = await Ranker.fetchLast10VisitsByGuid(
+    Object.values(guids).map(guid => ({ guid })),
+    "moz_historyvisits",
+    "moz_places"
+  );
+  const only = url => {
+    Assert.equal(out[guids[url]].length, 1, `one visit to ${url}`);
+    return out[guids[url]][0];
+  };
+
+  Assert.equal(only(dst).visit_type, TRANSITION_REDIRECT_TEMPORARY);
+  Assert.equal(
+    only(dst).resolved_type,
+    TRANSITION_TYPED,
+    "A redirect target takes its source's type"
+  );
+  Assert.equal(
+    only(hop).resolved_type,
+    TRANSITION_REDIRECT_TEMPORARY,
+    "Only one hop is resolved, as in frecency"
+  );
+  Assert.equal(
+    only(link).resolved_type,
+    TRANSITION_LINK,
+    "A non-redirect keeps its own type"
+  );
+
+  await PlacesUtils.history.clear();
+});
+
+add_task(async function test_fetchVisitRatesByGuid_eligible_visits() {
+  const { fetchVisitRatesByGuid } = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const {
+    TRANSITION_DOWNLOAD,
+    TRANSITION_FRAMED_LINK,
+    TRANSITION_LINK,
+    TRANSITION_REDIRECT_TEMPORARY,
+    TRANSITION_RELOAD,
+  } = PlacesUtils.history;
+  const url = "https://rates.example.com/";
+  const entry = "https://entry.example.com/";
+  let visitDate = Date.now() * 1000 - 60_000_000;
+  const visit = (nextURL, transition = TRANSITION_LINK, referrer) =>
+    PlacesTestUtils.addVisits({
+      url: nextURL,
+      transition,
+      referrer,
+      visitDate: (visitDate += 1_000_000),
+    });
+
+  await PlacesUtils.history.clear();
+  try {
+    await visit(url);
+    await visit("https://first.example.com/", TRANSITION_LINK, url);
+    await visit("https://second.example.com/", TRANSITION_LINK, url);
+    await visit(url);
+    await visit(url);
+    await visit(
+      "https://redirect-target.example.com/",
+      TRANSITION_REDIRECT_TEMPORARY,
+      url
+    );
+    await visit(entry);
+    await visit(url, TRANSITION_REDIRECT_TEMPORARY, entry);
+    await visit(url, TRANSITION_DOWNLOAD);
+    await visit(url, TRANSITION_FRAMED_LINK);
+    await visit(url, TRANSITION_RELOAD);
+
+    const { guid } = await PlacesUtils.history.fetch(url);
+    const rates = await fetchVisitRatesByGuid([{ guid }]);
+    Assert.equal(
+      rates.follow_on_rate[guid],
+      1 / 3,
+      "Two follow-ons count once for their source visit"
+    );
+    Assert.equal(
+      rates.redirect_dead_end_rate[guid],
+      1 / 3,
+      "A redirect arrival without a follow-on counts while the outgoing hop is excluded"
+    );
+
+    for (let i = 0; i < 9; i++) {
+      await visit(url);
+    }
+    await visit("https://recent-follow.example.com/", TRANSITION_LINK, url);
+    await visit(url);
+    await visit(
+      "https://recent-redirect.example.com/",
+      TRANSITION_REDIRECT_TEMPORARY,
+      url
+    );
+    const recentRates = await fetchVisitRatesByGuid([{ guid }]);
+    Assert.equal(
+      recentRates.follow_on_rate[guid],
+      1 / 10,
+      "The last 10 eligible visits include one with a follow-on"
+    );
+    Assert.equal(
+      recentRates.redirect_dead_end_rate[guid],
+      1 / 10,
+      "Skipping the outgoing hop brings an older redirect arrival into the window"
+    );
+  } finally {
+    await PlacesUtils.history.clear();
+  }
+});
+
+add_task(async function test_rankTopSites_visit_rates_are_finite() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const { TRANSITION_LINK, TRANSITION_REDIRECT_TEMPORARY } =
+    PlacesUtils.history;
+  const sandbox = sinon.createSandbox();
+  await PlacesUtils.history.clear();
+  try {
+    const hop = "https://redirect.example.com/";
+    const landing = "https://landing.example.com/";
+    const followed = "https://followed.example.com/";
+    await PlacesTestUtils.addVisits([hop, followed]);
+    await PlacesTestUtils.addVisits({
+      url: landing,
+      transition: TRANSITION_REDIRECT_TEMPORARY,
+      referrer: hop,
+    });
+    await PlacesTestUtils.addVisits({
+      url: "https://destination.example.com/",
+      transition: TRANSITION_LINK,
+      referrer: followed,
+    });
+
+    const hopPage = await PlacesUtils.history.fetch(hop);
+    const landingPage = await PlacesUtils.history.fetch(landing);
+    const followedPage = await PlacesUtils.history.fetch(followed);
+    const missingPage = { guid: "missingGuid0" };
+    const features = ["follow_on_rate", "redirect_dead_end_rate"];
+    const provider = new Ranker.RankShortcutsProvider();
+    attachLocalWorker(provider, Worker);
+    sandbox.stub(provider.sc_obj, "get").resolves({});
+    sandbox.stub(provider, "getLatestInteractions").resolves({});
+    const rank = async pages => {
+      let snapshot;
+      const sites = await provider.rankTopSites(
+        pages.map(({ guid }) => ({ guid, frecency: 1 })),
+        {
+          trainhopConfig: {
+            smartShortcuts: {
+              enabled: true,
+              telem: true,
+              training_features: features,
+              ranking_features: features,
+              reporting_features: [...features, "training", "ranking"],
+              follow_on_rate_weight: 100,
+              redirect_dead_end_rate_weight: 100,
+            },
+          },
+        },
+        { onRankedSnapshot: value => (snapshot = value) }
+      );
+      for (const feature of features) {
+        Assert.ok(Number.isFinite(snapshot.norms[feature].mean), feature);
+        Assert.ok(Number.isFinite(snapshot.norms[feature].var), feature);
+      }
+      for (const { guid, scores } of sites) {
+        for (const feature of [...features, "training", "ranking"]) {
+          Assert.ok(
+            Number.isFinite(snapshot.score_map[guid][feature]),
+            feature
+          );
+          Assert.ok(Number.isFinite(scores[feature]), `Reported ${feature}`);
+        }
+      }
+      return snapshot.score_map;
+    };
+
+    const zeroScores = await rank([hopPage, missingPage]);
+    for (const { guid } of [hopPage, missingPage]) {
+      for (const feature of features) {
+        Assert.equal(zeroScores[guid][feature], 0, `Zero for ${feature}`);
+      }
+    }
+
+    const scores = await rank([
+      hopPage,
+      missingPage,
+      landingPage,
+      followedPage,
+    ]);
+    for (const feature of features) {
+      Assert.less(scores[hopPage.guid][feature], 0, `Normalized ${feature}`);
+      Assert.equal(
+        scores[hopPage.guid][feature],
+        scores[missingPage.guid][feature]
+      );
+    }
+    Assert.greater(scores[followedPage.guid].follow_on_rate, 0);
+    Assert.greater(scores[landingPage.guid].redirect_dead_end_rate, 0);
+
+    sandbox
+      .stub(NewTabUtils.activityStreamProvider, "executePlacesQuery")
+      .callThrough()
+      .withArgs(sinon.match("eligible_visits"))
+      .resolves([
+        [hopPage.guid, NaN, Infinity],
+        [missingPage.guid, -Infinity, null],
+      ]);
+    Assert.deepEqual(
+      await rank([hopPage, missingPage]),
+      zeroScores,
+      "Non-finite query results score the same as missing results"
+    );
+  } finally {
+    sandbox.restore();
+    await PlacesUtils.history.clear();
+  }
+});
+
+const DWELL_DAY_MS = 24 * 60 * 60 * 1000;
+
+async function addDwellViews(url, views, now) {
+  const placeId = await PlacesTestUtils.getDatabaseValue("moz_places", "id", {
+    url,
+  });
+  await PlacesUtils.withConnectionWrapper("test", async db => {
+    for (const { ageDays, viewTime } of views) {
+      const created_at = now - ageDays * DWELL_DAY_MS;
+      await db.execute(
+        `INSERT INTO moz_places_metadata
+           (place_id, created_at, updated_at, total_view_time)
+         VALUES (:placeId, :created_at, :created_at, :viewTime)`,
+        { placeId, created_at, viewTime }
+      );
+    }
+  });
+}
+
+async function setupDwellHistory() {
+  const urls = {
+    wwwPage: "https://www.dwell.example.com/a",
+    page: "https://dwell.example.com/b",
+    other: "https://other.example.com/",
+    noViews: "https://noviews.example.com/",
+  };
+  await PlacesUtils.history.clear();
+  await PlacesTestUtils.addVisits(Object.values(urls));
+  const now = Date.now();
+  await addDwellViews(
+    urls.wwwPage,
+    [
+      { ageDays: 1, viewTime: 1000 },
+      { ageDays: 2, viewTime: 3000 },
+      { ageDays: 200, viewTime: 100000 },
+    ],
+    now
+  );
+  await addDwellViews(urls.page, [{ ageDays: 3, viewTime: 5000 }], now);
+  await addDwellViews(urls.other, [{ ageDays: 4, viewTime: 7000 }], now);
+  const guids = {};
+  for (const [key, url] of Object.entries(urls)) {
+    guids[key] = (await PlacesUtils.history.fetch(url)).guid;
+  }
+  const urlOf = Object.fromEntries(
+    Object.entries(guids).map(([key, guid]) => [guid, urls[key]])
+  );
+  return { guids, urlOf };
+}
+
+function assertNear(actual, expected, message) {
+  Assert.less(Math.abs(actual - expected), 1e-6, message);
+}
+
+add_task(async function test_fetchDwellPerView() {
+  const { fetchDomainDwellPerView, fetchUrlDwellByGuid } =
+    ChromeUtils.importESModule(
+      "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+    );
+  try {
+    const { guids, urlOf } = await setupDwellHistory();
+    const missing = "missingGuid0";
+    const topsites = [guids.wwwPage, guids.page, guids.noViews, missing].map(
+      guid => ({ guid, url: urlOf[guid] })
+    );
+    const { url_dwell_per_view, domains } = await fetchUrlDwellByGuid(topsites);
+    Assert.equal(
+      url_dwell_per_view[guids.wwwPage],
+      2000,
+      "Views older than the lookback are excluded"
+    );
+    Assert.equal(url_dwell_per_view[guids.page], 5000);
+    Assert.equal(url_dwell_per_view[guids.noViews], 0, "No views is 0");
+    Assert.equal(url_dwell_per_view[missing], 0, "Unknown GUIDs are 0");
+    Assert.equal(domains[guids.wwwPage], "dwell.example.com", "www. dropped");
+    Assert.equal(domains[guids.page], domains[guids.wwwPage]);
+    Assert.equal(domains[guids.noViews], "noviews.example.com");
+    Assert.equal(domains[missing], null);
+
+    const keys = [
+      "dwell.example.com",
+      "other.example.com",
+      "noviews.example.com",
+    ];
+    Assert.deepEqual(
+      await fetchDomainDwellPerView(keys),
+      {
+        "dwell.example.com": 3000,
+        "other.example.com": 7000,
+        "noviews.example.com": 0,
+      },
+      "Domains pool views across URLs with and without www."
+    );
+    Assert.deepEqual(
+      await fetchDomainDwellPerView(["dwell.example.com"], 0),
+      { "dwell.example.com": 3000 },
+      "A half-life of 0 does not decay"
+    );
+
+    // Views 1, 2 and 3 days old weigh 1/2, 1/4 and 1/8 with a 1 day half-life.
+    assertNear(
+      (await fetchUrlDwellByGuid(topsites, 1)).url_dwell_per_view[
+        guids.wwwPage
+      ],
+      (1000 / 2 + 3000 / 4) / (1 / 2 + 1 / 4),
+      "URL dwell weights views by age"
+    );
+    assertNear(
+      (await fetchDomainDwellPerView(["dwell.example.com"], 1))[
+        "dwell.example.com"
+      ],
+      (1000 / 2 + 3000 / 4 + 5000 / 8) / (1 / 2 + 1 / 4 + 1 / 8),
+      "Domain dwell weights views by age"
+    );
+
+    const fragment = "https://www.dwell.example.com/a#inbox";
+    await PlacesTestUtils.addVisits(fragment);
+    await addDwellViews(
+      fragment,
+      [{ ageDays: 1, viewTime: 100000 }],
+      Date.now()
+    );
+    const fragmentGuid = (await PlacesUtils.history.fetch(fragment)).guid;
+    const withFragment = await fetchUrlDwellByGuid([
+      { guid: fragmentGuid, url: fragment },
+      { guid: guids.page },
+    ]);
+    Assert.equal(
+      withFragment.url_dwell_per_view[fragmentGuid],
+      2000,
+      "Views are looked up on the URL without its fragment"
+    );
+    Assert.equal(withFragment.domains[fragmentGuid], "dwell.example.com");
+    Assert.equal(
+      withFragment.url_dwell_per_view[guids.page],
+      0,
+      "A site without a URL is 0"
+    );
+
+    const many = "https://many.example.com/";
+    await PlacesTestUtils.addVisits(many);
+    await addDwellViews(
+      many,
+      [
+        ...Array.from({ length: 10 }, (_, i) => ({
+          ageDays: i + 1,
+          viewTime: 1000,
+        })),
+        { ageDays: 11, viewTime: 100000 },
+        { ageDays: 12, viewTime: 100000 },
+      ],
+      Date.now()
+    );
+    const manyGuid = (await PlacesUtils.history.fetch(many)).guid;
+    Assert.equal(
+      (await fetchUrlDwellByGuid([{ guid: manyGuid, url: many }]))
+        .url_dwell_per_view[manyGuid],
+      1000,
+      "Only the 10 most recent views count"
+    );
+
+    const busy = "https://www.busy.example.com/";
+    await PlacesTestUtils.addVisits(busy);
+    const busyId = await PlacesTestUtils.getDatabaseValue("moz_places", "id", {
+      url: busy,
+    });
+    const busyNow = Date.now();
+    await PlacesUtils.withConnectionWrapper("test", async db => {
+      await db.execute(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         INSERT INTO moz_places_metadata
+           (place_id, created_at, updated_at, total_view_time)
+         SELECT :busyId, :busyNow - i * 1000, :busyNow - i * 1000, 1000 FROM n`,
+        { busyId, busyNow }
+      );
+    });
+    await addDwellViews(busy, [{ ageDays: 1, viewTime: 100000 }], busyNow);
+    Assert.deepEqual(
+      await fetchDomainDwellPerView(["busy.example.com"]),
+      { "busy.example.com": 1000 },
+      "Only the 500 most recent domain views count"
+    );
+
+    Assert.deepEqual(
+      await fetchUrlDwellByGuid([]),
+      { url_dwell_per_view: {}, domains: {} },
+      "Empty topsites"
+    );
+    Assert.deepEqual(await fetchDomainDwellPerView([]), {}, "Empty domains");
+  } finally {
+    await PlacesUtils.history.clear();
+  }
+});
+
+const DWELL_FEATURES = ["url_dwell_per_view", "domain_dwell_per_view"];
+const DWELL_CONFIG = {
+  telem: true,
+  reporting_features: [...DWELL_FEATURES, "training", "ranking"],
+};
+
+async function withDwellRanking(testFn) {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  try {
+    const { guids, urlOf } = await setupDwellHistory();
+    const query = sandbox.spy(
+      NewTabUtils.activityStreamProvider,
+      "executePlacesQuery"
+    );
+    const dwellQueries = () =>
+      query.getCalls().filter(c => c.args[0].includes("moz_places_metadata"));
+    const domainQueries = () =>
+      dwellQueries().filter(c => c.args[0].includes("json_each(:revHosts)"));
+    const lastDomainsFetched = () =>
+      JSON.parse(domainQueries().at(-1).args[1].params.revHosts)
+        .map(revHost => [...revHost.slice(0, -1)].reverse().join(""))
+        .sort();
+    const provider = new Ranker.RankShortcutsProvider();
+    attachLocalWorker(provider, Worker);
+    sandbox.stub(provider.sc_obj, "get").resolves({});
+    sandbox.stub(provider, "getLatestInteractions").resolves({});
+    const tiles = [guids.wwwPage, guids.page, guids.noViews];
+    const rank = async (smartShortcuts, options = {}, guidList = tiles) => {
+      let snapshot;
+      const sites = await provider.rankTopSites(
+        guidList.map(guid => ({ guid, url: urlOf[guid], frecency: 1 })),
+        {
+          trainhopConfig: {
+            smartShortcuts: { enabled: true, ...smartShortcuts },
+          },
+        },
+        {
+          isStartup: false,
+          onRankedSnapshot: value => (snapshot = value),
+          ...options,
+        }
+      );
+      return { sites, snapshot };
+    };
+
+    await testFn({
+      guids,
+      urlOf,
+      tiles,
+      provider,
+      rank,
+      dwellQueries,
+      domainQueries,
+      lastDomainsFetched,
+    });
+  } finally {
+    sandbox.restore();
+    await PlacesUtils.history.clear();
+  }
+}
+
+add_task(async function test_rankTopSites_dwell_features() {
+  await withDwellRanking(
+    async ({
+      guids,
+      rank,
+      dwellQueries,
+      domainQueries,
+      lastDomainsFetched,
+    }) => {
+      const defaults = await rank({});
+      Assert.equal(dwellQueries().length, 0, "Not fetched by default");
+      for (const feature of DWELL_FEATURES) {
+        Assert.ok(
+          !Object.hasOwn(defaults.snapshot.weights, feature),
+          `${feature} has no weight by default`
+        );
+      }
+
+      const config = DWELL_CONFIG;
+      const before = Date.now();
+      const { sites, snapshot } = await rank(config);
+      Assert.equal(domainQueries().length, 1, "Domain dwell is fetched");
+      Assert.deepEqual(lastDomainsFetched(), [
+        "dwell.example.com",
+        "noviews.example.com",
+      ]);
+      Assert.greaterOrEqual(snapshot.domain_dwell.timestamp, before);
+      Assert.deepEqual(
+        snapshot.domain_dwell,
+        {
+          dwell_per_view: {
+            "dwell.example.com": 3000,
+            "noviews.example.com": 0,
+          },
+          half_life_days: 0,
+          timestamp: snapshot.domain_dwell.timestamp,
+        },
+        "Only the candidates' domains are cached"
+      );
+      for (const feature of DWELL_FEATURES) {
+        Assert.ok(
+          !Object.hasOwn(snapshot.weights, feature),
+          `Reporting-only ${feature} gets no weight`
+        );
+        for (const { guid, scores } of sites) {
+          Assert.ok(
+            Number.isFinite(snapshot.score_map[guid][feature]),
+            feature
+          );
+          Assert.ok(Number.isFinite(scores[feature]), `Reported ${feature}`);
+        }
+        Assert.greater(
+          snapshot.score_map[guids.wwwPage][feature],
+          snapshot.score_map[guids.noViews][feature],
+          `${feature} scores views above no views`
+        );
+      }
+      Assert.greater(
+        snapshot.score_map[guids.page].url_dwell_per_view,
+        snapshot.score_map[guids.wwwPage].url_dwell_per_view
+      );
+      Assert.equal(
+        snapshot.score_map[guids.page].domain_dwell_per_view,
+        snapshot.score_map[guids.wwwPage].domain_dwell_per_view,
+        "Pages on the same domain share its dwell"
+      );
+    }
+  );
+});
+
+add_task(async function test_rankTopSites_domain_dwell_cache() {
+  await withDwellRanking(
+    async ({
+      guids,
+      urlOf,
+      tiles,
+      provider,
+      rank,
+      dwellQueries,
+      domainQueries,
+      lastDomainsFetched,
+    }) => {
+      const config = DWELL_CONFIG;
+      const before = Date.now();
+      const { snapshot } = await rank(config);
+      Assert.equal(domainQueries().length, 1, "Domain dwell is fetched");
+
+      provider._acceptedCache = snapshot;
+      const { snapshot: reused } = await rank(config);
+      Assert.equal(domainQueries().length, 1, "Reused within a day");
+      Assert.deepEqual(reused.domain_dwell, snapshot.domain_dwell);
+
+      provider._acceptedCache = snapshot;
+      const { snapshot: changed } = await rank(config, {}, [
+        guids.wwwPage,
+        guids.other,
+      ]);
+      Assert.equal(
+        domainQueries().length,
+        1,
+        "A domain missing from a fresh cache is not fetched"
+      );
+      const { domain_dwell_per_view } = await provider.fetchDwellFeatures(
+        [guids.wwwPage, guids.other].map(guid => ({ guid, url: urlOf[guid] })),
+        new Set(["domain_dwell_per_view"]),
+        structuredClone(snapshot),
+        { isStartup: false },
+        config
+      );
+      Assert.deepEqual(
+        domain_dwell_per_view,
+        { [guids.wwwPage]: 3000, [guids.other]: 0 },
+        "A domain missing from a fresh cache scores 0"
+      );
+      Assert.equal(domainQueries().length, 1);
+      Assert.deepEqual(
+        changed.domain_dwell,
+        snapshot.domain_dwell,
+        "A fresh cache is kept as is"
+      );
+
+      provider._acceptedCache = {
+        ...snapshot,
+        domain_dwell: { ...snapshot.domain_dwell, timestamp: 0 },
+      };
+      const { snapshot: refreshed } = await rank(config);
+      Assert.equal(domainQueries().length, 2, "Refetched once expired");
+      Assert.deepEqual(lastDomainsFetched(), [
+        "dwell.example.com",
+        "noviews.example.com",
+      ]);
+      Assert.greaterOrEqual(refreshed.domain_dwell.timestamp, before);
+
+      provider._acceptedCache = snapshot;
+      const { snapshot: decayed } = await rank({
+        ...config,
+        dwell_half_life_days: 1,
+      });
+      Assert.equal(domainQueries().length, 3, "A new half-life refetches");
+      Assert.equal(decayed.domain_dwell.half_life_days, 1);
+      assertNear(
+        decayed.domain_dwell.dwell_per_view["dwell.example.com"],
+        (1000 / 2 + 3000 / 4 + 5000 / 8) / (1 / 2 + 1 / 4 + 1 / 8)
+      );
+      Assert.ok(
+        dwellQueries()
+          .slice(-2)
+          .every(
+            c => c.args[1].params.decay === Math.LN2 / (24 * 60 * 60 * 1000)
+          ),
+        "Both dwell queries use the half-life"
+      );
+
+      provider._acceptedCache = null;
+      const { snapshot: startup } = await rank(config, { isStartup: true });
+      Assert.equal(domainQueries().length, 3, "Not fetched at startup");
+      Assert.equal(startup.domain_dwell, undefined);
+      for (const guid of tiles) {
+        Assert.equal(
+          startup.score_map[guid].domain_dwell_per_view,
+          0,
+          "Missing domain dwell scores 0"
+        );
+      }
+    }
+  );
+});
+
+add_task(async function test_pruneShortcutInteractions() {
+  const { pruneShortcutInteractions } = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  await PlacesUtils.history.clear();
+  await PlacesTestUtils.addVisits("https://example.com/");
+  const placeId = await PlacesTestUtils.getDatabaseValue("moz_places", "id", {
+    url: "https://example.com/",
+  });
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  await PlacesUtils.withConnectionWrapper("test", async db => {
+    for (const age of [1, 60, 63]) {
+      await db.execute(
+        `INSERT INTO moz_newtab_shortcuts_interaction
+           (place_id, event_type, timestamp_s, pinned, tile_position)
+         VALUES (:placeId, 0, :timestamp_s, 0, 0)`,
+        { placeId, timestamp_s: Math.round((now - age * DAY_MS) / 1000) }
+      );
+    }
+  });
+
+  await pruneShortcutInteractions(now);
+
+  Assert.equal(
+    await PlacesTestUtils.getDatabaseValue(
+      "moz_newtab_shortcuts_interaction",
+      "COUNT(*)"
+    ),
+    2,
+    "Only interactions older than 62 days are removed"
+  );
+
+  await PlacesUtils.history.clear();
+});
+
+add_task(async function test_fetchShortcutInteractions_database() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  await PlacesUtils.history.clear();
+  await PlacesTestUtils.addVisits([
+    "https://counted.example.com/",
+    "https://empty.example.com/",
+  ]);
+  const counted = await PlacesUtils.history.fetch(
+    "https://counted.example.com/"
+  );
+  const empty = await PlacesUtils.history.fetch("https://empty.example.com/");
+  const placeId = await PlacesTestUtils.getDatabaseValue("moz_places", "id", {
+    guid: counted.guid,
+  });
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  await PlacesUtils.withConnectionWrapper("test", async db => {
+    for (const [event_type, age] of [
+      [1, 1],
+      [0, 1],
+      [0, 2],
+      [1, 70],
+      [0, 70],
+    ]) {
+      await db.execute(
+        `INSERT INTO moz_newtab_shortcuts_interaction
+           (place_id, event_type, timestamp_s, pinned, tile_position)
+         VALUES (:placeId, :event_type, :timestamp_s, 0, 0)`,
+        {
+          placeId,
+          event_type,
+          timestamp_s: Math.round((now - age * DAY_MS) / 1000),
+        }
+      );
+    }
+  });
+
+  const [clicks, impressions] = await Ranker.fetchShortcutInteractions(
+    [{ guid: counted.guid }, { guid: empty.guid }, { guid: "missingGuid0" }],
+    "moz_newtab_shortcuts_interaction",
+    "moz_places"
+  );
+
+  Assert.deepEqual(clicks, [1, 0, 0], "Only clicks inside the window count");
+  Assert.deepEqual(
+    impressions,
+    [2, 0, 0],
+    "Only impressions inside the window count"
+  );
+
+  await PlacesUtils.history.clear();
+});
+
+add_task(function test_median() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const input = [3, 1, 2];
+  Assert.equal(Ranker.median(input), 2, "Odd count returns the middle value");
+  Assert.deepEqual(input, [3, 1, 2], "Input is not sorted in place");
+  Assert.equal(
+    Ranker.median([4, 1, 3, 2]),
+    2.5,
+    "Even count averages the two middle values"
+  );
+  Assert.equal(Ranker.median([7]), 7, "Single value");
+  Assert.equal(Ranker.median([10, 9, 100]), 10, "Sorts numerically");
+});
+
+add_task(async function test_computeCtr2_default_priors() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  const stub = sandbox
+    .stub(NewTabUtils.activityStreamProvider, "executePlacesQuery")
+    .resolves([["g1", 2, 10]]);
+  const topsites = [{ guid: "g1" }, { guid: "g2" }];
+
+  const out = await Ranker.computeCtr2(topsites, "t", "p", {
+    ctr2_positive_prior: 1,
+    ctr2_negative_prior: 9,
+  });
+  Assert.less(Math.abs(out.g1 - 0.15), 1e-12, "(2+1)/(10+1+9)");
+  Assert.less(Math.abs(out.g2 - 0.1), 1e-12, "No interactions gives prior");
+  Assert.equal(stub.callCount, 1, "Only the ctr2 query runs");
+
+  const fallback = await Ranker.computeCtr2(topsites, "t", "p");
+  Assert.less(
+    Math.abs(fallback.g2 - 1 / 1001),
+    1e-12,
+    "Missing config uses the default priors"
+  );
+
+  Assert.deepEqual(
+    await Ranker.computeCtr2([], "t", "p"),
+    {},
+    "Empty topsites"
+  );
+  sandbox.restore();
+});
+
+add_task(async function test_computeCtr2_empirical_priors() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  const stub = sandbox.stub(
+    NewTabUtils.activityStreamProvider,
+    "executePlacesQuery"
+  );
+  // Clicked candidates: median ctr of [0.25, 0.3, 0.25] is 0.25, median
+  // imps 10, total clicks 9. g1 has no interactions so it scores the prior mean.
+  const clicked = [
+    ["a", 1, 4],
+    ["b", 3, 10],
+    ["c", 5, 20],
+  ];
+  const topsites = [
+    { guid: "g1" },
+    { guid: "a" },
+    { guid: "b" },
+    { guid: "c" },
+  ];
+  stub.resolves(clicked);
+  const cfg = {
+    ctr2_empirical_priors: true,
+    ctr2_decay: 0.1,
+    ctr2_positive_prior: 1,
+    ctr2_negative_prior: 9,
+    ctr2_prior_full_clicks: 9,
+  };
+
+  const out = await Ranker.computeCtr2(topsites, "t", "p", cfg);
+  Assert.less(
+    Math.abs(out.g1 - 0.25),
+    1e-12,
+    "At full_clicks the prior mean is the median ctr"
+  );
+  Assert.equal(stub.callCount, 1, "One query feeds priors and counts");
+  Assert.equal(stub.firstCall.args[1].params.decay, 0.1, "Passes decay");
+
+  stub.resolves([...clicked, ["g1", 0, 10]]);
+  const half = await Ranker.computeCtr2(
+    [...topsites, { guid: "g2" }],
+    "t",
+    "p",
+    { ...cfg, ctr2_prior_full_clicks: 18 }
+  );
+  // w = 9 / 18: mean 0.5 * 0.25 + 0.5 * 0.1, strength 10
+  Assert.less(
+    Math.abs(half.g2 - 0.175),
+    1e-12,
+    "Blends the prior means equally at half of full_clicks"
+  );
+  Assert.less(
+    Math.abs(half.g1 - 1.75 / (10 + 10)),
+    1e-12,
+    "Unclicked candidates don't count toward the prior"
+  );
+
+  stub.resolves([]);
+  const empty = await Ranker.computeCtr2([{ guid: "g1" }], "t", "p", cfg);
+  Assert.less(
+    Math.abs(empty.g1 - 0.1),
+    1e-12,
+    "No clicked candidates keeps the configured priors"
+  );
+  sandbox.restore();
+});
+
+add_task(async function test_computeCtr2_cold_start_blend() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  const stub = sandbox.stub(
+    NewTabUtils.activityStreamProvider,
+    "executePlacesQuery"
+  );
+  stub.resolves([["a", 1, 1]]);
+
+  const { g1: unseen } = await Ranker.computeCtr2(
+    [{ guid: "g1" }, { guid: "a" }],
+    "t",
+    "p",
+    {
+      ctr2_empirical_priors: true,
+      ctr2_positive_prior: 1,
+      ctr2_negative_prior: 999,
+      ctr2_prior_full_clicks: 10,
+    }
+  );
+  // One click on one impression: w = 0.1, mean 0.1 * 1 + 0.9 * 0.001
+  Assert.less(
+    Math.abs(unseen - 0.1009),
+    1e-12,
+    "A single click only moves the prior a little toward the empirical ctr"
+  );
+  sandbox.restore();
+});
+
+add_task(async function test_computeCtr2_floor_and_fallback() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  const stub = sandbox.stub(
+    NewTabUtils.activityStreamProvider,
+    "executePlacesQuery"
+  );
+  const cfg = {
+    ctr2_empirical_priors: true,
+    ctr2_positive_prior: 1,
+    ctr2_negative_prior: 9,
+  };
+
+  stub.resolves([
+    ["a", 0, 0],
+    ["b", 0, 0],
+  ]);
+  const { g1: underflow } = await Ranker.computeCtr2(
+    [{ guid: "g1" }],
+    "t",
+    "p",
+    cfg
+  );
+  Assert.less(
+    Math.abs(underflow - 0.1),
+    1e-12,
+    "Underflowed counts fall back to configured priors"
+  );
+
+  stub.resolves([["a", 1, 0]]);
+  const { g1: noImps } = await Ranker.computeCtr2(
+    [{ guid: "g1" }],
+    "t",
+    "p",
+    cfg
+  );
+  Assert.less(
+    Math.abs(noImps - 0.1),
+    1e-12,
+    "Clicks without impressions fall back to configured priors"
+  );
+
+  stub.resolves([]);
+  const floored = await Ranker.computeCtr2([{ guid: "g1" }], "t", "p", {
+    ctr2_positive_prior: 0,
+    ctr2_negative_prior: -5,
+  });
+  Assert.ok(Number.isFinite(floored.g1), "Floored priors stay finite");
+  Assert.less(Math.abs(floored.g1 - 0.5), 1e-12, "Both priors are floored");
+  sandbox.restore();
+});
+
+add_task(async function test_computeCtr2_decay_sql() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  await PlacesUtils.history.clear();
+  await PlacesTestUtils.addVisits("https://decay.example.com/");
+  const place = await PlacesUtils.history.fetch("https://decay.example.com/");
+
+  const nowS = Math.floor(Date.now() / 1000);
+  const day = 86400;
+  await PlacesUtils.withConnectionWrapper("test_computeCtr2", async db => {
+    for (const ts of [nowS, nowS - 14 * day, nowS - 70 * day]) {
+      await db.execute(
+        `INSERT INTO moz_newtab_shortcuts_interaction
+           (place_id, event_type, timestamp_s, pinned, tile_position)
+         SELECT id, 1, :ts, 0, 0 FROM moz_places WHERE guid = :guid`,
+        { ts, guid: place.guid }
+      );
+    }
+  });
+
+  const run = decay =>
+    Ranker.computeCtr2(
+      [{ guid: place.guid }],
+      "moz_newtab_shortcuts_interaction",
+      "moz_places",
+      { ctr2_decay: decay, ctr2_positive_prior: 0, ctr2_negative_prior: 1 }
+    );
+  // Floored alpha is 1e-3, no impressions: ctr2 = (clicks + 1e-3) / 1.001
+  const ctrFor = clicks => (clicks + 1e-3) / 1.001;
+
+  const { [place.guid]: decayed } = await run(0.05);
+  Assert.less(
+    Math.abs(decayed - ctrFor(1 + Math.exp(-0.7))),
+    1e-4,
+    "Clicks decay per day and events past the lookback are excluded"
+  );
+
+  const { [place.guid]: undecayed } = await run(0);
+  Assert.less(
+    Math.abs(undecayed - ctrFor(2)),
+    1e-4,
+    "Zero decay counts each recent click once"
+  );
+
+  await PlacesUtils.history.clear();
+});
+
+// ---------------------------------------------------------------------------
+// Position features (pos_0 … pos_8, pos_gt8): training-only one-hot terms whose
+// value comes from the interaction log, not from score_map.
+// ---------------------------------------------------------------------------
+
+const POS_FEATURES = [
+  "pos_0",
+  "pos_1",
+  "pos_2",
+  "pos_3",
+  "pos_4",
+  "pos_5",
+  "pos_6",
+  "pos_7",
+  "pos_8",
+  "pos_gt8",
+];
+// Setup (a) initial position weights, percent units.
+const POS_WEIGHT_PREFS = {
+  pos_0_weight: -235,
+  pos_1_weight: -254,
+  pos_2_weight: -263,
+  pos_3_weight: -253,
+  pos_4_weight: -277,
+  pos_5_weight: -302,
+  pos_6_weight: -329,
+  pos_7_weight: -357,
+  pos_8_weight: -385,
+  pos_gt8_weight: -442,
+};
+const sigmoid = x => 1 / (1 + Math.exp(-x));
+const assertAllFinite = (obj, what) => {
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    Assert.ok(Number.isFinite(v), `${what}.${k} is finite (got ${v})`);
+  }
+};
+
+add_task(function test_updateWeights_positions_match_totals_when_zero() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const scores = {
+    g1: { training: 0.5, a: 1, b: -0.5 },
+    g2: { training: -1, a: -0.2, b: 2 },
+  };
+  const data = {
+    g1: {
+      clicks: 2,
+      impressions: 5,
+      positions: {
+        pos_0: { clicks: 2, impressions: 3 },
+        pos_gt8: { clicks: 0, impressions: 2 },
+      },
+    },
+    g2: {
+      clicks: 0,
+      impressions: 4,
+      positions: { pos_3: { clicks: 0, impressions: 4 } },
+    },
+  };
+  const base = { a: 0.3, b: -0.7 };
+  const common = { data, scores, eta: 0.5, click_bonus: 2 };
+
+  const totals = Worker.updateWeights(
+    { ...common, features: ["a", "b"], weights: { ...base } },
+    false
+  );
+  const zeros = Object.fromEntries(POS_FEATURES.map(k => [k, 0]));
+  const withPos = Worker.updateWeights(
+    {
+      ...common,
+      features: ["a", "b", ...POS_FEATURES],
+      position_features: POS_FEATURES,
+      weights: { ...base, ...zeros },
+    },
+    false
+  );
+  for (const f of ["a", "b"]) {
+    Assert.less(
+      Math.abs(withPos[f] - totals[f]),
+      1e-12,
+      `${f}: per-position rows with zero position weights match the totals path`
+    );
+  }
+});
+
+add_task(function test_updateWeights_position_onehot_gradient() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const eta = 0.1;
+  const click_bonus = 2;
+  const weights = { a: 0.5, pos_0: 0, pos_3: -2, pos_gt8: -4 };
+  const updated = Worker.updateWeights(
+    {
+      data: {
+        g: {
+          clicks: 1,
+          impressions: 2,
+          positions: { pos_3: { clicks: 1, impressions: 2 } },
+        },
+      },
+      scores: { g: { training: 1, a: 2 } },
+      features: ["a", "pos_0", "pos_3", "pos_gt8"],
+      position_features: ["pos_0", "pos_3", "pos_gt8"],
+      weights: { ...weights },
+      eta,
+      click_bonus,
+    },
+    false
+  );
+  // z includes the bucket's weight; the bucket's feature value is 1.
+  const p = sigmoid(1 + -2);
+  // 1 click (weighted by click_bonus) and 2 impressions.
+  const factor = click_bonus * (p - 1) + 2 * p;
+  const scale = eta / (click_bonus + 2);
+  Assert.less(
+    Math.abs(updated.pos_3 - (-2 - scale * factor)),
+    1e-12,
+    "the event's bucket moves by -eta/total * factor"
+  );
+  Assert.less(
+    Math.abs(updated.a - (0.5 - scale * factor * 2)),
+    1e-12,
+    "content features use the logit that includes the position term"
+  );
+  Assert.equal(updated.pos_0, 0, "buckets without events do not move");
+  Assert.equal(updated.pos_gt8, -4, "buckets without events do not move");
+});
+
+add_task(function test_updateWeights_position_direction() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const run = counts =>
+    Worker.updateWeights(
+      {
+        data: { g: { ...counts, positions: { pos_5: counts } } },
+        scores: { g: { training: 0 } },
+        features: ["pos_5"],
+        position_features: ["pos_5"],
+        weights: { pos_5: -3 },
+        eta: 0.1,
+        click_bonus: 2,
+      },
+      false
+    );
+  Assert.greater(
+    run({ clicks: 1, impressions: 0 }).pos_5,
+    -3,
+    "a click raises its bucket's weight"
+  );
+  Assert.less(
+    run({ clicks: 0, impressions: 1 }).pos_5,
+    -3,
+    "an impression without a click lowers its bucket's weight"
+  );
+});
+
+add_task(function test_updateWeights_positions_never_produce_nan() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const run = ({ data, scores, weights, features, position_features }) =>
+    Worker.updateWeights(
+      {
+        data,
+        scores: scores ?? { g: { training: 0.2, a: 1 } },
+        features: features ?? ["a", "pos_1"],
+        position_features: position_features ?? ["pos_1"],
+        weights,
+        eta: 0.1,
+        click_bonus: 2,
+      },
+      false
+    );
+
+  // Cases for a listed feature with no weight entry and a NaN cached training
+  // score are tracked separately (SMART_SHORTCUTS_BUGS.md #1).
+  let out = run({
+    data: {
+      g: {
+        clicks: 0,
+        impressions: 1,
+        positions: { pos_7: { clicks: 0, impressions: 1 } },
+      },
+    },
+    weights: { a: 0, pos_1: -2 },
+  });
+  assertAllFinite(out, "bucket not in position_features");
+  Assert.ok(!Object.hasOwn(out, "pos_7"), "an unlisted bucket gets no weight");
+  Assert.equal(out.pos_1, -2, "an unlisted bucket does not move other buckets");
+
+  out = run({
+    data: {
+      g: {
+        clicks: undefined,
+        impressions: "3",
+        positions: {
+          pos_1: { clicks: null, impressions: "3" },
+        },
+      },
+    },
+    weights: { a: 0, pos_1: -2 },
+  });
+  assertAllFinite(out, "non-numeric counts");
+
+  const weights = { a: 0.4, pos_1: -2 };
+  for (const [scores, what] of [
+    [{}, "guid without cached scores"],
+    [{ g: { training: undefined, a: 1 } }, "missing cached training score"],
+  ]) {
+    out = run({
+      data: {
+        g: {
+          clicks: 1,
+          impressions: 1,
+          positions: { pos_1: { clicks: 1, impressions: 1 } },
+        },
+      },
+      scores,
+      weights: { ...weights },
+    });
+    Assert.deepEqual(out, weights, `${what} is skipped, weights unchanged`);
+  }
+
+  out = run({
+    data: { g: { clicks: 1, impressions: 1, positions: {} } },
+    weights: { ...weights },
+  });
+  Assert.deepEqual(out, weights, "empty positions map is a no-op");
+});
+
+// updateWeights normally learns from one row per (guid, position bucket), taken
+// from data[guid].positions. If position features are on but a guid has no
+// `positions` map (the old { clicks, impressions } shape), it falls back to one
+// row per guid built from the totals. That row has no position term: z is just
+// the cached training score, content weights learn as before, and position
+// weights get no gradient. getLatestInteractions always builds `positions`, so
+// this path only serves callers (e.g. test stubs) that pass the old shape.
+add_task(function test_updateWeights_positions_fall_back_to_totals() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const common = {
+    data: { g: { clicks: 1, impressions: 3 } }, // old shape, no positions
+    scores: { g: { training: 0.3, a: 1 } },
+    eta: 0.2,
+    click_bonus: 2,
+  };
+  const totals = Worker.updateWeights(
+    { ...common, features: ["a"], weights: { a: 1 } },
+    false
+  );
+  const withPos = Worker.updateWeights(
+    {
+      ...common,
+      features: ["a", "pos_0"],
+      position_features: ["pos_0"],
+      weights: { a: 1, pos_0: -2 },
+    },
+    false
+  );
+  Assert.equal(withPos.a, totals.a, "data without positions uses the totals");
+  Assert.equal(withPos.pos_0, -2, "no position data, no position update");
+});
+
+add_task(function test_updateWeights_joint_clamp_includes_positions() {
+  const Worker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcutsWorkerClass.mjs"
+  );
+  const out = Worker.updateWeights({
+    data: {},
+    scores: {},
+    features: ["a", "pos_0"],
+    position_features: ["pos_0"],
+    weights: { a: 80, pos_0: -80, ignored: 500 },
+    eta: 0,
+  });
+  const scale = 100 / Math.hypot(80, 80);
+  Assert.less(Math.abs(out.a - 80 * scale), 1e-9, "content weight is scaled");
+  Assert.less(
+    Math.abs(out.pos_0 + 80 * scale),
+    1e-9,
+    "position weight is scaled by the same factor"
+  );
+  Assert.equal(out.ignored, 500, "features outside the lists are untouched");
+});
+
+add_task(
+  async function test_getLatestInteractions_buckets_positions_database() {
+    const Ranker = ChromeUtils.importESModule(
+      "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+    );
+    await PlacesUtils.history.clear();
+    await PlacesTestUtils.addVisits("https://positions.example.com/");
+    const place = await PlacesUtils.history.fetch(
+      "https://positions.example.com/"
+    );
+    const placeId = await PlacesTestUtils.getDatabaseValue("moz_places", "id", {
+      guid: place.guid,
+    });
+
+    const now_s = Math.floor(Date.now() / 1000);
+    await PlacesUtils.withConnectionWrapper("test", async db => {
+      for (const [event_type, tile_position, age_s] of [
+        [0, 0, 60],
+        [1, 0, 60],
+        [0, 3, 60],
+        [0, 8, 60],
+        [0, 9, 60],
+        [1, 15, 60],
+        [0, 15, 60],
+        [0, 2, 3 * 24 * 60 * 60], // outside the 24h window
+      ]) {
+        await db.execute(
+          `INSERT INTO moz_newtab_shortcuts_interaction
+           (place_id, event_type, timestamp_s, pinned, tile_position)
+         VALUES (:placeId, :event_type, :timestamp_s, 0, :tile_position)`,
+          { placeId, event_type, tile_position, timestamp_s: now_s - age_s }
+        );
+      }
+    });
+
+    const provider = new Ranker.RankShortcutsProvider();
+    const cache = { time_last_update: 0 };
+    const out = await provider.getLatestInteractions(
+      cache,
+      "moz_newtab_shortcuts_interaction"
+    );
+
+    Assert.deepEqual(
+      out[place.guid].positions,
+      {
+        pos_0: { clicks: 1, impressions: 1 },
+        pos_3: { clicks: 0, impressions: 1 },
+        pos_8: { clicks: 0, impressions: 1 },
+        pos_gt8: { clicks: 1, impressions: 2 },
+      },
+      "positions 9 and 15 merge into pos_gt8; old events are excluded"
+    );
+    Assert.equal(out[place.guid].clicks, 2, "click total sums the buckets");
+    Assert.equal(
+      out[place.guid].impressions,
+      5,
+      "impression total sums buckets"
+    );
+    Assert.greaterOrEqual(
+      cache.time_last_update,
+      now_s,
+      "update time advances"
+    );
+
+    await PlacesUtils.history.clear();
+  }
+);
+
+add_task(async function test_getLatestInteractions_named_columns_sanitized() {
+  const Ranker = ChromeUtils.importESModule(
+    "resource://newtab/lib/SmartShortcutsRanker/RankShortcuts.mjs"
+  );
+  const { NewTabUtils } = ChromeUtils.importESModule(
+    "resource://gre/modules/NewTabUtils.sys.mjs"
+  );
+  const sandbox = sinon.createSandbox();
+  try {
+    const stub = sandbox
+      .stub(NewTabUtils.activityStreamProvider, "executePlacesQuery")
+      .resolves([
+        { guid: "g", position: null, clicks: "2", impressions: undefined },
+        { guid: "g", position: "abc", clicks: NaN, impressions: 1 },
+        { guid: null, position: 1, clicks: 5, impressions: 5 },
+        { guid: "h", position: -1, clicks: 0, impressions: 1 },
+      ]);
+    const provider = new Ranker.RankShortcutsProvider();
+    const out = await provider.getLatestInteractions(
+      { time_last_update: 0 },
+      "moz_newtab_shortcuts_interaction"
+    );
+
+    Assert.deepEqual(
+      stub.firstCall.args[1]?.columns,
+      ["guid", "position", "clicks", "impressions"],
+      "rows are requested as objects keyed by column name"
+    );
+    Assert.deepEqual(Object.keys(out).sort(), ["g", "h"], "rows need a guid");
+    for (const [guid, entry] of Object.entries(out)) {
+      Assert.ok(Number.isFinite(entry.clicks), `${guid} clicks finite`);
+      Assert.ok(Number.isFinite(entry.impressions), `${guid} imps finite`);
+      for (const [pkey, bucket] of Object.entries(entry.positions)) {
+        assertAllFinite(bucket, `${guid}.positions.${pkey}`);
+      }
+    }
+    Assert.deepEqual(
+      out.g,
+      {
+        clicks: 2,
+        impressions: 1,
+        positions: { pos_0: { clicks: 2, impressions: 1 } },
+      },
+      "missing or non-numeric values become 0; bad positions land in pos_0"
+    );
+    // Negative positions shouldn't occur; only check they are still counted.
+    Assert.equal(out.h.impressions, 1, "a negative position is still counted");
+  } finally {
+    sandbox.restore();
+  }
+});
+
+const positionConfig = (extra = {}) => ({
+  telem: true,
+  eta: 1000,
+  training_features: ["rece", "freq", ...POS_FEATURES],
+  ranking_features: ["rece", "freq"],
+  reporting_features: ["rece", "freq", ...POS_FEATURES, "training", "ranking"],
+  rece_weight: 100,
+  freq_weight: 50,
+  ...POS_WEIGHT_PREFS,
+  ...extra,
+});
+const positionInteractions = {
+  a: {
+    clicks: 1,
+    impressions: 2,
+    positions: {
+      pos_0: { clicks: 1, impressions: 1 },
+      pos_gt8: { clicks: 0, impressions: 1 },
+    },
+  },
+  b: {
+    clicks: 0,
+    impressions: 3,
+    positions: { pos_1: { clicks: 0, impressions: 3 } },
+  },
+};
+const positionScoreMap = {
+  a: { training: 2, rece: 1, freq: 0 },
+  b: { training: -1, rece: 0, freq: 1 },
+};
+
+add_task(async function test_rankTopSites_position_features_plumbing() {
+  await withLocalRanking(
+    {
+      cache: { score_map: positionScoreMap },
+      interactions: positionInteractions,
+    },
+    async ({ rank, workerInputs }) => {
+      const { sites, snapshot } = await rank(positionConfig());
+
+      Assert.deepEqual(
+        workerInputs.updateWeights.position_features,
+        POS_FEATURES,
+        "every position feature reaches updateWeights"
+      );
+      Assert.deepEqual(
+        workerInputs.weightedSampleTopSites.ranking_features,
+        ["rece", "freq"],
+        "position features stay out of ranking"
+      );
+
+      const w = snapshot.weights;
+      assertAllFinite(w, "weights");
+      Assert.greater(w.pos_0, -2.35, "clicked bucket moves up");
+      Assert.less(w.pos_1, -2.54, "impression-only bucket moves down");
+      Assert.less(w.pos_gt8, -4.42, "impression-only bucket moves down");
+      Assert.equal(w.pos_2, -2.63, "bucket without events keeps its weight");
+
+      for (const g of ["a", "b"]) {
+        const s = snapshot.score_map[g];
+        assertAllFinite(s, `score_map.${g}`);
+        for (const k of POS_FEATURES) {
+          Assert.strictEqual(s[k], 0, `${g}.${k} score is 0`);
+        }
+        Assert.equal(s.training, s.ranking, `${g}: no position in scores`);
+      }
+
+      for (const site of sites) {
+        for (const k of POS_FEATURES) {
+          Assert.strictEqual(site.scores[k], 0, `${site.guid} reports ${k}=0`);
+        }
+        Assert.lessOrEqual(
+          JSON.stringify(site.scores).length,
+          500,
+          "smart_scores fits Glean's 500-byte extra limit"
+        );
+        Assert.lessOrEqual(
+          JSON.stringify(site.weights).length,
+          500,
+          "smart_weights fits Glean's 500-byte extra limit"
+        );
+      }
+    }
+  );
+});
+
+add_task(async function test_rankTopSites_position_features_keep_fetches() {
+  const capture = async config => {
+    let captured;
+    await withLocalRanking(
+      { cache: { score_map: positionScoreMap } },
+      async ({ rank, workerInputs, bookmarkQueries }) => {
+        await rank({
+          ...config,
+          training_features: [...config.training_features, "bmark"],
+        });
+        const input = workerInputs.weightedSampleTopSites;
+        captured = {
+          inputKeys: Object.keys(input).sort(),
+          features: input.features
+            .filter(f => !POS_FEATURES.includes(f))
+            .sort(),
+          bookmarkQueries: bookmarkQueries(),
+        };
+      }
+    );
+    return captured;
+  };
+  const withPos = await capture(positionConfig());
+  const withoutPos = await capture(
+    positionConfig({
+      training_features: ["rece", "freq"],
+      reporting_features: ["rece", "freq", "training", "ranking"],
+    })
+  );
+  Assert.deepEqual(
+    withPos,
+    withoutPos,
+    "adding position features neither adds nor removes feature fetches"
+  );
+});
+
+add_task(async function test_rankTopSites_position_in_ranking_is_inert() {
+  const ranked = async config => {
+    let out;
+    await withLocalRanking(
+      { cache: { score_map: positionScoreMap } },
+      async ({ rank }) => {
+        const { sites, snapshot } = await rank(config);
+        out = {
+          order: sites.map(s => s.guid),
+          ranking: Object.fromEntries(
+            Object.entries(snapshot.score_map).map(([g, s]) => [g, s.ranking])
+          ),
+        };
+      }
+    );
+    return out;
+  };
+  Assert.deepEqual(
+    await ranked(
+      positionConfig({ ranking_features: ["rece", "freq", ...POS_FEATURES] })
+    ),
+    await ranked(positionConfig()),
+    "position features listed for ranking by mistake do not change ranking"
+  );
+});
+
+add_task(async function test_rankTopSites_position_weights_migration() {
+  const learned = { rece: 3, freq: 1.5 };
+  const init = { rece: 1, freq: 0.5 };
+  const posInit = Object.fromEntries(
+    POS_FEATURES.map(k => [k, POS_WEIGHT_PREFS[`${k}_weight`] / 100])
+  );
+
+  // Adding position features keeps learned weights and adds the new keys.
+  await withLocalRanking(
+    { cache: { weights: learned, init_weights: init } },
+    async ({ rank, workerInputs }) => {
+      // pos_3_weight left out on purpose: a missing weight defaults to 0.
+      const config = positionConfig();
+      delete config.pos_3_weight;
+      const { snapshot } = await rank(config);
+      Assert.deepEqual(
+        workerInputs.updateWeights.weights,
+        { ...learned, ...posInit, pos_3: 0 },
+        "learned weights are kept; position weights start at config values, missing ones at 0"
+      );
+      Assert.deepEqual(
+        snapshot.init_weights,
+        { ...init, ...posInit, pos_3: 0 },
+        "position initial weights are recorded"
+      );
+    }
+  );
+
+  // Changing one position initial weight resets every weight (accepted).
+  await withLocalRanking(
+    {
+      cache: {
+        weights: { ...learned, ...posInit },
+        init_weights: { ...init, ...posInit },
+      },
+    },
+    async ({ rank, workerInputs }) => {
+      await rank(positionConfig({ pos_0_weight: -200 }));
+      Assert.deepEqual(
+        workerInputs.updateWeights.weights,
+        { ...init, ...posInit, pos_0: -2 },
+        "a changed position initial weight resets all weights"
+      );
+    }
+  );
+
+  // Removing position features keeps them cached but unused, no reset.
+  await withLocalRanking(
+    {
+      cache: {
+        weights: { ...learned, ...posInit },
+        init_weights: { ...init, ...posInit },
+      },
+    },
+    async ({ rank, workerInputs }) => {
+      await rank(
+        positionConfig({
+          training_features: ["rece", "freq"],
+          reporting_features: ["rece", "freq", "training", "ranking"],
+        })
+      );
+      Assert.deepEqual(
+        workerInputs.updateWeights.weights,
+        { ...learned, ...posInit },
+        "removing position features does not reset learned weights"
+      );
+      Assert.deepEqual(
+        workerInputs.updateWeights.features,
+        ["rece", "freq"],
+        "removed position features are not trained"
+      );
+    }
+  );
+
+  // A cached position weight of null (NaN after a JSON round trip) resets.
+  await withLocalRanking(
+    {
+      cache: {
+        weights: { ...learned, ...posInit, pos_4: null },
+        init_weights: { ...init, ...posInit },
+      },
+    },
+    async ({ rank, workerInputs }) => {
+      await rank(positionConfig());
+      Assert.deepEqual(
+        workerInputs.updateWeights.weights,
+        { ...init, ...posInit },
+        "a non-finite cached position weight resets all weights"
+      );
+    }
+  );
+});
+
+add_task(async function test_rankTopSites_low_engagement_freezes_positions() {
+  await withLocalRanking(
+    {
+      cache: { score_map: positionScoreMap },
+      interactions: positionInteractions,
+    },
+    async ({ rank, workerInputs }) => {
+      const { snapshot } = await rank(
+        positionConfig({ min_exp_clicks: 10, min_exp_impressions: 1000 })
+      );
+      Assert.equal(workerInputs.updateWeights.eta, 0, "gating zeroes eta");
+      for (const k of POS_FEATURES) {
+        Assert.equal(
+          snapshot.weights[k],
+          POS_WEIGHT_PREFS[`${k}_weight`] / 100,
+          `${k} is frozen at its initial weight`
+        );
+      }
+    }
+  );
 });

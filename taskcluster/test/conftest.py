@@ -78,7 +78,7 @@ def tgg(request, create_tgg):
 def tgg_new_config(request, create_tgg):
     if not hasattr(request.module, "PARAMS_NEW_CONFIG"):
         pytest.fail(
-            "'tgg_new_config' fixture requires a module-level 'PARAMS' variable"
+            "'tgg_new_config' fixture requires a module-level 'PARAMS_NEW_CONFIG' variable"
         )
 
     tgg = create_tgg(overrides=request.module.PARAMS_NEW_CONFIG)
@@ -106,7 +106,7 @@ def full_task_graph_new_config(tgg_new_config):
 
 
 @pytest.fixture(scope="module")
-def optimized_task_graph_new_config(full_task_graph, tgg_new_config):
+def optimized_task_graph_new_config(tgg_new_config):
     return tgg_new_config.optimized_task_graph
 
 
@@ -125,8 +125,9 @@ def print_dependents():
             print(f"Dependent graph for {label}:")
 
         dependents = set()
+        task_id = next(t.task_id for t in graph.tasks.values() if t.label == label)
         for task in graph.tasks.values():
-            if label in task.dependencies.values():
+            if task_id in task.dependencies.values():
                 dependents.add(task.label)
 
         print(f"{indent}{label}")

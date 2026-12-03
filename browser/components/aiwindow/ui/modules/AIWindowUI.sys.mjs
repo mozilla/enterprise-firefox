@@ -8,12 +8,16 @@ import {
   AIWINDOW_URL,
   AIWindow,
 } from "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs";
+import { getSmartPageName } from "chrome://browser/content/aiwindow/modules/TrustedInternalURLs.mjs";
+import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
-const lazy = {};
-
-ChromeUtils.defineESModuleGetters(lazy, {
+const lazy = XPCOMUtils.declareLazy({
+  AITabStore:
+    "moz-src:///browser/components/aiwindow/ui/modules/AITabStore.sys.mjs",
   AIWindowToolbarButtons:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindowToolbarButtons.sys.mjs",
+  getAITabPageType:
+    "moz-src:///browser/components/aiwindow/ui/modules/AITabPageTypes.sys.mjs",
   MonitorPanel:
     "moz-src:///browser/components/aiwindow/ui/modules/MonitorPanel.sys.mjs",
   URILoadingHelper: "resource:///modules/URILoadingHelper.sys.mjs",
@@ -22,9 +26,25 @@ ChromeUtils.defineESModuleGetters(lazy, {
 const gFadingWindows = new WeakSet();
 const gSidebarAnimations = new WeakMap();
 const gSidebarWidthHandlers = new WeakMap();
+const gSmartPageTypeRequests = new WeakMap();
+
+/**
+ * @param {string} url
+ * @returns {Promise<?AITabPageTypeDescriptor>} The type of the stored Smart
+ *   Page at url, or null when url is not a stored Smart Page.
+ */
+async function getSmartPageType(url) {
+  const slug = getSmartPageName(URL.parse(url));
+  if (!slug) {
+    return null;
+  }
+  const page = await lazy.AITabStore.getBySlug(slug);
+  return page ? lazy.getAITabPageType(page.pageType) : null;
+}
 
 /**
  * @typedef {import("../components/ai-window/ai-window.mjs").SmartbarInputState} SmartbarInputState
+ * @typedef {import("./AITabPageTypes.sys.mjs").AITabPageTypeDescriptor} AITabPageTypeDescriptor
  */
 
 export const AIWindowUI = {
@@ -614,6 +634,32 @@ export const AIWindowUI = {
     }
 
     aiWindowEl.updateInput(state);
+    this._updateSmartPageType(win, aiWindowEl);
+  },
+
+  /**
+   * Looks up the type of the Smart Page in the selected tab and hands it to
+   * the sidebar ai-window. It is cleared first, so nothing that depends on the
+   * type shows until the lookup answers, and a lookup that a later tab switch
+   * or navigation has overtaken is dropped.
+   *
+   * @param {Window} win
+   * @param {Element} aiWindowEl - The sidebar ai-window.
+   */
+  async _updateSmartPageType(win, aiWindowEl) {
+    const url = win.gBrowser.selectedBrowser.currentURI.spec;
+    const requestId = (gSmartPageTypeRequests.get(aiWindowEl) ?? 0) + 1;
+    gSmartPageTypeRequests.set(aiWindowEl, requestId);
+    aiWindowEl.smartPageType = null;
+
+    try {
+      const pageType = await getSmartPageType(url);
+      if (gSmartPageTypeRequests.get(aiWindowEl) === requestId) {
+        aiWindowEl.smartPageType = pageType;
+      }
+    } catch (error) {
+      console.error("Could not look up the Smart Page type", error);
+    }
   },
 
   /**
@@ -662,8 +708,8 @@ export const AIWindowUI = {
   },
 
   /**
-   * Triggers updating the starter prompts on the active ai-window
-   * for the given chrome window. The target is resolved by mode:
+   * Triggers updating the starter prompts and resume cards on the active
+   * ai-window for the given chrome window. The target is resolved by mode:
    * sidebar uses the chrome window's sidebar ai-window, fullpage
    * uses the ai-window inside the owning tab's browser.
    *
@@ -672,13 +718,14 @@ export const AIWindowUI = {
    * @param {"sidebar"|"fullpage"} [mode="sidebar"]
    * @param {MozTabbrowserTab|null} [tab=null] Owner tab for fullpage mode
    */
-  updateStarterPrompts(win, clear = true, mode = "sidebar", tab = null) {
+  updateNewChatContent(win, clear = true, mode = "sidebar", tab = null) {
     const aiWindow = this._getActiveAiWindow(win, mode, tab);
     if (!aiWindow) {
       return;
     }
 
     aiWindow.loadStarterPrompts(clear, win.gBrowser.selectedTab);
+    aiWindow.loadResumeCards(win.gBrowser.selectedTab);
   },
 
   /**

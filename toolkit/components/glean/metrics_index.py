@@ -86,7 +86,6 @@ gecko_metrics = [
     "toolkit/components/mediasniffer/metrics.yaml",
     "toolkit/components/messaging-system/metrics.yaml",
     "toolkit/components/ml/metrics.yaml",
-    "toolkit/components/normandy/metrics.yaml",
     "toolkit/components/pageextractor/metrics.yaml",
     "toolkit/components/passwordmgr/metrics.yaml",
     "toolkit/components/pdfjs/metrics.yaml",
@@ -194,7 +193,6 @@ background_tasks_metrics = [
 # Order is lexicographical, enforced by t/c/glean/tests/pytest/test_yaml_indices.py
 firefox_enterprise_metrics = [
     "browser/components/downloads/enterprise_metrics.yaml",
-    "browser/components/enterprise/enterprise_metrics.yaml",
     "browser/components/enterprisepolicies/enterprise_metrics.yaml",
     "toolkit/components/contentanalysis/enterprise_metrics.yaml",
     "toolkit/components/ipprotection/enterprise_metrics.yaml",

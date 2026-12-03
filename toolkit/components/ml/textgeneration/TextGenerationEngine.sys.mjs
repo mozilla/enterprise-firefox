@@ -12,6 +12,7 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 /**
  * @typedef {import("chrome://global/content/ml/EngineProcess.sys.mjs").PipelineOptions} PipelineOptions
  * @typedef {import("chrome://global/content/ml/Utils.sys.mjs").ProgressAndStatusCallbackParams} ProgressAndStatusCallbackParams
+ * @typedef {import("chrome://global/content/ml/MLTelemetry.sys.mjs").FailedStep} FailedStep
  * @typedef {(data: ProgressAndStatusCallbackParams) => void} NotificationsCallback
  * @typedef {{ name: string, when: number }} RunTimestamp
  */
@@ -44,10 +45,25 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
  */
 
 /**
+ * @typedef {object} ChatCompletionRequest
+ * @property {Array<{ role: string, content: unknown, tool_calls?: unknown[] }>} args
+ * @property {Record<string, any>} [inferenceParams]
+ *   Supports temperature, top_p, max_completion_tokens and max_tokens.
+ *   Without a token limit, generation stops after DEFAULT_MAX_TOKENS.
+ *   temperature and top_p override the supplied sampler chain.
+ *   response_format is ignored.
+ * @property {unknown[]} [tools]
+ * @property {string} [token]
+ * @property {string} [chatId]
+ * @property {object} [streamOptions]
+ */
+
+/**
  * @typedef {object} EngineRunResult
  * @property {true} done
  * @property {string} finalOutput
  * @property {true} ok
+ * @property {TextGenerationFinishReason} finishReason
  * @property {ReturnType<typeof toEngineMetrics>} metrics
  * @property {ReturnType<typeof toEngineResources>} resourcesBefore
  * @property {ReturnType<typeof toEngineResources>} resourcesAfter
@@ -55,6 +71,8 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
 const lazy = XPCOMUtils.declareLazy({
   LLAMA_CPP_VERSION:
+    "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
+  InferenceProcessCrash:
     "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
   MLEngineParent:
     "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
@@ -85,9 +103,7 @@ function toKVCacheDtype(dtype) {
 function toCreateOptions(options) {
   /** @type {TextGeneratorCreateOptions} */
   const createOptions = {
-    contextSize: options.numContext ?? undefined,
     batchSize: options.numBatch ?? undefined,
-    ubatchSize: options.numUbatch ?? undefined,
     flashAttn: options.flashAttn ?? undefined,
     featureId: options.featureId ?? "",
     placement: options.device ?? undefined,
@@ -138,6 +154,90 @@ function toGenerateRequest(request) {
       request.stopOnEndOfGenerationTokens;
   }
   return generateRequest;
+}
+
+const CHAT_COMPLETION_ROLES = new Set(["system", "user", "assistant"]);
+const DEFAULT_MAX_TOKENS = 2048;
+
+/**
+ * @param {{ temperature?: number, top_p?: number, samplers?: TextGenerationSampler[] }} inferenceParams
+ * @returns {TextGenerationSampler[]}
+ */
+function toSamplers({ temperature, top_p, samplers }) {
+  // An empty sampler chain selects greedy decoding.
+  if (temperature === 0) {
+    return [];
+  }
+  if (!samplers) {
+    /** @type {TextGenerationSampler[]} */
+    const chain = [];
+    if (top_p != null && top_p < 1) {
+      chain.push({ type: "top-p", topP: top_p });
+    }
+    chain.push({ type: "temperature", temp: temperature ?? 1 });
+    chain.push({ type: "dist" });
+    return chain;
+  }
+  const chain = samplers.map(sampler => ({ ...sampler }));
+  const set = (type, fields, before) => {
+    const step = chain.find(sampler => sampler.type === type);
+    if (step) {
+      Object.assign(step, fields);
+      return;
+    }
+    const index = chain.findIndex(sampler => sampler.type === before);
+    chain.splice(index < 0 ? chain.length : index, 0, { type, ...fields });
+  };
+  if (top_p != null) {
+    set("top-p", { topP: top_p }, "temperature");
+  }
+  if (temperature != null) {
+    set("temperature", { temp: temperature }, "dist");
+  }
+  return chain;
+}
+
+/**
+ * @param {ChatCompletionRequest} request
+ * @returns {TextGenerationRequest}
+ */
+function toGenerateRequestFromChatCompletion(request) {
+  if (request.tools?.length) {
+    throw new Error("TextGenerationEngine: tools are not supported");
+  }
+  const messages = request.args.map(message => {
+    if (message.tool_calls?.length) {
+      throw new Error("TextGenerationEngine: tool calls are not supported");
+    }
+    if (!CHAT_COMPLETION_ROLES.has(message.role)) {
+      throw new Error(
+        `TextGenerationEngine: unsupported message role "${message.role}"`
+      );
+    }
+    if (typeof message.content !== "string") {
+      throw new Error("TextGenerationEngine: message content must be a string");
+    }
+    return {
+      role: /** @type {TextGenerationRole} */ (message.role),
+      content: message.content,
+    };
+  });
+  const params = request.inferenceParams ?? {};
+  /** @type {TextGenerationRequest} */
+  const generateRequest = { messages, samplers: toSamplers(params) };
+  generateRequest.maxTokens =
+    params.max_completion_tokens ?? params.max_tokens ?? DEFAULT_MAX_TOKENS;
+  return generateRequest;
+}
+
+/**
+ * @param {LlamaRunRequest | ChatCompletionRequest} request
+ * @returns {TextGenerationRequest}
+ */
+function toAnyGenerateRequest(request) {
+  return "args" in request
+    ? toGenerateRequestFromChatCompletion(request)
+    : toGenerateRequest(request);
 }
 
 /**
@@ -201,28 +301,22 @@ class StreamStats {
   firstChunkAt = 0;
   lastChunkAt = 0;
   chunkCount = 0;
-  characterCount = 0;
   streaming = false;
 
   constructor() {
     this.beforeRun = ChromeUtils.now();
   }
 
-  /** @param {string} text */
-  onChunk(text) {
+  onChunk() {
     this.lastChunkAt = ChromeUtils.now();
     if (!this.firstChunkAt) {
       this.firstChunkAt = this.lastChunkAt;
     }
     this.chunkCount += 1;
-    this.characterCount += text.length;
   }
 
-  /** @param {EngineRunResult} result */
-  metrics(result) {
+  metrics() {
     return {
-      tokenCount: result.metrics.outputTokens,
-      characterCount: this.characterCount,
       timeToFirstChunk: this.firstChunkAt
         ? this.firstChunkAt - this.beforeRun
         : null,
@@ -241,6 +335,18 @@ export class TextGenerationEngine {
   pipelineOptions;
   /** @type {"uninitialized" | "ready" | "closed"} */
   engineStatus = "uninitialized";
+
+  get device() {
+    return this.#generator?.device ?? null;
+  }
+
+  get deviceKind() {
+    return this.#deviceKind;
+  }
+
+  get model() {
+    return this.pipelineOptions.modelId;
+  }
   /** @type {NotificationsCallback | null} */
   notificationsCallback = null;
   /** @type {InstanceType<typeof lazy.MLTelemetry>} */
@@ -253,6 +359,8 @@ export class TextGenerationEngine {
   /** @type {RunTimestamp[]} */
   #initTimestamps = [];
   #inFlight = false;
+  /** @type {FailedStep | null} */
+  #failedStep = null;
 
   /** @param {PipelineOptions} pipelineOptions */
   static shouldRoute(pipelineOptions) {
@@ -280,18 +388,24 @@ export class TextGenerationEngine {
     const { engineId } = engine;
     try {
       await engine.#initialize(abortSignal);
-      engine.telemetry.recordEngineCreationSuccessFlow({
+      engine.telemetry.recordEngineCreation({
         engineId,
+        modelId: pipelineOptions.modelId,
+        backend: pipelineOptions.backend,
+        purpose: lazy.MLTelemetry.enginePurpose(pipelineOptions),
         duration: ChromeUtils.now() - start,
         deviceKind: engine.#deviceKind,
       });
     } catch (error) {
-      engine.telemetry.recordEngineCreationFailure({
-        modelId: pipelineOptions.modelId,
-        featureId: pipelineOptions.featureId,
-        taskName: pipelineOptions.taskName,
+      engine.telemetry.recordEngineCreation({
         engineId,
+        modelId: pipelineOptions.modelId,
+        backend: pipelineOptions.backend,
+        purpose: lazy.MLTelemetry.enginePurpose(pipelineOptions),
+        duration: ChromeUtils.now() - start,
         error,
+        aborted: !!abortSignal?.aborted,
+        failedStep: engine.#failedStep,
       });
       throw error;
     }
@@ -343,18 +457,27 @@ export class TextGenerationEngine {
         featureId: options.featureId ?? options.engineId,
         sessionId,
       });
+    } catch (error) {
+      this.#failedStep = lazy.MLTelemetry.failedStep(error);
+      throw error;
     } finally {
       await hub.notifyModelDownloadComplete({
         engineId: options.engineId,
         model: options.modelId,
         revision: options.modelRevision,
         featureId: options.featureId ?? options.engineId,
+        purpose: options.purpose,
         sessionId,
       });
     }
 
     const createOptions = toCreateOptions(options);
-    this.#generator = await TextGenerator.create(modelBlob, createOptions);
+    try {
+      this.#generator = await TextGenerator.create(modelBlob, createOptions);
+    } catch (error) {
+      this.#failedStep = "model-load";
+      throw error;
+    }
     this.#deviceKind = this.#generator.deviceKind;
     this.pipelineOptions.backend = "llama.cpp";
     this.#initTimestamps.push({
@@ -375,25 +498,24 @@ export class TextGenerationEngine {
   }
 
   /**
-   * @param {LlamaRunRequest} request
+   * @param {LlamaRunRequest | ChatCompletionRequest} request
    * @param {(text: string) => void} [onDelta]
    * @returns {Promise<EngineRunResult>}
    */
   async #execute(request, onDelta) {
     const generator = this.#runnableGenerator();
+    const generateRequest = toAnyGenerateRequest(request);
     this.#inFlight = true;
     try {
       const runStart = ChromeUtils.now();
       generator.clear();
-      const result = await generator.generate(
-        toGenerateRequest(request),
-        onDelta
-      );
+      const result = await generator.generate(generateRequest, onDelta);
       const runEnd = ChromeUtils.now();
       return {
         done: true,
         finalOutput: result.content,
         ok: true,
+        finishReason: result.reason,
         metrics: toEngineMetrics(result, [
           ...this.#initTimestamps,
           { name: "runStart", when: runStart },
@@ -409,38 +531,90 @@ export class TextGenerationEngine {
 
   /**
    * @param {StreamStats} stats
-   * @param {EngineRunResult} result
+   * @param {{ purpose: string | null, flowId?: string | symbol }} who - The
+   *   purpose and flow of the run.
+   * @param {object} [ending]
+   * @param {EngineRunResult | null} [ending.result] - What the run returned.
+   * @param {unknown} [ending.error] - What the run threw.
+   * @param {boolean} [ending.aborted] - Whether the caller aborted the run.
    */
-  #recordRun(stats, result) {
-    this.telemetry.recordRunInferenceSuccessFlow(this.engineId, result.metrics);
+  #recordRun(
+    stats,
+    who,
+    { result = null, error = null, aborted = false } = {}
+  ) {
+    aborted ||=
+      result?.finishReason === "cancelled" ||
+      (error !== null && this.engineStatus === "closed");
+    // The generator rejects with an AbortError when its process dies.
+    if (!aborted && /** @type {any} */ (error)?.name === "AbortError") {
+      error = new lazy.InferenceProcessCrash(
+        /** @type {Error} */ (error).message
+      );
+    }
+    const streamed = stats.streaming && result ? stats.metrics() : null;
     this.telemetry.recordEngineRun({
       beforeRun: stats.beforeRun,
-      resourcesBefore: result.resourcesBefore,
-      resourcesAfter: result.resourcesAfter,
+      resourcesBefore: result?.resourcesBefore,
+      resourcesAfter: result?.resourcesAfter,
       engineId: this.engineId,
       modelId: this.pipelineOptions.modelId,
       backend: this.pipelineOptions.backend,
       backendSourceRevision: lazy.LLAMA_CPP_VERSION,
       deviceKind: this.#deviceKind,
-      ...(stats.streaming ? stats.metrics(result) : {}),
+      inputTokens: result?.metrics.inputTokens,
+      outputTokens: result?.metrics.outputTokens,
+      finishReason: result?.finishReason,
+      timeToFirstChunk: streamed ? streamed.timeToFirstChunk : null,
+      averageChunkTime: streamed ? streamed.averageChunkTime : null,
+      purpose: who.purpose,
+      flowId: who.flowId,
+      error,
+      aborted,
     });
   }
 
-  /** @param {LlamaRunRequest} request */
-  async run(request) {
+  /**
+   * @param {LlamaRunRequest | ChatCompletionRequest} request
+   * @param {object} [options]
+   * @param {AbortSignal} [options.signal] - Cancels the generation and rejects with its reason.
+   * @param {string} [options.purpose] - The purpose of the run.
+   * @param {string | symbol} [options.flowId] - The flow of the run.
+   *   MLTelemetry.NO_FLOW records none.
+   */
+  async run(request, { signal, purpose, flowId } = {}) {
+    signal?.throwIfAborted();
+    lazy.MLTelemetry.checkRunFlowId(flowId);
+    purpose ??= lazy.MLTelemetry.enginePurpose(this.pipelineOptions);
+    const who = { purpose, flowId };
     const stats = new StreamStats();
+    const cancel = () => this.cancel();
+    signal?.addEventListener("abort", cancel, { once: true });
+    let result;
     try {
-      const result = await this.#execute(request);
-      this.#recordRun(stats, result);
-      return result;
+      result = await this.#execute(request);
+      this.#recordRun(stats, who, { result, aborted: !!signal?.aborted });
     } catch (error) {
-      this.telemetry.recordRunInferenceFailure(error);
+      this.#recordRun(stats, who, { error, aborted: !!signal?.aborted });
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
+    signal?.throwIfAborted();
+    return result;
   }
 
-  /** @param {LlamaRunRequest} request */
-  async *runWithGenerator(request) {
+  /**
+   * @param {LlamaRunRequest | ChatCompletionRequest} request
+   * @param {object} [options]
+   * @param {string} [options.purpose] - The purpose of the run.
+   * @param {string | symbol} [options.flowId] - The flow of the run.
+   *   MLTelemetry.NO_FLOW records none.
+   */
+  async *runWithGenerator(request, { purpose, flowId } = {}) {
+    lazy.MLTelemetry.checkRunFlowId(flowId);
+    purpose ??= lazy.MLTelemetry.enginePurpose(this.pipelineOptions);
+    const who = { purpose, flowId };
     const stats = new StreamStats();
     stats.streaming = true;
     const queue = new ChunkQueue();
@@ -449,7 +623,7 @@ export class TextGenerationEngine {
     let settled = false;
     try {
       completion = this.#execute(request, text => {
-        stats.onChunk(text);
+        stats.onChunk();
         queue.push(text);
       });
       // Keeps the rejection handled; the await below rethrows it.
@@ -462,24 +636,21 @@ export class TextGenerationEngine {
       }
 
       const result = await completion;
+      this.#recordRun(stats, who, { result });
+      settled = true;
       // Link Preview keys its final flush on an empty terminal chunk.
       yield { text: "", tokens: [], isPrompt: false };
-
-      this.#recordRun(stats, result);
-      settled = true;
       return result;
     } catch (error) {
       settled = true;
-      this.telemetry.recordRunInferenceFailure(error);
+      this.#recordRun(stats, who, { error });
       throw error;
     } finally {
       // Breaking out of a `for await` loop returns this generator mid-decode.
       if (!settled) {
         this.cancel();
         const result = await completion?.catch(() => null);
-        if (result) {
-          this.#recordRun(stats, result);
-        }
+        this.#recordRun(stats, who, { result, aborted: true });
       }
     }
   }

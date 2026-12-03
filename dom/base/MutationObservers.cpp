@@ -11,6 +11,7 @@
 #include "mozilla/ErrorResult.h"
 #include "mozilla/EventListenerManager.h"
 #include "mozilla/PresShell.h"
+#include "mozilla/dom/AbstractRange.h"
 #include "mozilla/dom/Animation.h"
 #include "mozilla/dom/BindingUtils.h"
 #include "mozilla/dom/CustomElementRegistry.h"
@@ -42,6 +43,18 @@ using namespace mozilla::dom;
 
 #define NOTIFIER(func_, ...) \
   [&](nsIMutationObserver* aObserver) { aObserver->func_(__VA_ARGS__); }
+
+static void AssertNoObserverWants(
+    mozilla::SafeDoublyLinkedList<nsIMutationObserver>& aObservers,
+    uint32_t aCallback) {
+#ifdef DEBUG
+  for (auto iter = aObservers.begin(); iter != aObservers.end(); ++iter) {
+    MOZ_ASSERT(!iter->IsCallbackEnabled(aCallback),
+               "Observer enabled callbacks without "
+               "nsINode::AddMutationObserverCallbackBits()");
+  }
+#endif
+}
 
 template <typename NotifyObserver>
 static inline nsINode* ForEachAncestorObserver(nsINode* aNode,
@@ -83,10 +96,19 @@ static inline nsINode* ForEachAncestorObserver(nsINode* aNode,
         nsINode::NoteObserverChain(aNode, node);
       }
       memoize = false;
-      for (auto iter = observers->begin(); iter != observers->end(); ++iter) {
-        if (iter->IsCallbackEnabled(aCallback)) {
-          aFunc(&*iter);
+      if (node->MutationObserversMayWant(aCallback)) {
+        const uint32_t generation =
+            nsINode::MutationObserverCallbackBitsGeneration();
+        uint32_t enabledCallbacks = 0;
+        for (auto iter = observers->begin(); iter != observers->end(); ++iter) {
+          enabledCallbacks |= iter->EnabledCallbacks();
+          if (iter->IsCallbackEnabled(aCallback)) {
+            aFunc(&*iter);
+          }
         }
+        node->SetMutationObserverCallbackBits(enabledCallbacks, generation);
+      } else {
+        AssertNoObserverWants(*observers, aCallback);
       }
     }
     last = node;
@@ -200,6 +222,9 @@ void MutationObservers::NotifyContentAppended(nsIContent* aContainer,
                                               nsIContent* aFirstNewContent,
                                               const ContentAppendInfo& aInfo) {
   aContainer->OwnerDoc()->Changed();
+  if (aContainer->IsMaybeSelected()) {
+    AbstractRange::MarkInsertedContent(*aFirstNewContent, nullptr);
+  }
   Notify(aContainer, NOTIFIER(ContentAppended, aFirstNewContent, aInfo),
          nsIMutationObserver::kContentAppended);
 }
@@ -210,6 +235,9 @@ void MutationObservers::NotifyContentInserted(nsINode* aContainer,
   MOZ_ASSERT(aContainer->IsContent() || aContainer->IsDocument(),
              "container must be an nsIContent or an Document");
   aContainer->OwnerDoc()->Changed();
+  if (aContainer->IsMaybeSelected()) {
+    AbstractRange::MarkInsertedContent(*aChild, aChild->GetNextSibling());
+  }
   Notify(aContainer, NOTIFIER(ContentInserted, aChild, aInfo),
          nsIMutationObserver::kContentInserted);
 }
@@ -224,6 +252,9 @@ void MutationObservers::NotifyContentWillBeRemoved(
   Notify<NotifyPresShell::Before>(aContainer,
                                   NOTIFIER(ContentWillBeRemoved, aChild, aInfo),
                                   nsIMutationObserver::kContentWillBeRemoved);
+  if (aContainer->IsMaybeSelected()) {
+    AbstractRange::UnmarkContentWillBeRemoved(*aChild);
+  }
 }
 
 }  // namespace mozilla

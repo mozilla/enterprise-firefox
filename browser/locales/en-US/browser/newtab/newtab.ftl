@@ -328,9 +328,6 @@ newtab-custom-widget-privacy-toggle =
 # Crossword is a widget on New Tab that shows a daily crossword puzzle.
 newtab-custom-widget-crossword-toggle =
   .label = Crossword
-# Finance is a widget on New Tab that shows stock ticker prices.
-newtab-custom-widget-stocks-toggle2 =
-  .label = Finance
 newtab-custom-widget-picture-toggle =
   .label = Picture of the day
 newtab-custom-widget-search-toggle =
@@ -548,6 +545,21 @@ newtab-wallpaper-firefox-sky-light = Light hills under a soft sky
 # by in your language, if it has one: in Welsh, “CPD Wrecsam”.
 # "crest" refers to the football club's logo (team badge).
 newtab-wallpaper-firefox-wrexham = The Wrexham AFC crest on a red background
+
+## Seasonal Firefox wallpaper descriptions used for screen readers.
+## Each wallpaper has a light and a dark variation. The light variation shows
+## the scene during the day and the dark variation shows the same scene at
+## night. Each string describes one variation.
+## “Kit” is the name of the Firefox mascot and should not be translated.
+
+newtab-wallpaper-firefox-seasonal-summer-light = Kit floating on an inner tube in a pool during the day, wearing sunglasses
+newtab-wallpaper-firefox-seasonal-summer-dark = Kit floating on an inner tube in a pool at night, wearing sunglasses
+newtab-wallpaper-firefox-seasonal-new-year-light = Kit blowing a party horn as fireworks go off over a city skyline in a bright sky
+newtab-wallpaper-firefox-seasonal-new-year-dark = Kit blowing a party horn as fireworks light up a night sky over a city skyline
+newtab-wallpaper-firefox-seasonal-winter-light = Kit in a knit hat, looking at a fox-shaped snowman in the snow during the day
+newtab-wallpaper-firefox-seasonal-winter-dark = Kit in a knit hat, looking at a fox-shaped snowman in the snow at night
+
+## Wallpaper attribution and feature highlight
 
 # Variables
 #   $author_string (String) - The name of the creator of the photo.
@@ -800,6 +812,10 @@ newtab-report-content-spam-misleading =
 newtab-report-content-requires-payment-subscription =
   .label = Requires payment or subscription
 newtab-report-content-requires-payment-subscription-learn-more = Learn more
+# Accessible name for the dialog used to report a story or sponsored content.
+# "Report" is a verb here, as in "Report this content".
+newtab-report-dialog-label =
+  .aria-label = Report
 newtab-report-cancel = Cancel
 newtab-report-submit = Submit
 newtab-toast-thanks-for-reporting =
@@ -1069,6 +1085,32 @@ newtab-nova-customization-callout-header = Put your finishing touch on { -brand-
 newtab-nova-customization-callout-message = Explore light or dark themes and wallpapers that make the new { -brand-product-name } feel more like yours.
 newtab-nova-customization-callout-primary-button =
     .label = Choose your look
+
+## Strings for the New Tab callouts promoting seasonal wallpapers. The call to
+## action opens the New Tab customization panel, where wallpapers and colors
+## can be chosen. The winter variant is shown in the Northern Hemisphere, and
+## the summer variant in the Southern Hemisphere, where New Year’s falls in
+## summer.
+
+# "Cozy season" means the cold months, when people enjoy staying warm and
+# comfortable at home. Do not refer to any specific holiday.
+newtab-seasonal-wallpaper-callout-winter-header = New wallpapers for cozy season
+# "Pick your vibe" means "choose the mood or style you like." Translate to a
+# natural equivalent or remove. "New Year’s" means the celebration at the end
+# of the calendar year. Do not refer to any other holiday, and keep winter and
+# New Year’s equally important.
+newtab-seasonal-wallpaper-callout-winter-message = Pick your vibe for snowy winter days or sparkly New Year’s celebrations.
+# "A splash of summer" means a bright, cheerful bit of summer. The water image
+# isn’t important; the meaning is.
+newtab-seasonal-wallpaper-callout-summer-header = New wallpapers bring a splash of summer
+# "Pick your vibe" means "choose the mood or style you like." Translate to a
+# natural equivalent or remove. "Soaking up the sun" means enjoying sunny summer
+# days, and "ringing in the new year" means celebrating at the end of the
+# calendar year. Translate the meaning, not the words, and keep summer and the
+# new year equally important.
+newtab-seasonal-wallpaper-callout-summer-message = Pick your vibe for soaking up the sun or ringing in the new year.
+newtab-seasonal-wallpaper-callout-explore-button =
+    .label = Explore wallpapers
 
 ## Strings for the Clock widget
 
@@ -1517,8 +1559,9 @@ newtab-privacy-message-milestone-total =
     }
 newtab-privacy-message-milestone-total-cta = View protections
 
-# Shown when today's blocked-tracker count reaches the display cap ("100+").
-newtab-privacy-message-daily-cap = (100+ trackers blocked today.) Fewer trackers means more privacy.
+# Shown when today's blocked-tracker count reaches the display cap. The widget
+# shows the count, such as "100+", on its own next to this message.
+newtab-privacy-message-daily-cap2 = Fewer trackers means more privacy.
 newtab-privacy-message-daily-cap-cta = View protections
 
 # Variables:
@@ -1533,148 +1576,6 @@ newtab-privacy-message-streak-cta = View protections
 # Shown the first time the tracker count goes above zero.
 newtab-privacy-message-first-protection = Keep browsing, { -brand-short-name } will keep blocking.
 newtab-privacy-message-first-protection-cta = View protections
-
-## Strings for the Finance widget
-
-# Accessible name for the Finance widget. It is usually not shown, since the
-# list dropdown or the chosen ticker symbol takes the title's place.
-newtab-stocks-widget-title2 = Finance
-
-# "Markets" is the default list of market ETFs. The value is shown in the menu,
-# and .label is shown on the button that opens it.
-newtab-stocks-list-markets = Markets
-    .label = Markets
-# "Watchlist" is the user's list of stocks to follow. The value is shown in the
-# menu, and .label is shown on the button that opens it.
-newtab-stocks-list-watchlist = Watchlist
-    .label = Watchlist
-
-# Context menu item that opens the stock search (by company name or ticker symbol).
-newtab-stocks-menu-search-stocks = Search by Name or Symbol
-
-# Context menu item linking to more information about the Finance widget.
-newtab-stocks-menu-learn-more = Learn More
-
-# Shown in the Finance widget when its data could not be loaded.
-newtab-stocks-error-not-available = Stock data is not available.
-
-# Tooltip and screen reader label for the icon-only button that opens the
-# widget's menu.
-newtab-stocks-widget-open-menu-button2 =
-    .title = Open finance menu
-    .aria-label = Open finance menu
-
-# Toolbar button that opens the stock search. It shows only the icon until it is
-# hovered or focused, then the .label as well; "Search" is a verb. .title and
-# .aria-label name it for tooltips and screen readers.
-newtab-stocks-search-button =
-    .label = Search
-    .title = Search by name or symbol
-    .aria-label = Search by name or symbol
-
-# Shown on the Watchlist while the user has no stocks in it, above a button that
-# opens the stock search.
-newtab-stocks-watchlist-empty = Start watching stocks that matter to you
-
-# Button under the empty-watchlist message that opens the stock search. Shown
-# with a magnifying-glass icon and the .label, where "Search" is a verb; .title
-# and .aria-label name it the same way as the toolbar search button.
-newtab-stocks-watchlist-empty-search =
-    .label = Search
-    .title = Search by name or symbol
-    .aria-label = Search by name or symbol
-
-## Screen-reader summary of a stock ticker.
-## Variables:
-##   $name (String) - the full fund/ETF name, e.g. "SPDR S&P 500 ETF Trust".
-##   $change (String) - the day's percentage change, e.g. "+2.1%".
-##   $price (String) - the last price, e.g. "$559.44".
-
-# Stock increased (went up) during the day
-newtab-stocks-ticker-status-up = { $name }, up { $change }, { $price }
-
-# Stock decreased (went down) during the day
-newtab-stocks-ticker-status-down = { $name }, down { $change }, { $price }
-
-# Stock didn't change during the day
-newtab-stocks-ticker-status-flat = { $name }, no change, { $change }, { $price }
-
-## Finance widget watchlist add and remove controls
-
-# Tooltip and screen-reader label for the button that adds a stock to the watchlist.
-# The button shows only an icon and never renders visible text.
-# Variables:
-#   $name (String) - the fund/ETF name, e.g. "SPDR S&P 500 ETF Trust".
-newtab-stocks-add-to-watchlist =
-    .title = Add { $name } to watchlist
-    .aria-label = Add { $name } to watchlist
-
-# Tooltip and screen-reader label for the button that removes a stock from the watchlist.
-# The button shows only an icon and never renders visible text.
-# Variables:
-#   $name (String) - the fund/ETF name.
-newtab-stocks-remove-from-watchlist =
-    .title = Remove { $name } from watchlist
-    .aria-label = Remove { $name } from watchlist
-
-# Visually hidden text on a Markets row whose stock is already in the watchlist, so
-# screen readers announce that it is saved. Removal happens on the Watchlist tab.
-# Variables:
-#   $name (String) - the fund/ETF name.
-newtab-stocks-in-watchlist = { $name } is in your watchlist
-
-# Announced to screen readers after a stock is added to the watchlist.
-# Variables:
-#   $name (String) - the fund/ETF name.
-newtab-stocks-added-to-watchlist = Added { $name } to watchlist
-
-# Announced to screen readers after a stock is removed from the watchlist.
-# Variables:
-#   $name (String) - the fund/ETF name.
-newtab-stocks-removed-from-watchlist = Removed { $name } from watchlist
-
-## Finance widget ticker search
-
-# Placeholder and screen-reader label for the ticker search input.
-newtab-stocks-search-input =
-    .placeholder = Search by name or symbol
-    .aria-label = Search by name or symbol
-
-# "Search results" is the accessible label for the list of tickers matching the
-# search. It means "results of the search", not "search within the results".
-newtab-stocks-search-results =
-    .aria-label = Search results
-
-# Shown in the search panel, where the results will appear, until the user
-# has searched.
-newtab-stocks-search-hint = Search for symbols or companies to add to your watchlist
-
-# "Back" is an icon-only button in the search panel header that returns to the
-# widget — the attributes are consumed as tooltip/screen-reader label only. The
-# button never renders visible text.
-newtab-stocks-search-back-button =
-    .title = Back
-    .aria-label = Back
-
-# Shown when a ticker search returns no matching symbols.
-# Variables:
-#   $query (String) - the text the user searched for.
-newtab-stocks-search-no-results = No results for “{ $query }”
-
-# Shown while a ticker search is running; also announced to screen readers.
-newtab-stocks-search-loading = Loading…
-
-# Shown when a ticker search fails to reach the service.
-newtab-stocks-search-error = Couldn’t search right now. Try again later.
-
-# Shown below successful search results when the watchlist is already full.
-# Variables:
-#   $limit (Number) - the maximum number of stocks the watchlist can hold.
-newtab-stocks-watchlist-full =
-    { $limit ->
-        [one] You can add up to { $limit } stock. Remove one to add another.
-        *[other] You can add up to { $limit } stocks. Remove one to add another.
-    }
 
 ## Strings for the Picture of the Day widget
 

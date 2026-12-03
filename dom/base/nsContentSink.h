@@ -95,8 +95,8 @@ class nsContentSink : public nsICSSLoaderObserver,
   MOZ_CAN_RUN_SCRIPT_BOUNDARY virtual nsresult ProcessStyleLinkFromHeader(
       const nsAString& aHref, bool aAlternate, const nsAString& aTitle,
       const nsAString& aIntegrity, const nsAString& aType,
-      const nsAString& aMedia, const nsAString& aReferrerPolicy,
-      const nsAString& aFetchPriority);
+      const nsAString& aMedia, const nsAString& aCrossOrigin,
+      const nsAString& aReferrerPolicy, const nsAString& aFetchPriority);
 
   void PrefetchHref(const nsAString& aHref, const nsAString& aAs,
                     const nsAString& aType, const nsAString& aMedia);
@@ -116,8 +116,6 @@ class nsContentSink : public nsICSSLoaderObserver,
                      uint64_t aEarlyHintPreloaderId,
                      const nsAString& aFetchPriority);
 
-  // For PrefetchDNS() aHref can either be the usual
-  // URI format or of the form "//www.hostname.com" without a scheme.
   void PrefetchDNS(const nsAString& aHref);
 
   // Gets the cache key (used to identify items in a cache) of the channel.

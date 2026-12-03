@@ -15,6 +15,8 @@ tags = "os_integration"
 
 ["browser_container_select.js"]
 
+["browser_containers_delete.js"]
+
 ["browser_containers_dialog_size.js"]
 
 ["browser_containers_name_input.js"]
@@ -27,6 +29,8 @@ tags = "os_integration"
 
 ["browser_privacy_dnsoverhttps.js"]
 
+["browser_privacy_dnsoverhttps_extension.js"]
+
 ["browser_privacy_dnsoverhttps_policy.js"]
 
 ["browser_privacy_gpc.js"]
@@ -35,6 +39,8 @@ tags = "os_integration"
 
 ["browser_privacy_ipprotection.js"]
 skip-if = ["enterprise"] # Enterprise builds repurpose the VPN as the Access Connector and hide the VPN section in the privacy preferences.
+
+["browser_privacy_ipprotection_promos.js"]
 
 ["browser_privacy_ipprotection_siterules.js"]
 
@@ -51,12 +57,15 @@ skip-if = ["enterprise"] # Enterprise builds repurpose the VPN as the Access Con
 # submitHealthReportBox checkbox this test targets is never rendered.
 skip-if = ["enterprise"]
 
+["browser_privacy_windowLock.js"]
+run-if = [
+  "os == 'mac'",
+  "os == 'win'",
+]
+
 ["browser_privacypane_2.js"]
 
 ["browser_privacypane_3.js"]
-skip-if = [
-  "os == 'linux' && os_version == '24.04' && arch == 'x86_64' && display == 'x11' && opt && a11y_checks",
-]
 
 ["browser_sanitizeOnShutdown_prefLocked.js"]
 

@@ -1417,12 +1417,6 @@ export var UrlbarUtils = {
   },
 };
 
-ChromeUtils.defineLazyGetter(UrlbarUtils, "strings", () => {
-  return Services.strings.createBundle(
-    "chrome://global/locale/autocomplete.properties"
-  );
-});
-
 const L10N_SCHEMA = {
   type: "object",
   required: ["id"],
@@ -1749,6 +1743,7 @@ UrlbarUtils.RESULT_PAYLOAD_SCHEMA = {
       title: {
         type: "string",
       },
+      titleL10n: L10N_SCHEMA,
       url: {
         type: "string",
       },
@@ -2384,11 +2379,16 @@ export class UrlbarProvider {
    *     A plain object that can be used to add inline styles to the element,
    *     like `display: none`.   `element.style` is updated for each name-value
    *     pair in this object.
-   *   {object} [l10n]
-   *     An { id, args } object that will be passed to
-   *     document.l10n.setAttributes().
+   *   {L10nIdArgs} [l10n]
+   *     Sets the element's localized text. The view applies it with
+   *     `L10nCache.setElementL10n()`, which also accepts its `attribute`,
+   *     `parseMarkup` and `argsHighlights` options.
    *   {string} [textContent]
-   *     A string that will be set as `element.textContent`.
+   *     A string that will be set as `element.textContent`, unless `l10n` is
+   *     set.
+   *   {Array} [highlights]
+   *     `[index, length]` ranges of `textContent` to wrap in <strong>, e.g. as
+   *     returned by `UrlbarResult.getDisplayableValueAndHighlights()`.
    */
   getViewUpdate(_result, _controller) {
     return null;

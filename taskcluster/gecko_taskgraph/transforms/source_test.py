@@ -73,7 +73,7 @@ class SourceTestDescriptionSchema(Schema, forbid_unknown_fields=False, kw_only=T
             use_msgspec=True,
         )
     ] = None
-    # Name of an environment variable to set, on git only, to the space
+    # Name of an environment variable to set to the space
     # separated changed files that match `when.files-changed`. The variable
     # is empty when the list exceeds the environment size limit.
     changed_files_env: Optional[str] = None
@@ -306,6 +306,12 @@ def handle_run_on_repo_type(config, jobs):
             item_name=job["name"],
             **{"trust-domain": config.graph_config["trust-domain"]},
         )
+        resolve_keyed_by(
+            job,
+            "worker.env.TGDIFF_PARAMETERS",
+            item_name=job["name"],
+            **{"trust-domain": config.graph_config["trust-domain"]},
+        )
         yield job
 
 
@@ -365,7 +371,7 @@ def set_changed_files_env(config, jobs):
     """
     for job in jobs:
         name = job.pop("changed-files-env", None)
-        if name and config.params["repository_type"] == "git":
+        if name:
             patterns = (job.get("when") or {}).get("files-changed", [])
             files = " ".join(
                 sorted(

@@ -108,8 +108,6 @@
     <string name="preferences_debug_settings_hide_collections_ui" translatable="false">Hide Collections UI</string>
     <!-- Label for migrating Collections to Tab Groups -->
     <string name="preferences_debug_settings_migrate_collections_to_tab_groups" translatable="false">Migrate Collections to Tab Groups</string>
-    <!-- Label for showing more shortcuts -->
-    <string name="preferences_debug_settings_show_more_shortcuts" translatable="false">Show More Shortcuts</string>
     <!-- Label for enabling the picture-in-picture window -->
     <string name="preferences_debug_settings_picture_in_picture_window" translatable="false">Enable Picture-in-Picture Window</string>
     <!-- Label for enabling Homepage Weather Widget -->
@@ -134,12 +132,8 @@
     <string name="preferences_crash_pull_never_show_again" translatable="false">Never show Crash Pull</string>
     <!-- Label for enabling the Debug Drawer -->
     <string name="preferences_debug_settings_debug_drawer" translatable="false">Enable Debug Drawer</string>
-    <!-- Label for enabling the Crash Dialog Preview -->
-    <string name="preferences_debug_crash_dialog_preview" translatable="false">Enable New Crash Flow</string>
     <!-- Label for enabling the microsurvey feature -->
     <string name="preferences_debug_settings_microsurvey_feature" translatable="false">Enable Microsurvey Feature</string>
-    <!-- Label for enabling shake to summarize -->
-    <string name="preferences_key_enable_shake_to_summarize" translatable="false">Enable Shake to Summarize Feature Flag</string>
     <!-- Label for enabling listen to page -->
     <string name="preferences_key_enable_listen_to_page" translatable="false">Enable Listen to Page Feature Flag (requires app restart)</string>
     <!-- Label for enabling the weekly privacy notification -->
@@ -168,9 +162,6 @@
     <string name="preferences_debug_settings_enable_search_optimization_sport" translatable="false">Show Search Optimization Sport cards</string>
     <string name="preferences_debug_settings_enable_search_optimization_flight" translatable="false">Show Search Optimization Flight cards</string>
     <string name="preferences_debug_settings_search_optimization_card_summary" translatable="false">This needs the Search Optimization Feature enabled</string>
-
-    <!-- longfox secret setting -->
-    <string name="preferences_debug_settings_enable_longfox" translatable="false">Enable Longfox</string>
 
     <!-- Search suggestions title for Firefox Suggest Online -->
     <string name="firefox_suggest_online_header" translatable="false" tools:ignore="BrandUsage">Firefox Suggest Online</string>
@@ -203,10 +194,9 @@
 
     <!-- Label for enabling IPProtection through secret settings -->
     <string name="preferences_debug_settings_ip_protection" translatable="false">Enable IP Protection UI</string>
-    <string name="preferences_debug_settings_ip_protection_locations" translatable="false">Enable IP Protection Locations selection</string>
 
-    <!-- Label for forcing GPI (Google Play Integrity) authentication for IPProtection through secret settings -->
-    <string name="preferences_debug_settings_ip_protection_use_gpi" translatable="false">Use GPI authentication for IP Protection (requires restart)</string>
+    <!-- Label for allowing GPI (Google Play Integrity) authentication for IPProtection through secret settings -->
+    <string name="preferences_debug_settings_ip_protection_use_gpi" translatable="false">Use GPI authentication for IP Protection while signed out (requires restart)</string>
 
     <!-- Label for enabling LNA blocking -->
     <string name="preferences_debug_settings_enable_lna_blocking" translatable="false">Enable LNA request blocking</string>
@@ -224,15 +214,15 @@
     <!-- Label for enabling uninstall survey in secret settings. -->
     <string name="preferences_debug_settings_uninstall_survey">Enable Uninstall Survey</string>
 
-    <!-- Label for showing the OLED theme option in secret settings. -->
-    <string name="preferences_debug_settings_oled_theme" translatable="false">Show OLED Theme option</string>
-
     <string name="preferences_debug_settings_use_account_settings_new_ui" translatable="false">Use new Account Settings UI</string>
 
     <string name="preferences_debug_settings_enable_sync_decoupling" translatable="false">Enable accounts - sync decoupling (requires restart)</string>
 
-    <!-- Label for using the open links in YouTube app preference in secret settings. -->
-    <string name="preferences_debug_settings_open_links_in_youtube" translatable="false">Open links in YouTube app preference</string>
+    <!-- Label for using the open links in video sharing sites preference in secret settings. -->
+    <string name="preferences_debug_settings_open_links_in_video_sharing" translatable="false">Open links in video sharing sites preference</string>
+
+    <!-- Temporary preference label for opening links to videos in the corresponding app instead of the website. -->
+    <string name="preferences_open_links_in_video_sharing" translatable="false">Open video sharing sites links in apps</string>
 
     <string name="preferences_debug_settings_enable_qwac_ui" translatable="false">Enable QWAC UI</string>
 
@@ -292,16 +282,6 @@
 
     <!-- Debug drawer IP protection location tools -->
     <string name="debug_drawer_ip_protection_location_tools_title" translatable="false">IP Protection Location Tools</string>
-    <string name="debug_drawer_ip_protection_location_tools_description" translatable="false">Edit the proxy country list. Every change is applied immediately, as if the engine had pushed it.</string>
-    <string name="debug_drawer_ip_protection_selected_location" translatable="false">Selected location</string>
-    <string name="debug_drawer_ip_protection_recommended" translatable="false">Recommended</string>
-    <string name="debug_drawer_ip_protection_country_list" translatable="false">Country list</string>
-    <string name="debug_drawer_ip_protection_hide_country" translatable="false">Hide</string>
-    <string name="debug_drawer_ip_protection_show_country" translatable="false">Show</string>
-    <string name="debug_drawer_ip_protection_empty_country_list" translatable="false">No countries yet. The list is fetched once IP protection is ready.</string>
-    <string name="debug_drawer_ip_protection_uninitialized" translatable="false">IP protection has not initialized yet. Open a tab and wait for the service to warm up.</string>
-    <string name="debug_drawer_ip_protection_unavailable" translatable="false">IP protection is not available here. Check the Nimbus configuration and the region.</string>
-    <string name="debug_drawer_ip_protection_signed_out" translatable="false">Sign in to your Mozilla account to use IP protection.</string>
 
   <!-- Debug drawer Listen to Page tools -->
   <string name="debug_drawer_listen_to_page_tools_title">Listen to Page Tools</string>

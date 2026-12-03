@@ -407,8 +407,7 @@ smart_window:
       component_type:
         type: string
         description: >
-          The component name recorded for creation, for example "Header"
-          or "List_column". "unknown" when the click is outside those blocks.
+          The component name that recorded the click.
       result:
         type: string
         description: >
@@ -536,11 +535,17 @@ smart_window:
   search_handoff:
     type: event
     description: |
-      A search toolcall is made due to assistant requiring more information to respond to a prompt
+      The assistant hands a search off to the browser's default search engine.
+      This happens when search_the_web cannot reach its search provider (the
+      smart_window.tool_call event for that search_the_web call carries
+      "execution_failed"), or when the model requests run_search directly (a
+      smart_window.tool_call event with tool_name "run_search").
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2024869
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2093742
     data_reviews:
       - https://phabricator.services.mozilla.com/D287975
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2093742
     data_sensitivity:
       - interaction
     notification_emails: *emails
@@ -557,6 +562,12 @@ smart_window:
         type: string
         description: >
           Model selected by the user
+      reason:
+        type: string
+        description: >
+          Why the search was handed off. "search_failed" means the search
+          provider behind search_the_web failed. "model_request" means the
+          model asked for run_search directly.
 
   tool_call:
     type: event
@@ -596,8 +607,10 @@ smart_window:
         type: string
         description: >
           Canonical tool-call error code, or empty on success.
-          "duplicate_search" and "memories_disabled" identify calls blocked
-          before execution. "invalid_arguments" means the arguments could not
+          "duplicate_search", "search_limit_reached" and "memories_disabled"
+          identify calls blocked before execution. "search_limit_reached" means
+          search_the_web had already reached its search provider as many times
+          as one response allows. "invalid_arguments" means the arguments could not
           be parsed or prepared. "skipped" means the call was not executed
           because another tool was selected to finish the turn. "aborted"
           means the call was not started because the response was stopped.
@@ -861,9 +874,9 @@ smart_window:
       attributed to the Exa retrieval or to processing the results, and so
       failed searches can be told apart from searches that returned nothing.
 
-      Only the snippets-based flow is reported. The flow is not recorded when
-      it escalates to the Google handoff, which retrieves nothing of its own
-      and is covered by smart_window.search_handoff.
+      Only the snippets-based flow is reported. A flow whose retrieval fails
+      is still recorded, with its error category, before the turn hands off
+      to the Google handoff, which is covered by smart_window.search_handoff.
 
       These durations cover the tool call only. The event is recorded when the
       flow returns its snippets to the assistant, before any of it has been
@@ -4316,8 +4329,12 @@ smart_window:
     description: |
       Recorded when generation of a new AI Tab page finishes, successfully or
       not.
-    bugs: *aitab_bugs
-    data_reviews: *aitab_data_reviews
+    bugs: &aitab_complete_bugs
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2069132
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2088273
+    data_reviews: &aitab_complete_data_reviews
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2069132
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2088273
     data_sensitivity:
       - interaction
     notification_emails: *emails
@@ -4331,15 +4348,26 @@ smart_window:
         type: string
         description: >
           Canonical error code, or absent on success: no_content, canceled,
-          page_load_failed, page_not_found, conversation_unavailable,
-          pages_unreadable, nothing_to_change, history_limit, empty_response,
-          invalid_json, content_related, invalid_format, or generation_failed
+          page_load_failed, page_not_found, page_not_editable,
+          conversation_unavailable, pages_unreadable, pages_access_denied,
+          nothing_to_change, history_limit, empty_response, invalid_json,
+          content_related, invalid_format, or generation_failed
       components_used:
         type: string
         description: >
           JSON-encoded array of the component types in the generated page, in
           the order they are used, each formatted as component_layout (or just
-          component when it has no layout). An empty array on failure.
+          component when it has no layout). These are the types that the model
+          sent. An empty array on failure.
+      components_converted:
+        type: string
+        description: >
+          JSON-encoded array of the body blocks that render as a different
+          component from the one the model sent, in render order, each
+          formatted as sent>rendered with the names used in components_used,
+          for example "Highlights>TextBlock". A block that is dropped is
+          sent>none. An empty array when no block is converted, and on
+          failure.
       num_chars_read:
         type: quantity
         unit: characters
@@ -4362,8 +4390,8 @@ smart_window:
     description: |
       Recorded when a modification of an existing AI Tab page finishes,
       successfully or not.
-    bugs: *aitab_bugs
-    data_reviews: *aitab_data_reviews
+    bugs: *aitab_complete_bugs
+    data_reviews: *aitab_complete_data_reviews
     data_sensitivity:
       - interaction
     notification_emails: *emails

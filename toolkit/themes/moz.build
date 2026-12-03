@@ -25,6 +25,8 @@ elif app == "mobile/android":
 else:
     DIRS += ["windows"]
 
+PYTHON_UNITTEST_MANIFESTS += ["tools/test/python.toml"]
+
 CONTENT_ACCESSIBLE_FILES.media += [
     "shared/media/audio-muted.svg",
     "shared/media/audio.svg",

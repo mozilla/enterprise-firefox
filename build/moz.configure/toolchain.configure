@@ -909,18 +909,25 @@ def using_buildcache(ccache, ccache_is_buildcache):
     return ccache and ccache_is_buildcache
 
 
+def get_sccache_version(path):
+    return Version(check_cmd_output(path, "--version").rstrip().split()[-1])
+
+
+@depends(ccache, when=using_sccache)
+def sccache_version(ccache):
+    return get_sccache_version(ccache)
+
+
 option(env="RUSTC_WRAPPER", nargs=1, help="Wrap rust compilation with given tool")
 
 
-@depends(ccache, ccache_is_sccache, "RUSTC_WRAPPER")
+@depends(ccache, sccache_version, "RUSTC_WRAPPER")
 @imports(_from="textwrap", _import="dedent")
 @imports("os")
-def check_sccache_version(ccache, ccache_is_sccache, rustc_wrapper):
+def check_sccache_version(ccache, sccache_version, rustc_wrapper):
     sccache_min_version = Version("0.2.13")
 
-    def check_version(path):
-        out = check_cmd_output(path, "--version")
-        version = Version(out.rstrip().split()[-1])
+    def check_version(path, version):
         if version < sccache_min_version:
             die(
                 dedent(
@@ -936,13 +943,13 @@ def check_sccache_version(ccache, ccache_is_sccache, rustc_wrapper):
                 version,
             )
 
-    if ccache and ccache_is_sccache:
-        check_version(ccache)
+    if sccache_version:
+        check_version(ccache, sccache_version)
 
     if rustc_wrapper and (
         os.path.splitext(os.path.basename(rustc_wrapper[0]))[0].lower() == "sccache"
     ):
-        check_version(rustc_wrapper[0])
+        check_version(rustc_wrapper[0], get_sccache_version(rustc_wrapper[0]))
 
 
 set_config("MOZ_USING_CCACHE", using_ccache)
@@ -1336,12 +1343,20 @@ target_multiarch_dir = multiarch_dir(target)
 host_multiarch_dir = multiarch_dir(host)
 
 
+@depends_if(sccache_version)
+def sccache_basedirs_safe(version):
+    # Before 0.20, the preprocessor cache, on by default with the local disk
+    # cache, could hand one checkout's object file to another whose headers
+    # differ: https://github.com/mozilla/sccache/issues/2863
+    return version >= "0.20.0"
+
+
 @depends(
     build_environment,
     target_sysroot.path,
     valid_windows_sdk_dir,
     vc_path,
-    when=using_sccache & moz_automation,
+    when=sccache_basedirs_safe,
 )
 @imports("os")
 def default_sccache_basedirs(build_env, sysroot_path, windows_sdk_dir, vc_path):
@@ -1350,11 +1365,6 @@ def default_sccache_basedirs(build_env, sysroot_path, windows_sdk_dir, vc_path):
     # same cache entries instead of missing on differing absolute paths. These
     # are the same directories as the path remapping below: the object and
     # source directories, plus the sysroot and SDKs.
-    #
-    # This is limited to automation, whose remote cache doesn't use
-    # preprocessor cache mode. Combined with the local disk cache, it can hand
-    # one checkout's object file to another whose headers differ:
-    # https://github.com/mozilla/sccache/issues/2863
     basedirs = [build_env.topobjdir, build_env.topsrcdir]
     if sysroot_path:
         basedirs.append(sysroot_path)
@@ -2158,13 +2168,18 @@ def linker_ldflags_tmpl(host_or_target):
                     android_sysroot, target.toolchain, android_version
                 ),
             ]
-        if (
-            developer_options
-            and linker
-            and linker.KIND == "lld"
-            and target.kernel != "WINNT"
-        ):
-            flags.append("-Wl,-O0")
+        if linker and linker.KIND == "lld" and target.kernel != "WINNT":
+            # Unlocks lld's branch-to-branch optimization, which only seem profitable on Linux.
+            if (
+                not developer_options
+                and target.kernel == "Linux"
+                and target.os == "GNU"
+            ):
+                level = 2
+            else:
+                level = 0
+            flags.append(f"-Wl,-O{level}")
+
         return flags
 
     return linker_ldflags
@@ -2226,6 +2241,12 @@ using_libcxx_19_or_newer = try_compile(
 )
 
 
+@depends(target, using_libcxx)
+def check_mingw_libcxx(target, using_libcxx):
+    if target.os == "WINNT" and target.abi == "mingw" and not using_libcxx:
+        die("Firefox requires libc++ to build with a mingw-clang toolchain.")
+
+
 @depends(
     have_64_bit,
     try_compile(
@@ -2240,13 +2261,10 @@ def check_have_64_bit(have_64_bit, compiler_have_64_bit):
         )
 
 
-@depends(cxx_compiler, target)
-def needs_libstdcxx_newness_check(cxx_compiler, target):
-    # We only have to care about this on Linux and MinGW.
-    if cxx_compiler.type == "clang-cl":
-        return
-
-    if target.kernel not in ("Linux", "WINNT"):
+@depends(target)
+def needs_libstdcxx_newness_check(target):
+    # We only have to care about this on Linux.
+    if target.kernel != "Linux":
         return
 
     if target.os == "Android":
@@ -3342,18 +3360,21 @@ assembler = check_prog(
 )
 
 
-@depends(as_info, assembler, provided_assembler, c_compiler)
-def as_with_flags(as_info, assembler, provided_assembler, c_compiler):
+@depends(as_info, assembler, provided_assembler, c_compiler, wine, virtualenv_python3)
+def as_with_flags(as_info, assembler, provided_assembler, c_compiler, wine, python):
     if provided_assembler:
-        return provided_assembler.wrapper + [assembler] + provided_assembler.flags
+        command = provided_assembler.wrapper + [assembler] + provided_assembler.flags
+    elif as_info.type in ("masm", "armasm"):
+        command = [assembler]
+    else:
+        assert as_info.type == "gcc"
 
-    if as_info.type in ("masm", "armasm"):
-        return assembler
+        # Need to add compiler wrappers and flags as appropriate.
+        command = c_compiler.wrapper + [assembler] + c_compiler.flags
 
-    assert as_info.type == "gcc"
-
-    # Need to add compiler wrappers and flags as appropriate.
-    return c_compiler.wrapper + [assembler] + c_compiler.flags
+    if wine and assembler.endswith(".exe"):
+        return [python.path, "-m", "mozbuild.action.wine_exe", wine, *command]
+    return command
 
 
 set_config("AS", as_with_flags)

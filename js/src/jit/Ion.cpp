@@ -29,7 +29,6 @@
 #include "jit/FoldLinearArithConstants.h"
 #include "jit/FoldTests.h"
 #include "jit/InlineScriptTree.h"
-#include "jit/InstructionReordering.h"
 #include "jit/Invalidation.h"
 #include "jit/InvalidationScriptSet.h"
 #include "jit/IonAnalysis.h"
@@ -1511,20 +1510,6 @@ bool OptimizeMIR(MIRGenerator* mir) {
     }
   }
 
-  if (mir->optimizationInfo().instructionReorderingEnabled() &&
-      !mir->outerInfo().hadReorderingBailout()) {
-    if (!ReorderInstructions(mir, graph)) {
-      return false;
-    }
-    mir->spewPass("Reordering");
-
-    AssertExtendedGraphCoherency(graph);
-
-    if (mir->shouldCancel("Reordering")) {
-      return false;
-    }
-  }
-
   // Make loops contiguous. We do this after GVN/UCE and range analysis,
   // which can remove CFG edges, exposing more blocks that can be moved.
   {
@@ -2062,13 +2047,6 @@ bool CanIonCompileScript(JSContext* cx, JSScript* script) {
     return false;
   }
 
-  if (script->isAsync() && script->isModule()) {
-    // Async modules are not supported (bug 1996189).
-    JitSpew(JitSpew_IonAbort, "async module");
-    script->disableIon();
-    return false;
-  }
-
   if (script->hasNonSyntacticScope() && !script->function()) {
     // Support functions with a non-syntactic global scope but not other
     // scripts. For global scripts, WarpBuilder currently uses the global
@@ -2486,13 +2464,14 @@ bool jit::IonCompileScriptForBaselineOSR(JSContext* cx, BaselineFrame* frame,
 
   // The new Ion frame may be bigger than the baseline frame; ensure
   // that it doesn't exceed the stack limit.
-  uint8_t* newsp =
-      reinterpret_cast<uint8_t*>(frame->framePrefix()) - ion->frameSize();
 #ifdef JS_SIMULATOR
-  if (Simulator::Current()->overRecursed(uintptr_t(newsp))) {
+  uintptr_t frameAddr = reinterpret_cast<uintptr_t>(frame->framePrefix());
+  if (ion->frameSize() >= frameAddr ||
+      Simulator::Current()->overRecursed(frameAddr - ion->frameSize())) {
 #else
   AutoCheckRecursionLimit recursion(cx);
-  if (!recursion.checkWithStackPointerDontReport(cx, newsp)) {
+  if (!recursion.checkWithStackPointerAndExtraDontReport(
+          cx, frame->framePrefix(), ion->frameSize())) {
 #endif
     ReportOverRecursed(cx);
     return false;

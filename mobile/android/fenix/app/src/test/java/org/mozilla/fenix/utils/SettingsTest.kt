@@ -6,6 +6,7 @@ package org.mozilla.fenix.utils
 
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Looper
 import androidx.core.content.edit
 import io.mockk.every
 import io.mockk.spyk
@@ -13,6 +14,11 @@ import io.mockk.verify
 import java.io.File
 import java.util.Calendar
 import kotlin.test.assertNull
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import mozilla.components.concept.engine.Engine.HttpsOnlyMode.DISABLED
 import mozilla.components.concept.engine.Engine.HttpsOnlyMode.ENABLED
 import mozilla.components.concept.engine.Engine.HttpsOnlyMode.ENABLED_PRIVATE_ONLY
@@ -33,6 +39,7 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.components.toolbar.ToolbarPosition
 import org.mozilla.fenix.nimbus.AutomotiveSensitiveData
+import org.mozilla.fenix.nimbus.CustomizableMenu
 import org.mozilla.fenix.nimbus.DefaultBrowserPrompt
 import org.mozilla.fenix.nimbus.FakeNimbusEventStore
 import org.mozilla.fenix.nimbus.FxNimbus
@@ -155,11 +162,33 @@ class SettingsTest {
     }
 
     @Test
-    fun defaultWallpaperIsEdgeToEdge() {
+    fun defaultWallpaperIsGradient() {
         val settings = Settings(testContext)
 
         // Then
-        assertEquals(Wallpaper.EdgeToEdge.name, settings.currentWallpaperName)
+        assertEquals(Wallpaper.Gradient.name, settings.currentWallpaperName)
+    }
+
+    @Test
+    fun legacyWallpaperNamesAreMigratedWhenRead() {
+        val settings = Settings(testContext)
+        val key = testContext.getString(R.string.pref_key_current_wallpaper)
+
+        settings.preferences.edit().putString(key, "default").apply()
+        assertEquals(Wallpaper.SOLID, settings.currentWallpaperName)
+        assertEquals(Wallpaper.SOLID, settings.preferences.getString(key, null))
+
+        settings.preferences.edit().putString(key, "NONE").apply()
+        assertEquals(Wallpaper.SOLID, settings.currentWallpaperName)
+        assertEquals(Wallpaper.SOLID, settings.preferences.getString(key, null))
+
+        settings.preferences.edit().putString(key, "").apply()
+        assertEquals(Wallpaper.SOLID, settings.currentWallpaperName)
+        assertEquals(Wallpaper.SOLID, settings.preferences.getString(key, null))
+
+        settings.preferences.edit().putString(key, "edge-to-edge").apply()
+        assertEquals(Wallpaper.GRADIENT, settings.currentWallpaperName)
+        assertEquals(Wallpaper.GRADIENT, settings.preferences.getString(key, null))
     }
 
     @Test
@@ -1634,8 +1663,27 @@ class SettingsTest {
     }
 
     @Test
-    fun `WHEN reading menu customization preferences THEN default values are false`() {
+    fun `WHEN reading menu customization preferences THEN default values are returned`() {
+        assertTrue(settings.shouldShowCustomizeMenuBanner)
+        assertEquals(0, settings.customizeMenuBannerViewCount)
+    }
+
+    @Test
+    fun `GIVEN Nimbus enables menu customization WHEN the user never changed it THEN menu customization is enabled`() {
+        FxNimbus.features.customizableMenu.withCachedValue(CustomizableMenu(enabled = true))
+
+        assertTrue(settings.isMenuCustomizationScreenEnabled)
+
+        FxNimbus.features.customizableMenu.withCachedValue(null)
+    }
+
+    @Test
+    fun `GIVEN Nimbus disables menu customization WHEN the user never changed it THEN menu customization is disabled`() {
+        FxNimbus.features.customizableMenu.withCachedValue(CustomizableMenu(enabled = false))
+
         assertFalse(settings.isMenuCustomizationScreenEnabled)
+
+        FxNimbus.features.customizableMenu.withCachedValue(null)
     }
 
     @Test
@@ -1650,20 +1698,20 @@ class SettingsTest {
     }
 
     @Test
-    fun `GIVEN no value has been set WHEN reading openLinksInYoutube THEN it defaults to never`() {
+    fun `GIVEN no value has been set WHEN reading openLinksInVideoSharing THEN it defaults to never`() {
         assertEquals(
-            testContext.getString(R.string.pref_key_open_links_in_youtube_never),
-            settings.openLinksInYoutube,
+            testContext.getString(R.string.pref_key_open_links_in_video_sharing_never),
+            settings.openLinksInVideoSharing,
         )
     }
 
     @Test
-    fun `GIVEN openLinksInYoutube is written WHEN reading it back THEN the stored value is returned`() {
-        val never = testContext.getString(R.string.pref_key_open_links_in_youtube_never)
+    fun `GIVEN openLinksInVideoSharing is written WHEN reading it back THEN the stored value is returned`() {
+        val never = testContext.getString(R.string.pref_key_open_links_in_video_sharing_never)
 
-        settings.openLinksInYoutube = never
+        settings.openLinksInVideoSharing = never
 
-        assertEquals(never, settings.openLinksInYoutube)
+        assertEquals(never, settings.openLinksInVideoSharing)
     }
 
     @Test
@@ -1676,6 +1724,22 @@ class SettingsTest {
         settings.ipProtectionLastDataLimitNoticeCycleResetTime = "2026-11-01T00:00:00Z"
 
         assertEquals("2026-11-01T00:00:00Z", settings.ipProtectionLastDataLimitNoticeCycleResetTime)
+    }
+
+    @Test
+    fun `GIVEN a usage cycle reset, WHEN setting the last known cycle reset time THEN it is persisted and returned`() {
+        settings.ipProtectionLastUsageCycleResetTime = "2026-11-01T00:00:00Z"
+
+        assertEquals("2026-11-01T00:00:00Z", settings.ipProtectionLastUsageCycleResetTime)
+    }
+
+    @Test
+    fun `GIVEN a pending quota reset prompt WHEN settings are recreated THEN the prompt stays pending`() {
+        assertFalse(settings.ipProtectionUsageQuotaResetPromptPending)
+
+        settings.ipProtectionUsageQuotaResetPromptPending = true
+
+        assertTrue(Settings(testContext).ipProtectionUsageQuotaResetPromptPending)
     }
 
     @Test
@@ -1697,5 +1761,35 @@ class SettingsTest {
         settings.lastAuthFlowEntrypoint = null
 
         assertNull(settings.lastAuthFlowEntrypoint)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `WHEN showTabGroupsInMenu changes THEN showTabGroupsInMenuFlow emits the new value`() = runTest {
+        settings.showTabGroupsInMenu = false
+        val values = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            settings.showTabGroupsInMenuFlow.toList(values)
+        }
+
+        settings.showTabGroupsInMenu = true
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(false, true), values)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `WHEN isDefaultBrowser changes THEN isDefaultBrowserFlow emits the new value`() = runTest {
+        settings.isDefaultBrowser = false
+        val values = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            settings.isDefaultBrowserFlow.toList(values)
+        }
+
+        settings.isDefaultBrowser = true
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf(false, true), values)
     }
 }

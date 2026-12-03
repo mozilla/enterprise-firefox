@@ -38,11 +38,13 @@ async function openPanelCreateForm(win) {
     { childList: true, subtree: true },
     () => contents.shadowRoot.querySelector("agent-monitor-item")
   );
-  contents.shadowRoot
-    .querySelector(
-      '.monitor-footer-row:has([data-l10n-id="smartwindow-monitor-panel-create"])'
+  // An empty panel offers this on its own button
+  (
+    contents.shadowRoot.querySelector(".monitor-empty-watch") ??
+    contents.shadowRoot.querySelector(
+      '.monitor-footer-row[data-l10n-id="smartwindow-monitor-panel-create"]'
     )
-    .click();
+  ).click();
   await formShown;
   const form = contents.shadowRoot.querySelector("agent-monitor-item");
   await form.updateComplete;
@@ -156,8 +158,7 @@ async function withPanelCreateForm(task, openPage = null) {
     if (openPage) {
       await page.cleanup();
     }
-    await mockEngineManager.rejectAllRequests();
-    mockEngineManager.cleanupMocks();
+    await mockEngineManager.cleanupMocks();
   }
 }
 
@@ -376,48 +377,6 @@ add_task(async function test_panel_failed_press_shows_an_error() {
       "Typing in the form again clears the error"
     );
   });
-});
-
-/**
- * The other tests answer from MockEngineManager, which replaces engine creation
- * and so never reaches the ML engine's own check of the feature id. This one
- * creates the real engine and answers from a local server instead.
- */
-add_task(async function test_panel_press_goes_through_the_real_engine() {
-  const requests = [];
-  await withServer(
-    {
-      completion: JSON.stringify(SUGGESTION),
-      onRequest: body => requests.push(body),
-    },
-    async () => {
-      const create = await openPanelCreateForm(gWin);
-      try {
-        const filled = create.filledWith(SUGGESTION.title);
-        await create.press();
-        await Promise.race([filled, create.failed()]);
-        Assert.deepEqual(
-          { title: create.name(), condition: create.condition() },
-          SUGGESTION,
-          "The answer of the model service fills the form"
-        );
-        const sent = requests.filter(body =>
-          body.messages.at(-1).content.includes(PRODUCT_PRICE)
-        );
-        Assert.equal(
-          sent.length,
-          1,
-          "One request with the text of the page reached the model service"
-        );
-        Assert.ok(
-          sent[0].messages.at(-1).content.includes(gProductPage.url),
-          "and it names the page"
-        );
-      } finally {
-        await closePanel(create.panel);
-      }
-    }
-  );
 });
 
 add_task(async function test_panel_request_lists_the_users_task_names() {

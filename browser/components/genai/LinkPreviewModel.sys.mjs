@@ -8,10 +8,6 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 // On average, each token represents about 4 characters. A factor of 3.5 is used
 // instead of 4 to account for edge cases.
 const CHARACTERS_PER_TOKEN = 3.5;
-// On average, one token corresponds to approximately 4 characters, meaning 0.25
-// times the character count would suffice under normal conditions. To ensure
-// robustness and handle edge cases, we use a more conservative factor of 0.69.
-const CONTEXT_SIZE_MULTIPLIER = 0.69;
 const DEFAULT_INPUT_SENTENCES = 6;
 const MIN_SENTENCE_LENGTH = 14;
 const MIN_WORD_COUNT = 5;
@@ -114,11 +110,14 @@ export async function runSmokeTest({ engine, buildID }) {
   }
   try {
     let text = "";
-    for await (const chunk of engine.runWithGenerator({
-      prompt: SMOKE_PROMPT,
-      samplers: SMOKE_SAMPLERS,
-      nPredict: SMOKE_N_PREDICT,
-    })) {
+    for await (const chunk of engine.runWithGenerator(
+      {
+        prompt: SMOKE_PROMPT,
+        samplers: SMOKE_SAMPLERS,
+        nPredict: SMOKE_N_PREDICT,
+      },
+      { purpose: `${FEATURE_ID}:smoke-test` }
+    )) {
       text += chunk.text || "";
     }
     const outputHash = await sha256Hex(text);
@@ -132,7 +131,7 @@ export async function runSmokeTest({ engine, buildID }) {
     Services.prefs.setStringPref(SMOKE_LAST_BUILD_ID_PREF, buildID);
   } catch (_) {
     // Inference failures are already captured by
-    // firefox.ai.runtime.run_inference_failure via the engine plumbing.
+    // firefox.ai.runtime.engine_run via the engine plumbing.
   }
 }
 XPCOMUtils.defineLazyPreferenceGetter(
@@ -503,13 +502,6 @@ export const LinkPreviewModel = {
     const nPredict = Math.ceil(processedInput.length / CHARACTERS_PER_TOKEN);
     const systemPrompt =
       lazy.prompt ?? remoteRequestOptions?.systemPrompt ?? DEFAULT_INPUT_PROMPT;
-    // Estimate an upper bound for the required number of tokens. This estimate
-    // must be large enough to include prompt tokens, input tokens, and
-    // generated tokens.
-    const numContext =
-      Math.ceil(
-        (processedInput.length + systemPrompt.length) * CONTEXT_SIZE_MULTIPLIER
-      ) + nPredict;
 
     let engine;
     try {
@@ -522,7 +514,6 @@ export const LinkPreviewModel = {
           modelHubRootUrl: "https://model-hub.mozilla.org",
           modelId: "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF",
           modelRevision: "main",
-          numContext,
           taskName: "llama-text-generation",
           useMlock: false,
           useMmap: false,

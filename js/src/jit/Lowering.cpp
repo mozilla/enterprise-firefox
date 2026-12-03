@@ -1653,6 +1653,26 @@ void LIRGenerator::visitSameValue(MSameValue* ins) {
   assignSafepoint(lir, ins);
 }
 
+// Reorder to get the (and lhs (not input)) shape.
+static MDefinition* MaybeReorderBitNotInputEmittedAtUse(MDefinition** lhsp,
+                                                        MDefinition* rhs,
+                                                        JSOp op) {
+  if (op != JSOp::BitAnd) {
+    return nullptr;
+  }
+
+  MDefinition* lhs = *lhsp;
+
+  if (rhs->isEmittedAtUses() && rhs->isBitNot()) {
+    return rhs->toBitNot()->input();
+  }
+  if (lhs->isEmittedAtUses() && lhs->isBitNot()) {
+    *lhsp = rhs;
+    return lhs->toBitNot()->input();
+  }
+  return nullptr;
+}
+
 void LIRGenerator::lowerBitOp(JSOp op, MBinaryInstruction* ins) {
   MDefinition* lhs = ins->getOperand(0);
   MDefinition* rhs = ins->getOperand(1);
@@ -1661,6 +1681,13 @@ void LIRGenerator::lowerBitOp(JSOp op, MBinaryInstruction* ins) {
   if (ins->type() == MIRType::Int32) {
     MOZ_ASSERT(lhs->type() == MIRType::Int32);
     MOZ_ASSERT(rhs->type() == MIRType::Int32);
+    if (MDefinition* input =
+            MaybeReorderBitNotInputEmittedAtUse(&lhs, rhs, op)) {
+      auto* lir = new (alloc())
+          LBitAndNotI(useRegisterAtStart(lhs), useRegisterAtStart(input));
+      define(lir, ins);
+      return;
+    }
     ReorderCommutative(&lhs, &rhs, ins);
     if (lowerForALUWithShiftedOperand(op, ins, lhs, rhs)) {
       return;
@@ -1672,6 +1699,24 @@ void LIRGenerator::lowerBitOp(JSOp op, MBinaryInstruction* ins) {
   if (ins->type() == MIRType::Int64) {
     MOZ_ASSERT(lhs->type() == MIRType::Int64);
     MOZ_ASSERT(rhs->type() == MIRType::Int64);
+    if (MDefinition* input =
+            MaybeReorderBitNotInputEmittedAtUse(&lhs, rhs, op)) {
+#if defined(JS_NUNBOX32)
+      // We process upper and lower lane separately, so avoid overwriting.
+      auto* lir = new (alloc()) LBitAndNotI64(
+          useInt64RegisterAtStart(lhs), willHaveDifferentLIRNodes(lhs, input)
+                                            ? useInt64Register(input)
+                                            : useInt64RegisterAtStart(input));
+      defineInt64ReuseInput(lir, ins, 0);
+#elif defined(JS_PUNBOX64)
+      auto* lir = new (alloc()) LBitAndNotI64(useInt64RegisterAtStart(lhs),
+                                              useInt64RegisterAtStart(input));
+      defineInt64(lir, ins);
+#else
+#  error expected either JS_NUNBOX32 or JS_PUNBOX64
+#endif
+      return;
+    }
     ReorderCommutative(&lhs, &rhs, ins);
     lowerForALUInt64(new (alloc()) LBitOpI64(op), ins, lhs, rhs);
     return;
@@ -1758,7 +1803,41 @@ void LIRGenerator::visitToPropertyKeyCache(MToPropertyKeyCache* ins) {
   assignSafepoint(lir, ins);
 }
 
+static bool CanFoldBitNotIntoUse(MDefinition* bitNot) {
+  if (!MacroAssembler::SupportsAndNot()) {
+    return false;
+  }
+
+  if (!bitNot->canEmitAtUses() || !bitNot->hasOneUse()) {
+    return false;
+  }
+  MNode* node = bitNot->usesBegin()->consumer();
+  if (!node->isDefinition() || !node->toDefinition()->isInstruction()) {
+    return false;
+  }
+  MInstruction* use = node->toDefinition()->toInstruction();
+  if (use->block() != bitNot->block() || use->isRecoveredOnBailout()) {
+    return false;
+  }
+  if (use->type() != bitNot->type() ||
+      !(use->type() == MIRType::Int32 || use->type() == MIRType::Int64)) {
+    return false;
+  }
+
+  return use->isBitAnd() || (use->isWasmBinaryBitwise() &&
+                             use->toWasmBinaryBitwise()->subOpcode() ==
+                                 MWasmBinaryBitwise::SubOpcode::And);
+}
+
 void LIRGenerator::visitBitNot(MBitNot* ins) {
+  // Sniff out if the output of this bitnot is used only for a bitand.
+  // If it is, then we will emit an LBitAndNot instruction in place
+  // of this bitnot.
+  if (CanFoldBitNotIntoUse(ins)) {
+    emitAtUses(ins);
+    return;
+  }
+
   MDefinition* input = ins->getOperand(0);
 
   if (ins->type() == MIRType::Int32) {
@@ -1781,9 +1860,23 @@ static bool CanEmitBitAndAtUses(MInstruction* ins) {
     return false;
   }
 
-  MIRType tyL = ins->getOperand(0)->type();
-  MIRType tyR = ins->getOperand(1)->type();
+  MDefinition* lhs = ins->getOperand(0);
+  MDefinition* rhs = ins->getOperand(1);
+
+  MIRType tyL = lhs->type();
+  MIRType tyR = rhs->type();
   if (tyL != tyR || (tyL != MIRType::Int32 && tyL != MIRType::Int64)) {
+    return false;
+  }
+
+  const auto isBitNotEmittedAtUse = [](MDefinition* def) {
+    return def->isBitNot() && def->isEmittedAtUses();
+  };
+  // For cases like (and C (not .)) and (and (not .) C), we may be able to skip
+  // materializing the constant |C| into a register via LBitAndAndBranch. So
+  // only reject deferring when it's not the case.
+  if ((isBitNotEmittedAtUse(lhs) && !rhs->isConstant()) ||
+      (isBitNotEmittedAtUse(rhs) && !lhs->isConstant())) {
     return false;
   }
 
@@ -2691,6 +2784,14 @@ void LIRGenerator::visitBigIntDiv(MBigIntDiv* ins) {
 void LIRGenerator::visitBigIntMod(MBigIntMod* ins) {
   auto* lir = new (alloc()) LBigIntMod(useRegisterAtStart(ins->lhs()),
                                        useRegisterAtStart(ins->rhs()));
+  defineReturn(lir, ins);
+  assignSafepoint(lir, ins);
+}
+
+void LIRGenerator::visitBigIntMulMod(MBigIntMulMod* ins) {
+  auto* lir = new (alloc()) LBigIntMulMod(useRegisterAtStart(ins->lhs()),
+                                          useRegisterAtStart(ins->rhs()),
+                                          useRegisterAtStart(ins->modulus()));
   defineReturn(lir, ins);
   assignSafepoint(lir, ins);
 }
@@ -5717,6 +5818,13 @@ void LIRGenerator::visitCallGetIntrinsicValue(MCallGetIntrinsicValue* ins) {
   assignSafepoint(lir, ins);
 }
 
+void LIRGenerator::visitCallGetWasmMutableGlobal(
+    MCallGetWasmMutableGlobal* ins) {
+  LCallGetWasmMutableGlobal* lir = new (alloc()) LCallGetWasmMutableGlobal();
+  defineReturn(lir, ins);
+  assignSafepoint(lir, ins);
+}
+
 void LIRGenerator::visitGetPropSuperCache(MGetPropSuperCache* ins) {
   MDefinition* obj = ins->object();
   MDefinition* receiver = ins->receiver();
@@ -6213,6 +6321,14 @@ void LIRGenerator::visitGuardHasProxyHandler(MGuardHasProxyHandler* ins) {
 
 void LIRGenerator::visitNurseryObject(MNurseryObject* ins) {
   MOZ_ASSERT(ins->type() == MIRType::Object);
+
+  // Snapshots refer to nursery objects by their index in the IonScript's
+  // nursery object list, so we only need to load the object if it has uses
+  // other than resume points and instructions recovered on bailout.
+  if (!ins->hasLiveDefUses()) {
+    emitAtUses(ins);
+    return;
+  }
 
   auto* lir = new (alloc()) LNurseryObject();
   define(lir, ins);
@@ -6895,7 +7011,8 @@ static bool CanEmitWasmLoadInstanceAtUses(MWasmLoadInstance* ins) {
   }
 
   MInstruction* use = node->toDefinition()->toInstruction();
-  return use->isWasmBoundsCheck();
+  return use->isWasmBoundsCheck() &&
+         use->toWasmBoundsCheck()->boundsCheckLimit() == ins;
 }
 
 void LIRGenerator::visitWasmLoadInstance(MWasmLoadInstance* ins) {
@@ -7463,6 +7580,8 @@ void LIRGenerator::visitWasmReturnCall(MWasmReturnCall* ins) {
 }
 
 void LIRGenerator::visitWasmCallLandingPrePad(MWasmCallLandingPrePad* ins) {
+  // Exception handling jumps indirectly to the start of this block.
+  ins->block()->lir()->setIsIndirectJumpTarget();
   add(new (alloc()) LWasmCallLandingPrePad, ins);
 }
 
@@ -7739,7 +7858,15 @@ void LIRGenerator::visitGenerator(MGenerator* ins) {
   auto* lir =
       new (alloc()) LGenerator(useRegisterAtStart(ins->callee()),
                                useRegisterAtStart(ins->environmentChain()),
-                               useRegisterAtStart(ins->argsObject()));
+                               useBoxAtStart(ins->argsObject()));
+  defineReturn(lir, ins);
+  assignSafepoint(lir, ins);
+}
+
+void LIRGenerator::visitModuleGenerator(MModuleGenerator* ins) {
+  auto* lir = new (alloc())
+      LModuleGenerator(useRegisterAtStart(ins->module()),
+                       useRegisterAtStart(ins->environmentChain()));
   defineReturn(lir, ins);
   assignSafepoint(lir, ins);
 }

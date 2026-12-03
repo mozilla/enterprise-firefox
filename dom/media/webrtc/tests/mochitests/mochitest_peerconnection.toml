@@ -285,6 +285,8 @@ skip-if = [
 ]
 scheme = "http"
 
+["test_peerConnection_initialResolution.html"]
+
 ["test_peerConnection_insertDTMF.html"]
 
 ["test_peerConnection_localReofferRollback.html"]
@@ -330,9 +332,6 @@ disabled = "bug 1612063 # test is racy"
 ["test_peerConnection_remoteReofferRollback.html"]
 
 ["test_peerConnection_remoteRollback.html"]
-skip-if = [
-  "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1883535
-]
 
 ["test_peerConnection_removeAudioTrack.html"]
 
@@ -421,6 +420,8 @@ skip-if = [
 ["test_peerConnection_setParameters_oldSetParameters.html"]
 
 ["test_peerConnection_setParameters_scaleResolutionDownBy.html"]
+
+["test_peerConnection_setParameters_scaleResolutionDownBy_oddResolution.html"]
 
 ["test_peerConnection_setParameters_scaleResolutionDownBy_oldSetParameters.html"]
 

@@ -22,11 +22,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import mozilla.components.feature.listentopage.PlaybackSpeed
 import mozilla.components.support.test.mock
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.test.whenever
@@ -107,6 +107,33 @@ class ListenMediaSessionServiceTest {
         service.onStartCommand(dismissal, 0, 1)
 
         assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    // Bug 2084728
+    @OptIn(UnstableApi::class)
+    @Test
+    fun `test that the notification is not granted the stop command`() {
+        val session = startSession()
+
+        val result =
+            ListenSessionCallback(session.player as SessionPlayer, ownPackage = testContext.packageName)
+                .onConnect(session, notificationController())
+
+        assertFalse(result.availablePlayerCommands.contains(Player.COMMAND_STOP))
+        assertTrue(result.availablePlayerCommands.contains(Player.COMMAND_PLAY_PAUSE))
+    }
+
+    // Bug 2084728
+    @OptIn(UnstableApi::class)
+    @Test
+    fun `test that a controller other than the notification is still granted the stop command`() {
+        val session = startSession()
+
+        val result =
+            ListenSessionCallback(session.player as SessionPlayer, ownPackage = testContext.packageName)
+                .onConnect(session, controllerFrom(testContext.packageName))
+
+        assertTrue(result.availablePlayerCommands.contains(Player.COMMAND_STOP))
     }
 
     @Test
@@ -308,7 +335,10 @@ class ListenMediaSessionServiceTest {
         )
 
     @OptIn(UnstableApi::class)
-    private fun controllerFrom(packageName: String): MediaSession.ControllerInfo =
+    private fun controllerFrom(
+        packageName: String,
+        connectionHints: Bundle = Bundle.EMPTY,
+    ): MediaSession.ControllerInfo =
         MediaSession.ControllerInfo.createTestOnlyControllerInfo(
             packageName,
             Process.myPid(),
@@ -316,7 +346,15 @@ class ListenMediaSessionServiceTest {
             MediaLibraryInfo.VERSION_INT,
             MediaLibraryInfo.VERSION_INT,
             /* trusted = */ true,
-            Bundle.EMPTY,
+            connectionHints,
             /* isPackageNameVerified = */ true,
+        )
+
+    // The controller media3 connects to the session to drive the media notification with.
+    @OptIn(UnstableApi::class)
+    private fun notificationController(): MediaSession.ControllerInfo =
+        controllerFrom(
+            testContext.packageName,
+            Bundle().apply { putBoolean(MediaController.KEY_MEDIA_NOTIFICATION_CONTROLLER_FLAG, true) },
         )
 }

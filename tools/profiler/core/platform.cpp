@@ -491,7 +491,7 @@ Json::String ToCompactString(const Json::Value& aJsonValue) {
   return Json::writeString(builder, aJsonValue);
 }
 
-MOZ_RUNINIT /* static */ mozilla::baseprofiler::detail::BaseProfilerMutex
+MOZ_GLOBINIT /* static */ mozilla::baseprofiler::detail::BaseProfilerMutex
     ProfilingLog::gMutex;
 constinit /* static */ mozilla::UniquePtr<Json::Value> ProfilingLog::gLog;
 
@@ -545,7 +545,7 @@ class MOZ_RAII PSAutoLock {
   mozilla::baseprofiler::detail::BaseProfilerAutoLock mLock;
 };
 
-MOZ_RUNINIT /* static */ mozilla::baseprofiler::detail::BaseProfilerMutex
+MOZ_GLOBINIT /* static */ mozilla::baseprofiler::detail::BaseProfilerMutex
     PSAutoLock::gPSMutex{"Gecko Profiler mutex"};
 
 // Only functions that take a PSLockRef arg can access CorePS's and ActivePS's
@@ -2082,7 +2082,7 @@ using ProfilerStateChangeMutex =
     mozilla::baseprofiler::detail::BaseProfilerMutex;
 using ProfilerStateChangeLock =
     mozilla::baseprofiler::detail::BaseProfilerAutoLock;
-MOZ_RUNINIT static ProfilerStateChangeMutex gProfilerStateChangeMutex;
+MOZ_GLOBINIT static ProfilerStateChangeMutex gProfilerStateChangeMutex;
 
 struct IdentifiedProfilingStateChangeCallback {
   ProfilingStateSet mProfilingStateSet;
@@ -2192,8 +2192,10 @@ static const char* const kMainThreadName = "GeckoMain";
     defined(GP_PLAT_arm64_freebsd) || defined(GP_ARCH_arm64) ||         \
     defined(__aarch64__)
 #  define UNWINDING_REGS_HAVE_LR_R11
-#elif defined(GP_PLAT_loongarch64_linux) || defined(GP_PLAT_riscv64_linux)
+#elif defined(GP_PLAT_loongarch64_linux)
 #  define UNWINDING_REGS_HAVE_RA_T3
+#elif defined(GP_PLAT_riscv64_linux)
+#  define UNWINDING_REGS_HAVE_RA_T0
 #endif
 
 // The registers used for stack unwinding and a few other sampling purposes.
@@ -2225,6 +2227,9 @@ class Registers {
 #elif defined(UNWINDING_REGS_HAVE_RA_T3)
   Address mRA{nullptr};  // Return address register.
   Address mT3{nullptr};  // Temp for frame pointer.
+#elif defined(UNWINDING_REGS_HAVE_RA_T0)
+  Address mRA{nullptr};  // Return address register.
+  Address mT0{nullptr};  // Temp for frame pointer.
 #endif
 
 #if defined(GP_OS_linux) || defined(GP_OS_android) || defined(GP_OS_freebsd)
@@ -2375,6 +2380,9 @@ static uint32_t ExtractJsFrames(
 #elif defined(UNWINDING_REGS_HAVE_RA_T3)
       registerState.tempRA = aRegs.mRA;
       registerState.tempFP = aRegs.mT3;
+#elif defined(UNWINDING_REGS_HAVE_RA_T0)
+      registerState.tempRA = aRegs.mRA;
+      registerState.tempFP = aRegs.mT0;
 #endif
 
       // Non-periodic sampling passes Nothing() as the buffer write position to
@@ -3198,6 +3206,7 @@ static inline bool DoPeriodicSample(
 #undef UNWINDING_REGS_HAVE_LR_R7
 #undef UNWINDING_REGS_HAVE_LR_R11
 #undef UNWINDING_REGS_HAVE_RA_T3
+#undef UNWINDING_REGS_HAVE_RA_T0
 
 // END sampling/unwinding code
 ////////////////////////////////////////////////////////////////////////
@@ -4880,7 +4889,7 @@ void SamplerThread::Run() {
 
       TimeStamp expiredMarkersCleaned = TimeStamp::Now();
 
-      if (int(gSkipSampling) <= 0 && !ActivePS::IsSamplingPaused(lock)) {
+      if (gSkipSampling.load() <= 0 && !ActivePS::IsSamplingPaused(lock)) {
         double sampleStartDeltaMs =
             (sampleStart - CorePS::ProcessStartTime()).ToMilliseconds();
         ProfileBuffer& buffer = ActivePS::Buffer(lock);

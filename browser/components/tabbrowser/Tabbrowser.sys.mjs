@@ -68,6 +68,8 @@ const lazy = XPCOMUtils.declareLazy({
   tabLocalization: () =>
     new Localization(["browser/tabbrowser.ftl", "branding/brand.ftl"], true),
   TabMetrics: "moz-src:///browser/components/tabbrowser/TabMetrics.sys.mjs",
+  TabSplitViewState:
+    "moz-src:///browser/components/sessionstore/TabSplitViewState.sys.mjs",
   TabStateFlusher:
     "moz-src:///browser/components/sessionstore/TabStateFlusher.sys.mjs",
   TaskbarTabs: "moz-src:///browser/components/taskbartabs/TaskbarTabs.sys.mjs",
@@ -77,6 +79,7 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/urlbar/UrlbarProviderOpenTabs.sys.mjs",
   UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
   webrtcUI: "resource:///modules/webrtcUI.sys.mjs",
+  WindowLock: "moz-src:///browser/modules/WindowLock.sys.mjs",
 });
 
 /**
@@ -106,6 +109,9 @@ const {
 const DIRECTION_FORWARD = 1;
 const DIRECTION_BACKWARD = -1;
 const TAB_LABEL_MAX_LENGTH = 256;
+
+/** @type {WeakSet<MozBrowser>} */
+const browsersInitiatedFromNonWebControlled = new WeakSet();
 
 /**
  * Updates the User Context UI indicators if the browser is in a non-default context
@@ -371,6 +377,12 @@ export class Tabbrowser {
   /** @type {WeakMap<MozTabbrowserTab, Promise<MozFindbar | null>>} */
   static #pendingFindBars = new WeakMap();
 
+  /**
+   * The timestamp part of the last generated tab group ID, shared by all
+   * windows so that group IDs stay unique across them.
+   */
+  static #lastTabGroupIdTimestamp = 0;
+
   /** @type {WeakSet<MozTabbrowserTab>} */
   static #tabsLeavingAdoptedSplitView = new WeakSet();
 
@@ -382,6 +394,12 @@ export class Tabbrowser {
 
   /** @type {WeakMap<MozTabbrowserTab, string>} */
   static #fullLabels = new WeakMap();
+
+  /** @type {WeakMap<MozBrowser, string>} */
+  static #urlbarOverrideValuesAtBeforeTabSwitch = new WeakMap();
+
+  /** @type {WeakMap<MozBrowser, nsIURI>} */
+  static #lazyBrowserURIs = new WeakMap();
 
   /** @type {WeakMap<MozTabbrowserTab, MozTabbrowserTab>} */
   static #successors = new WeakMap();
@@ -465,8 +483,9 @@ export class Tabbrowser {
     "purgeSessionHistory",
     "stopScroll",
     "startScroll",
-    "userTypedValue",
-    "didStartLoadSinceLastUserTyping",
+    "urlbarOverrideValue",
+    "loadStartedSinceUrlbarOverride",
+    "urlbarOverrideValueLoadStarted",
     "audioMuted",
   ];
 
@@ -530,6 +549,11 @@ export class Tabbrowser {
   /** @type {MozTabSplitViewWrapper} */
   #activeSplitView = null;
 
+  /**
+   * The split view shown in the content area, or null if none is.
+   *
+   * @type {MozTabSplitViewWrapper|null}
+   */
   get activeSplitView() {
     return this.#activeSplitView;
   }
@@ -556,18 +580,40 @@ export class Tabbrowser {
    */
   #tabSelectTimestamps = [];
 
+  /**
+   * All tabs in this window, in tab strip order. Includes hidden tabs, tabs in
+   * collapsed groups, closing tabs and the Firefox View tab.
+   *
+   * @type {MozTabbrowserTab[]}
+   */
   get tabs() {
     return this.tabContainer.allTabs;
   }
 
+  /**
+   * The tab groups in this window, in tab strip order.
+   *
+   * @type {MozTabbrowserTabGroup[]}
+   */
   get tabGroups() {
     return this.tabContainer.allGroups;
   }
 
+  /**
+   * The split views in this window, in tab strip order, including split views
+   * inside tab groups.
+   *
+   * @type {MozTabSplitViewWrapper[]}
+   */
   get splitViews() {
     return this.tabContainer.allSplitViews;
   }
 
+  /**
+   * The tabs in collapsed tab groups, excluding hidden and closing tabs.
+   *
+   * @type {MozTabbrowserTab[]}
+   */
   get tabsInCollapsedTabGroups() {
     return this.tabGroups
       .filter(tabGroup => tabGroup.collapsed)
@@ -638,6 +684,11 @@ export class Tabbrowser {
     return this.tabContainer.visibleTabs;
   }
 
+  /**
+   * The number of pinned tabs in `tabs`, which lists pinned tabs first.
+   *
+   * @type {number}
+   */
   get pinnedTabCount() {
     for (var i = 0; i < this.tabs.length; i++) {
       if (!this.tabs[i].pinned) {
@@ -1225,16 +1276,16 @@ export class Tabbrowser {
   }
 
   /**
-   * What the user typed into the address bar for the selected tab and has not
-   * loaded yet, or null if there is none. A location change in the tab resets
-   * it to null once a load has started since the user last typed.
+   * The address bar value to show for the selected tab instead of its URL, or
+   * null if there is none. A location change in the tab resets it to null once
+   * a load has started since the value was set.
    */
-  set userTypedValue(val) {
-    this.selectedBrowser.userTypedValue = val;
+  set urlbarOverrideValue(val) {
+    this.selectedBrowser.urlbarOverrideValue = val;
   }
 
-  get userTypedValue() {
-    return this.selectedBrowser.userTypedValue;
+  get urlbarOverrideValue() {
+    return this.selectedBrowser.urlbarOverrideValue;
   }
 
   #setFindbarData() {
@@ -1320,7 +1371,7 @@ export class Tabbrowser {
     let findBar = this.document.createXULElement("findbar");
     let browser = this.getBrowserForTab(aTab);
 
-    browser.parentNode.insertAdjacentElement("afterend", findBar);
+    browser.parentElement.insertAdjacentElement("afterend", findBar);
 
     await new Promise(r => this.documentGlobal.requestAnimationFrame(r));
     Tabbrowser.#pendingFindBars.delete(aTab);
@@ -1451,10 +1502,25 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Returns the browser of the tab at a given index in `tabs`.
+   *
+   * @param {number} aIndex
+   * @returns {MozBrowser|undefined}
+   *   The browser, or undefined if no tab has that index.
+   */
   getBrowserAtIndex(aIndex) {
     return this.browsers[aIndex];
   }
 
+  /**
+   * Returns the browser in this window with the given outer window ID.
+   *
+   * @param {number} aID
+   *   The outer window ID of the browser's top-level content window.
+   * @returns {MozBrowser|null}
+   *   The browser, or null if no tab's browser has that ID.
+   */
   getBrowserForOuterWindowID(aID) {
     for (let b of this.browsers) {
       if (b.outerWindowID == aID) {
@@ -1465,6 +1531,14 @@ export class Tabbrowser {
     return null;
   }
 
+  /**
+   * Returns the tab that a browser belongs to.
+   *
+   * @param {MozBrowser} aBrowser
+   * @returns {MozTabbrowserTab|undefined}
+   *   The tab, or undefined if `aBrowser` isn't the browser of a tab in this
+   *   window.
+   */
   getTabForBrowser(aBrowser) {
     return this.#tabForBrowser.get(aBrowser);
   }
@@ -1827,7 +1901,8 @@ export class Tabbrowser {
     if (
       !lazy.shouldExposeContentTitle ||
       (lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal) &&
-        !lazy.shouldExposeContentTitlePbm)
+        !lazy.shouldExposeContentTitlePbm) ||
+      lazy.WindowLock.isWindowLocked(this.documentGlobal)
     ) {
       return title;
     }
@@ -2253,7 +2328,10 @@ export class Tabbrowser {
       this.documentGlobal.gURLBar.focused;
 
     if (this.#asyncTabSwitching) {
-      newBrowser._userTypedValueAtBeforeTabSwitch = newBrowser.userTypedValue;
+      Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.set(
+        newBrowser,
+        newBrowser.urlbarOverrideValue
+      );
     }
 
     if (this.isFindBarInitialized(oldTab)) {
@@ -2304,9 +2382,7 @@ export class Tabbrowser {
     if (this.documentGlobal.gURLBar.getBrowserState(newBrowser).urlbarFocused) {
       let selectURL = () => {
         if (this.#asyncTabSwitching) {
-          // Set _awaitingSetURI flag to suppress popup notification
-          // explicitly while tab switching asynchronously.
-          newBrowser._awaitingSetURI = true;
+          newBrowser.awaitingSetURI = true;
 
           // The onLocationChange event called in updateCurrentBrowser() will
           // be captured in browser.js, then it calls gURLBar.setURI(). In case
@@ -2318,18 +2394,23 @@ export class Tabbrowser {
           this.documentGlobal.gURLBar.inputField.addEventListener(
             "SetURI",
             () => {
-              delete newBrowser._awaitingSetURI;
+              newBrowser.awaitingSetURI = false;
 
               // If the user happened to type into the URL bar for this browser
               // by the time we got here, focusing will cause the text to be
               // selected which could cause them to overwrite what they've
               // already typed in.
-              let userTypedValueAtBeforeTabSwitch =
-                newBrowser._userTypedValueAtBeforeTabSwitch;
-              delete newBrowser._userTypedValueAtBeforeTabSwitch;
+              let urlbarOverrideValueAtBeforeTabSwitch =
+                Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.get(
+                  newBrowser
+                );
+              Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.delete(
+                newBrowser
+              );
               if (
-                newBrowser.userTypedValue &&
-                newBrowser.userTypedValue != userTypedValueAtBeforeTabSwitch
+                newBrowser.urlbarOverrideValue &&
+                newBrowser.urlbarOverrideValue !=
+                  urlbarOverrideValueAtBeforeTabSwitch
               ) {
                 return;
               }
@@ -2747,6 +2828,9 @@ export class Tabbrowser {
    *   The policy container that should apply to the loads.
    * @param {number} [options.userContextId]
    *   The userContextId (container identifier) to open the tabs in.
+   * @param {number[]} [options.userContextIds]
+   *   The userContextId of each tab, in the same order as `aURIs`. Entries that
+   *   are not set fall back to `userContextId`.
    * @param {boolean} [options.fromExternal]
    *   Whether the URIs were supplied to Firefox from an external application.
    * @param {boolean} [options.newWindowLoad]
@@ -2770,6 +2854,7 @@ export class Tabbrowser {
       triggeringPrincipal,
       policyContainer,
       userContextId,
+      userContextIds,
       fromExternal,
       newWindowLoad,
     } = {}
@@ -2840,7 +2925,7 @@ export class Tabbrowser {
         loadFlags |= LOAD_FLAGS_FROM_EXTERNAL;
       }
       if (newWindowLoad) {
-        browser.initiatedFromNonWebControlled = true;
+        browsersInitiatedFromNonWebControlled.add(browser);
       }
       try {
         browser.fixupAndLoadURIString(aURIs[0], {
@@ -2861,7 +2946,7 @@ export class Tabbrowser {
         skipAnimation: multiple,
         allowThirdPartyFixup,
         postData: postDatas && postDatas[0],
-        userContextId,
+        userContextId: userContextIds?.[0] ?? userContextId,
         triggeringPrincipal,
         bulkOrderedOpen: multiple,
         policyContainer,
@@ -2885,7 +2970,7 @@ export class Tabbrowser {
         skipAnimation: true,
         allowThirdPartyFixup,
         postData: postDatas && postDatas[i],
-        userContextId,
+        userContextId: userContextIds?.[i] ?? userContextId,
         triggeringPrincipal,
         bulkOrderedOpen: true,
         policyContainer,
@@ -2971,8 +3056,7 @@ export class Tabbrowser {
     // We'll be creating a new listener, so destroy the old one.
     listener?.destroy();
 
-    let oldUserTypedValue = aBrowser.userTypedValue;
-    let hadStartedLoad = aBrowser.didStartLoadSinceLastUserTyping();
+    let urlbarOverride = aBrowser.urlbarOverride;
 
     // Change the "remote" attribute.
 
@@ -2997,10 +3081,7 @@ export class Tabbrowser {
     // Once we have new frameloaders, this call sets the browser back up.
     aBrowser.construct();
 
-    aBrowser.userTypedValue = oldUserTypedValue;
-    if (hadStartedLoad) {
-      aBrowser.urlbarChangeTracker.startedLoad();
-    }
+    aBrowser.urlbarOverride = urlbarOverride;
 
     // Create a new tab progress listener for the new browser we just injected,
     // since tab progress listeners have logic for handling the initial about:blank
@@ -3266,16 +3347,20 @@ export class Tabbrowser {
         case "currentURI":
           getter = () => {
             // Avoid recreating the same nsIURI object over and over again...
-            if (browser._cachedCurrentURI) {
-              return browser._cachedCurrentURI;
+            let uri = Tabbrowser.#lazyBrowserURIs.get(browser);
+            if (uri) {
+              return uri;
             }
             let url =
               lazy.SessionStore.getLazyTabValue(aTab, "url") || "about:blank";
-            return (browser._cachedCurrentURI = Services.io.newURI(url));
+            uri = Services.io.newURI(url);
+            Tabbrowser.#lazyBrowserURIs.set(browser, uri);
+            return uri;
           };
           break;
-        case "didStartLoadSinceLastUserTyping":
-          getter = () => () => false;
+        case "loadStartedSinceUrlbarOverride":
+        case "urlbarOverrideValueLoadStarted":
+          getter = () => false;
           break;
         case "fullZoom":
         case "textZoom":
@@ -3318,7 +3403,7 @@ export class Tabbrowser {
             });
           };
           break;
-        case "userTypedValue":
+        case "urlbarOverrideValue":
           getter = () => lazy.SessionStore.getLazyTabValue(aTab, name);
           break;
         default:
@@ -3377,7 +3462,7 @@ export class Tabbrowser {
     let { uriIsAboutBlank, usingPreloadedContent } =
       Tabbrowser.#browserParams.get(aTab);
     Tabbrowser.#browserParams.delete(aTab);
-    delete browser._cachedCurrentURI;
+    Tabbrowser.#lazyBrowserURIs.delete(browser);
 
     let panel = this.getPanel(browser);
     let uniqueId = Tabbrowser.#generateUniquePanelID();
@@ -4154,16 +4239,35 @@ export class Tabbrowser {
    *   An optional argument that accepts a single tab, which, if passed, will
    *   cause the split view to be inserted just before this tab in the tab strip. By
    *   default, the split view will be created at the end of the tab strip.
+   * @param {number|null} [options.firstPanelInitialWidthPercent]
+   *   The initial width of the first Split View panel, expressed as a
+   *   percentage of the tabpanels width. Values are clamped to the range
+   *   from 20 to 80 and converted to pixels on first activation. The panel's
+   *   layout constraints may further limit its rendered width. Omit the option
+   *   to use the default panel sizing.
    * @param {string} [options.trigger]
-   *   The trigger method for creating the split view. Used for telemetry.
-   *   Valid values: "menu_add", "menu_open".
+   *   The trigger recorded by the `splitview.start` metric in metrics.yaml.
    */
   addTabSplitView(
     tabs,
-    { id = null, insertBefore = null, trigger = null } = {}
+    {
+      id = null,
+      firstPanelInitialWidthPercent,
+      insertBefore = null,
+      trigger = null,
+    } = {}
   ) {
     if (!tabs?.length) {
       throw new Error("Cannot create split view with zero tabs");
+    }
+
+    if (
+      firstPanelInitialWidthPercent != null &&
+      !Number.isFinite(firstPanelInitialWidthPercent)
+    ) {
+      throw new TypeError(
+        "firstPanelInitialWidthPercent must be a finite number"
+      );
     }
 
     // Capture group information before tabs are moved
@@ -4179,7 +4283,7 @@ export class Tabbrowser {
       splitview,
       insertBefore?.splitview ?? insertBefore
     );
-    splitview.addTabs(tabs);
+    splitview.addTabs(tabs, { firstPanelInitialWidthPercent });
 
     // Bail out if the split view is empty at this point. This can happen if all
     // provided tabs are pinned and therefore cannot be grouped.
@@ -4345,7 +4449,14 @@ export class Tabbrowser {
       // getExtTabGroupIdForInternalTabGroupId implementation in
       // browser/components/extensions/parent/ext-browser.js.
       // See: Bug 1960104 - Improve tab group ID generation in addTabGroup
-      id = `${Date.now()}-${Math.round(Math.random() * 100)}`;
+      // Groups can be created within the same millisecond, so the timestamp
+      // part is never reused.
+      let timestamp = Math.max(
+        Date.now(),
+        Tabbrowser.#lastTabGroupIdTimestamp + 1
+      );
+      Tabbrowser.#lastTabGroupIdTimestamp = timestamp;
+      id = `${timestamp}-${Math.round(Math.random() * 100)}`;
     }
     let group = this.#createTabGroup(id, color, false, label, adopting);
     this.tabContainer.insertBefore(group, insertBefore?.group ?? insertBefore);
@@ -4489,10 +4600,8 @@ export class Tabbrowser {
     group.removedByAdoption = true;
     group.saveOnWindowClose = false;
 
-    let oldSelectedTab = selectTab && group.documentGlobal.gBrowser.selectedTab;
-    let newTabs = [];
-    let adoptedTab;
-    let splitview;
+    let sourceSelectedTab = group.documentGlobal.gBrowser.selectedTab;
+    let newTabsAndSplitviews = [];
 
     // bug1969925 adopting a tab group will cause the window to close if it
     // is the only thing on the tab strip
@@ -4514,32 +4623,58 @@ export class Tabbrowser {
       }
     }
 
-    for (let element of group.tabsAndSplitViews) {
+    let adoptElement = element => {
       if (Tabbrowser.isSplitViewWrapper(element)) {
-        splitview = this.adoptSplitView(element, {
+        let splitview = this.adoptSplitView(element, {
           elementIndex,
           tabIndex,
+          selectTab,
         });
-        newTabs.push(splitview);
         tabIndex = splitview.tabs[0].index + splitview.tabs.length;
-      } else {
-        adoptedTab = this.adoptTab(element, {
+        return splitview;
+      }
+      let adoptedTab = this.adoptTab(element, {
+        elementIndex,
+        tabIndex,
+        selectTab: selectTab && element === sourceSelectedTab,
+      });
+      // Put next tab after current one.
+      elementIndex = undefined;
+      tabIndex = adoptedTab.index + 1;
+      return adoptedTab;
+    };
+
+    // Adopt the source window's selected tab (or the split view containing it)
+    // last. Adopting it earlier would make the source window select one of the
+    // group's remaining tabs, loading it if it was pending.
+    let selectedElement = sourceSelectedTab.splitview ?? sourceSelectedTab;
+    let selectedPosition;
+    for (let element of group.tabsAndSplitViews) {
+      if (element === selectedElement) {
+        selectedPosition = {
+          slot: newTabsAndSplitviews.length,
           elementIndex,
           tabIndex,
-          selectTab: element === oldSelectedTab,
-        });
-        newTabs.push(adoptedTab);
-        // Put next tab after current one.
-        elementIndex = undefined;
-        tabIndex = adoptedTab.index + 1;
+        };
+        continue;
       }
+      newTabsAndSplitviews.push(adoptElement(element));
     }
 
-    return this.addTabGroup(newTabs, {
+    if (selectedPosition) {
+      ({ elementIndex, tabIndex } = selectedPosition);
+      newTabsAndSplitviews.splice(
+        selectedPosition.slot,
+        0,
+        adoptElement(selectedElement)
+      );
+    }
+
+    return this.addTabGroup(newTabsAndSplitviews, {
       id: group.id,
       label: group.label,
       color: group.color,
-      insertBefore: newTabs[0],
+      insertBefore: newTabsAndSplitviews[0],
       adopting: true,
     });
   }
@@ -4616,6 +4751,14 @@ export class Tabbrowser {
     return groups;
   }
 
+  /**
+   * Finds an open tab group by ID in this window or in another window with the
+   * same privateness.
+   *
+   * @param {string} id
+   * @returns {MozTabbrowserTabGroup|null}
+   *   The tab group, or null if no open tab group has that ID.
+   */
   getTabGroupById(id) {
     for (const win of lazy.BrowserWindowTracker.getOrderedWindows({
       private: lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal),
@@ -5003,7 +5146,7 @@ export class Tabbrowser {
       // pretend the user typed this so it'll be available till
       // the document successfully loads
       if (uriString && !this.documentGlobal.gInitialPages.includes(uriString)) {
-        browser.userTypedValue = uriString;
+        browser.urlbarOverride = { value: uriString, valueLoading: true };
       }
 
       let loadFlags = LOAD_FLAGS_NONE;
@@ -5106,6 +5249,10 @@ export class Tabbrowser {
         containingTabsFragment: this.document.createDocumentFragment(),
       });
     }
+    splitViewDataList = lazy.TabSplitViewState.normalize(
+      tabDataList,
+      splitViewDataList
+    );
     for (const splitViewData of splitViewDataList) {
       splitViewWorkingData.set(splitViewData.id, {
         numberOfTabs: splitViewData.numberOfTabs,
@@ -5410,9 +5557,15 @@ export class Tabbrowser {
       return true;
     }
 
+    const warnOnClosePref =
+      lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal) &&
+      !lazy.PrivateBrowsingUtils.permanentPrivateBrowsing
+        ? "browser.tabs.warnOnClose.pbmode"
+        : "browser.tabs.warnOnClose";
+
     const pref =
       aCloseTabs == Tabbrowser.closingTabsEnum.ALL
-        ? "browser.tabs.warnOnClose"
+        ? warnOnClosePref
         : "browser.tabs.warnOnCloseOtherTabs";
     var shouldPrompt = Services.prefs.getBoolPref(pref);
     if (!shouldPrompt) {
@@ -5749,6 +5902,9 @@ export class Tabbrowser {
    * @returns {nsIURI|null}
    */
   static #uriForDuplicateCheck(tab) {
+    if (tab.closing) {
+      return null;
+    }
     let uri = tab.linkedBrowser?.currentURI;
     if (!uri) {
       return null;
@@ -7500,7 +7656,7 @@ export class Tabbrowser {
       // are triggered amidst the tab/browser restoration process
       // (TabHide, TabPinned, TabUnpinned, "muted" attribute changes, etc.).
       aOurTab.initializing = true;
-      delete ourBrowser._cachedCurrentURI;
+      Tabbrowser.#lazyBrowserURIs.delete(ourBrowser);
       lazy.SessionStore.setTabState(
         aOurTab,
         lazy.SessionStore.getTabState(aOtherTab)
@@ -7630,10 +7786,12 @@ export class Tabbrowser {
       aOtherBrowser.docShellIsActive = this.shouldActivateDocShell(ourBrowser);
     }
 
-    let ourBrowserContainer =
-      ourBrowser.ownerDocument.getElementById("browser");
-    let otherBrowserContainer =
-      aOtherBrowser.ownerDocument.getElementById("browser");
+    let ourBrowserContainer = /** @type {XULElement} */ (
+      ourBrowser.ownerDocument.getElementById("browser")
+    );
+    let otherBrowserContainer = /** @type {XULElement} */ (
+      aOtherBrowser.ownerDocument.getElementById("browser")
+    );
     let ourBrowserContainerWasHidden = ourBrowserContainer.hidden;
     let otherBrowserContainerWasHidden = otherBrowserContainer.hidden;
 
@@ -7772,6 +7930,13 @@ export class Tabbrowser {
     );
   }
 
+  /**
+   * Returns the browser of a tab, i.e. its `linkedBrowser`.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @returns {MozBrowser|null}
+   *   The browser, or null once the tab has been removed.
+   */
   getBrowserForTab(aTab) {
     return aTab.linkedBrowser;
   }
@@ -7899,8 +8064,13 @@ export class Tabbrowser {
    *   Key-value pairs that will be serialized into the features string.
    * @param {boolean} [options.replaceLastTab=false]
    *   When true, opens a newtab to prevent the window from closing.
+   * @param {nsIPropertyBag2} [options.extraOptions]
+   *   Passed to the new window as window.arguments[1].
    */
-  replaceTabWithWindow(aTab, { replaceLastTab = false, ...features } = {}) {
+  replaceTabWithWindow(
+    aTab,
+    { replaceLastTab = false, extraOptions = null, ...features } = {}
+  ) {
     if (this.tabs.length == 1) {
       if (!replaceLastTab) {
         return null;
@@ -7921,6 +8091,9 @@ export class Tabbrowser {
     // tell a new window to take the "dropped" tab
     let args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
     args.appendElement(/** @type {nsISupports} */ (aTab.splitview ?? aTab));
+    if (extraOptions) {
+      args.appendElement(extraOptions);
+    }
     return lazy.BrowserWindowTracker.openWindow({
       private: lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal),
       features: Object.entries(features)
@@ -8183,6 +8356,7 @@ export class Tabbrowser {
     this.#handleTabMove(
       element,
       () => {
+        /** @type {MozTabbrowserTab | MozTabbrowserTabGroup | MozTabSplitViewWrapper | undefined} */
         let neighbor = this.tabs[tabIndex];
         if (forceUngrouped && neighbor?.group) {
           neighbor = neighbor.group;
@@ -9640,6 +9814,15 @@ export class Tabbrowser {
     return false;
   }
 
+  /**
+   * Returns the IDs of the processes that run a tab's content.
+   *
+   * @param {MozTabbrowserTab} tab
+   * @returns {number[]}
+   *   The PID of the tab's content process followed by, with Fission, the PIDs
+   *   of other processes running its subframes. Empty if the tab's browser
+   *   isn't remote or hasn't been inserted, e.g. for a lazy tab.
+   */
   getTabPids(tab) {
     if (!tab?.linkedBrowser) {
       return [];
@@ -9759,11 +9942,13 @@ export class Tabbrowser {
     if (tab._overPlayingIcon || tab._overAudioButton) {
       let l10nId;
       const l10nArgs = { tabCount };
-      if (tab.selected) {
+      const keyElem = this.document.getElementById("key_toggleMute");
+      // Without a shortcut, the selected tab uses the tooltips of background
+      // tabs, which don't show one.
+      if (tab.selected && lazy.ShortcutUtils.hasShortcut(keyElem)) {
         l10nId = tab.linkedBrowser.audioMuted
           ? "tabbrowser-unmute-tab-audio-tooltip"
           : "tabbrowser-mute-tab-audio-tooltip";
-        const keyElem = this.document.getElementById("key_toggleMute");
         l10nArgs.shortcut = lazy.ShortcutUtils.prettifyShortcut(keyElem);
       } else if (tab.hasAttribute("activemedia-blocked")) {
         l10nId = "tabbrowser-unblock-tab-audio-tooltip";
@@ -10083,7 +10268,7 @@ export class Tabbrowser {
         ) {
           return;
         }
-        event.target.userTypedValue = null;
+        event.target.urlbarOverrideValue = null;
         if (event.target == this.selectedBrowser) {
           this.documentGlobal.gURLBar.setURI();
         }
@@ -10179,7 +10364,7 @@ export class Tabbrowser {
       }
 
       if (!tab.hasAttribute("activemedia-blocked")) {
-        tab.setAttribute("activemedia-blocked", true);
+        tab.toggleAttribute("activemedia-blocked", true);
         this._tabAttrModified(tab, ["activemedia-blocked"]);
       }
     });
@@ -10261,14 +10446,10 @@ export class Tabbrowser {
       // We'll be creating a new listener, so destroy the old one.
       oldListener.destroy();
 
-      let oldUserTypedValue = browser.userTypedValue;
-      let hadStartedLoad = browser.didStartLoadSinceLastUserTyping();
+      let urlbarOverride = browser.urlbarOverride;
 
       let didChange = () => {
-        browser.userTypedValue = oldUserTypedValue;
-        if (hadStartedLoad) {
-          browser.urlbarChangeTracker.startedLoad();
-        }
+        browser.urlbarOverride = urlbarOverride;
 
         // Create a new tab progress listener for the new browser we just
         // injected, since tab progress listeners have logic for handling the
@@ -10644,7 +10825,7 @@ class TabProgressListener {
           // page in the browser is about:blank (indicating it is a newly
           // created or re-created browser, e.g. because it just switched
           // remoteness or is a new tab/window).
-          this._browser.urlbarChangeTracker.startedLoad();
+          this._browser.setLoadStartedSinceUrlbarOverride(true);
 
           // To improve the user experience and perceived performance when
           // opening links in new tabs, we show the url and tab title sooner,
@@ -10653,7 +10834,7 @@ class TabProgressListener {
           // non-web-controlled blank page.
           if (
             this._browser.browsingContext.sessionHistory?.count === 0 &&
-            (this._browser.initiatedFromNonWebControlled ||
+            (browsersInitiatedFromNonWebControlled.has(this._browser) ||
               lazy.BrowserUIUtils.checkEmptyPageOrigin(
                 this._browser,
                 originalLocation
@@ -10669,13 +10850,13 @@ class TabProgressListener {
 
             this._browser.browsingContext.nonWebControlledLoadingURI =
               originalLocation;
-            if (this._tab.selected && !this.#tabbrowser.userTypedValue) {
+            if (this._tab.selected && !this.#tabbrowser.urlbarOverrideValue) {
               this.#documentGlobal.gURLBar.setURI();
             }
           }
         }
         delete this._browser.initialPageLoadedFromUserAction;
-        delete this._browser.initiatedFromNonWebControlled;
+        browsersInitiatedFromNonWebControlled.delete(this._browser);
         // If the browser is loading it must not be crashed anymore
         this._tab.removeAttribute("crashed");
       }
@@ -10739,7 +10920,7 @@ class TabProgressListener {
           // request was stopped (possibly from a content script)
           // before the location changed.
 
-          this._browser.userTypedValue = null;
+          this._browser.urlbarOverrideValue = null;
           // When SHIP is enabled and a load gets cancelled due to another one
           // starting, the error is NS_BINDING_CANCELLED_OLD_LOAD.
           // When these prefs are not enabled, the error is different and
@@ -10760,7 +10941,7 @@ class TabProgressListener {
             this.#documentGlobal.gURLBar.setURI();
           }
         } else if (isSuccessful) {
-          this._browser.urlbarChangeTracker.finishedLoad();
+          this._browser.setLoadStartedSinceUrlbarOverride(false);
         }
       }
 
@@ -10784,9 +10965,9 @@ class TabProgressListener {
         this.#tabbrowser.setDefaultIcon(this._tab, this._browser.documentURI);
       }
 
-      // For keyword URIs clear the user typed value since they will be changed into real URIs
+      // For keyword URIs clear the address bar value override since they will be changed into real URIs
       if (location.scheme == "keyword") {
-        this._browser.userTypedValue = null;
+        this._browser.urlbarOverrideValue = null;
       }
 
       if (this._tab.selected) {
@@ -10851,17 +11032,17 @@ class TabProgressListener {
       // failed URI (particularly for SSL errors). However, don't clear the value
       // if the error page's URI is about:blank, because that causes complete
       // loss of urlbar contents for invalid URI errors (see bug 867957).
-      // Another reason to clear the userTypedValue is if this was an anchor
+      // Another reason to clear the urlbarOverrideValue is if this was an anchor
       // navigation initiated by the user.
       // Finally, we do insert the URL if this is a same-document navigation
       // and the user cleared the URL manually.
       if (
-        this._browser.didStartLoadSinceLastUserTyping() ||
+        this._browser.loadStartedSinceUrlbarOverride ||
         (isErrorPage && aLocation.spec != "about:blank") ||
         (isSameDocument && this._browser.isNavigating) ||
-        (isSameDocument && !this._browser.userTypedValue)
+        (isSameDocument && !this._browser.urlbarOverrideValue)
       ) {
-        this._browser.userTypedValue = null;
+        this._browser.urlbarOverrideValue = null;
       }
 
       // If the tab has been set to "busy" outside the stateChange

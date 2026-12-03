@@ -46,18 +46,20 @@ class FeatureSettingsHelperDelegate : FeatureSettingsHelper {
             openLinksInApp = getOpenLinksInApp(settings),
             tabManagerOpeningAnimationEnabled = settings.tabManagerOpeningAnimationEnabled,
             hasSeenShakeToSummarizeToolbarCfr = settings.shakeToSummarizeToolbarCfrShown,
-            shakeToSummarizeFeatureFlagEnabled = settings.shakeToSummarizeFeatureFlagEnabled,
             shouldUseExpandedToolbar = settings.shouldUseExpandedToolbar,
             isTabStripEnabled = settings.isTabStripEnabled,
             nativeShareSheetEnabled = settings.nativeShareSheetEnabled,
             showVoiceSearchInDisplayToolbar = settings.showVoiceSearchInDisplayToolbar,
             isHomepageTrendingRecentSearchEnabled = settings.enableHomepageTrendingRecentSearch,
+            isHomepageCustomizationEnabled = settings.enableHomepageCustomization,
             isCollectionsToTabGroupsMigrationEnabled = settings.migrateCollectionsToTabGroupsEnabled,
             isCollectionsUiHidden = settings.hideCollectionsUi,
             isGoogleLensIntegrationEnabled = settings.googleLensIntegrationEnabled,
             isGoogleLensIntegrationUserEnabled = settings.googleLensIntegrationUserEnabled,
             isFxSuggestEnabled = settings.enableFxSuggest,
             showAddressBarInFocusMode = settings.showAddressBarInFocusMode,
+            isTrendingSearchSuggestionsEnabled = settings.trendingSearchSuggestionsEnabled,
+            shouldShowSearchSuggestionsInPrivate = settings.shouldShowSearchSuggestionsInPrivate,
             crashReportOption = settings.crashReportOption(),
         )
 
@@ -82,13 +84,13 @@ class FeatureSettingsHelperDelegate : FeatureSettingsHelper {
     override var openLinksInExternalApp: OpenLinksInApp by updatedFeatureFlags::openLinksInApp
     override var tabManagerOpeningAnimationEnabled: Boolean by updatedFeatureFlags::tabManagerOpeningAnimationEnabled
     override var hasSeenShakeToSummarizeToolbarCfr: Boolean by updatedFeatureFlags::hasSeenShakeToSummarizeToolbarCfr
-    override var shakeToSummarizeFeatureFlagEnabled: Boolean by updatedFeatureFlags::shakeToSummarizeFeatureFlagEnabled
     override var shouldUseExpandedToolbar: Boolean by updatedFeatureFlags::shouldUseExpandedToolbar
     override var isTabStripEnabled: Boolean by updatedFeatureFlags::isTabStripEnabled
     override var nativeShareSheetEnabled: Boolean by updatedFeatureFlags::nativeShareSheetEnabled
     override var showVoiceSearchInDisplayToolbar: Boolean by updatedFeatureFlags::showVoiceSearchInDisplayToolbar
     override var isHomepageTrendingRecentSearchEnabled: Boolean by
         updatedFeatureFlags::isHomepageTrendingRecentSearchEnabled
+    override var isHomepageCustomizationEnabled: Boolean by updatedFeatureFlags::isHomepageCustomizationEnabled
     override var isCollectionsToTabGroupsMigrationEnabled: Boolean by
         updatedFeatureFlags::isCollectionsToTabGroupsMigrationEnabled
     override var isCollectionsUiHidden: Boolean by updatedFeatureFlags::isCollectionsUiHidden
@@ -96,6 +98,9 @@ class FeatureSettingsHelperDelegate : FeatureSettingsHelper {
     override var isGoogleLensIntegrationUserEnabled: Boolean by updatedFeatureFlags::isGoogleLensIntegrationUserEnabled
     override var isFxSuggestEnabled: Boolean by updatedFeatureFlags::isFxSuggestEnabled
     override var showAddressBarInFocusMode: Boolean by updatedFeatureFlags::showAddressBarInFocusMode
+    override var isTrendingSearchSuggestionsEnabled: Boolean by updatedFeatureFlags::isTrendingSearchSuggestionsEnabled
+    override var shouldShowSearchSuggestionsInPrivate: Boolean by
+        updatedFeatureFlags::shouldShowSearchSuggestionsInPrivate
     override var crashReportOption: CrashReportOption by updatedFeatureFlags::crashReportOption
 
     override fun applyFlagUpdates() {
@@ -131,15 +136,17 @@ class FeatureSettingsHelperDelegate : FeatureSettingsHelper {
         setOpenLinksInApp(featureFlags.openLinksInApp)
         settings.tabManagerOpeningAnimationEnabled = featureFlags.tabManagerOpeningAnimationEnabled
         settings.shakeToSummarizeToolbarCfrShown = featureFlags.hasSeenShakeToSummarizeToolbarCfr
-        settings.shakeToSummarizeFeatureFlagEnabled = featureFlags.shakeToSummarizeFeatureFlagEnabled
         settings.shouldUseExpandedToolbar = featureFlags.shouldUseExpandedToolbar
         settings.isTabStripEnabled = featureFlags.isTabStripEnabled
         settings.nativeShareSheetEnabled = featureFlags.nativeShareSheetEnabled
         settings.showVoiceSearchInDisplayToolbar = featureFlags.showVoiceSearchInDisplayToolbar
         settings.enableHomepageTrendingRecentSearch = featureFlags.isHomepageTrendingRecentSearchEnabled
+        settings.enableHomepageCustomization = featureFlags.isHomepageCustomizationEnabled
         settings.migrateCollectionsToTabGroupsEnabled = featureFlags.isCollectionsToTabGroupsMigrationEnabled
         settings.hideCollectionsUi = featureFlags.isCollectionsUiHidden
         settings.showAddressBarInFocusMode = featureFlags.showAddressBarInFocusMode
+        settings.trendingSearchSuggestionsEnabled = featureFlags.isTrendingSearchSuggestionsEnabled
+        settings.shouldShowSearchSuggestionsInPrivate = featureFlags.shouldShowSearchSuggestionsInPrivate
         settings.crashReportChoice = featureFlags.crashReportOption.label
         settings.googleLensIntegrationEnabled = featureFlags.isGoogleLensIntegrationEnabled
         settings.googleLensIntegrationUserEnabled = featureFlags.isGoogleLensIntegrationUserEnabled
@@ -166,15 +173,17 @@ private data class FeatureFlags(
     var openLinksInApp: OpenLinksInApp,
     var tabManagerOpeningAnimationEnabled: Boolean,
     var hasSeenShakeToSummarizeToolbarCfr: Boolean,
-    var shakeToSummarizeFeatureFlagEnabled: Boolean,
     var shouldUseExpandedToolbar: Boolean,
     var isTabStripEnabled: Boolean,
     var nativeShareSheetEnabled: Boolean,
     var showVoiceSearchInDisplayToolbar: Boolean,
     var isHomepageTrendingRecentSearchEnabled: Boolean,
+    var isHomepageCustomizationEnabled: Boolean,
     var isCollectionsToTabGroupsMigrationEnabled: Boolean,
     var isCollectionsUiHidden: Boolean,
     var showAddressBarInFocusMode: Boolean,
+    var isTrendingSearchSuggestionsEnabled: Boolean,
+    var shouldShowSearchSuggestionsInPrivate: Boolean,
     var crashReportOption: CrashReportOption,
     var isGoogleLensIntegrationEnabled: Boolean,
     var isGoogleLensIntegrationUserEnabled: Boolean,

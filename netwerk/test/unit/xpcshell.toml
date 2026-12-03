@@ -26,8 +26,10 @@ support-files = [
   "trr_common.js",
   "test_http3_prio_helpers.js",
   "http2_test_common.js",
+  "http2_test_server.js",
   "http3_proxy_common.js",
   "http3_common.js",
+  "head_ssl_token_cache_load.js",
 ]
 
 # dom.serviceWorkers.enabled is currently set to false in StaticPrefList.yaml
@@ -122,6 +124,8 @@ run-if = [
 ["test_auth_multiple.js"]
 
 ["test_auth_proxy.js"]
+
+["test_auth_scheme_disabled.js"]
 
 ["test_authentication.js"]
 
@@ -645,6 +649,17 @@ prefs = ["content.cors.use_triggering_principal=true"] # See bug 1982916.
 
 ["test_data_protocol.js"]
 
+["test_ddr_discovery.js"]
+prefs = [
+  "network.dns.native_https_query=true",
+  "network.dns.native_https_query_win10=true",
+]
+skip-if = [
+  "os == 'win' && msix", # native DNS override is unavailable in MSIX sandbox
+]
+
+["test_ddr_verification.js"]
+
 ["test_defaultURI.js"]
 
 ["test_dictionary_compression_dcb.js"]
@@ -675,6 +690,11 @@ skip-if = [
 ["test_dns_drain_loop.js"]
 
 ["test_dns_localredirect.js"]
+
+["test_dns_lookups_per_host.js"]
+skip-if = [
+  "os == 'android'", # The servers run on the host, not the device
+]
 
 ["test_dns_negative_grace.js"]
 skip-if = [
@@ -717,6 +737,15 @@ run-if = [
 ["test_dns_stale_zero_ttl.js"]
 
 ["test_dns_stress.js"]
+
+["test_dns_svcb.js"]
+prefs = [
+  "network.dns.native_https_query=true",
+  "network.dns.native_https_query_win10=true",
+]
+skip-if = [
+  "os == 'win' && msix", # native DNS override is unavailable in MSIX sandbox
+]
 
 ["test_domain_eviction.js"]
 
@@ -785,6 +814,12 @@ skip-if = [
 ]
 
 ["test_h2_continuation_end_stream.js"]
+
+["test_h2_renegotiation.js"]
+run-sequentially = ["true"] # TlsServer listens to the same port
+skip-if = [
+  "os == 'win' && msix", # Bug 1808049
+]
 
 ["test_h2_unclean_shutdown_retry.js"]
 prefs = ["network.http.speculative-parallel-limit=0"]
@@ -977,7 +1012,7 @@ skip-if = [
 
 ["test_http2.js"]
 run-sequentially = ["true"] # node server exceptions dont replay well
-head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_common.js"
+head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_server.js http2_test_common.js"
 
 ["test_http2_fin_buffered.js"]
 requesttimeoutfactor = 2  # Slow on Android
@@ -993,7 +1028,7 @@ skip-if = [
 ]
 
 ["test_http2_with_http3_proxy.js"]
-head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_common.js"
+head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_server.js http2_test_common.js"
 run-sequentially = ["true"] # node server exceptions dont replay well
 requesttimeoutfactor = 2
 skip-if = [
@@ -1006,7 +1041,7 @@ skip-if = [
 
 ["test_http2_with_proxy.js"]
 run-sequentially = ["true"] # node server exceptions dont replay well
-head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_common.js"
+head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js http2_test_server.js http2_test_common.js"
 
 ["test_http3.js"]
 head = "head_cookies.js head_channels.js head_cache.js head_http3.js http3_common.js"
@@ -1278,6 +1313,12 @@ skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64'",
 ]
 
+["test_http3_token_resumption_telemetry.js"]
+skip-if = [
+  "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1982955
+  "os == 'win' && msix", # Bug 1807925
+]
+
 ["test_http3_trans_close.js"]
 run-sequentially = ["true"] # http3server
 skip-if = [
@@ -1309,6 +1350,18 @@ skip-if = [
   # dontfragment, PMTUD needs to be disabled. Without PMTUD, the HTTP/3 proxy
   # outer connection can not carry the UDP datagrams of the HTTP/3 proxied inner
   # connection. Disable test on MacOS 10.15.
+]
+
+["test_http3_with_proxy_capsules.js"]
+head = "head_cookies.js head_channels.js head_cache.js head_http3.js http3_common.js"
+run-sequentially = ["true"] # http3server
+skip-if = [
+  # Entries copied from `test_http3_with_proxy.js`
+  "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1982955
+  "os == 'mac' && os_version == '10.15' && arch == 'x86_64'", # see test_http3_with_proxy.js
+  "os == 'win' && os_version == '10.2009' && arch == 'x86_64'", # Bug 1807931
+  "os == 'win' && os_version == '11.26200' && arch == 'x86'", # Bug 1807931
+  "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1807931
 ]
 
 ["test_http3_with_third_party_roots.js"]
@@ -1569,6 +1622,8 @@ prefs = ["network.auth.force-generic-ntlm=true"]
 
 ["test_prio_header_override_forbid.js"]
 
+["test_priority_incremental.js"]
+
 ["test_private_cookie_changed.js"]
 
 ["test_private_necko_channel.js"]
@@ -1760,11 +1815,63 @@ skip-if = [
 ]
 
 ["test_socks_proxy_fetch.js"]
-run-sequentially = ["true"] # node server exceptions dont replay well
+
+["test_socks_proxy_ip_literal.js"]
 
 ["test_speculative_connect.js"]
 
+["test_ssl_token_cache_load_clear.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
+["test_ssl_token_cache_load_disable.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
+["test_ssl_token_cache_load_pause.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
+["test_ssl_token_cache_load_removal.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
+["test_ssl_token_cache_load_shutdown.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
 ["test_ssl_token_cache_persist.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
 run-sequentially = ["true"] # tlsserver uses fixed port; profile dir must be exclusive
 # network.ssl_tokens_cache_persistence must be set here (before xpcshell
 # initialises the IO service and SSLTokensCache::Init runs) rather than
@@ -1786,6 +1893,22 @@ prefs = [
   "logging.SSLTokensCache=5",
   "logging.config.sync=true",
 ]
+skip-if = [
+  "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 2034343
+]
+
+["test_ssl_token_cache_shutdown_failed_snapshot.js"]
+head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
+run-sequentially = ["true"] # profile dir must be exclusive
+prefs = [
+  "network.ssl_tokens_cache_persistence=true",
+]
+skip-if = [
+  "os == 'android'", # The runner starts the load before the test
+]
+
+["test_ssl_token_resumption_telemetry.js"]
+run-sequentially = ["true"] # tlsserver uses fixed port
 skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 2034343
 ]
@@ -1837,7 +1960,6 @@ skip-if = [
 ["test_tldservice_nextsubdomain.js"]
 
 ["test_tls13_disabled.js"]
-run-sequentially = ["true"] # node server exceptions dont replay well
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1982955
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1808048
@@ -1859,6 +1981,8 @@ skip-if = [
 firefox-appdir = "browser"
 
 ["test_tls_server_multiple_clients.js"]
+
+["test_tls_server_session_tickets.js"]
 
 ["test_traceable_channel.js"]
 
@@ -1957,8 +2081,11 @@ skip-if = [
 ["test_trr_proxy.js"]
 
 ["test_trr_proxy_auth.js"]
+
+["test_trr_proxy_auth_http3.js"]
 skip-if = [
-  "true",
+  "os == 'android'", # the HTTP/3 server can't be started on demand
+  "os == 'win' && msix",
 ]
 
 ["test_trr_proxy_channel_filter.js"]
@@ -2030,6 +2157,14 @@ skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1808049
 ]
 
+["test_webtransport_datagram_open_at_shutdown.js"]
+prefs = ["network.http.happy_eyeballs_enabled=true"]
+run-sequentially = ["true"] # http3server
+skip-if = [
+  "os == 'android'",
+  "os == 'win' && msix", # Bug 1807931
+]
+
 ["test_webtransport_https_rr_no_h3.js"]
 skip-if = [
   "os == 'android'", # The node servers run on the host machine
@@ -2037,6 +2172,7 @@ skip-if = [
 ]
 
 ["test_webtransport_simple.js"]
+run-sequentially = ["true"] # http3server
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'",
   "os == 'win' && os_version == '10.2009' && arch == 'x86_64'", # Bug 1807931

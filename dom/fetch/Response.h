@@ -13,10 +13,6 @@
 #include "nsWrapperCache.h"
 
 namespace mozilla {
-namespace ipc {
-class PrincipalInfo;
-}  // namespace ipc
-
 namespace dom {
 
 class Headers;
@@ -48,10 +44,7 @@ class Response final : public FetchBody<Response>, public nsWrapperCache {
   bool Redirected() const { return mInternalResponse->IsRedirected(); }
   uint16_t Status() const { return mInternalResponse->GetStatus(); }
 
-  bool Ok() const {
-    return mInternalResponse->GetStatus() >= 200 &&
-           mInternalResponse->GetStatus() <= 299;
-  }
+  bool Ok() const { return mInternalResponse->IsOK(); }
 
   void GetStatusText(nsCString& aStatusText) const {
     aStatusText = mInternalResponse->GetStatusText();
@@ -69,8 +62,8 @@ class Response final : public FetchBody<Response>, public nsWrapperCache {
     return mInternalResponse->GetChannelInfo();
   }
 
-  const UniquePtr<mozilla::ipc::PrincipalInfo>& GetPrincipalInfo() const {
-    return mInternalResponse->GetPrincipalInfo();
+  nsIPrincipal* GetPrincipal() const {
+    return mInternalResponse->GetPrincipal();
   }
 
   bool HasCacheInfoChannel() const {

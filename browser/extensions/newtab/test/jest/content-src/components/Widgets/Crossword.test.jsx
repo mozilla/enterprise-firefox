@@ -161,22 +161,29 @@ describe("<Crossword>", () => {
   });
 
   describe("learn more action", () => {
-    it("dispatches OPEN_LINK with the shared SUMO URL", () => {
+    it("dispatches OPEN_LINK with the shared SUMO URL in a new tab", () => {
       const { container, dispatch } = renderCrossword();
-      const learnMoreItem = container.querySelector("panel-item.learn-more");
+      const learnMoreItem = container.querySelector(
+        "panel-item[data-l10n-id='newtab-crossword-widget-menu-learn-more']"
+      );
       fireEvent.click(learnMoreItem);
 
       const openLinkCall = dispatch.mock.calls.find(
         ([action]) => action?.type === at.OPEN_LINK
       );
-      expect(openLinkCall?.[0].data.url).toBe(
-        "https://support.mozilla.org/kb/firefox-new-tab-widgets"
-      );
+      expect(openLinkCall?.[0].data).toEqual({
+        url: "https://support.mozilla.org/kb/firefox-new-tab-widgets",
+        where: "tab",
+      });
     });
 
     it("dispatches a learn_more WIDGETS_USER_EVENT", () => {
       const { container, dispatch } = renderCrossword();
-      fireEvent.click(container.querySelector("panel-item.learn-more"));
+      fireEvent.click(
+        container.querySelector(
+          "panel-item[data-l10n-id='newtab-crossword-widget-menu-learn-more']"
+        )
+      );
 
       const userEventCall = dispatch.mock.calls.find(
         ([action]) =>
@@ -381,6 +388,22 @@ describe("<Crossword>", () => {
       expect(message.requestId).toMatch(/^firefox-menu-/);
       expect(targetOrigin).toBe(MERINO_ORIGIN);
       expect(targetOrigin).not.toBe("*");
+    });
+
+    it("posts see_theme_articles when Show articles is clicked", () => {
+      const { container } = renderCrossword();
+      const frame = container.querySelector("iframe.crossword-frame");
+      const postSpy = jest
+        .spyOn(frame.contentWindow, "postMessage")
+        .mockImplementation(() => {});
+
+      fireEvent.click(container.querySelector("panel-item.show-articles"));
+
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy.mock.calls[0][0]).toMatchObject({
+        type: "menu_action",
+        action: "see_theme_articles",
+      });
     });
 
     it("posts reveal_grid when Solve puzzle is clicked", () => {
@@ -960,10 +983,11 @@ describe("<Crossword>", () => {
           "panel-item[data-l10n-id='newtab-crossword-menu-powered-by-particle']"
         )
       ).toBeInTheDocument();
-      expect(menu.querySelector("panel-item.learn-more")).toHaveAttribute(
-        "data-l10n-id",
-        "newtab-crossword-widget-menu-learn-more"
-      );
+      expect(
+        menu.querySelector(
+          "panel-item[data-l10n-id='newtab-crossword-widget-menu-learn-more']"
+        )
+      ).toBeInTheDocument();
 
       // Generic chrome keeps the shared, translated Fluent ids.
       expect(
@@ -1031,7 +1055,11 @@ describe("<Crossword>", () => {
     it("flips the interaction pref via handleUserInteraction on a menu action", () => {
       const handleUserInteraction = jest.fn();
       const { container } = renderCrossword({ handleUserInteraction });
-      fireEvent.click(container.querySelector("panel-item.learn-more"));
+      fireEvent.click(
+        container.querySelector(
+          "panel-item[data-l10n-id='newtab-crossword-widget-menu-learn-more']"
+        )
+      );
       expect(handleUserInteraction).toHaveBeenCalledWith("crossword");
     });
 

@@ -2021,6 +2021,12 @@
   value: @IS_NIGHTLY_BUILD@
   mirror: always
 
+# The Oblivious HTTP relay used to send SafeBrowsing V5 real-time requests.
+- name: browser.safebrowsing.realTime.ohttpRelayURL
+  type: String
+  value: ""
+  mirror: never
+
 # SafeBrowsing Real-Time Request Simulation
 - name: browser.safebrowsing.realTime.simulation.enabled
   type: bool
@@ -2411,6 +2417,21 @@
   value: false
   mirror: always
 
+# Whether the source URL attached to copied content (text/x-moz-url-priv,
+# SourceURL in CF_HTML on Windows) is the full document URL instead of only
+# its origin.
+- name: clipboard.copyFullSourceURL
+  type: bool
+  value: false
+  mirror: always
+
+# Same as clipboard.copyFullSourceURL, but for private browsing, where
+# about:internet is used otherwise.
+- name: clipboard.copyFullSourceURL.pbmode
+  type: bool
+  value: false
+  mirror: always
+
 #ifdef XP_WIN
   # Whether to put a file promise onto the clipboard when copying images on Windows
 -   name: clipboard.imageAsFile.enabled
@@ -2660,7 +2681,7 @@
 # Bug 2037346
 - name: docshell.shistory.restoreSubframesOnReload
   type: bool
-  value: @IS_NOT_NIGHTLY_BUILD@
+  value: false
   mirror: always
 
 #---------------------------------------------------------------------------
@@ -2934,6 +2955,11 @@
   value: false
   mirror: always
 
+- name: dom.element.set-html-unsafe.run-scripts.enabled
+  type: bool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
 - name: dom.element.transform-getters.enabled
   type: bool
   value: false
@@ -3044,6 +3070,12 @@
 
 # Whether Shift+Right click force-opens the context menu
 - name: dom.event.contextmenu.shift_suppresses_event
+  type: bool
+  value: true
+  mirror: always
+
+# Whether drag events have non-zero clientX/Y, etc.
+- name: dom.event.drag.include_coordinates
   type: bool
   value: true
   mirror: always
@@ -3209,6 +3241,13 @@
   value: false
   mirror: always
 
+# Whether to append a random 64-bit hex suffix to anonymous pasted image
+# filenames to avoid name collisions.
+- name: dom.events.dataTransfer.pasteImageRandomFilename
+  type: bool
+  value: true
+  mirror: always
+
 # User interaction timer interval, in ms
 - name: dom.events.user_interaction_interval
   type: uint32_t
@@ -3240,6 +3279,17 @@
 - name: dom.events.textevent.enabled
   type: bool
   value: true
+  mirror: always
+
+# Whether EventDispatcher::Dispatch crashes if script is not safe to run when
+# dispatching an event.
+- name: dom.events.check_safe_to_run_script
+  type: bool
+#ifdef DEBUG
+  value: true
+#else
+  value: false
+#endif
   mirror: always
 
 # Whether to expose execCommand("paste") to web content.
@@ -3291,13 +3341,6 @@
 - name: dom.fetchObserver.enabled
   type: RelaxedAtomicBool
   value: false
-  mirror: always
-
-# Whether to set the incremental flag on the top level document's
-# priority header
-- name: dom.document_priority.incremental
-  type: RelaxedAtomicBool
-  value: true
   mirror: always
 
 # Whether the Document PictureInPicture API is enabled
@@ -3666,6 +3709,12 @@
 
 - name: dom.interactive_widget_default_resizes_visual
   type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+# Whether to expose IntersectionObserver's delay option.
+- name: dom.intersection_observer.delay.enabled
+  type: bool
   value: true
   mirror: always
 
@@ -4473,9 +4522,8 @@
 
 # Should we try to load origin information from the secondary cache?
 #
-# When enabled, quota information may be initialized from metadata files
-# instead of scanning origin directories, if the cached data is considered
-# valid.
+# When enabled, a repository scan initializes an origin from its clean row in
+# the storage database instead of scanning its directory.
 #
 # For the L2 quota info cache to work effectively, the following pref must also
 # be enabled:
@@ -5693,6 +5741,12 @@
   value: false
   mirror: always
 
+# Delay before flushing pending LocalStorage writes when testing is enabled.
+- name: dom.storage.testing.flushDelayMs
+  type: RelaxedAtomicUint32
+  value: 5000
+  mirror: always
+
 # A pref that is used to slow down database initialization for testing purposes.
 - name: dom.storage.databaseInitialization.pauseOnIOThreadMs
   type: RelaxedAtomicUint32
@@ -5880,12 +5934,6 @@
 - name: dom.user_activation.transient.timeout
   type: uint32_t
   value: 5000
-  mirror: always
-
-# Whether to treat the clicks on scrollbars as user interaction with web content.
-- name: dom.user_activation.ignore_scrollbars
-  type: bool
-  value: true
   mirror: always
 
 # Whether to shim a Components object on untrusted windows.
@@ -7461,6 +7509,11 @@
 # Prefs starting with "gfx."
 #---------------------------------------------------------------------------
 
+- name: gfx.angle.vulkan.enabled
+  type: bool
+  value: false
+  mirror: once
+
 - name: gfx.apitrace.enabled
   type: bool
   value: false
@@ -7713,6 +7766,14 @@
   type: RelaxedAtomicBool
   value: true
   mirror: always
+
+#ifdef MOZ_WIDGET_ANDROID
+# Enable GPU-process readback for ImageReader video in remote canvas drawImage.
+- name: gfx.canvas.remote.use-draw-image-fast-path-aimage-reader
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+#endif
 
 #ifdef XP_WIN
 - name: gfx.canvas.remote.use-draw-image-fast-path-d3d
@@ -8111,6 +8172,13 @@
     value: false
     mirror: always
 #endif
+
+# Whether to always use the avar v2 polyfill even if the platform rasterizer
+# supports it.
+- name: gfx.font_rendering.avar2.force_polyfill
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
 
 - name: gfx.font_rendering.opentype_svg.enabled
   type: RelaxedAtomicBool
@@ -8583,6 +8651,23 @@
 - name: gfx.webrender.svg-shapes.blend
   type: RelaxedAtomicBool
   value: true
+  mirror: always
+
+# Filled SVG shapes that are not drawn as WebRender rects or rounded rects,
+# such as <path> and <polygon>, without a stroke or markers, are drawn with a
+# WebRender path clip when the fill is a solid color and the shape is only
+# scaled and translated. WebRender fills such paths directly in the
+# destination. Requires gfx.webrender.paths (or gfx.webrender.paths.swgl).
+- name: gfx.webrender.svg-path-solid
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
+# Same as gfx.webrender.svg-path-solid, for the other cases: gradient fills
+# and shapes under a rotation or a skew. They are drawn through a mask.
+- name: gfx.webrender.svg-path
+  type: RelaxedAtomicBool
+  value: false
   mirror: always
 
 # SVG <text> with a plain opaque fill and no stroke is drawn with WebRender
@@ -9512,12 +9597,6 @@
 - name: image.svg.blob-image
   type: RelaxedAtomicBool
   value: false
-  mirror: always
-
-# Whether to set the incremental attribute in the Priority header for images
-- name: image.priority.incremental
-  type: RelaxedAtomicBool
-  value: true
   mirror: always
 
 # How strict we are in accepting/rejecting AVIF inputs according to whether they
@@ -11378,14 +11457,6 @@
   mirror: always
   rust: true
 
-# Is support for CSS calc() typed arithmetic (unit multiplication/division) enabled?
-# https://drafts.csswg.org/css-values-4/#calc-type-checking
-- name: layout.css.calc-typed-arithmetic.enabled
-  type: RelaxedAtomicBool
-  value: true
-  mirror: always
-  rust: true
-
 # Is support for fit-content() enabled?
 - name: layout.css.fit-content-function.enabled
   type: RelaxedAtomicBool
@@ -11459,7 +11530,7 @@
 # https://drafts.csswg.org/css-values-5/#ident
 - name: layout.css.ident-function.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 
@@ -11493,6 +11564,16 @@
   value: 2
 #else
   value: 0
+#endif
+  mirror: always
+
+# Whether letter-spacing after the last character of a line is trimmed.
+- name: layout.css.letter-spacing.trim-end
+  type: bool
+#ifdef NIGHTLY_BUILD
+  value: true
+#else
+  value: false
 #endif
   mirror: always
 
@@ -12033,6 +12114,13 @@
   value: false
   mirror: always
 
+# Whether inlines try to handle negative margins more correctly.
+# Remove me after shipping for a release or two.
+- name: layout.inline.improved-negative-margins.enabled
+  type: bool
+  value: true
+  mirror: always
+
 # Enable/disable interruptible reflow, which allows reflows to stop
 # before completion (and display the partial results) when user events
 # are pending.
@@ -12266,7 +12354,7 @@
 # Is support for the unprefixed 'line-clamp' property enabled?
 - name: layout.css.line-clamp.enabled
   type: RelaxedAtomicBool
-  value: false
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
   rust: true
 
@@ -12823,6 +12911,12 @@
 
 # Whether MediaSource supports the audio/mpeg byte stream format.
 - name: media.mediasource.mp3.enabled
+  type: RelaxedAtomicBool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# Whether MediaSource supports the audio/aac byte stream format.
+- name: media.mediasource.aac.enabled
   type: RelaxedAtomicBool
   value: @IS_NIGHTLY_BUILD@
   mirror: always
@@ -13790,10 +13884,11 @@
   mirror: always
 
 # Whether start() offers to download the on-device model for its language when
-# that model is supported but not installed yet, instead of failing the session
-# with service-not-allowed. The prompt and the download are install()'s; every
-# event, "start" included, waits for the model. Pages predating install() only
-# ever call start(), hence the default.
+# that model is supported but not installed yet, instead of failing the session.
+# The prompt and the download are install()'s, and so are its gates: the
+# on-device-speech-recognition Permissions Policy and transient user activation,
+# which start() then consumes. Every event, "start" included, waits for the
+# model. Pages predating install() only ever call start(), hence the default.
 - name: media.webspeech.recognition.install_on_start
   type: bool
   value: true
@@ -13980,6 +14075,15 @@
   mirror: always
 
 - name: media.mp4.sniff_iso_brand
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+# Whether the end of a video frame in fragmented MP4 is set to the start of the
+# next frame in presentation order when that frame comes in a later fragment or
+# append: the frame is extended to it, or cut back when a new frame starts
+# inside it. Used by the MP4 parser and by the MSE track buffer.
+- name: media.mp4.frame-ends-across-fragments.enabled
   type: RelaxedAtomicBool
   value: true
   mirror: always
@@ -14438,6 +14542,15 @@
 - name: media.mediacontrol.eligible.media.duration.s
   type: AtomicFloat
   value: 3.0f
+  mirror: always
+
+# If this pref is on, a page that plays audio only through the Web Audio API
+# can activate media control, which otherwise requires an HTMLMediaElement.
+# The condition under which that should happen is still being specified, see
+# https://github.com/w3c/mediasession/issues/378.
+- name: media.mediacontrol.webaudio.activation.enabled
+  type: bool
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
 
 # Encoder creation strategy for WebRTC
@@ -15389,6 +15502,12 @@
 
 # Whether to add urgency and incremental to request headers
 - name: network.http.priority_header.enabled
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+# Set the incremental flag by default based on the content policy type.
+- name: network.http.priority.incremental_by_default
   type: RelaxedAtomicBool
   value: true
   mirror: always
@@ -16611,10 +16730,20 @@
   mirror: always
 
 # Similar to network.http.http2.ping-timeout, but this is used when the
-# Http/2 connection is connected to the TRR server.
+# Http/2 connection is connected to the TRR server. Also used as the
+# no-input timeout of network.trr.http3_stall_detection.enabled.
 - name: network.trr.ping_timeout
   type: RelaxedAtomicUint32
   value: 3000
+  mirror: always
+
+# When true, an established HTTP/3 connection to the TRR server that has
+# requests outstanding but receives no packets for network.trr.ping_timeout
+# is treated as dead: HTTP/3 is excluded for the server and the requests are
+# restarted, which sends them over HTTP/2.
+- name: network.trr.http3_stall_detection.enabled
+  type: RelaxedAtomicBool
+  value: true
   mirror: always
 
 # The timeout of the TRR confirmation request
@@ -17224,7 +17353,7 @@
 # false to disable probing and usage without restarting Firefox.
 - name: network.http.http3.apple_fast_datapath
   type: RelaxedAtomicBool
-  value: false # Until https://bugzilla.mozilla.org/show_bug.cgi?id=2065491 is resolved.
+  value: true
   mirror: always
   rust: true
 
@@ -17600,6 +17729,23 @@
   value: false
   mirror: always
 
+# When true, and no DoH provider is configured, DoHController may run RFC 9462
+# Discovery of Designated Resolvers (DDR) to find a DoH server designated by the
+# network's unencrypted resolver.
+- name: network.trr.ddr.enabled
+  type: RelaxedAtomicBool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# When true, a resolver discovered via RFC 9462 DDR is set as the
+# system TRR endpoint once verified. When false, DDR discovery still runs and
+# records telemetry, but the discovered resolver is not used - this lets us
+# measure DDR availability without changing users' DNS.
+- name: network.trr.ddr.use_resolver
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
 # When true, the HTTP cache uses the No-Vary-Search response header to match
 # URL variants against existing cache entries, implementing the "equivalent
 # modulo variation config" algorithm from the No-Vary-Search spec
@@ -17766,9 +17912,22 @@
   value: true
   mirror: always
 
+# Comma-separated list of HTTP auth schemes (case-insensitive; "basic",
+# "digest", "ntlm", "negotiate") that the browser must not use, even if
+# offered by the server. Challenges for disabled schemes are ignored
+# entirely, as if the server had not sent them.
+- name: network.http.auth.disabled-schemes
+  type: String
+  value: ""
+  mirror: never
+
 - name: network.http.happy_eyeballs_enabled
   type: RelaxedAtomicBool
+#if defined(ANDROID)
   value: @IS_NIGHTLY_BUILD@
+#else
+  value: true
+#endif
   mirror: always
 
 # When true, HTTP upgrade requests (e.g. WebSocket) use HTTPS RR.
@@ -18070,7 +18229,7 @@
 
 - name: permissions.isolateBy.userContext
   type: RelaxedAtomicBool
-  value: false
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
 
 - name: permissions.isolateBy.privateBrowsing
@@ -19772,7 +19931,7 @@
 # processing is enabled.
 - name: security.qwacs.enabled
   type: bool
-  value: @IS_NOT_ANDROID@
+  value: true
   mirror: always
 
 # Whether or not to enable the test trust anchor list when verifying QWACs.
@@ -21648,6 +21807,14 @@
 # Use native D&D session type on Wayland instead of Gtk.
 # Recently disabled due compositor bugs (Bug 2046911).
 - name: widget.wayland.native-data-session
+  type: bool
+  value: false
+  mirror: once
+
+# Use native D&D popups with layered rendering.
+# Recently disabled due Mutter compositor bug
+# https://gitlab.gnome.org/GNOME/mutter/-/work_items/5207
+- name: widget.wayland.native-dnd-popups
   type: bool
   value: false
   mirror: once

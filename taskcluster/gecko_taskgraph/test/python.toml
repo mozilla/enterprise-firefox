@@ -25,7 +25,11 @@ subsuite = "taskgraph"
 
 ["test_target_tasks_enterprise.py"]
 
+["test_task_context.py"]
+
 ["test_taskcluster_yml.py"]
+
+["test_transforms_beetmover_apt.py"]
 
 ["test_transforms_build.py"]
 
@@ -52,6 +56,10 @@ subsuite = "taskgraph"
 ["test_transforms_mozconfig.py"]
 
 ["test_transforms_perftest.py"]
+
+["test_transforms_raptor_ab.py"]
+
+["test_transforms_repackage_partner.py"]
 
 ["test_transforms_source_test.py"]
 

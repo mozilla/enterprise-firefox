@@ -22,7 +22,9 @@
   --card-padding-block: var(--card-padding-inline);
 
   @media -moz-pref("browser.settings-redesign.enabled") {
-    --background-color-canvas: light-dark(var(--color-gray-0), var(--color-gray-90));
+    @media not (prefers-contrast) {
+      --background-color-canvas: light-dark(var(--color-gray-0), var(--color-gray-90));
+    }
   }
 
   user-select: text;
@@ -630,7 +632,7 @@ html|dialog,
   forced-color-adjust: none;
 }
 
-@media (forced-colors: active) {
+@media (forced-colors) {
   .search-tooltip::before {
     border-block-start-color: CanvasText;
   }
@@ -1084,7 +1086,7 @@ setting-pane[onsearchpane] {
   height: 128px;
 }
 
-@media (forced-colors: active) {
+@media (forced-colors) {
   #etpBannerEl {
     background-image: url("chrome://browser/content/preferences/etp-advanced-banner.svg");
   }

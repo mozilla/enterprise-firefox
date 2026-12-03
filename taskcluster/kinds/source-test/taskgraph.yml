@@ -17,6 +17,11 @@ diff:
             # On GitHub, run-task replaces the base revision with the merge base.
             GECKO_BASE_REV: "{base_rev}"
             GECKO_BASE_REF: "{base_ref}"
+            # The enterprise trust domain only generates enterprise graphs.
+            TGDIFF_PARAMETERS:
+                by-trust-domain:
+                    enterprise: taskcluster/test/params/em-onpush.yml
+                    default: taskcluster/test/params
         # Uncomment to upload logs of the generations as artifacts.
         #     XDG_CACHE_HOME: "/builds/worker/artifacts/cache"
         artifacts:
@@ -58,7 +63,7 @@ diff:
         # Git checkouts are shallow, so the base revision has to be fetched.
         command: >-
             mkdir -p /builds/worker/artifacts/diffs &&
-            ./mach taskgraph target --fast -p "taskcluster/test/params" --force-local-files-changed -o "/builds/worker/artifacts/diffs/diff.txt" --diff "$GECKO_BASE_REV" &&
+            ./mach taskgraph target --fast -p "$TGDIFF_PARAMETERS" --force-local-files-changed -o "/builds/worker/artifacts/diffs/diff.txt" --diff "$GECKO_BASE_REV" &&
             python taskcluster/scripts/misc/summarize-tgdiff.py /builds/worker/artifacts/diffs/ 20
     when:
         files-changed:

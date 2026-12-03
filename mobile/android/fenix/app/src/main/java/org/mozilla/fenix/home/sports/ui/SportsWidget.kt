@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -17,11 +18,13 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import mozilla.components.compose.base.theme.layout.AcornWindowSize
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.appstate.sports.SportsWidgetState
+import org.mozilla.fenix.home.sports.LiveMatchRefreshSource
 import org.mozilla.fenix.home.sports.MatchCard as MatchCardState
 import org.mozilla.fenix.home.sports.MatchStatus
 import org.mozilla.fenix.home.sports.SportCardErrorState
 import org.mozilla.fenix.home.sports.SportsCardType
 import org.mozilla.fenix.home.sports.fake.FakeMatchCardScenario
+import org.mozilla.fenix.home.sports.isLive
 import org.mozilla.fenix.home.sports.isPast
 import org.mozilla.fenix.home.ui.horizontalMargin
 import org.mozilla.fenix.theme.FirefoxTheme
@@ -37,24 +40,24 @@ private const val FULL_WIDTH_FRACTION = 1f
  * @param modifier [Modifier] to be applied to the widget.
  * @param onRefresh Invoked when the "Refresh" button of an error card is tapped.
  * @param onMatchClicked Invoked when the match is clicked.
- * @param onResults Invoked when "Results" menu item is selected.
- * @param onStandings Invoked when "Standings" menu item is selected.
+ * @param onMatchesAndResults Invoked when "Matches and Results" menu item is selected.
  * @param onWallpapers Invoked when "Wallpapers" menu item is selected.
- * @param onShare Invoked when "Share" menu item is selected.
- * @param onRemove Invoked when "Remove Widget" menu item is selected.
+ * @param onShare Invoked with the label of the visible match card when "Share" menu item is selected.
+ * @param onRemove Invoked when "Remove widget" menu item is selected.
+ * @param onShown Invoked once when the widget is shown on the homepage.
  */
 @Suppress("LongParameterList")
 @Composable
 fun SportsWidget(
     state: SportsWidgetState,
     modifier: Modifier = Modifier,
-    onRefresh: () -> Unit = {},
-    onMatchClicked: (String, String, String) -> Unit = { _, _, _ -> },
-    onResults: () -> Unit = {},
-    onStandings: () -> Unit = {},
+    onRefresh: (LiveMatchRefreshSource) -> Unit = {},
+    onMatchClicked: () -> Unit = {},
+    onMatchesAndResults: () -> Unit = {},
     onWallpapers: () -> Unit = {},
-    onShare: () -> Unit = {},
+    onShare: (label: String?) -> Unit = {},
     onRemove: () -> Unit = {},
+    onShown: () -> Unit = {},
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val widthFraction =
@@ -70,16 +73,17 @@ fun SportsWidget(
             )
         }
 
+    SideEffect(Unit) { onShown() }
+
     SportsCardPager(
         pages = pages.pages,
-        header = {
+        header = { currentPage ->
             SportsWidgetHeader(
                 teamName = stringResource(R.string.wrex_widget_team_name),
                 drawableResId = R.drawable.team_badge_wrexham,
-                onResults = onResults,
-                onStandings = onStandings,
+                onMatchesAndResults = onMatchesAndResults,
                 onWallpapers = onWallpapers,
-                onShare = onShare,
+                onShare = { onShare(currentPage?.label) },
                 onRemove = onRemove,
             )
         },
@@ -106,8 +110,8 @@ internal data class SportsWidgetPages(
 internal fun sportsWidgetPages(
     matchCards: List<MatchCardState>,
     errorState: SportCardErrorState?,
-    onRefresh: () -> Unit,
-    onMatchClicked: (String, String, String) -> Unit,
+    onRefresh: (LiveMatchRefreshSource) -> Unit,
+    onMatchClicked: () -> Unit,
 ): SportsWidgetPages {
     val hasLiveMatch = matchCards.any { card -> card.matches.any { it.matchStatus.isLive() } }
 
@@ -127,11 +131,13 @@ internal fun sportsWidgetPages(
     return SportsWidgetPages(
         pages =
             matchCards.map { card ->
-                SportsPage(type = SportsCardType.MATCH, key = card.pagerKey()) { pageNumber, pageCount ->
+                SportsPage(type = SportsCardType.MATCH, key = card.pagerKey(), label = card.label) {
+                    pageNumber,
+                    pageCount ->
                     MatchCard(
                         state = card,
                         errorState = errorState,
-                        onRefresh = { onRefresh() },
+                        onRefresh = onRefresh,
                         onMatchClicked = onMatchClicked,
                         pageNumber = pageNumber,
                         pageCount = pageCount,

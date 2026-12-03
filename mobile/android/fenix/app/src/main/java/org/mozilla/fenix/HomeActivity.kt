@@ -164,6 +164,7 @@ import org.mozilla.fenix.home.HomeFragmentDirections
 import org.mozilla.fenix.home.TopSitesRefresher
 import org.mozilla.fenix.home.intent.AssistIntentProcessor
 import org.mozilla.fenix.home.intent.CrashReporterIntentProcessor
+import org.mozilla.fenix.home.intent.FxaAuthFlowIntentProcessor
 import org.mozilla.fenix.home.intent.HomeDeepLinkIntentProcessor
 import org.mozilla.fenix.home.intent.LensResultIntentProcessor
 import org.mozilla.fenix.home.intent.OpenBrowserIntentProcessor
@@ -175,7 +176,6 @@ import org.mozilla.fenix.home.intent.OpenTabsTrayIntentProcessor
 import org.mozilla.fenix.home.intent.SpeechProcessingIntentProcessor
 import org.mozilla.fenix.home.intent.StartSearchIntentProcessor
 import org.mozilla.fenix.home.topsites.DefaultPinnedSitesBinding
-import org.mozilla.fenix.ipprotection.store.ErrorMessages
 import org.mozilla.fenix.ipprotection.store.IPProtectionInfoPrompter
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
 import org.mozilla.fenix.messaging.MessageNotificationWorker
@@ -271,14 +271,6 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
         IPProtectionInfoPrompter(
             store = components.ipProtection.store,
             appStore = components.appStore,
-            errorMessages =
-                ErrorMessages(
-                    dataLimitReached =
-                        this.getString(
-                            R.string.ip_protection_data_limit_reached_snackbar,
-                            FxNimbus.features.ipProtection.value().dataLimitGigabyte,
-                        )
-                ),
             repository = components.ipProtection.ipProtectionRepository,
         )
     }
@@ -409,6 +401,15 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
 
     private val externalSourceIntentProcessors by lazy {
         listOf(
+            // auth flow intent should be before HomeDeepLinkIntentProcessor because
+            // the HomeDeepLinkIntentProcessor consumes/intercepts any built-in deeplink
+            FxaAuthFlowIntentProcessor(
+                accountManager = components.backgroundServices.accountManager,
+                syncConfig = components.backgroundServices.syncConfig,
+                coroutineScope = lifecycleScope,
+                ioDispatcher = IO,
+                mainDispatcher = Main,
+            ),
             HomeDeepLinkIntentProcessor(
                 activity = this,
                 shareUseCases = components.useCases.shareUseCases,
@@ -630,7 +631,9 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
 
             if (shouldNavigateToBrowserOnColdStart(savedInstanceState)) {
                 if (shouldStartOnHome() && components.settings.enableHomepageAsNewTab) {
-                    components.useCases.fenixBrowserUseCases.addNewHomepageTab()
+                    lifecycleScope.launch {
+                        components.useCases.fenixBrowserUseCases.selectOrAddHomepageTabAfterRestore()
+                    }
                 } else if (!shouldStartOnHome()) {
                     navigateToBrowserOnColdStart()
                 }
@@ -926,13 +929,6 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
         breadcrumb(message = "onStart()")
 
         ProfilerMarkers.homeActivityOnStart(binding.rootContainer, components.core.engine.profiler)
-
-        if (components.settings.longfoxPeekAnimationShownCount < Settings.LONGFOX_PEEK_ANIMATION_MAX_SHOWS) {
-            components.settings.appLaunchCount++
-            components.appStore.dispatch(
-                AppAction.UpdateShowFoxPeekAnimation(components.settings.shouldShowLongfoxPeekAnimationThisTime())
-            )
-        }
 
         components.core.engine.profiler?.addMarker(
             MarkersActivityLifecycleCallbacks.MARKER_NAME,

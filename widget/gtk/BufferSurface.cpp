@@ -17,6 +17,7 @@
 #include "GLContextEGL.h"
 #include "GLContextProvider.h"
 #include "ScopedGLHelpers.h"
+#include "mozilla/WidgetUtilsGtk.h"
 #include "mozilla/widget/DMABufDevice.h"
 
 using namespace mozilla;
@@ -121,8 +122,13 @@ void BufferSurface::ReleaseTextures() {
   mGL = nullptr;
 }
 
+bool BufferSurface::HasValidYUVSize() const {
+  return GetSurfaceType() != SURFACE_YUV ||
+         (GetWidth() >= 2 && GetHeight() >= 2);
+}
+
 bool BufferSurface::SupportsDirectComposition() {
-  return GdkIsWaylandDisplay() &&
+  return GdkIsWaylandDisplay() && HasValidYUVSize() &&
          GetGlobalDMABufFormats()->SupportsDirectComposition(GetFormat());
 }
 
@@ -197,6 +203,17 @@ mozilla::gfx::SurfaceFormat BufferSurface::GetFormat() const {
     default:
       gfxCriticalNoteOnce << "DMABufSurfaceYUV::GetFormat() unknown format: "
                           << mFOURCCFormat;
+      return gfx::SurfaceFormat::UNKNOWN;
+  }
+}
+
+gfx::SurfaceFormat BufferSurface::GetHWFormat(gfx::SurfaceFormat aSWFormat) {
+  switch (aSWFormat) {
+    case gfx::SurfaceFormat::YUV420P10:
+      return gfx::SurfaceFormat::P010;
+    case gfx::SurfaceFormat::YUV420:
+      return gfx::SurfaceFormat::NV12;
+    default:
       return gfx::SurfaceFormat::UNKNOWN;
   }
 }

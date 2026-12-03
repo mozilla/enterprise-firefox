@@ -3,21 +3,20 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 from taskgraph.transforms.base import TransformSequence
-from taskgraph.util.dependencies import get_primary_dependency
 
-zucchini_transforms = TransformSequence()
 partials_transforms = TransformSequence()
+partials_zucchini_transforms = TransformSequence()
 
-# Projects that will use the legacy "partials" implementation as upstream.
-# These stable release channels continue using the proven implementation while
-# partials-zucchini is being tested on nightly.
-# TODO: Once we're ready to roll this out to production, we should decide if we want to
-# hold it in beta for a few cycles, or let it ride the train to release.
-# If holding in beta, we'll need to uplift a patch to remove the release entry.
-# TODO: update taskcluster/docs/partials.rst once we are fully rolled out
-ZUCCHINI_PARTIALS_PROJECTS = {
-    "mozilla-central",
-}
+
+# TODO: once ESR moves over, remove the legacy "partials" kind and this transform.
+def uses_legacy_partials(params):
+    """Whether the legacy "partials" implementation should be used.
+
+    This is the case for ESR release types, including those of future ESR
+    branches. Everything else uses the "partials-zucchini" implementation.
+    Moving ESR to zucchini partials requires changing this check explicitly.
+    """
+    return params["release_type"].startswith("esr")
 
 
 @partials_transforms.add
@@ -26,48 +25,19 @@ def filter_legacy_partials_by_project(config, tasks):
 
     partials-zucchini is used on every other project, so on non-legacy projects
     we skip generating the legacy "partials" tasks entirely. This is the inverse
-    of the filtering applied by the zucchini_transforms below.
+    of filter_zucchini_partials_by_project.
     """
-    if config.params["project"] in ZUCCHINI_PARTIALS_PROJECTS:
+    if not uses_legacy_partials(config.params):
         return
     yield from tasks
 
 
-@zucchini_transforms.add
-def filter_partials_by_project(config, tasks):
-    """Control the rollout of partials-zucchini across release channels.
+@partials_zucchini_transforms.add
+def filter_zucchini_partials_by_project(config, tasks):
+    """Only generate "partials-zucchini" tasks on non-legacy release channels.
 
-    This transform manages the gradual transition from the legacy "partials" implementation
-    to the new "partials-zucchini" implementation. It ensures that partials-zucchini is only
-    used on nightly builds, allowing thorough testing before the implementation rides the
-    train to beta, release, and ESR channels.
-
-    The transform filters tasks based on their primary dependency (partials or partials-zucchini)
-    and the current project/channel, ensuring the appropriate implementation is used for each
-    release channel.
+    This is the inverse of filter_legacy_partials_by_project.
     """
-    for task in tasks:
-        primary_dep = get_primary_dependency(config, task)
-        assert primary_dep
-
-        if primary_dep.kind not in (
-            "partials",
-            "partials-zucchini",
-            "partials-zucchini-l10n",
-        ):
-            yield task
-            continue
-
-        if (
-            primary_dep.kind == "partials"
-            and config.params["project"] in ZUCCHINI_PARTIALS_PROJECTS
-        ):
-            continue
-
-        if (
-            primary_dep.kind in ("partials-zucchini", "partials-zucchini-l10n")
-            and config.params["project"] not in ZUCCHINI_PARTIALS_PROJECTS
-        ):
-            continue
-
-        yield task
+    if uses_legacy_partials(config.params):
+        return
+    yield from tasks

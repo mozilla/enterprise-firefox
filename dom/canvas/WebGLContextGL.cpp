@@ -1169,9 +1169,9 @@ webgl::ReadPixelsResult WebGLContext::ReadPixelsImpl(
   // - it is originally GLint but stored as uint32_t
   // - here it has to be checked that it's not too large
   const CheckedInt<GLint> skipRows = packing.skipRows;
-  if (!skipRows.isValid())
-  {
-    ErrorInvalidOperation("PACK_SKIP_ROWS must be in the range of [0..%d]", std::numeric_limits<int32_t>::max());
+  if (!skipRows.isValid()) {
+    ErrorInvalidOperation("PACK_SKIP_ROWS must be in the range of [0..%d]",
+                          std::numeric_limits<int32_t>::max());
     return {};
   }
 
@@ -1235,8 +1235,7 @@ webgl::ReadPixelsResult WebGLContext::ReadPixelsImpl(
     }
 
     // ensure packSkipRows is a positive number
-    if (packSkipRows.value() < 0)
-    {
+    if (packSkipRows.value() < 0) {
       ErrorInvalidOperation("PACK_SKIP_ROWS + clipped rows is negative.");
       return {};
     }

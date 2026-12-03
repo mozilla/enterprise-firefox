@@ -32,8 +32,8 @@ origin:
   license-file: "LICENSE"
 
   # Automatically managed by vendor process
-  release: af1ea21aef8b44f535b5a343daeb97ced0d4faee (2026-11-18T14:59:40Z).
-  revision: af1ea21aef8b44f535b5a343daeb97ced0d4faee
+  release: 6595879fa44226716e9edfd688c2bebed061ed12 (2026-12-01T21:52:54Z).
+  revision: 6595879fa44226716e9edfd688c2bebed061ed12
 
 vendoring:
   # Canonical repository is on GitHub

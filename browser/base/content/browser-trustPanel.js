@@ -93,6 +93,12 @@ XPCOMUtils.defineLazyPreferenceGetter(
   "extensions.webcompat.smartblockEmbeds.enabled",
   false
 );
+XPCOMUtils.defineLazyPreferenceGetter(
+  this,
+  "protectionsPanelRedesignEnabled",
+  "browser.protectionsPanelRedesign.enabled",
+  false
+);
 
 const ETP_ENABLED_ASSETS = {
   label: "trustpanel-etp-label-enabled",
@@ -106,6 +112,20 @@ const ETP_DISABLED_ASSETS = {
   description: "trustpanel-etp-description-disabled",
   header: "trustpanel-header-disabled",
   innerDescription: "trustpanel-description-disabled",
+};
+
+const ETP_ASSETS_REDESIGN = {
+  label: "trustpanel-etp-label-redesign",
+  enabled: {
+    description: "trustpanel-etp-description-enabled",
+    header: "trustpanel-header-enabled",
+    innerDescription: "trustpanel-description-enabled2",
+  },
+  disabled: {
+    description: "trustpanel-etp-description-disabled",
+    header: "trustpanel-header-disabled",
+    innerDescription: "trustpanel-description-disabled",
+  },
 };
 
 // Map from blocker name to the Glean metric for the
@@ -139,10 +159,31 @@ const CLOSING_REASONS = {
   PRIVACY_SETTINGS_OPENED: "privacySettingsOpened",
   SMARTBLOCK_TOGGLED: "smartblockToggled",
   MONITOR_OPENED: "monitorOpened",
+  REPORT_SENT: "reportSent",
 };
 
 // Indexed by the HTTPS-Only menulist values, see #getHttpsOnlyPermission.
 const HTTPS_ONLY_SETTINGS = ["on", "off", "off-temporarily"];
+
+// [selector, l10n ID, redesigned l10n ID] for the strings of
+// securityInformation.inc.xhtml that the redesigned panel replaces.
+const SECURITY_VIEW_REDESIGN_STRINGS = [
+  [
+    ".identity-popup-connection-secure.security-view",
+    "identity-connection-verified",
+    "trustpanel-connection-secure",
+  ],
+  [
+    ".identity-popup-connection-not-secure.security-view",
+    "identity-connection-not-secure-security-view",
+    "trustpanel-connection-not-secure",
+  ],
+  [
+    ".identity-popup-description-insecure > label",
+    "identity-description-insecure",
+    "trustpanel-connection-not-secure-description",
+  ],
+];
 
 const SMARTBLOCK_EMBED_INFO = [
   {
@@ -320,6 +361,27 @@ class TrustPanel {
     return this.#trackerCountEnabled && this.#trackingProtectionEnabled;
   }
 
+  get #isRedesign() {
+    return Services.prefs.getBoolPref(
+      "browser.protectionsPanelRedesign.enabled",
+      false
+    );
+  }
+
+  #getElement(baseId) {
+    if (!this.#isRedesign) {
+      return document.getElementById(baseId);
+    }
+
+    // Map base IDs to redesigned IDs where they differ
+    const redesignIdMap = {
+      "trustpanel-clear-cookies-button": "trustpanel-delete-site-data-button",
+    };
+
+    const elementId = redesignIdMap[baseId] || `${baseId}-redesign`;
+    return document.getElementById(elementId);
+  }
+
   handleProtectionsButtonEvent(event) {
     event.stopPropagation();
     if (
@@ -381,25 +443,94 @@ class TrustPanel {
       let wrapper = document.getElementById("template-trustpanel-popup");
       wrapper.replaceWith(wrapper.content);
 
-      document
-        .getElementById("trustpanel-popup-connection")
-        .addEventListener("click", event =>
+      const addEventListeners = (suffix = "") => {
+        const getId = id => (suffix ? `${id}${suffix}` : id);
+        document
+          .getElementById(getId("trustpanel-popup-connection"))
+          .addEventListener("click", event =>
+            this.#openSecurityInformationSubview(event)
+          );
+        document
+          .getElementById(getId("trustpanel-blocker-see-all"))
+          .addEventListener("click", event => this.#openBlockerSubview(event));
+        document
+          .getElementById(getId("trustpanel-privacy-link"))
+          .addEventListener("click", () => {
+            this.#hidePopup(CLOSING_REASONS.PRIVACY_SETTINGS_OPENED);
+            window.openTrustedLinkIn("about:preferences#privacy", "tab");
+          });
+        document
+          .getElementById(getId("trustpanel-clear-cookies-button"))
+          .addEventListener("command", event =>
+            this.#showClearCookiesSubview(event)
+          );
+        document
+          .getElementById(getId("trustpanel-toggle"))
+          .addEventListener("click", () => this.#toggleTrackingProtection());
+      };
+
+      addEventListeners("");
+
+      // Redesigned panel uses different button IDs - add listeners if elements exist
+      const connectionRedesign = document.getElementById(
+        "trustpanel-popup-connection-redesign"
+      );
+      if (connectionRedesign) {
+        connectionRedesign.addEventListener("click", event =>
           this.#openSecurityInformationSubview(event)
         );
-      document
-        .getElementById("trustpanel-blocker-see-all")
-        .addEventListener("click", event => this.#openBlockerSubview(event));
-      document
-        .getElementById("trustpanel-privacy-link")
-        .addEventListener("click", () => {
+      }
+
+      const seeTrackersButton = document.getElementById(
+        "trustpanel-blocker-see-trackers-button"
+      );
+      if (seeTrackersButton) {
+        seeTrackersButton.addEventListener("click", event =>
+          this.#openBlockerSubview(event)
+        );
+      }
+
+      const manageSettingsButton = document.getElementById(
+        "trustpanel-manage-settings-button"
+      );
+      if (manageSettingsButton) {
+        manageSettingsButton.addEventListener("click", () => {
           this.#hidePopup(CLOSING_REASONS.PRIVACY_SETTINGS_OPENED);
           window.openTrustedLinkIn("about:preferences#privacy", "tab");
         });
-      document
-        .getElementById("trustpanel-clear-cookies-button")
-        .addEventListener("command", event =>
+      }
+
+      const deleteSiteDataButton = document.getElementById(
+        "trustpanel-delete-site-data-button"
+      );
+      if (deleteSiteDataButton) {
+        deleteSiteDataButton.addEventListener("command", event =>
           this.#showClearCookiesSubview(event)
         );
+      }
+
+      const toggleRedesign = document.getElementById(
+        "trustpanel-toggle-redesign"
+      );
+      if (toggleRedesign) {
+        toggleRedesign.addEventListener("click", () =>
+          this.#toggleTrackingProtection()
+        );
+      }
+
+      document
+        .getElementById("trustpanel-breach-alert-section")
+        .addEventListener("trustpanel:breach-alert:opened", this);
+      document
+        .getElementById("trustpanel-breach-alert-section")
+        .addEventListener("trustpanel:breach-alert:closed", this);
+      document
+        .getElementById("trustpanel-breach-alert-section-redesign")
+        .addEventListener("trustpanel:breach-alert:opened", this);
+      document
+        .getElementById("trustpanel-breach-alert-section-redesign")
+        .addEventListener("trustpanel:breach-alert:closed", this);
+
       document
         .getElementById("trustpanel-siteinformation-morelink")
         .addEventListener("click", () => this.#showSecurityPopup());
@@ -410,9 +541,6 @@ class TrustPanel {
         .getElementById("trustpanel-clear-cookie-clear")
         .addEventListener("click", () => this.#clearSiteData());
       document
-        .getElementById("trustpanel-toggle")
-        .addEventListener("click", () => this.#toggleTrackingProtection());
-      document
         .getElementById("trackercount-toggle")
         .addEventListener("click", () => this.#toggleTrackerCount());
       document
@@ -421,9 +549,32 @@ class TrustPanel {
       document
         .getElementById("trustpanel-popup-security-httpsonlymode-menulist")
         .addEventListener("command", () => this.#changeHttpsOnlyPermission());
+      document
+        .getElementById("trustpanel-clear-cookie-cancel-redesign")
+        .addEventListener("click", () => this.#cancelClearSiteData());
+      document
+        .getElementById("trustpanel-clear-cookie-clear-redesign")
+        .addEventListener("click", () => this.#clearSiteData());
 
       this.#popup.addEventListener("popupshown", this);
       this.#popup.addEventListener("popuphidden", this);
+      document
+        .getElementById("trustpanel-fix-site-issue-button")
+        .addEventListener("command", event =>
+          this.#showSiteIssueSubview(event)
+        );
+      document
+        .getElementById("trustpanel-report-broken-site-button")
+        .addEventListener("command", event =>
+          ReportBrokenSite.handleParentMenuButtonCommand(event.target)
+        );
+      document
+        .getElementById("trustpanel-popup-multiView")
+        .addEventListener("ViewShowing", event => {
+          if (event.target.id == "report-broken-site-popup-reportSentView") {
+            this.#closingReason = CLOSING_REASONS.REPORT_SENT;
+          }
+        });
     }
   }
 
@@ -434,6 +585,19 @@ class TrustPanel {
     anchor?.setAttribute("open", "true");
 
     this.#initializePopup();
+
+    // Switch mainView based on protections panel redesign pref
+    // Skip this when opening from SmartBlock placeholder, which sets its own mainViewId
+    const multiView = document.getElementById("trustpanel-popup-multiView");
+    if (multiView && opts.reason != OPENING_REASONS.EMBED_PLACEHOLDER_BUTTON) {
+      const mainViewId = Services.prefs.getBoolPref(
+        "browser.protectionsPanelRedesign.enabled",
+        false
+      )
+        ? "trustpanel-popup-mainView-redesign"
+        : "trustpanel-popup-mainView";
+      multiView.setAttribute("mainViewId", mainViewId);
+    }
 
     // Kick off background determination of QWAC status.
     if (this.#isSecureContext && !this.#qwacStatusPromise) {
@@ -813,7 +977,7 @@ class TrustPanel {
     }
     icon.classList.add(...targetClasses);
 
-    icon.setAttribute("tooltiptext", this.#tooltipText());
+    this.#updateTooltip();
     icon.classList.toggle("chickletShown", this.#isInternalSecurePage);
   }
 
@@ -830,14 +994,21 @@ class TrustPanel {
   }
 
   async #updateMainView() {
-    let assets = this.#trackingProtectionEnabled
-      ? ETP_ENABLED_ASSETS
-      : ETP_DISABLED_ASSETS;
+    let assets;
+    if (this.#isRedesign) {
+      const state = this.#trackingProtectionEnabled ? "enabled" : "disabled";
+      assets = {
+        label: ETP_ASSETS_REDESIGN.label,
+        ...ETP_ASSETS_REDESIGN[state],
+      };
+    } else {
+      assets = this.#trackingProtectionEnabled
+        ? ETP_ENABLED_ASSETS
+        : ETP_DISABLED_ASSETS;
+    }
 
-    const graphicSection = document.getElementById(
-      "trustpanel-graphic-section"
-    );
-    const breachAlertGraphicSection = document.getElementById(
+    const graphicSection = this.#getElement("trustpanel-graphic-section");
+    const breachAlertGraphicSection = this.#getElement(
       "trustpanel-breach-alert-section"
     );
 
@@ -864,11 +1035,10 @@ class TrustPanel {
 
     if (this.#uri) {
       let favicon = await PlacesUtils.favicons.getFaviconForPage(this.#uri);
-      document.getElementById("trustpanel-popup-icon").src =
-        favicon?.uri.spec ?? "";
+      this.#getElement("trustpanel-popup-icon").src = favicon?.uri.spec ?? "";
     }
 
-    let toggle = document.getElementById("trustpanel-toggle");
+    let toggle = this.#getElement("trustpanel-toggle");
     toggle.toggleAttribute("pressed", this.#trackingProtectionEnabled);
     document.l10n.setAttributes(
       toggle,
@@ -884,33 +1054,38 @@ class TrustPanel {
       UrlbarPrefs.get("trackerCount.enabled")
     );
 
-    let hostElement = document.getElementById("trustpanel-popup-host");
+    let hostElement = this.#getElement("trustpanel-popup-host");
     hostElement.setAttribute("value", this.#displayHost);
     hostElement.setAttribute("tooltiptext", this.#displayHost);
 
     document.l10n.setAttributes(
-      document.getElementById("trustpanel-etp-label"),
+      this.#getElement("trustpanel-etp-label"),
       assets.label
     );
+    if (!this.#isRedesign) {
+      document.l10n.setAttributes(
+        this.#getElement("trustpanel-etp-description"),
+        assets.description
+      );
+      document.l10n.setAttributes(
+        this.#getElement("trustpanel-header"),
+        assets.header
+      );
+      document.l10n.setAttributes(
+        this.#getElement("trustpanel-description"),
+        assets.innerDescription
+      );
+    }
     document.l10n.setAttributes(
-      document.getElementById("trustpanel-etp-description"),
-      assets.description
-    );
-    document.l10n.setAttributes(
-      document.getElementById("trustpanel-header"),
-      assets.header
-    );
-    document.l10n.setAttributes(
-      document.getElementById("trustpanel-description"),
-      assets.innerDescription
-    );
-    document.l10n.setAttributes(
-      document.getElementById("trustpanel-connection-label"),
+      this.#getElement("trustpanel-connection-label"),
       this.#connectionLabel()
     );
 
+    const toggleElement = this.#isRedesign
+      ? this.#getElement("trustpanel-toggle-checkbox-container")
+      : this.#getElement("trustpanel-toggle-section");
     this.#updateAttribute(
-      document.getElementById("trustpanel-toggle-section"),
+      toggleElement,
       "disabled",
       !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser)
     );
@@ -924,7 +1099,7 @@ class TrustPanel {
     // when clearing data in private browsing is supported.
     const isPrivate = PrivateBrowsingUtils.isWindowPrivate(window);
     this.#updateAttribute(
-      document.getElementById("trustpanel-clear-cookies-footer"),
+      this.#getElement("trustpanel-clear-cookies-footer"),
       "hidden",
       isPrivate
     );
@@ -933,7 +1108,7 @@ class TrustPanel {
         let baseDomain = SiteDataManager.getBaseDomainFromHost(this.#uri.host);
         SiteDataManager.hasSiteData(baseDomain).then(hasSiteData => {
           this.#updateAttribute(
-            document.getElementById("trustpanel-clear-cookies-button"),
+            this.#getElement("trustpanel-clear-cookies-button"),
             "disabled",
             !hasSiteData
           );
@@ -942,7 +1117,7 @@ class TrustPanel {
     }
 
     this.#updateAttribute(
-      document.getElementById("trustpanel-toggle"),
+      this.#getElement("trustpanel-toggle"),
       "disabled",
       !ContentBlockingAllowList.canHandle(window.gBrowser.selectedBrowser)
     );
@@ -1101,21 +1276,78 @@ class TrustPanel {
       .getElementById("trustpanel-smartblock-section")
       .toggleAttribute("hidden", !this.#smartblockEmbedTogglesShown);
 
+    // For redesigned panel, always show the blocker section (we'll toggle content inside)
+    // For regular panel, hide section when count is 0
     this.#updateAttribute(
-      document.getElementById("trustpanel-blocker-section"),
+      this.#getElement("trustpanel-blocker-section"),
       "hidden",
       // avoids a misleading "0 trackers blocked" for trackers that are detected
       // but not blocked, which happens transiently during page load, since
       // detection events can arrive before the blocking ones.
-      count === 0
+      this.#isRedesign ? false : count === 0
     );
 
     // This element is in the main view but updated in case
     // any content blocking events were missed.
-    document.l10n.setArgs(
-      document.getElementById("trustpanel-blocker-section-header"),
-      { count }
-    );
+    const blockerHeader = this.#getElement("trustpanel-blocker-section-header");
+    if (blockerHeader) {
+      document.l10n.setArgs(blockerHeader, { count });
+    }
+
+    // For redesigned panel, toggle between ETP off, trackers-blocked, and no-trackers states
+    if (this.#isRedesign) {
+      const etpOff = !this.#trackingProtectionEnabled;
+      const hasTrackers = count > 0;
+
+      // Show/hide trackers blocked content (hidden when ETP off or no trackers)
+      if (blockerHeader) {
+        this.#updateAttribute(blockerHeader, "hidden", etpOff || !hasTrackers);
+      }
+      const blockerDesc = document.getElementById(
+        "trustpanel-blocker-description-text-redesign"
+      );
+      if (blockerDesc) {
+        this.#updateAttribute(blockerDesc, "hidden", etpOff || !hasTrackers);
+      }
+
+      // Show/hide no trackers content (hidden when ETP off or has trackers)
+      const noTrackersHeader = document.getElementById(
+        "trustpanel-no-trackers-header-redesign"
+      );
+      if (noTrackersHeader) {
+        this.#updateAttribute(
+          noTrackersHeader,
+          "hidden",
+          etpOff || hasTrackers
+        );
+      }
+      const noTrackersDesc = document.getElementById(
+        "trustpanel-no-trackers-description-text-redesign"
+      );
+      if (noTrackersDesc) {
+        this.#updateAttribute(noTrackersDesc, "hidden", etpOff || hasTrackers);
+      }
+
+      // Show/hide ETP off content (only shown when ETP is off)
+      const etpOffDesc = document.getElementById(
+        "trustpanel-etp-off-description-text-redesign"
+      );
+      if (etpOffDesc) {
+        this.#updateAttribute(etpOffDesc, "hidden", !etpOff);
+      }
+
+      // Show/hide button (hidden when ETP off or no trackers)
+      const blockerButtonGroup = document.getElementById(
+        "trustpanel-blocker-button-group-redesign"
+      );
+      if (blockerButtonGroup) {
+        this.#updateAttribute(
+          blockerButtonGroup,
+          "hidden",
+          etpOff || !hasTrackers
+        );
+      }
+    }
   }
 
   async #showSecurityPopup() {
@@ -1147,10 +1379,32 @@ class TrustPanel {
   }
 
   #updateSecurityInformationSubview() {
+    let view = document.getElementById("trustpanel-securityInformationView");
+    let redesign = protectionsPanelRedesignEnabled;
+    view.toggleAttribute("redesign", redesign);
+    view.toggleAttribute("shrink-to-fit", redesign);
     document.l10n.setAttributes(
-      document.getElementById("trustpanel-securityInformationView"),
-      "trustpanel-site-information-header",
+      view,
+      redesign
+        ? "trustpanel-connection-info-header"
+        : "trustpanel-site-information-header",
       { host: this.#displayHost }
+    );
+    for (let [
+      selector,
+      l10nId,
+      redesignL10nId,
+    ] of SECURITY_VIEW_REDESIGN_STRINGS) {
+      document.l10n.setAttributes(
+        view.querySelector(selector),
+        redesign ? redesignL10nId : l10nId
+      );
+    }
+    this.#updateAttribute(
+      document.getElementById("trustpanel-siteinformation-morelink"),
+      "shortcut",
+      redesign &&
+        ShortcutUtils.prettifyShortcut(document.getElementById("key_viewInfo"))
     );
 
     let connection = this.#connectionState();
@@ -1256,14 +1510,20 @@ class TrustPanel {
   }
 
   async #showClearCookiesSubview(event) {
+    let redesign = protectionsPanelRedesignEnabled;
+    let viewId = redesign
+      ? "trustpanel-clearcookiesView-redesign"
+      : "trustpanel-clearcookiesView";
     document.l10n.setAttributes(
-      document.getElementById("trustpanel-clearcookiesView"),
-      "trustpanel-clear-cookies-header",
+      document.getElementById(viewId),
+      redesign
+        ? "trustpanel-clear-cookies-header-redesign"
+        : "trustpanel-clear-cookies-header",
       { host: this.#displayHost }
     );
     document
       .getElementById("trustpanel-popup-multiView")
-      .showSubView("trustpanel-clearcookiesView", event.target);
+      .showSubView(viewId, event.target);
     Glean.trustpanel.clearCookiesOpened.record();
   }
 
@@ -1782,6 +2042,49 @@ class TrustPanel {
     return { supplemental, verifier, owner };
   }
 
+  // The icon's own Fluent message would remove a tooltiptext attribute each
+  // time it's translated, so the tooltip is a separate element.
+  #updateTooltip() {
+    let icon = document.getElementById("trust-icon-container");
+    let label = document.getElementById("trust-icon-tooltip-label");
+    let l10nId = this.#trackerCountTooltipL10nId();
+    if (l10nId) {
+      document.l10n.setAttributes(label, l10nId, {
+        count: this.#getCumulativeTrackerCount(),
+      });
+      icon.setAttribute("tooltip", "trust-icon-tooltip");
+      return;
+    }
+    let tooltip = this.#tooltipText();
+    label.removeAttribute("data-l10n-id");
+    label.textContent = tooltip;
+    if (tooltip) {
+      icon.setAttribute("tooltip", "trust-icon-tooltip");
+    } else {
+      icon.removeAttribute("tooltip");
+    }
+  }
+
+  #trackerCountTooltipL10nId() {
+    if (
+      !this.#trackerCountEnabled ||
+      !this.#isWebPage() ||
+      !this.#isSecurePage() ||
+      this.#breachedStatus === "breached"
+    ) {
+      return null;
+    }
+    if (!this.#trackingProtectionEnabled) {
+      return "urlbar-trust-icon-tracking-protection-off-tooltip";
+    }
+    if (this.#getCumulativeTrackerCount() > 0) {
+      return "urlbar-trust-icon-trackers-blocked-tooltip";
+    }
+    return this.#blockersChecked
+      ? "urlbar-trust-icon-no-trackers-found-tooltip"
+      : null;
+  }
+
   #tooltipText() {
     let tooltip = "";
     let warnTextOnInsecure =
@@ -2275,7 +2578,7 @@ class TrustPanel {
     }
   }
 
-  onPopupShown() {
+  onPopupShown(event) {
     this.#shownAt = performance.now();
     window.addEventListener("focus", this, true);
     PopupNotifications.suppressWhileOpen(this.#popup);
@@ -2299,6 +2602,17 @@ class TrustPanel {
         once: true,
       });
     }
+
+    ReportBrokenSite.updateParentMenu(event);
+  }
+
+  #showSiteIssueSubview(event) {
+    document.getElementById("trustpanel-site-issue-step-vpn").hidden =
+      !Services.prefs.getBoolPref("browser.ipProtection.enabled", false);
+    document
+      .getElementById("trustpanel-popup-multiView")
+      .showSubView("trustpanel-siteIssueView", event.target);
+    Glean.trustpanel.siteIssueOpened.record();
   }
 
   onPopupHidden() {
@@ -2404,7 +2718,11 @@ class TrustPanel {
 
     // Get breaches applying to the current domain...
     const breachesForSite = breaches.filter(breach => {
-      return breach.Domain && Services.eTLD.hasRootDomain(site, breach.Domain);
+      return (
+        breach.Domain &&
+        Services.eTLD.hasRootDomain(site, breach.Domain) &&
+        breach.DataClasses?.includes("Passwords")
+      );
     });
 
     // ...filter them down to those that occurred in the last year...

@@ -1730,6 +1730,7 @@ class Assembler : public AssemblerShared {
   static bool SupportsFastUnalignedFPAccesses() { return false; }
   static bool SupportsFloat64To16() { return false; }
   static bool SupportsFloat32To16() { return ARMFlags::HasFPHalfPrecision(); }
+  static bool SupportsAndNot() { return true; }
 
   static bool HasRoundInstruction(RoundingMode mode) { return false; }
 
@@ -1892,6 +1893,7 @@ class Assembler : public AssemblerShared {
   // opportunistic dump of the pool, prefferably when it is more convenient to
   // do a dump.
   void flushBuffer();
+  void flushBufferIfDue() { flushBuffer(); }
   void enterNoPool(size_t maxInst);
   void leaveNoPool();
   void enterNoNops();

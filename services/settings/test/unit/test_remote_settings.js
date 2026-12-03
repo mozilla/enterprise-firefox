@@ -231,6 +231,34 @@ add_task(async function test_records_can_have_local_fields() {
 });
 add_task(clear_state);
 
+add_task(async function test_records_with_non_string_id_are_rejected() {
+  await client.db.importChanges({}, 42, [{ id: "abc", value: "signed" }]);
+
+  for (const id of [["abc"], 1, null, undefined, { toString: () => "abc" }]) {
+    await Assert.rejects(
+      client.db.importChanges({}, 43, [{ id, value: "injected" }]),
+      /record id must be a string/,
+      `id ${JSON.stringify(id)} is rejected`
+    );
+    await Assert.rejects(
+      client.db.importChanges({}, 43, [{ id, deleted: true }], {
+        clear: true,
+      }),
+      /record id must be a string/,
+      `tombstone with id ${JSON.stringify(id)} is rejected`
+    );
+  }
+
+  const records = await client.db.list();
+  Assert.deepEqual(
+    records,
+    [{ id: "abc", value: "signed" }],
+    "Nothing was imported"
+  );
+  equal(await client.db.getLastModified(), 42, "Timestamp is unchanged");
+});
+add_task(clear_state);
+
 add_task(
   async function test_records_changes_are_overwritten_by_server_changes() {
     // Create some local conflicting data, and make sure it syncs without error.
@@ -1111,6 +1139,31 @@ add_task(async function test_telemetry_reports_if_parsing_fails() {
 });
 add_task(clear_state);
 
+add_task(async function test_telemetry_reports_client_errors_as_sync_error() {
+  await client.db.importChanges({}, 12000);
+
+  let error;
+  try {
+    await client.maybeSync(12001);
+  } catch (e) {
+    error = e;
+  }
+
+  Assert.ok(error, "sync should throw");
+  Assert.ok(!(error instanceof RemoteSettingsClient.BackendError));
+  Assert.ok(error.message.includes("HTTP 422"));
+
+  assertTelemetryEvents([
+    {
+      value: UptakeTelemetry.STATUS.SYNC_START,
+    },
+    {
+      value: UptakeTelemetry.STATUS.SYNC_ERROR,
+    },
+  ]);
+});
+add_task(clear_state);
+
 add_task(async function test_telemetry_reports_if_fetching_signature_fails() {
   await client.db.importChanges({}, 11000);
 
@@ -1602,6 +1655,23 @@ wNuvFqc=
         ],
         status: { status: 200, statusText: "OK" },
         responseBody: "<invalid json",
+      },
+    "GET:/v1/buckets/main/collections/password-fields/changeset?_expected=12001&_since=12000":
+      {
+        sampleHeaders: [
+          "Access-Control-Allow-Origin: *",
+          "Access-Control-Expose-Headers: Retry-After, Content-Length, Alert, Backoff",
+          "Content-Type: application/json; charset=UTF-8",
+          "Server: waitress",
+        ],
+        status: { status: 422, statusText: "Unprocessable Entity" },
+        responseBody: {
+          code: 422,
+          errno: 107,
+          error: "Invalid parameters",
+          message:
+            "_since in query: Value must be a timestamp in milliseconds since epoch",
+        },
       },
     "GET:/v1/buckets/main/collections/password-fields/changeset?_expected=11001&_since=11000":
       {

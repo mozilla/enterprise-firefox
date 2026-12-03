@@ -105,7 +105,6 @@ browsertime:
     - browsertime-tp6-essential
     - browsertime-tp6-bytecode
     - browsertime-tp6-live
-    - browsertime-tp6-live-sheriffed
     - browsertime-tp6-webextensions
     - browsertime-benchmark
     - browsertime-benchmark-wasm
@@ -115,7 +114,6 @@ browsertime:
     - browsertime-media-seek
     - browsertime-custom
     - browsertime-first-install
-    - browsertime-responsiveness
     - browsertime-regression-tests
     - browsertime-upload
     - browsertime-speculation-rules
@@ -123,6 +121,7 @@ browsertime:
     - browsertime-throttled
     - browsertime-pageload-benchmark
     - browsertime-nav-bench
+    - browsertime-nav-bench-a11y
     - browsertime-indexeddb
     - browsertime-video-playback-latency
     - browsertime-network-bench
@@ -136,12 +135,10 @@ browsertime-clang:
     - browsertime-tp6-essential
     - browsertime-tp6-bytecode
     - browsertime-tp6-live
-    - browsertime-tp6-live-sheriffed
     - browsertime-tp6-webextensions
     - browsertime-benchmark
     - browsertime-benchmark-wasm
     - browsertime-youtube-playback
-    - browsertime-responsiveness
 
 browsertime-profiling:
     - browsertime-tp6-profiling
@@ -428,22 +425,6 @@ mingwclang-tests-debug:
     - telemetry-tests-client
     - reftest
 
-# The following is the same as the above block, minus reftests.
-# Reftests were disabled due to frequent hangs; see bug 1642719
-# for re-enabling.
-mingwclang-win32-tests-debug:
-    - cppunittest
-    - firefox-ui-functional
-    - mochitest-a11y
-    - mochitest-chrome-gpu
-    - mochitest-plain-gpu
-    - mochitest-webgl1-core
-    - mochitest-webgl1-ext
-    - mochitest-webgl2-core
-    - mochitest-webgl2-ext
-    # - reftest - disabled, see bug 1642719
-    - telemetry-tests-client
-
 mingwclang-tests-opt:
     - cppunittest
     - mochitest-chrome-gpu
@@ -694,6 +675,7 @@ android-hw-browsertime:
     - browsertime-tp6m
     - browsertime-tp6m-essential
     - browsertime-nav-bench-m
+    - browsertime-nav-bench-m-a11y
     - browsertime-tp6m-webextensions
     - browsertime-tp6m-live
     - browsertime-benchmark-speedometer2-mobile
@@ -708,9 +690,6 @@ android-hw-browsertime:
     - browsertime-hev3-connection-m
     - browsertime-doh-busy-site-m
 
-android-hw-browsertime-profiling:
-    - browsertime-tp6m-profiling
-
 android-hw-speedometer-tests:
     - browsertime-benchmark-speedometer2-mobile
     - browsertime-benchmark-speedometer3-mobile
@@ -723,10 +702,14 @@ android-em-arm64-benchmark-tests:
     - browsertime-benchmark-jetstream3
     - browsertime-youtube-playback-mobile
     - browsertime-nav-bench-m
+    - browsertime-nav-bench-m-a11y
     - browsertime-tp6m-essential
 
 android-hw-speedometer3-nightlyasrelease:
     - browsertime-benchmark-speedometer3-mobile
+
+android-hw-speedometer3-a11y:
+    - browsertime-benchmark-speedometer3-a11y-mobile
 
 android-hw-nav-bench-nightlyasrelease:
     - browsertime-nav-bench-m

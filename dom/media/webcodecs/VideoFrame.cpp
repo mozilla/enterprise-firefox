@@ -735,11 +735,16 @@ struct ComputedPlaneLayout {
 struct CombinedBufferLayout {
   CombinedBufferLayout() : mAllocationSize(0) {}
   CombinedBufferLayout(uint32_t aAllocationSize,
-                       nsTArray<ComputedPlaneLayout>&& aLayout)
+                       nsTArray<ComputedPlaneLayout>&& aLayout,
+                       const gfx::IntRect& aSourceRect)
       : mAllocationSize(aAllocationSize),
-        mComputedLayouts(std::move(aLayout)) {}
+        mComputedLayouts(std::move(aLayout)),
+        mSourceRect(aSourceRect) {}
   uint32_t mAllocationSize = 0;
   nsTArray<ComputedPlaneLayout> mComputedLayouts;
+  // Non-spec member: the parsed rect, a region in coded coordinates, that the
+  // members above are computed from.
+  gfx::IntRect mSourceRect;
 };
 
 // https://w3c.github.io/webcodecs/#videoframe-compute-layout-and-allocation-size
@@ -849,7 +854,7 @@ static Result<CombinedBufferLayout, MediaResult> ComputeLayoutAndAllocationSize(
     layouts.AppendElement(layout);
   }
 
-  return CombinedBufferLayout(minAllocationSize, std::move(layouts));
+  return CombinedBufferLayout(minAllocationSize, std::move(layouts), aRect);
 }
 
 // https://w3c.github.io/webcodecs/#videoframe-parse-videoframecopytooptions
@@ -1190,9 +1195,7 @@ InitializeFrameFromOtherFrame(nsIGlobalObject* aGlobal,
 
 static void CloneConfiguration(RootedDictionary<VideoFrameCopyToOptions>& aDest,
                                const VideoFrameCopyToOptions& aSrc) {
-  if (aSrc.mColorSpace.WasPassed()) {
-    aDest.mColorSpace.Construct(aSrc.mColorSpace.Value());
-  }
+  aDest.mColorSpace = aSrc.mColorSpace;
 
   if (aSrc.mFormat.WasPassed()) {
     aDest.mFormat.Construct(aSrc.mFormat.Value());
@@ -1207,11 +1210,11 @@ static void CloneConfiguration(RootedDictionary<VideoFrameCopyToOptions>& aDest,
   }
 }
 
-// Convert the aImage to an image with aColorSpace color space in aFormat
-// format.
+// Convert the aRect region of aImage to an image with aColorSpace color space
+// in aFormat format.
 static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
-    const RefPtr<layers::Image>& aImage, const VideoPixelFormat& aFormat,
-    const PredefinedColorSpace& aColorSpace) {
+    const RefPtr<layers::Image>& aImage, const gfx::IntRect& aRect,
+    const VideoPixelFormat& aFormat, const PredefinedColorSpace& aColorSpace) {
   MOZ_ASSERT(aImage);
 
   if (aFormat != VideoPixelFormat::RGBA && aFormat != VideoPixelFormat::RGBX &&
@@ -1222,7 +1225,7 @@ static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
                         dom::GetEnumString(aFormat).get())));
   }
 
-  CheckedInt32 stride(aImage->GetSize().Width());
+  CheckedInt32 stride(aRect.Width());
   stride *= 4;
   if (!stride.isValid()) {
     return Err(
@@ -1230,7 +1233,7 @@ static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
   }
 
   CheckedInt<size_t> size(stride.value());
-  size *= aImage->GetSize().Height();
+  size *= aRect.Height();
   if (!size.isValid()) {
     return Err(
         MediaResult(NS_ERROR_INVALID_ARG, "The image size is too big"_ns));
@@ -1247,8 +1250,8 @@ static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
   VideoFrame::Format format(aFormat);
   gfx::SurfaceFormat surfaceFormat = format.ToSurfaceFormat();
 
-  nsresult r =
-      ConvertToRGBA(aImage.get(), surfaceFormat, buffer.get(), stride.value());
+  nsresult r = ConvertToRGBA(aImage.get(), aRect, surfaceFormat, buffer.get(),
+                             stride.value());
   if (NS_FAILED(r)) {
     return Err(
         MediaResult(r, nsPrintfCString("Failed to convert into %s image",
@@ -1257,8 +1260,7 @@ static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
 
   if (aColorSpace == PredefinedColorSpace::Display_p3) {
     r = ConvertSRGBBufferToDisplayP3(buffer.get(), surfaceFormat, buffer.get(),
-                                     aImage->GetSize().Width(),
-                                     aImage->GetSize().Height());
+                                     aRect.Width(), aRect.Height());
     if (NS_FAILED(r)) {
       return Err(MediaResult(
           r, nsPrintfCString("Failed to convert image from srgb into %s color",
@@ -1267,8 +1269,8 @@ static Result<RefPtr<layers::Image>, MediaResult> ConvertToRGBAImage(
   }
 
   Span<uint8_t> data(buffer.get(), size.value());
-  return CreateImageFromRawData(aImage->GetSize(), stride.value(),
-                                surfaceFormat, data);
+  return CreateImageFromRawData(aRect.Size(), stride.value(), surfaceFormat,
+                                data);
 }
 
 static VideoColorSpaceInternal ConvertToColorSpace(
@@ -1956,17 +1958,23 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
   }
   CombinedBufferLayout layout = r.unwrap();
 
+  // If destination.byteLength is less than combinedLayout's allocationSize,
+  // return a promise rejected with a TypeError.
+  const size_t destinationSize = ProcessTypedArrays(
+      aDestination, [](const Span<uint8_t>& aData, JS::AutoCheckCannotGC&&) {
+        return aData.size_bytes();
+      });
+  if (destinationSize < layout.mAllocationSize) {
+    p->MaybeRejectWithTypeError("Destination buffer is too small");
+    return p.forget();
+  }
+
   if (aOptions.mFormat.WasPassed() &&
       (aOptions.mFormat.Value() == VideoPixelFormat::RGBA ||
        aOptions.mFormat.Value() == VideoPixelFormat::RGBX ||
        aOptions.mFormat.Value() == VideoPixelFormat::BGRA ||
        aOptions.mFormat.Value() == VideoPixelFormat::BGRX)) {
-    // By [1], if color space is not set, use "srgb".
-    // [1]:
-    // https://w3c.github.io/webcodecs/#dom-videoframecopytooptions-colorspace
-    PredefinedColorSpace colorSpace = aOptions.mColorSpace.WasPassed()
-                                          ? aOptions.mColorSpace.Value()
-                                          : PredefinedColorSpace::Srgb;
+    const PredefinedColorSpace colorSpace = aOptions.mColorSpace;
 
     if (mResource->mFormat->PixelFormat() != aOptions.mFormat.Value() ||
         mColorSpace != ConvertToColorSpace(colorSpace)) {
@@ -1979,9 +1987,10 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
       RootedDictionary<VideoFrameCopyToOptions> options(jsapi.cx());
       CloneConfiguration(options, aOptions);
       options.mFormat.Reset();
+      options.mRect.Reset();
 
-      RefPtr<VideoFrame> rgbFrame =
-          ConvertToRGBFrame(aOptions.mFormat.Value(), colorSpace);
+      RefPtr<VideoFrame> rgbFrame = ConvertToRGBFrame(
+          aOptions.mFormat.Value(), colorSpace, layout.mSourceRect);
       if (!rgbFrame) {
         p->MaybeRejectWithTypeError(
             "Failed to convert videoframe in the defined format");
@@ -2189,13 +2198,14 @@ VideoFrameData VideoFrame::GetVideoFrameData() const {
 }
 
 already_AddRefed<VideoFrame> VideoFrame::ConvertToRGBFrame(
-    const VideoPixelFormat& aFormat, const PredefinedColorSpace& aColorSpace) {
+    const VideoPixelFormat& aFormat, const PredefinedColorSpace& aColorSpace,
+    const gfx::IntRect& aRect) {
   MOZ_ASSERT(
       aFormat == VideoPixelFormat::RGBA || aFormat == VideoPixelFormat::RGBX ||
       aFormat == VideoPixelFormat::BGRA || aFormat == VideoPixelFormat::BGRX);
   MOZ_ASSERT(mResource);
 
-  auto r = ConvertToRGBAImage(mResource->mImage, aFormat, aColorSpace);
+  auto r = ConvertToRGBAImage(mResource->mImage, aRect, aFormat, aColorSpace);
   if (r.isErr()) {
     MediaResult err = r.unwrapErr();
     LOGE("VideoFrame {}, failed to convert image into {} format: {}",
@@ -2210,9 +2220,8 @@ already_AddRefed<VideoFrame> VideoFrame::ConvertToRGBFrame(
   // now.
 
   auto frame = VideoFrame::CreateFromImage(
-      mParent.get(), img, Some(aFormat),
-      gfx::IntRect{{0, 0}, mVisibleRect.Size()}, mDisplaySize, mDuration,
-      mTimestamp, ConvertToColorSpace(aColorSpace));
+      mParent.get(), img, Some(aFormat), gfx::IntRect{{0, 0}, aRect.Size()},
+      mDisplaySize, mDuration, mTimestamp, ConvertToColorSpace(aColorSpace));
   if (frame.isErr()) {
     LOGE("VideoFrame {}, failed to validate converted image: {}",
          fmt::ptr(this), frame.inspectErr().Description().get());

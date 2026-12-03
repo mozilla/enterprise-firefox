@@ -140,9 +140,6 @@
         android:id="@+id/action_global_SitePermissionsManagePhoneFeature"
         app:destination="@id/SitePermissionsManagePhoneFeature" />
     <action
-        android:id="@+id/action_global_collectionCreationFragment"
-        app:destination="@id/collectionCreationFragment" />
-    <action
         android:id="@+id/action_global_bookmarkEditFragment"
         app:destination="@id/bookmarkEditFragment" />
     <action
@@ -591,8 +588,7 @@
     <fragment
         android:id="@+id/loginExceptionsFragment"
         android:name="org.mozilla.fenix.exceptions.login.LoginExceptionsFragment"
-        android:label="@string/preferences_passwords_exceptions"
-        tools:layout="@layout/fragment_exceptions" />
+        android:label="@string/preferences_passwords_exceptions" />
 
     <action
             android:id="@+id/action_loginDetailFragment_to_savedLogins"
@@ -1229,37 +1225,11 @@
     <fragment
         android:id="@+id/trackingProtectionExceptionsFragment"
         android:name="org.mozilla.fenix.exceptions.trackingprotection.TrackingProtectionExceptionsFragment"
-        android:label="@string/preference_exceptions"
-        tools:layout="@layout/fragment_exceptions" />
+        android:label="@string/preference_exceptions" />
     <fragment
         android:id="@+id/syncDebugFragment"
         android:name="org.mozilla.fenix.settings.SyncDebugFragment"
         android:label="@string/preferences_sync_debug" />
-    <dialog
-        android:id="@+id/collectionCreationFragment"
-        android:name="org.mozilla.fenix.collections.CollectionCreationFragment"
-        tools:layout="@layout/fragment_create_collection">
-        <argument
-            android:name="tabIds"
-            android:defaultValue="@null"
-            app:argType="string[]"
-            app:nullable="true" />
-        <argument
-            android:name="selectedTabIds"
-            android:defaultValue="@null"
-            app:argType="string[]"
-            app:nullable="true" />
-        <!-- nav_graph does not allow nullable Longs, so this defaults to -1 -->
-        <argument
-            android:name="selectedTabCollectionId"
-            android:defaultValue="-1L"
-            app:argType="long" />
-        <argument
-            android:name="saveCollectionStep"
-            app:argType="org.mozilla.fenix.collections.SaveCollectionStep"
-            app:nullable="false" />
-    </dialog>
-
     <dialog
         android:id="@+id/createShortcutFragment"
         android:name="org.mozilla.fenix.shortcut.CreateShortcutFragment"
@@ -1448,14 +1418,6 @@
             app:argType="mozilla.components.feature.addons.Addon" />
     </fragment>
     <fragment
-        android:id="@+id/notYetSupportedAddonFragment"
-        android:name="org.mozilla.fenix.addons.NotYetSupportedAddonFragment"
-        tools:layout="@layout/fragment_not_yet_supported_addons">
-        <argument
-            android:name="addons"
-            app:argType="mozilla.components.feature.addons.Addon[]" />
-    </fragment>
-    <fragment
         android:id="@+id/addonPermissionsDetailFragment"
         android:name="org.mozilla.fenix.addons.AddonPermissionsDetailsFragment">
         <argument
@@ -1513,9 +1475,6 @@
             <action
                 android:id="@+id/action_addonsManagementFragment_to_installedAddonDetails"
                 app:destination="@id/installedAddonDetailsFragment" />
-            <action
-                android:id="@+id/action_addonsManagementFragment_to_notYetSupportedAddonFragment"
-                app:destination="@id/notYetSupportedAddonFragment" />
             <argument
                 android:name="installAddonId"
                 android:defaultValue="@null"
@@ -1893,13 +1852,25 @@
                 android:id="@+id/action_customizeMenuFragment_to_menuFragment"
                 app:destination="@id/menu_graph" />
             <action
-                android:id="@+id/action_customizeMenuFragment_to_resetToDefaultDialogFragment"
-                app:destination="@id/resetToDefaultDialogFragment" />
+                android:id="@+id/action_customizeMenuFragment_to_editMenuItemsFragment"
+                app:destination="@id/editMenuItemsFragment"
+                app:enterAnim="@anim/slide_in_right"
+                app:exitAnim="@anim/slide_out_left"
+                app:popEnterAnim="@anim/slide_in_left"
+                app:popExitAnim="@anim/slide_out_right" />
         </fragment>
 
-        <dialog
-            android:id="@+id/resetToDefaultDialogFragment"
-            android:name="org.mozilla.fenix.components.menu.compose.customize.ResetToDefaultDialogFragment" />
+        <fragment
+            android:id="@+id/editMenuItemsFragment"
+            android:name="org.mozilla.fenix.components.menu.compose.customize.EditMenuItemsFragment"
+            android:label="@string/edit_menu_items">
+            <argument
+                android:name="sectionId"
+                app:argType="string" />
+            <action
+                android:id="@+id/action_editMenuItemsFragment_to_menuFragment"
+                app:destination="@id/menu_graph" />
+        </fragment>
     </navigation>
 
     <navigation

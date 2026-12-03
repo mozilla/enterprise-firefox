@@ -8,6 +8,11 @@
 
 "use strict";
 
+ChromeUtils.defineESModuleGetters(this, {
+  NewTabPagePreloading:
+    "moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs",
+});
+
 /* import-globals-from ../head.js */
 Services.scriptloader.loadSubScript(
   new URL("../head.js", getRootDirectory(gTestPath)).href,
@@ -52,8 +57,7 @@ describe("Create AI Tab menu triggers in a Smart Window", () => {
   afterEach(async () => {
     // Unanswered requests hold suspended async chains that keep the window
     // from being GC'd.
-    await gMockEngineManager.rejectAllRequests();
-    gMockEngineManager.cleanupMocks();
+    await gMockEngineManager.cleanupMocks();
     gRestoreSignIn();
     await BrowserTestUtils.closeWindow(gWin);
     await SpecialPowers.popPrefEnv();

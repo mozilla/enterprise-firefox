@@ -6,6 +6,8 @@ subsuite = "enterprise"
 
 ["test_felt_captive_portal.py"]
 
+["test_felt_captive_portal_cookies.py"]
+
 ["test_felt_console_error.py"]
 
 ["test_felt_context_menu.py"]
@@ -29,6 +31,8 @@ subsuite = "enterprise"
 ["test_felt_forced_signout.py"]
 
 ["test_felt_init_failures.py"]
+
+["test_felt_invalid_login_source.py"]
 
 ["test_felt_ipc_disconnect.py"]
 

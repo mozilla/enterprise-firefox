@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,6 +99,7 @@ import mozilla.components.ui.icons.R as iconsR
 import mozilla.components.ui.tabcounter.R as tabcounterR
 import mozilla.telemetry.glean.private.NoExtras
 import org.mozilla.fenix.GleanMetrics.Events
+import org.mozilla.fenix.GleanMetrics.Pip
 import org.mozilla.fenix.GleanMetrics.ReaderMode
 import org.mozilla.fenix.GleanMetrics.Translations
 import org.mozilla.fenix.NavGraphDirections
@@ -124,6 +125,10 @@ import org.mozilla.fenix.components.appstate.snackbar.SnackbarState
 import org.mozilla.fenix.components.menu.MenuAccessPoint
 import org.mozilla.fenix.components.menu.MenuCustomizationRepository
 import org.mozilla.fenix.components.menu.configuration.BrowserMenuConfiguration
+import org.mozilla.fenix.components.menu.customizedMenuInfoFlow
+import org.mozilla.fenix.components.menu.customizedSectionsInfoFlow
+import org.mozilla.fenix.components.menu.customizedSectionsInfoIfEnabled
+import org.mozilla.fenix.components.menu.isMenuHighlightCustomizationRead
 import org.mozilla.fenix.components.metrics.MetricsUtils
 import org.mozilla.fenix.components.metrics.toSearchAccessPoint
 import org.mozilla.fenix.components.share.ShareSource
@@ -341,6 +346,7 @@ class BrowserToolbarMiddleware(
                 observeSelectedTabBookmarkedUpdates(store)
                 observeReaderModeUpdates(store)
                 observeMediaSessionUpdates(store)
+                observePictureInPictureIconDisplayed()
                 observePageTranslationsUpdates(store)
                 observeTranslationsFeatureAvailabilityUpdates(store)
                 observePageRefreshUpdates(store)
@@ -583,6 +589,7 @@ class BrowserToolbarMiddleware(
                 if (action.isActive) {
                     pictureInPictureUseCases.closeWindow()
                 } else {
+                    Pip.iconTapped.record(NoExtras())
                     pictureInPictureUseCases.request()
                 }
                 next(action)
@@ -836,9 +843,7 @@ class BrowserToolbarMiddleware(
                     browserScreenStore.state.readerModeStatus.isAvailable
                 },
                 ToolbarActionConfig(ToolbarAction.PictureInPicture) {
-                    settings.isPictureInPictureWindowAvailable &&
-                        !browserScreenStore.state.readerModeStatus.isAvailable &&
-                        browserStore.state.selectedTab?.mediaSessionState != null
+                    browserStore.state.shouldShowPictureInPictureButton()
                 },
                 ToolbarActionConfig(ToolbarAction.Translate) {
                     browserScreenStore.state.pageTranslationStatus.isTranslationPossible &&
@@ -1012,13 +1017,21 @@ class BrowserToolbarMiddleware(
     }
 
     private fun observeMenuHighlightChanges(store: Store<BrowserToolbarState, BrowserToolbarAction>) {
-        val customizationFlow = menuCustomizationRepository?.customizedMenuInfo ?: flowOf(null)
+        val customizationFlow =
+            menuCustomizationRepository.customizedMenuInfoFlow(settings.isMenuCustomizationScreenEnabled)
+        val sectionsCustomizationFlow =
+            menuCustomizationRepository.customizedSectionsInfoFlow(settings.isMenuCustomizationScreenEnabled)
         scope.launch {
             combine(
                     appStore.flow().map { it.supportedMenuNotifications }.distinctUntilChanged(),
                     customizationFlow,
-                ) { notifications, customizationInfo ->
-                    BrowserMenuConfiguration.hasNotificationToShow(notifications, customizationInfo)
+                    sectionsCustomizationFlow,
+                ) { notifications, customizationInfo, sectionsInfo ->
+                    BrowserMenuConfiguration.hasNotificationToShow(
+                        notifications,
+                        customizationInfo,
+                        sectionsInfo,
+                    )
                 }
                 .distinctUntilChanged()
                 .collect {
@@ -1156,6 +1169,26 @@ class BrowserToolbarMiddleware(
                 }
         }
     }
+
+    private fun observePictureInPictureIconDisplayed() {
+        val isPictureInPictureWindowAvailable = settings.isPictureInPictureWindowAvailable
+        browserStore.observeWhileActive {
+            map {
+                it.shouldShowPictureInPictureButton(isPictureInPictureWindowAvailable) to
+                    it.isSelectedTabInPictureInPicture()
+            }
+                .distinctUntilChangedBy { it.first }
+                .filter { (shouldShow, isInPictureInPicture) -> shouldShow && !isInPictureInPicture }
+                .collect { Pip.iconDisplayed.record(NoExtras()) }
+        }
+    }
+
+    private fun BrowserState.shouldShowPictureInPictureButton(
+        isPictureInPictureWindowAvailable: Boolean = settings.isPictureInPictureWindowAvailable
+    ) =
+        selectedTab?.mediaSessionState != null &&
+            !browserScreenStore.state.readerModeStatus.isAvailable &&
+            isPictureInPictureWindowAvailable
 
     private fun BrowserState.isSelectedTabInPictureInPicture() =
         selectedTabId != null && pictureInPictureWindow.session?.tabId == selectedTabId
@@ -1307,9 +1340,9 @@ class BrowserToolbarMiddleware(
                     contentDescription = R.string.browser_menu_back,
                     state =
                         if (browserStore.state.canGoBackInHistoryOrToStories()) {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         } else {
-                            ActionButton.State.DISABLED
+                            DISABLED
                         },
                     onClick = NavigateBackClicked(source),
                     onLongClick = NavigateBackLongClicked(source),
@@ -1321,9 +1354,9 @@ class BrowserToolbarMiddleware(
                     contentDescription = R.string.browser_menu_forward,
                     state =
                         if (browserStore.state.selectedTab?.content?.canGoForward == true) {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         } else {
-                            ActionButton.State.DISABLED
+                            DISABLED
                         },
                     onClick = NavigateForwardClicked,
                     onLongClick = NavigateForwardLongClicked,
@@ -1351,10 +1384,16 @@ class BrowserToolbarMiddleware(
                     drawableResId = iconsR.drawable.mozac_ic_more_vertical_round_24,
                     contentDescription = R.string.content_description_menu,
                     highlighted =
-                        BrowserMenuConfiguration.hasNotificationToShow(
-                            appStore.state.supportedMenuNotifications,
-                            menuCustomizationRepository?.customizedMenuInfo?.value,
-                        ),
+                        menuCustomizationRepository.isMenuHighlightCustomizationRead(
+                            settings.isMenuCustomizationScreenEnabled
+                        ) &&
+                            BrowserMenuConfiguration.hasNotificationToShow(
+                                appStore.state.supportedMenuNotifications,
+                                menuCustomizationRepository?.customizedMenuInfo?.value,
+                                menuCustomizationRepository.customizedSectionsInfoIfEnabled(
+                                    settings.isMenuCustomizationScreenEnabled
+                                ),
+                            ),
                     onClick = MenuClicked(source),
                 )
 
@@ -1388,7 +1427,7 @@ class BrowserToolbarMiddleware(
                         if (browserScreenStore.state.readerModeStatus.isActive) {
                             ActionButton.State.ACTIVE
                         } else {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         },
                     onClick = ReaderModeClicked(browserScreenStore.state.readerModeStatus.isActive),
                 )
@@ -1420,7 +1459,7 @@ class BrowserToolbarMiddleware(
                         if (browserScreenStore.state.pageTranslationStatus.isTranslated) {
                             ActionButton.State.ACTIVE
                         } else {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         },
                     onClick = TranslateClicked(source),
                 )
@@ -1658,7 +1697,7 @@ class BrowserToolbarMiddleware(
             ShortcutType.BACK -> ToolbarAction.Back
             ShortcutType.SUMMARIZE ->
                 when {
-                    summarizationFeatureSettings.canShowFeature -> ToolbarAction.Summarize
+                    summarizationFeatureSettings.shouldShowFeature -> ToolbarAction.Summarize
                     // The tab strip already provides a new tab button, so fall back to the default tab strip shortcut.
                     settings.isTabStripEnabled -> ToolbarAction.Share
                     else -> ToolbarAction.NewTab

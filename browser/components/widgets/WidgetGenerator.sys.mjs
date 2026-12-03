@@ -15,8 +15,11 @@ ChromeUtils.defineESModuleGetters(lazy, {
     "moz-src:///browser/components/aiwindow/models/AuthProvider.sys.mjs",
   Conversation:
     "moz-src:///browser/components/aiwindow/models/Conversation.sys.mjs",
+  FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
   GeneratedWidgetsFeature:
     "moz-src:///browser/components/widgets/GeneratedWidgetsFeature.sys.mjs",
+  getLocalIsoTime:
+    "moz-src:///browser/components/aiwindow/models/ChatUtils.sys.mjs",
   MODEL_FEATURES: "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs",
   RemoteSettings: "resource://services-settings/remote-settings.sys.mjs",
   SERVICE_TYPES: "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs",
@@ -32,8 +35,30 @@ ChromeUtils.defineLazyGetter(lazy, "logger", () =>
     maxLogLevelPref: "browser.widgets.generated.loglevel",
   })
 );
+ChromeUtils.defineLazyGetter(lazy, "ZipWriter", () =>
+  Components.Constructor("@mozilla.org/zipwriter;1", "nsIZipWriter", "open")
+);
+ChromeUtils.defineLazyGetter(lazy, "StringInputStream", () =>
+  Components.Constructor(
+    "@mozilla.org/io/string-input-stream;1",
+    "nsIStringInputStream",
+    "setUTF8Data"
+  )
+);
+
+const WIDGET_FILE = "widget.json";
+const WIDGET_PAGE = "widget.html";
+
+export const OUTPUT_DIRECTORY = "widget-generator";
+
+/**
+ * The longest prompt that GeneratedWidgetManifest in builtin_widget.json
+ * accepts.
+ */
+const MAX_PROMPT_LENGTH = 2000;
 
 const ENDPOINT_PREF = "browser.widgets.generated.endpoint";
+const CUSTOM_ENDPOINT_PREF = "browser.widgets.generated.customEndpoint";
 const API_KEY_PREF = "browser.widgets.generated.apiKey";
 const MODEL_PREF = "browser.widgets.generated.model";
 const MAX_TURNS_PREF = "browser.widgets.generated.maxTurns";
@@ -54,10 +79,18 @@ export const PROMPT_MAJOR_VERSION = 2;
 export const GENERATION_ERRORS = Object.freeze({
   /** AI Controls block custom widgets. */
   BLOCKED: "blocked",
-  /** No account is signed in. */
+  /** No account token is available, or the service rejects it. */
   AUTH: "auth",
   /** The model can't be reached. */
   SERVICE: "service",
+  /** The account reached its daily limit. */
+  BUDGET: "budget",
+  /** The account sent too many requests in a short time. */
+  RATE_LIMIT: "rate_limit",
+  /** The service has no room for more requests. */
+  CAPACITY: "capacity",
+  /** The network blocks requests to the service. */
+  NETWORK: "network",
   /** The model's files don't make a widget. */
   GENERATION: "generation",
   /** The model declined a request that needs more than a widget can do. */
@@ -67,6 +100,59 @@ export const GENERATION_ERRORS = Object.freeze({
   /** The model declined a request under the acceptable use rules. */
   POLICY: DECLINE_KINDS.POLICY,
 });
+
+/**
+ * The MLPA error codes in the body of a failed model request.
+ */
+const MLPA_ERRORS = Object.freeze({
+  BUDGET_EXCEEDED: 1,
+  RATE_LIMIT_EXCEEDED: 2,
+  MAX_USERS_REACHED: 4,
+  UPSTREAM_RATE_LIMIT: 5,
+  FASTLY_WAF_RATE_LIMIT: 6,
+  GLOBAL_BUDGET_EXCEEDED: 10,
+});
+
+/**
+ * The GENERATION_ERRORS code for each HTTP status of a failed model request,
+ * either directly or by the MLPA error code in the response body.
+ */
+const REQUEST_ERRORS = new Map([
+  [401, GENERATION_ERRORS.AUTH],
+  [403, new Map([[MLPA_ERRORS.MAX_USERS_REACHED, GENERATION_ERRORS.CAPACITY]])],
+  [406, GENERATION_ERRORS.NETWORK],
+  [413, GENERATION_ERRORS.GENERATION],
+  [
+    429,
+    new Map([
+      [MLPA_ERRORS.BUDGET_EXCEEDED, GENERATION_ERRORS.BUDGET],
+      [MLPA_ERRORS.RATE_LIMIT_EXCEEDED, GENERATION_ERRORS.RATE_LIMIT],
+      [MLPA_ERRORS.UPSTREAM_RATE_LIMIT, GENERATION_ERRORS.RATE_LIMIT],
+      [MLPA_ERRORS.FASTLY_WAF_RATE_LIMIT, GENERATION_ERRORS.RATE_LIMIT],
+      [MLPA_ERRORS.GLOBAL_BUDGET_EXCEEDED, GENERATION_ERRORS.CAPACITY],
+    ]),
+  ],
+  [
+    500,
+    new Map([[MLPA_ERRORS.GLOBAL_BUDGET_EXCEEDED, GENERATION_ERRORS.CAPACITY]]),
+  ],
+]);
+
+/**
+ * @param {Error} error - the error of a failed model request
+ * @returns {string} the GENERATION_ERRORS code for it. A 429 without a known
+ *   MLPA error code is a rate limit.
+ */
+function requestErrorCode(error) {
+  let code = REQUEST_ERRORS.get(error?.status);
+  if (code instanceof Map) {
+    code = code.get(error.error);
+  }
+  if (!code && error?.status === 429) {
+    return GENERATION_ERRORS.RATE_LIMIT;
+  }
+  return code ?? GENERATION_ERRORS.SERVICE;
+}
 
 /**
  * An error generating a widget.
@@ -86,30 +172,44 @@ export class WidgetGeneratorError extends Error {
 }
 
 /**
- * Turns a prompt into a widget's files.
+ * Turns a prompt into a widget's zip file.
  */
 class _WidgetGenerator {
+  #clearing = null;
+
   /**
+   * Generates a widget's zip file.
+   *
    * @param {object} options
    * @param {string} options.prompt - what the user asks for
    * @param {AbortSignal} [options.signal] - aborting it ends generation at the
    *   next step
-   * @returns {Promise<Map<string, string>>} the files the model wrote, by path
+   * @returns {Promise<string>} the path of the new zip file
    */
   async generate({ prompt, signal }) {
     signal?.throwIfAborted();
+    if (prompt.length > MAX_PROMPT_LENGTH) {
+      throw new WidgetGeneratorError(
+        `The prompt is longer than ${MAX_PROMPT_LENGTH} characters`,
+        GENERATION_ERRORS.GENERATION
+      );
+    }
     this.#throwIfBlocked();
-    let endpoint = Services.prefs.getStringPref(ENDPOINT_PREF, "");
+    let customEndpoint = Services.prefs.getStringPref(CUSTOM_ENDPOINT_PREF, "");
     let connection = {};
     let token = null;
-    if (endpoint) {
+    if (customEndpoint) {
       // A custom connection set from prefs
       connection = {
-        baseURL: endpoint,
+        baseURL: customEndpoint,
         apiKey: Services.prefs.getStringPref(API_KEY_PREF, ""),
       };
     } else {
-      // The default openAIEngine connection using an account token.
+      connection = {
+        baseURL:
+          Services.prefs.getStringPref(ENDPOINT_PREF, "") ||
+          lazy.openAIEngine.endpoint,
+      };
       token = await lazy.AuthProvider.getToken();
       if (!token) {
         throw new WidgetGeneratorError(
@@ -140,7 +240,7 @@ class _WidgetGenerator {
         GENERATION_ERRORS.GENERATION
       );
     }
-    return files;
+    return this.#package({ prompt, files, signal });
   }
 
   #throwIfBlocked() {
@@ -155,7 +255,8 @@ class _WidgetGenerator {
   /**
    * Reads the latest generator record for PROMPT_MAJOR_VERSION. Without one,
    * the local prompt is used and the server picks the model and parameters.
-   * LOCAL_PROMPT_PREF uses the local prompt with any record.
+   * LOCAL_PROMPT_PREF uses the local prompt with any record. The prompt ends
+   * with the local date.
    *
    * @returns {Promise<{systemPrompt: string, model: ?string, parameters: ?object}>}
    */
@@ -165,6 +266,10 @@ class _WidgetGenerator {
       record && !Services.prefs.getBoolPref(LOCAL_PROMPT_PREF, false)
         ? record.prompt
         : await this.#loadLocalPrompt();
+    let today = lazy.getLocalIsoTime()?.split("T")[0];
+    if (today) {
+      systemPrompt += `\n\nToday is ${today}.`;
+    }
     return {
       systemPrompt,
       model: record?.model,
@@ -252,19 +357,34 @@ class _WidgetGenerator {
   }
 
   /**
-   * Sends the conversation to the model for its next reply.
+   * Streams the model's next reply and collects it.
    *
    * @param {object} conversation - the conversation holding the request
-   * @param {?string} token - null when the endpoint pref is set
+   * @param {object} options
+   * @param {?string} options.token - null when the custom endpoint pref is set
+   * @param {AbortSignal} [options.signal] - aborting it ends the stream
    * @returns {Promise<{finalOutput: string, toolCalls: object[]}>} the reply
    */
-  async #runTurn(conversation, token) {
+  async #runTurn(conversation, { token, signal }) {
     try {
-      return await conversation.run({ token, tools: TOOLS });
+      let stream = conversation.runWithGenerator({
+        streamOptions: { enabled: true },
+        token,
+        chatId: conversation.id,
+        tools: TOOLS,
+        signal,
+      });
+      let { fullResponseText, pendingToolCalls } =
+        await conversation.receiveResponse(stream);
+      return {
+        finalOutput: fullResponseText,
+        toolCalls: pendingToolCalls ?? [],
+      };
     } catch (error) {
+      signal?.throwIfAborted();
       throw new WidgetGeneratorError(
         "The model request failed",
-        GENERATION_ERRORS.SERVICE,
+        requestErrorCode(error),
         error
       );
     }
@@ -276,8 +396,9 @@ class _WidgetGenerator {
    *
    * @param {object} conversation - the conversation holding the request
    * @param {object} options
-   * @param {?string} options.token - null when the endpoint pref is set
-   * @param {AbortSignal} [options.signal] - checked after each reply
+   * @param {?string} options.token - null when the custom endpoint pref is set
+   * @param {AbortSignal} [options.signal] - aborting it ends the request in
+   *   progress
    * @returns {Promise<Map<string, string>>} the files the model wrote, by path
    */
   async #runConversation(conversation, { token, signal }) {
@@ -285,7 +406,7 @@ class _WidgetGenerator {
     let lastError;
     let maxTurns = Services.prefs.getIntPref(MAX_TURNS_PREF, 30);
     for (let turn = 0; turn < maxTurns; turn++) {
-      let response = await this.#runTurn(conversation, token);
+      let response = await this.#runTurn(conversation, { token, signal });
       signal?.throwIfAborted();
       this.#throwIfBlocked();
       let text = response?.finalOutput?.trim();
@@ -328,6 +449,130 @@ class _WidgetGenerator {
       "The model was still calling tools after the last turn",
       GENERATION_ERRORS.GENERATION
     );
+  }
+
+  /**
+   * Reads the manifest the model wrote.
+   *
+   * @param {Map<string, string>} files - the files the model wrote, by path
+   * @returns {object} the parsed manifest
+   * @throws {WidgetGeneratorError} when manifest.json is missing or not valid
+   *   JSON
+   */
+  #readManifest(files) {
+    try {
+      return JSON.parse(files.get("manifest.json"));
+    } catch (error) {
+      throw new WidgetGeneratorError(
+        "The manifest is missing or not valid JSON",
+        GENERATION_ERRORS.GENERATION,
+        error
+      );
+    }
+  }
+
+  /**
+   * Checks the manifest has a name and the files have a widget page.
+   *
+   * @param {object} manifest - the model's manifest
+   * @param {Map<string, string>} files - the model's files, by path
+   * @throws {WidgetGeneratorError} when the name is missing or the files have
+   *   no widget.html
+   */
+  #validate(manifest, files) {
+    let name = manifest?.name;
+    if (typeof name != "string" || !name.trim()) {
+      throw new WidgetGeneratorError(
+        "The widget has no name",
+        GENERATION_ERRORS.GENERATION
+      );
+    }
+    if (!files.has(WIDGET_PAGE)) {
+      throw new WidgetGeneratorError(
+        "The widget page is missing",
+        GENERATION_ERRORS.GENERATION
+      );
+    }
+  }
+
+  /**
+   * Packages the widget's files and a widget.json with the model's name and the
+   * prompt.
+   *
+   * @param {object} widget
+   * @param {string} widget.prompt - the request that made the widget
+   * @param {Map<string, string>} widget.files - the files the model wrote, by
+   *   path
+   * @param {AbortSignal} [widget.signal] - checked once the zip is written
+   * @returns {Promise<string>} the path of the new zip file
+   */
+  async #package({ prompt, files, signal }) {
+    let manifest = this.#readManifest(files);
+    this.#validate(manifest, files);
+    let packaged = new Map(files);
+    packaged.delete("manifest.json");
+    packaged.set(
+      WIDGET_FILE,
+      JSON.stringify({ name: manifest.name, prompt }, null, 2)
+    );
+    let directory = PathUtils.join(PathUtils.profileDir, OUTPUT_DIRECTORY);
+    await this.#clearOutputDirectory(directory);
+    await IOUtils.makeDirectory(directory);
+    let path = await IOUtils.createUniqueFile(directory, "widget.zip");
+    try {
+      this.#writeZip(path, packaged);
+      signal?.throwIfAborted();
+      this.#throwIfBlocked();
+    } catch (error) {
+      await IOUtils.remove(path, { ignoreAbsent: true });
+      throw error;
+    }
+    return path;
+  }
+
+  /**
+   * Clears the output directory the first time a widget is packaged.
+   *
+   * @param {string} directory - the generator's output directory
+   * @returns {Promise<void>}
+   */
+  async #clearOutputDirectory(directory) {
+    this.#clearing ??= IOUtils.remove(directory, {
+      recursive: true,
+      ignoreAbsent: true,
+    }).catch(error =>
+      lazy.logger.warn("The generator directory can't be cleared", error)
+    );
+    await this.#clearing;
+  }
+
+  /**
+   * Writes files to a new zip file.
+   *
+   * @param {string} path - the zip file's path
+   * @param {Map<string, string>} files - the files' text, by path
+   */
+  #writeZip(path, files) {
+    let writer = new lazy.ZipWriter(
+      new lazy.FileUtils.File(path),
+      lazy.FileUtils.MODE_WRONLY |
+        lazy.FileUtils.MODE_CREATE |
+        lazy.FileUtils.MODE_TRUNCATE
+    );
+    let time = Date.now() * 1000;
+    try {
+      for (let [name, text] of files) {
+        writer.addEntryStream(
+          name,
+          time,
+          Ci.nsIZipWriter.COMPRESSION_DEFAULT,
+          new lazy.StringInputStream(text),
+          false
+        );
+      }
+    } finally {
+      writer.close();
+    }
   }
 }
 

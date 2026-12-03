@@ -29,6 +29,7 @@ from mozbuild.frontend.data import (
     LocalInclude,
     LocalizedFiles,
     LocalizedPreprocessedFiles,
+    MacOSBundle,
     MozSrcFiles,
     PerSourceFlag,
     Program,
@@ -232,6 +233,33 @@ class TestEmitterBasic(unittest.TestCase):
         substs["TARGET_OS"] = "Linux"
         objs = self.read_topsrcdir(self.reader("winconsole-true", extra_substs=substs))
         self.assertEqual(objs, [])
+
+    def test_win32_wide_entry(self):
+        mingw = {
+            "CC_TYPE": "clang",
+            "TARGET_OS": "WINNT",
+            "WIN32_CONSOLE_EXE_LDFLAGS": ["-mconsole"],
+            "WIN32_GUI_EXE_LDFLAGS": ["-mwindows"],
+        }
+        for fixture, wanted in (
+            ("win32-wide-entry", ["-municode", "-mconsole"]),
+            ("win32-wide-entry-gui", ["-municode", "-mwindows"]),
+        ):
+            objs = self.read_topsrcdir(self.reader(fixture, extra_substs=mingw))
+            self.assertEqual(len(objs), 1)
+            self.assertIsInstance(objs[0], VariablePassthru)
+            self.assertEqual(objs[0].variables, {"WIN32_EXE_LDFLAGS": wanted})
+
+        reader = self.reader(
+            "win32-wide-entry", extra_substs={"CC_TYPE": "clang", "TARGET_OS": "Linux"}
+        )
+        self.assertEqual(self.read_topsrcdir(reader), [])
+
+        reader = self.reader(
+            "win32-wide-entry",
+            extra_substs={"CC_TYPE": "clang-cl", "TARGET_OS": "WINNT"},
+        )
+        self.assertEqual(self.read_topsrcdir(reader), [])
 
     def test_compile_flags(self):
         reader = self.reader(
@@ -985,6 +1013,42 @@ class TestEmitterBasic(unittest.TestCase):
                     "test_program2.%s" % reader.config.substs["OBJ_SUFFIX"],
                 )
             ],
+        )
+
+    def test_simple_programs_profile_generate(self):
+        def emitted(**substs):
+            reader = self.reader(
+                "simple-programs-profile-generate", extra_substs=substs
+            )
+            objs = self.read_topsrcdir(reader)
+            (harness_files,) = [o for o in objs if isinstance(o, TestHarnessFiles)]
+            installed = [
+                f.target_basename
+                for _, files in harness_files.files.walk()
+                for f in files
+            ]
+            return [type(o) for o in objs], installed
+
+        self.assertEqual(
+            emitted(),
+            (
+                [
+                    Sources,
+                    TestHarnessFiles,
+                    MacOSBundle,
+                    ComputedFlags,
+                    ComputedFlags,
+                    SimpleProgram,
+                ],
+                ["simple.prog", "other.py"],
+            ),
+        )
+        self.assertEqual(
+            emitted(MOZ_PROFILE_GENERATE="1"),
+            (
+                [Sources, TestHarnessFiles, ComputedFlags, ComputedFlags],
+                ["other.py"],
+            ),
         )
 
     def test_program_paths(self):

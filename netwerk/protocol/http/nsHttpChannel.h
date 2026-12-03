@@ -290,8 +290,6 @@ class nsHttpChannel final : public HttpBaseChannel,
   // Should only be called on the same thread as ODA.
   bool IsReadingFromCache() const { return mIsReadingFromCache; }
 
-  base::ProcessId ProcessId();
-
   using ChildEndpointPromise =
       MozPromise<mozilla::ipc::Endpoint<extensions::PStreamFilterChild>, bool,
                  true>;
@@ -409,7 +407,8 @@ class nsHttpChannel final : public HttpBaseChannel,
   [[nodiscard]] nsresult AsyncProcessRedirection(uint32_t redirectType);
   [[nodiscard]] nsresult ContinueProcessRedirection(nsresult);
   [[nodiscard]] nsresult ContinueProcessRedirectionAfterFallback(nsresult);
-  [[nodiscard]] nsresult ProcessFailedProxyConnect(uint32_t httpStatus);
+  [[nodiscard]] nsresult ProcessFailedProxyConnect(uint32_t httpStatus,
+                                                   nsresult aStatus = NS_OK);
   void HandleAsyncAbort();
   [[nodiscard]] nsresult EnsureAssocReq();
   void ProcessSSLInformation();

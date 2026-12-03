@@ -239,6 +239,7 @@ const Fill = {
     "white",
     "black",
   ],
+  allowAlias: [...SYSTEM_COLORS],
   allowedTokens: [...versatileColorTokens],
   allowFunctions: ["url"],
   tokenTypes: ["icon-color"],
@@ -250,6 +251,8 @@ const Fill = {
     "outline",
   ],
   customFixes: customColorFixes,
+  customSuggestions: systemColorSuggestions,
+  warnSystemColors: true,
 };
 
 /** @type {PropertyTypeConfig} */
@@ -453,6 +456,7 @@ const Stroke = {
     "white",
     "black",
   ],
+  allowAlias: [...SYSTEM_COLORS],
   allowFunctions: ["url"],
   allowedTokens: [...versatileColorTokens],
   tokenTypes: ["icon-color"],
@@ -464,6 +468,8 @@ const Stroke = {
     "outline",
   ],
   customFixes: customColorFixes,
+  customSuggestions: systemColorSuggestions,
+  warnSystemColors: true,
 };
 
 /**
@@ -562,6 +568,7 @@ export const propertyConfig = {
   },
   "border-block-width": {
     validTypes: [BorderWidth],
+    shorthand: true,
   },
   "border-block-color": {
     validTypes: [BorderColor],
@@ -602,6 +609,7 @@ export const propertyConfig = {
   },
   "border-inline-width": {
     validTypes: [BorderWidth],
+    shorthand: true,
   },
   "border-inline-color": {
     validTypes: [BorderColor],

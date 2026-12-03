@@ -4,6 +4,8 @@
 
 #include "Http3Session.h"
 
+#include <cmath>
+
 #include "ASpdySession.h"  // because of SoftStreamError()
 #include "Http3ConnectUDPStream.h"
 #include "Http3Stream.h"
@@ -100,7 +102,7 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
                             nsINetAddr* aSelfAddr, nsINetAddr* aPeerAddr,
                             HttpConnectionUDP* udpConn, uint32_t aProviderFlags,
                             nsIInterfaceRequestor* callbacks,
-                            nsIUDPSocket* socket, bool aIsTunnel) {
+                            nsIUDPSocket* socket, bool aIsInTunnel) {
   LOG3(("Http3Session::Init %p", this));
 
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
@@ -119,7 +121,7 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
   // 2. To explicitly enable Path MTU Discovery (PMTUD) on the outer connection,
   //    since the outer path’s MTU must be at least as large as the inner one.
   bool isOuterConnection = false;
-  if (!aIsTunnel) {
+  if (!aIsInTunnel) {
     if (auto* proxyInfo = aConnInfo->ProxyInfo()) {
       // MASQUE, or an HTTPS CONNECT proxy reached over HTTP/3 via its HTTPS RR.
       isOuterConnection =
@@ -168,8 +170,9 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
     ExtState(ExtendedConnectKind::ConnectUDP).mStatus = NEGOTIATING;
   }
 
+  mIsInTunnel = aIsInTunnel;
   mUseNSPRForIO =
-      StaticPrefs::network_http_http3_use_nspr_for_io() || aIsTunnel;
+      StaticPrefs::network_http_http3_use_nspr_for_io() || aIsInTunnel;
 
   uint32_t idleTimeout = StaticPrefs::network_http_http3_idle_timeout();
 
@@ -179,7 +182,7 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
                          : 0;
 
   // The outer connection of a connect-udp tunnel already paces its traffic.
-  bool pacingEnabled = !aIsTunnel;
+  bool pacingEnabled = !aIsInTunnel;
 
   nsresult rv;
   if (mUseNSPRForIO) {
@@ -257,9 +260,9 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
     uint32_t maxAttempts =
         StaticPrefs::network_ssl_tokens_cache_records_per_entry();
     bool tokenFound = false;
-    bool tokenAccepted = false;
     for (uint32_t attempt = 0; attempt < maxAttempts; ++attempt) {
-      if (NS_FAILED(SSLTokensCache::Get(peerId, token, info))) {
+      if (NS_FAILED(SSLTokensCache::Get(peerId, token, info, nullptr,
+                                        &mTokenRestored))) {
         break;
       }
       tokenFound = true;
@@ -270,7 +273,7 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
              attempt));
         continue;
       }
-      tokenAccepted = true;
+      mTokenAccepted = true;
       mSocketControl->SetSessionCacheInfo(std::move(info));
       if (mHttp3Connection->IsZeroRtt()) {
         LOG(("Can send ZeroRtt data"));
@@ -298,8 +301,8 @@ nsresult Http3Session::Init(nsHttpConnectionInfo* aConnInfo,
       }
       break;
     }
-    if (tokenFound && !tokenAccepted) {
-      glean::network::ssl_token_resumption_outcome.Get("rejected"_ns).Add();
+    if (tokenFound && !mTokenAccepted) {
+      RecordTokenResumption("rejected"_ns);
     }
   }
 
@@ -537,6 +540,13 @@ nsresult Http3Session::ProcessInput(nsIUDPSocket* socket) {
     return NS_ERROR_UNEXPECTED;
   }
 
+  auto onInputReceived = [&]() {
+    if (mIsTrrServiceChannel) {
+      mNoInputSince =
+          mStreamTransactionHash.IsEmpty() ? TimeStamp() : TimeStamp::Now();
+    }
+  };
+
   if (mUseNSPRForIO) {
     while (true) {
       nsTArray<uint8_t> data;
@@ -555,6 +565,7 @@ nsresult Http3Session::ProcessInput(nsIUDPSocket* socket) {
 
       LOG(("Http3Session::ProcessInput received=%zu", data.Length()));
       mTotalBytesRead += static_cast<int64_t>(data.Length());
+      onInputReceived();
     }
 
     return NS_OK;
@@ -572,6 +583,9 @@ nsresult Http3Session::ProcessInput(nsIUDPSocket* socket) {
   }
   mTotalBytesRead += rv.bytes_read;
   socket->AddInputBytes(rv.bytes_read);
+  if (rv.bytes_read) {
+    onInputReceived();
+  }
 
   return NS_OK;
 }
@@ -620,6 +634,20 @@ nsresult Http3Session::ProcessEvents() {
   nsTArray<uint8_t> data;
   Http3Event event{};
   event.tag = Http3Event::Tag::NoEvent;
+
+  // A burst of datagrams arrives within a single call, but WebTransport
+  // sessions and connect-udp tunnels batch them. Tell each one we are done
+  // as we leave.
+  nsTArray<RefPtr<Http3WebTransportSession>> datagramSessions;
+  nsTArray<RefPtr<Http3ConnectUDPStream>> datagramTunnels;
+  auto flushDatagrams = MakeScopeExit([&datagramSessions, &datagramTunnels] {
+    for (const auto& session : datagramSessions) {
+      session->FlushIncomingDatagrams();
+    }
+    for (const auto& tunnel : datagramTunnels) {
+      tunnel->FlushIncomingDatagrams();
+    }
+  });
 
   nsresult rv = mHttp3Connection->GetEvent(&event, data);
   if (NS_FAILED(rv)) {
@@ -753,6 +781,27 @@ nsresult Http3Session::ProcessEvents() {
         LOG(("Http3Session::ProcessEvents - StreamCreatable"));
         ProcessPending();
         break;
+      case Http3Event::Tag::OutgoingDatagramSpaceAvailable: {
+        LOG(("Http3Session::ProcessEvents - OutgoingDatagramSpaceAvailable"));
+        uint64_t streamId = event.outgoing_datagram_space_available.session_id;
+        if (RefPtr<Http3StreamBase> stream = mStreamIdHash.Get(streamId)) {
+          if (RefPtr<Http3ConnectUDPStream> udp =
+                  stream->GetHttp3ConnectUDPStream()) {
+            udp->OnOutgoingDatagramSpaceAvailable();
+            break;
+          }
+        }
+
+        // The listener only sends IPC and never closes a session, so
+        // mWebTransportSessions can't change here.  If that stops being true,
+        // iterate mWebTransportSessions.Clone() instead.
+        for (const auto& stream : mWebTransportSessions) {
+          if (Http3WebTransportSession* session =
+                  stream->GetHttp3WebTransportSession()) {
+            session->NotifyOutgoingDatagramSpaceAvailable();
+          }
+        }
+      } break;
       case Http3Event::Tag::AuthenticationNeeded:
         LOG(("Http3Session::ProcessEvents - AuthenticationNeeded %d",
              mAuthenticationStarted));
@@ -1069,6 +1118,9 @@ nsresult Http3Session::ProcessEvents() {
             }
 
             wt->OnDatagramReceived(std::move(data));
+            if (!datagramSessions.Contains(wt)) {
+              datagramSessions.AppendElement(wt);
+            }
           } break;
           case WebTransportEventExternal::Tag::Draining: {
             uint64_t sessionId = event.web_transport._0.draining.session_id;
@@ -1197,6 +1249,9 @@ nsresult Http3Session::ProcessEvents() {
             LOG(("reason.tag=%u err=%u data=%s\n",
                  static_cast<uint32_t>(reasonExternal.tag), status,
                  reason.get()));
+            // Deliver datagrams that arrived earlier in this call before the
+            // stream goes away.
+            connectUDPStream->FlushIncomingDatagrams();
             CloseStream(connectUDPStream,
                         status == 0 ? NS_OK : NS_ERROR_FAILURE);
           } break;
@@ -1219,6 +1274,9 @@ nsresult Http3Session::ProcessEvents() {
               break;
             }
             tunnelStream->OnDatagramReceived(std::move(data));
+            if (!datagramTunnels.Contains(tunnelStream)) {
+              datagramTunnels.AppendElement(tunnelStream);
+            }
             break;
         }
       } break;
@@ -1239,8 +1297,9 @@ nsresult Http3Session::ProcessEvents() {
 }  // namespace net
 
 // This function may return a socket error.
-// It will not return an error if socket error is
-// NS_BASE_STREAM_WOULD_BLOCK.
+// Unless we are a tunnel, it will swallow NS_BASE_STREAM_WOULD_BLOCK and
+// return NS_OK instead. Note that SendData treats WOULD_BLOCK as success
+// either way.
 // A Caller of this function will close the Http3 connection
 // if this function returns an error.
 // Callers are:
@@ -1283,6 +1342,11 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
 
           LOG(("Http3Session::ProcessOutput sending packet rv=%d osError=%d",
                static_cast<int32_t>(rv), NS_FAILED(rv) ? PR_GetOSError() : 0));
+          if (rv == NS_BASE_STREAM_WOULD_BLOCK && self->mIsInTunnel) {
+            // In a tunnel, WOULD_BLOCK means the outer connection is paused.
+            // The glue keeps the packet and resends it upon resume.
+            return rv;
+          }
           if (NS_FAILED(rv) && (rv != NS_BASE_STREAM_WOULD_BLOCK)) {
             if (rv == NS_ERROR_OUT_OF_MEMORY) {
               // NSPR maps ENOBUFS to PR_INSUFFICIENT_RESOURCES_ERROR, which
@@ -1308,6 +1372,9 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
           self->SetupTimer(timeout);
         });
     mSocket = nullptr;
+    if (NS_SUCCEEDED(rv)) {
+      NotifyOutgoingDatagramProgress();
+    }
     return rv;
   }
 
@@ -1334,7 +1401,25 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
     socket->AddOutputBytes(rv.bytes_written);
   }
 
+  NotifyOutgoingDatagramProgress();
   return NS_OK;
+}
+
+void Http3Session::NotifyOutgoingDatagramProgress() {
+  if (!std::exchange(mOutgoingDatagramProgressRequested, false)) {
+    return;
+  }
+  // As for OutgoingDatagramSpaceAvailable in ProcessEvents(), the listener
+  // only samples the queue and sends IPC, so mWebTransportSessions can't
+  // change here.
+  for (const auto& stream : mWebTransportSessions) {
+    if (Http3WebTransportSession* session =
+            stream->GetHttp3WebTransportSession()) {
+      if (session->TakeOutgoingDatagramProgressRequest()) {
+        session->NotifyOutgoingDatagramSpaceAvailable();
+      }
+    }
+  }
 }
 
 // This is only called when timer expires.
@@ -1357,6 +1442,7 @@ nsresult Http3Session::ProcessOutputAndEvents(nsIUDPSocket* socket) {
             ("Http3Session %p stuck in ZERORTT for %.2fms (timeout=%ums), "
              "closing connection",
              this, elapsed.ToMilliseconds(), timeout));
+        NoteHandshakeTimeout();
         return NS_ERROR_NET_TIMEOUT;
       }
     }
@@ -1520,6 +1606,11 @@ bool Http3Session::AddStream(nsAHttpTransaction* aHttpTransaction,
   }
 
   mStreamTransactionHash.InsertOrUpdate(aHttpTransaction, RefPtr{stream});
+  if (mIsTrrServiceChannel && mNoInputSince.IsNull()) {
+    mNoInputSince = TimeStamp::Now();
+    // An idle session doesn't keep the tick armed; ReadTimeoutTick needs it.
+    gHttpHandler->ConnMgr()->ActivateTimeoutTick();
+  }
 
   // A transaction added before the handshake completes didn't necessarily go
   // through the pending queue, where the backup timer is normally started.
@@ -1573,8 +1664,11 @@ void Http3Session::SwapTransaction(nsAHttpTransaction* aOld,
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
   MOZ_ASSERT(aOld && aNew);
   RefPtr<Http3StreamBase> stream = mStreamTransactionHash.Get(aOld);
+  // The new transaction already points at this session, so without the swap
+  // it would wait for a stream that never feeds it.
   if (!stream) {
     LOG3(("Http3Session::SwapTransaction %p aOld=%p not in hash", this, aOld));
+    MOZ_DIAGNOSTIC_ASSERT(false, "SwapTransaction: no stream for aOld");
     return;
   }
   LOG3(("Http3Session::SwapTransaction %p aOld=%p -> aNew=%p stream=%p", this,
@@ -2319,6 +2413,12 @@ void Http3Session::CloseInternal(bool aCallNeqoClose) {
     mBeforeConnectedError = true;
   }
 
+  // Closes by necko aren't failures, except on a handshake timeout.
+  if (mTokenAccepted && !mHandshakeSucceeded && NS_FAILED(mError) &&
+      (!aCallNeqoClose || NS_FAILED(mSocketError) || mHandshakeTimedOut)) {
+    RecordTokenResumption("failed"_ns);
+  }
+
   if (mState == ZERORTT) {
     ZeroRttTelemetry(aCallNeqoClose ? ZeroRttOutcome::USED_CONN_CLOSED_BY_NECKO
                                     : ZeroRttOutcome::USED_CONN_ERROR);
@@ -2490,6 +2590,7 @@ void Http3Session::CloseStreamInternal(Http3StreamBase* aStream,
     }
 
     mStreamIdHash.Remove(aStream->StreamId());
+    mWebTransportStreamToSessionMap.Remove(aStream->StreamId());
 
     // Start to idle when we remove the last stream.
     if (mStreamIdHash.IsEmpty()) {
@@ -2934,13 +3035,8 @@ void Http3Session::SetSecInfo() {
                             secInfo.signature_scheme, secInfo.ech_accepted);
     mHandshakeSucceeded = true;
 
-    bool tokenPresent = false;
-    if (NS_SUCCEEDED(
-            mSocketControl->GetResumptionTokenPresent(&tokenPresent)) &&
-        tokenPresent) {
-      glean::network::ssl_token_resumption_outcome
-          .Get(secInfo.resumed ? "resumed"_ns : "not_resumed"_ns)
-          .Add();
+    if (mTokenAccepted) {
+      RecordTokenResumption(secInfo.resumed ? "resumed"_ns : "not_resumed"_ns);
     }
   }
 
@@ -3193,6 +3289,12 @@ void Http3Session::EchOutcomeTelemetry() {
 }
 #endif
 
+void Http3Session::RecordTokenResumption(const nsACString& aOutcome) {
+  glean::network::ssl_token_resumption
+      .Get(mTokenRestored ? "h3_restored"_ns : "h3_session"_ns, aOutcome)
+      .Add();
+}
+
 void Http3Session::ZeroRttTelemetry(ZeroRttOutcome aOutcome) {
   nsAutoCString key;
 
@@ -3243,6 +3345,44 @@ nsresult Http3Session::GetTransactionTLSSocketControl(
 
 PRIntervalTime Http3Session::LastWriteTime() { return mLastWriteTime; }
 
+uint32_t Http3Session::ReadTimeoutTick() {
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+
+  if (!mIsTrrServiceChannel || !IsConnected() || !mUdpConn ||
+      !StaticPrefs::network_trr_http3_stall_detection_enabled()) {
+    return UINT32_MAX;
+  }
+
+  if (mStreamTransactionHash.IsEmpty()) {
+    mNoInputSince = TimeStamp();
+    return UINT32_MAX;
+  }
+
+  if (mNoInputSince.IsNull()) {
+    mNoInputSince = TimeStamp::Now();
+  }
+
+  // A live peer acknowledges our packets within milliseconds even when the
+  // response itself is slow, so total silence means the path is gone.
+  TimeDuration timeout =
+      TimeDuration::FromMilliseconds(StaticPrefs::network_trr_ping_timeout());
+  TimeDuration silence = TimeStamp::Now() - mNoInputSince;
+  if (silence < timeout) {
+    uint32_t nextTickInSeconds =
+        static_cast<uint32_t>(std::ceil((timeout - silence).ToSeconds()));
+    return std::max(1U, nextTickInSeconds);
+  }
+
+  LOG(
+      ("Http3Session::ReadTimeoutTick %p no input for %.0fms with %u streams, "
+       "closing",
+       this, silence.ToMilliseconds(), mStreamTransactionHash.Count()));
+  gHttpHandler->ExcludeHttp3(mConnInfo);
+  mUdpConn->SetCloseReason(ConnectionCloseReason::IDLE_TIMEOUT);
+  mUdpConn->CloseTransaction(this, NS_ERROR_NET_RESET);
+  return UINT32_MAX;
+}
+
 //=========================================================================
 // WebTransport
 //=========================================================================
@@ -3261,52 +3401,30 @@ nsresult Http3Session::CreateWebTransportStream(
                                                     aStreamId);
 }
 
-void Http3Session::SendDatagram(Http3WebTransportSession* aSession,
-                                nsTArray<uint8_t>& aData, uint64_t aTrackingId,
-                                uint64_t aSendGroupId, int64_t aSendOrder,
-                                TimeStamp aTimestamp) {
+nsresult Http3Session::SendDatagram(Http3WebTransportSession* aSession,
+                                    nsTArray<uint8_t>& aData,
+                                    uint64_t aSendGroupId, int64_t aSendOrder,
+                                    TimeStamp aTimestamp) {
   // Taken as late as possible, so time spent getting here counts too.
   uint64_t ageUs = static_cast<uint64_t>(
       std::max(0.0, (TimeStamp::Now() - aTimestamp).ToMicroseconds()));
-  bool belowHighWaterMark = false;
+  // Sent untracked: the sent/expired/dropped outcome is read back in
+  // aggregate via GetDatagramSessionStats() rather than reported per
+  // datagram, so there is nothing to forward to aSession here.
   nsresult rv = mHttp3Connection->WebTransportSendDatagram(
-      aSession->StreamId(), aData, aTrackingId, &belowHighWaterMark,
-      aSendGroupId, aSendOrder, ageUs);
-  LOG(("Http3Session::SendDatagram %p res=%" PRIx32
-       " belowHWM=%d, sendGroup=%" PRIu64 ", sendOrder=%" PRId64,
-       this, static_cast<uint32_t>(rv), belowHighWaterMark, aSendGroupId,
-       aSendOrder));
+      aSession->StreamId(), aData, aSendGroupId, aSendOrder, ageUs);
+  LOG(("Http3Session::SendDatagram %p res=%" PRIx32 ", sendGroup=%" PRIu64
+       ", sendOrder=%" PRId64,
+       this, static_cast<uint32_t>(rv), aSendGroupId, aSendOrder));
 
-  // Settle the write as soon as neqo has accepted or refused the datagram,
-  // whether or not the queue is above its high water mark.  neqo reports no
-  // later outcome for a queued datagram that expires or is evicted, and
-  // Http3Client doesn't forward the ones it does report, so a write left
-  // waiting for one would never settle, and content would stop writing once
-  // outgoingMaxBufferedDatagrams of them were outstanding.
-  //
-  // This knowingly departs from writeDatagrams
-  // (https://w3c.github.io/webtransport/#writedatagrams), which holds a write
-  // made while the send queue is full until queued datagrams are dequeued;
-  // bug 1818883 restores backpressure by pacing writes against neqo's queue
-  // capacity.
-  if (aTrackingId && NS_SUCCEEDED(rv)) {
-    aSession->OnOutgoingDatagramOutCome(
-        aTrackingId, WebTransportSessionEventListener::DatagramOutcome::SENT);
+  // Not ForceSend(): its backup timer would hold the datagram up to 17ms
+  // before process_output() runs, all of it counted against outgoingMaxAge.
+  // Datagrams queued in the same task, e.g. one IPC batch, still go out in a
+  // single SendData().
+  if (NS_SUCCEEDED(rv) && mUdpConn && !IsClosing()) {
+    (void)mUdpConn->ForceSendNow();
   }
-
-  if (aTrackingId && NS_FAILED(rv)) {
-    WebTransportSessionEventListener::DatagramOutcome outcome;
-    if (rv == NS_ERROR_NOT_AVAILABLE) {
-      outcome = WebTransportSessionEventListener::DatagramOutcome::
-          DROPPED_TOO_MUCH_DATA;
-    } else if (rv == NS_BASE_STREAM_WOULD_BLOCK) {
-      outcome =
-          WebTransportSessionEventListener::DatagramOutcome::DROPPED_QUEUE_FULL;
-    } else {
-      outcome = WebTransportSessionEventListener::DatagramOutcome::UNKNOWN;
-    }
-    aSession->OnOutgoingDatagramOutCome(aTrackingId, outcome);
-  }
+  return rv;
 }
 
 uint64_t Http3Session::MaxDatagramSize(uint64_t aSessionId) {
@@ -3330,6 +3448,23 @@ void Http3Session::SetDatagramMaxBufferedDatagrams(
        aSessionId, aMaxBufferedDatagrams));
   (void)mHttp3Connection->WebTransportSetDatagramMaxBufferedDatagrams(
       aSessionId, aMaxBufferedDatagrams);
+}
+
+bool Http3Session::GetDatagramQueueCapacity(uint64_t aSessionId,
+                                            size_t* aRemainingBytes,
+                                            size_t* aQueuedDatagrams,
+                                            size_t* aMaxQueuedBytes) {
+  nsresult rv = mHttp3Connection->WebTransportDatagramQueueCapacity(
+      aSessionId, aRemainingBytes, aQueuedDatagrams, aMaxQueuedBytes);
+  return NS_SUCCEEDED(rv);
+}
+
+bool Http3Session::GetDatagramSessionStats(uint64_t aSessionId, uint64_t* aSent,
+                                           uint64_t* aExpired,
+                                           uint64_t* aDropped) {
+  nsresult rv = mHttp3Connection->WebTransportDatagramSessionStats(
+      aSessionId, aSent, aExpired, aDropped);
+  return NS_SUCCEEDED(rv);
 }
 
 void Http3Session::SetDatagramMaxAge(uint64_t aSessionId, double aMaxAge) {
@@ -3386,15 +3521,13 @@ void Http3Session::
   }
 }
 
-void Http3Session::SendHTTPDatagram(uint64_t aStreamId,
-                                    nsTArray<uint8_t>& aData,
-                                    uint64_t aTrackingId) {
+nsresult Http3Session::SendHTTPDatagram(uint64_t aStreamId,
+                                        nsTArray<uint8_t>& aData,
+                                        uint64_t aTrackingId) {
   LOG(("Http3Session::SendHTTPDatagram %p length=%zu aTrackingId=%" PRIx64,
        this, aData.Length(), aTrackingId));
-  // Connect-UDP (MASQUE) doesn't use WebTransport send groups or send order,
-  // so pass 0 for both (0 = null sendGroup, 0 = default sendOrder).
-  (void)mHttp3Connection->ConnectUdpSendDatagram(aStreamId, aData, aTrackingId,
-                                                 0, 0);
+  return mHttp3Connection->ConnectUdpSendDatagram(aStreamId, aData,
+                                                  aTrackingId);
 }
 
 void Http3Session::SetSendOrder(Http3StreamBase* aStream, int64_t aSendOrder) {
@@ -3406,11 +3539,11 @@ void Http3Session::SetSendOrder(Http3StreamBase* aStream, int64_t aSendOrder) {
   }
 }
 
-void Http3Session::SetSendGroup(Http3StreamBase* aStream,
+void Http3Session::SetSendGroup(Http3WebTransportStream* aStream,
                                 uint64_t aSendGroupId) {
   if (!IsClosing()) {
     nsresult rv = mHttp3Connection->WebTransportSetSendGroup(
-        aStream->StreamId(), aSendGroupId);
+        aStream->SessionId(), aStream->StreamId(), aSendGroupId);
     NS_WARNING_ASSERTION(NS_SUCCEEDED(rv), "WebTransportSetSendGroup failed");
     (void)rv;
   }

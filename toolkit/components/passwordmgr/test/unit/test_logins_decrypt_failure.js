@@ -185,3 +185,104 @@ add_task(async function test_sync_metadata_with_decrypt_failure() {
   await Services.logins.setSyncID("new-id");
   equal(await Services.logins.getSyncID(), "new-id");
 }).skip(isRustBackend);
+
+add_task(
+  { skip_if: () => !isRustBackend },
+  async function test_rust_undecryptable_login_is_recorded() {
+    Services.fog.initializeFOG();
+    Services.fog.testResetFOG();
+    await Services.logins.addLogins(TestData.loginList());
+    const [victim] = await Services.logins.getAllLogins();
+    victim.QueryInterface(Ci.nsILoginMetaInfo);
+
+    const { Sqlite } = ChromeUtils.importESModule(
+      "resource://gre/modules/Sqlite.sys.mjs"
+    );
+    const db = await Sqlite.openConnection({
+      path: PathUtils.join(PathUtils.profileDir, "logins.db"),
+    });
+    await db.execute(
+      "UPDATE loginsL SET secFields = 'not-a-ciphertext' WHERE guid = :guid",
+      { guid: victim.guid }
+    );
+    await db.close();
+
+    await Assert.rejects(
+      Services.logins.getAllLogins(),
+      /Primary password locked/,
+      "A login that does not decrypt still fails the whole list"
+    );
+    Assert.deepEqual(
+      Glean.pwmgr.rustStorageCryptoError
+        .testGetValue()
+        .map(event => event.extra),
+      [
+        {
+          operation: "list",
+          error_kind: "undecryptable",
+          direction: "decrypt",
+        },
+      ],
+      "The failure is recorded as a login that does not decrypt"
+    );
+
+    await Services.logins.removeAllUserFacingLoginsAsync();
+  }
+);
+
+async function getJsonStorage() {
+  const { LoginManager } = ChromeUtils.importESModule(
+    "resource://gre/modules/LoginManager.sys.mjs"
+  );
+  const lm = new LoginManager();
+  await lm.initializationPromise;
+  return lm._storage;
+}
+
+add_task(
+  { skip_if: () => isRustBackend },
+  async function test_login_with_missing_ciphertext_is_skipped() {
+    const logins = TestData.loginList();
+    await Services.logins.addLogins(logins);
+    const storage = await getJsonStorage();
+    delete storage._store.data.logins[0].encryptedUsername;
+    storage._store.data.logins[1].encryptedPassword = null;
+
+    Assert.equal(
+      (await Services.logins.getAllLogins()).length,
+      logins.length - 2,
+      "Logins with a missing ciphertext are skipped"
+    );
+
+    await Services.logins.removeAllUserFacingLoginsAsync();
+  }
+);
+
+add_task(
+  { skip_if: () => isRustBackend },
+  async function test_vulnerable_password_that_cannot_be_decrypted_is_skipped() {
+    const [login] = await Services.logins.addLogins(TestData.loginList());
+    await Services.logins.addPotentiallyVulnerablePassword(login);
+    const storage = await getJsonStorage();
+    storage._store.data.potentiallyVulnerablePasswords.push(
+      null,
+      {},
+      { encryptedPassword: null },
+      { encryptedPassword: "not-a-ciphertext" }
+    );
+    storage.__decryptedPotentiallyVulnerablePasswords = null;
+
+    Assert.deepEqual(
+      storage.decryptedPotentiallyVulnerablePasswords,
+      [login.password],
+      "Only the entry that decrypts is returned"
+    );
+    Assert.ok(
+      await Services.logins.isPotentiallyVulnerablePassword(login),
+      "The login is still found to be vulnerable"
+    );
+
+    await Services.logins.clearAllPotentiallyVulnerablePasswords();
+    await Services.logins.removeAllUserFacingLoginsAsync();
+  }
+);

@@ -7,6 +7,7 @@ import os
 from functools import cache
 from io import StringIO
 
+from buildconfig import topobjdir, topsrcdir
 from mozboot.util import MINIMUM_RUST_VERSION
 from mozpack import path as mozpath
 from mozunit import main
@@ -1589,6 +1590,23 @@ class WindowsCrossToolchainTest(BaseToolchainTest):
             self.PATHS, (CLANG_CL_DEPEND_CFLAGS, GCC_DEPEND_CFLAGS)
         )
 
+    def test_wine_assembler(self):
+        sandbox = self.toolchain_sandbox({
+            **self.PATHS,
+            "/usr/bin/ml64.exe": None,
+            "/usr/bin/wine": None,
+        })
+        self.assertEqual(
+            sandbox.get_config("AS"),
+            [
+                sandbox.get_config("PYTHON3"),
+                "-m",
+                "mozbuild.action.wine_exe",
+                mozpath.abspath("/usr/bin/wine"),
+                mozpath.abspath("/usr/bin/ml64.exe"),
+            ],
+        )
+
 
 class WindowsClangPluginToolchainTest(BaseToolchainTest):
     HOST = "i686-pc-windows-msvc"
@@ -2269,6 +2287,31 @@ class CompilerCacheDirTest(BaseConfigureTest):
             self.get_cache_dirs("sccache", {"MOZ_AUTOMATION": "1"}),
             dict.fromkeys(self.CACHE_DIR_VARS),
         )
+
+
+class SccacheBasedirsTest(BaseConfigureTest):
+    def get_basedirs(self, version, environ={}):
+        paths = {"/usr/bin/sccache": gen_invoke_compiler_cache(f"sccache {version}\n")}
+        environ = dict(environ, PATH=mozpath.abspath("/usr/bin"))
+        sandbox = self.get_sandbox(
+            paths, {}, ["--disable-bootstrap", "--with-ccache=sccache"], environ
+        )
+        return sandbox.get_config("SCCACHE_BASEDIRS")
+
+    def test_old_sccache(self):
+        self.assertIsNone(self.get_basedirs("0.19.0"))
+
+    def test_fixed_sccache(self):
+        self.assertEqual(
+            self.get_basedirs("0.20.0").split(os.pathsep)[:2],
+            [topobjdir, topsrcdir],
+        )
+
+    def test_explicit(self):
+        for version in ("0.19.0", "0.20.0"):
+            self.assertEqual(
+                self.get_basedirs(version, {"SCCACHE_BASEDIRS": "/custom"}), "/custom"
+            )
 
 
 if __name__ == "__main__":

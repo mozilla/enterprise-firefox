@@ -227,6 +227,7 @@ MOZ_SRC_FILES += [
     "FaviconUtils.sys.mjs",
     "InputPickerPanelCommon.sys.mjs",
     "RegionLocaleMap.sys.mjs",
+    "ScreenshotDimensions.sys.mjs",
 ]
 
 if CONFIG["MOZ_ENTERPRISE"]:
@@ -346,7 +347,6 @@ for var in (
     "MOZ_WEBRTC",
     "MOZ_WMF_CDM",
     "MOZ_CRASHREPORTER",
-    "MOZ_NORMANDY",
     "MOZ_MAINTENANCE_SERVICE",
     "MOZ_BACKGROUNDTASKS",
     "MOZ_UPDATE_AGENT",

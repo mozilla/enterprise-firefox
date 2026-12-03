@@ -268,7 +268,7 @@ export class PrivacySettingHelpers {
 
   static shouldDisableETPCategoryControls() {
     let policy = Services.policies.getActivePolicies();
-    return (
+    return !!(
       policy?.EnableTrackingProtection?.Locked ||
       policy?.EnableTrackingProtection?.Category ||
       policy?.Cookies?.Locked
@@ -363,6 +363,10 @@ Preferences.addAll([
   { id: "privacy.clearOnShutdown.formdata", type: "bool" },
   { id: "privacy.clearOnShutdown.siteSettings", type: "bool" },
   { id: "privacy.clearOnShutdown_v2.siteSettings", type: "bool" },
+
+  // Lock windows when the OS session gets locked
+  { id: "browser.privatebrowsing.lockOnScreenLock.enabled", type: "bool" },
+  { id: "browser.privatebrowsing.lockOnScreenLock.featureGate", type: "bool" },
 
   // Do not track and Global Privacy Control
   { id: "privacy.donottrackheader.enabled", type: "bool" },
@@ -630,6 +634,13 @@ SettingGroupManager.registerGroups({
         id: "relayIntegration",
         l10nId: "preferences-privacy-relay-available",
         supportPage: "firefox-relay-integration",
+      },
+      {
+        id: "windowLockEnabled",
+        l10nId:
+          lazy.AppConstants.platform == "win"
+            ? "preferences-window-lock-windows"
+            : "preferences-window-lock-macos",
       },
       {
         id: "dntRemoval",
@@ -2501,6 +2512,21 @@ Preferences.addSetting({
   },
 });
 Preferences.addSetting({
+  id: "windowLockFeatureEnabled",
+  pref: "browser.privatebrowsing.lockOnScreenLock.featureGate",
+});
+Preferences.addSetting({
+  id: "windowLockEnabled",
+  pref: "browser.privatebrowsing.lockOnScreenLock.enabled",
+  deps: ["windowLockFeatureEnabled"],
+  visible: ({ windowLockFeatureEnabled }) =>
+    ["macosx", "win"].includes(lazy.AppConstants.platform) &&
+    windowLockFeatureEnabled.value,
+  onUserChange(checked) {
+    Glean.windowLock.toggled.record({ checked });
+  },
+});
+Preferences.addSetting({
   id: "dntHeaderEnabled",
   pref: "privacy.donottrackheader.enabled",
 });
@@ -3339,8 +3365,9 @@ Preferences.addSetting({
 
 Preferences.addSetting({
   id: "dohExceptionsButton",
-  deps: ["dohMode"],
-  disabled: ({ dohMode }) => dohMode.locked,
+  deps: ["dohMode", "dohRadioGroup"],
+  disabled: ({ dohMode, dohRadioGroup }) =>
+    dohMode.locked || !!dohRadioGroup.controllingExtensionInfo.id,
   onUserClick: () => PrivacySettingHelpers.showDoHExceptions(),
 });
 
@@ -3519,6 +3546,10 @@ Preferences.addSetting({
   // for the mismatch of control-to-pref.
   deps: ["dohFallbackIfCustom", "dohMode", "dohURL"],
   disabled: ({ dohMode }) => dohMode.locked,
+  controllingExtensionInfo: {
+    storeId: "dns.dohSettings",
+    l10nId: "extension-controlling-doh-noicon",
+  },
   onUserChange: (val, deps) => {
     let value = null;
     if (val == "default") {
@@ -3776,17 +3807,26 @@ Preferences.addSetting({
   set(value, { contentBlockingCategory }) {
     contentBlockingCategory.value = value;
   },
+  // allowControl keeps the radio group enabled so getControlConfig can decide
+  // which levels to disable.
+  controllingExtensionInfo: {
+    storeId: "websites.trackingProtectionMode",
+    l10nId:
+      "extension-controlling-websites-content-blocking-all-trackers-noicon",
+    allowControl: true,
+  },
   getControlConfig(config, _, setting) {
-    if (!PrivacySettingHelpers.shouldDisableETPCategoryControls()) {
-      return config;
-    }
+    let lockedByPolicy =
+      PrivacySettingHelpers.shouldDisableETPCategoryControls();
+    let controlledByExtension = !!setting.controllingExtensionInfo.id;
 
-    let { options } = config;
-
-    // If ETP level is set to custom keep the radio button enabled so the "customize" button works even when the category selection itself is locked.
-    for (let option of options) {
+    // Keep the selected level enabled so its nested controls remain usable.
+    // Extensions only control tracking protection, so they leave the custom
+    // level and its customize pane available.
+    for (let option of config.options) {
       option.disabled =
-        option.id != "etpLevelCustom" || setting.value != "custom";
+        option.value != setting.value &&
+        (lockedByPolicy || (controlledByExtension && option.value != "custom"));
     }
 
     return config;
@@ -4117,6 +4157,11 @@ Preferences.addSetting({
     "trackingProtectionSocialEnabled",
     "socialBlockCookies",
   ],
+  controllingExtensionInfo: {
+    storeId: "websites.trackingProtectionMode",
+    l10nId:
+      "extension-controlling-websites-content-blocking-all-trackers-noicon",
+  },
   disabled: ({ trackingProtectionEnabled, trackingProtectionEnabledPBM }) => {
     return (
       trackingProtectionEnabled.locked || trackingProtectionEnabledPBM.locked

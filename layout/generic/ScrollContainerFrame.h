@@ -141,6 +141,10 @@ class ScrollContainerFrame : public nsContainerFrame,
   // at different rates.
   void AdjustForPerspective(nsRect& aScrollableOverflow);
 
+  // Stores the overflow areas of the scrolled frame, given its scrollable
+  // overflow.
+  void StoreScrolledFrameOverflow(const nsRect& aScrollableOverflow);
+
   // Called to set the child frames. We typically have three: the scroll area,
   // the vertical scrollbar, and the horizontal scrollbar.
   void SetInitialChildList(ChildListID aListID,
@@ -1207,6 +1211,9 @@ class ScrollContainerFrame : public nsContainerFrame,
   void PostScrolledAreaEvent();
   MOZ_CAN_RUN_SCRIPT void FireScrolledAreaEvent();
 
+  bool IsScrollbarPartShown(const nsIFrame* aPart) const;
+  // The scrollbar, if it's shown.
+  nsScrollbarFrame* GetShownScrollbarBox(bool aVertical) const;
   void FinishReflowForScrollbar(nsScrollbarFrame*, nscoord aMinXY,
                                 nscoord aMaxXY, nscoord aCurPosXY,
                                 nscoord aPageIncrement);

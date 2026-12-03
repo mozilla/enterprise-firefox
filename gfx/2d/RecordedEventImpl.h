@@ -1476,10 +1476,10 @@ class RecordedExtractSubrect
 
 class RecordedFontData : public RecordedEventDerived<RecordedFontData> {
  public:
-  static void FontDataProc(const uint8_t* aData, uint32_t aSize,
+  static bool FontDataProc(const uint8_t* aData, uint32_t aSize,
                            uint32_t aIndex, void* aBaton) {
     auto recordedFontData = static_cast<RecordedFontData*>(aBaton);
-    recordedFontData->SetFontData(aData, aSize, aIndex);
+    return recordedFontData->SetFontData(aData, aSize, aIndex);
   }
 
   explicit RecordedFontData(UnscaledFont* aUnscaledFont)
@@ -1501,7 +1501,7 @@ class RecordedFontData : public RecordedEventDerived<RecordedFontData> {
 
   std::string GetName() const override { return "Font Data"; }
 
-  void SetFontData(const uint8_t* aData, uint32_t aSize, uint32_t aIndex);
+  bool SetFontData(const uint8_t* aData, uint32_t aSize, uint32_t aIndex);
 
   bool GetFontDetails(RecordedFontDetails& fontDetails);
 
@@ -1521,10 +1521,11 @@ class RecordedFontData : public RecordedEventDerived<RecordedFontData> {
 class RecordedFontDescriptor
     : public RecordedEventDerived<RecordedFontDescriptor> {
  public:
-  static void FontDescCb(const uint8_t* aData, uint32_t aSize, uint32_t aIndex,
+  static bool FontDescCb(const uint8_t* aData, uint32_t aSize, uint32_t aIndex,
                          void* aBaton) {
     auto recordedFontDesc = static_cast<RecordedFontDescriptor*>(aBaton);
     recordedFontDesc->SetFontDescriptor(aData, aSize, aIndex);
+    return true;
   }
 
   explicit RecordedFontDescriptor(UnscaledFont* aUnscaledFont)
@@ -1566,11 +1567,12 @@ class RecordedFontDescriptor
 class RecordedUnscaledFontCreation
     : public RecordedEventDerived<RecordedUnscaledFontCreation> {
  public:
-  static void FontInstanceDataProc(const uint8_t* aData, uint32_t aSize,
+  static bool FontInstanceDataProc(const uint8_t* aData, uint32_t aSize,
                                    void* aBaton) {
     auto recordedUnscaledFontCreation =
         static_cast<RecordedUnscaledFontCreation*>(aBaton);
     recordedUnscaledFontCreation->SetFontInstanceData(aData, aSize);
+    return true;
   }
 
   RecordedUnscaledFontCreation(UnscaledFont* aUnscaledFont,
@@ -1629,13 +1631,14 @@ class RecordedUnscaledFontDestruction
 class RecordedScaledFontCreation
     : public RecordedEventDerived<RecordedScaledFontCreation> {
  public:
-  static void FontInstanceDataProc(const uint8_t* aData, uint32_t aSize,
+  static bool FontInstanceDataProc(const uint8_t* aData, uint32_t aSize,
                                    const wr::FontVariation* aVariations,
                                    uint32_t aNumVariations, void* aBaton) {
     auto recordedScaledFontCreation =
         static_cast<RecordedScaledFontCreation*>(aBaton);
     recordedScaledFontCreation->SetFontInstanceData(aData, aSize, aVariations,
                                                     aNumVariations);
+    return true;
   }
 
   RecordedScaledFontCreation(ScaledFont* aScaledFont,
@@ -2383,72 +2386,14 @@ inline bool RecordedCreateDrawTargetForFilter::PlayEvent(
     return false;
   }
 
-  if (dt->IsRecording()) {
-    // Re-record the event rather than resolving it to an offset DrawTarget,
-    // which we can't serialize back.
-    FilterNode* filter = aTranslator->LookupFilterNode(mFilter);
-    if (!filter) {
-      return false;
-    }
-    RefPtr<DrawTarget> newDT = dt->CreateSimilarDrawTargetForFilter(
-        mMaxSize, mFormat, filter, aTranslator->LookupFilterNode(mSource),
-        mSourceRect, mDestPoint);
-    if (!newDT) {
-      return false;
-    }
-    aTranslator->AddDrawTarget(mRefPtr, newDT);
-    return true;
-  }
-
-  IntRect baseRect = dt->GetRect();
-
-  auto maxRect = IntRect(IntPoint(0, 0), mMaxSize);
-
-  auto clone = dt->GetTransform();
-  bool invertible = clone.Invert();
-  // mSourceRect is in filter space. The filter outputs from mSourceRect need
-  // to be drawn at mDestPoint in user space.
-  Rect userSpaceSource = Rect(mDestPoint, mSourceRect.Size());
-  if (invertible) {
-    // Try to reduce the source rect so that it's not much bigger
-    // than the draw target. The result is not minimal. Examples
-    // are left as an exercise for the reader.
-    auto destRect = IntRectToRect(baseRect);
-    Rect userSpaceBounds = clone.TransformBounds(destRect);
-    userSpaceSource = userSpaceSource.Intersect(userSpaceBounds);
-  }
-
-  // Compute how much we moved the top-left of the source rect by, and use that
-  // to compute the new dest point, and move our intersected source rect back
-  // into the (new) filter space.
-  Point shift = userSpaceSource.TopLeft() - mDestPoint;
-  Rect filterSpaceSource =
-      Rect(mSourceRect.TopLeft() + shift, userSpaceSource.Size());
-
-  baseRect = RoundedOut(filterSpaceSource);
   FilterNode* filter = aTranslator->LookupFilterNode(mFilter);
   if (!filter) {
     return false;
   }
 
-  IntRect transformedRect = filter->MapRectToSource(
-      baseRect, maxRect, aTranslator->LookupFilterNode(mSource));
-
-  // Intersect with maxRect to make sure we didn't end up with something bigger
-  transformedRect = transformedRect.Intersect(maxRect);
-
-  // If we end up with an empty rect make it 1x1 so that things don't break.
-  if (transformedRect.IsEmpty()) {
-    transformedRect = IntRect(0, 0, 1, 1);
-  }
-
-  RefPtr<DrawTarget> newDT =
-      dt->CreateSimilarDrawTarget(transformedRect.Size(), mFormat);
-  if (!newDT) {
-    return false;
-  }
-  newDT =
-      gfx::Factory::CreateOffsetDrawTarget(newDT, transformedRect.TopLeft());
+  RefPtr<DrawTarget> newDT = dt->CreateSimilarDrawTargetForFilter(
+      mMaxSize, mFormat, filter, aTranslator->LookupFilterNode(mSource),
+      mSourceRect, mDestPoint);
 
   // If we couldn't create a DrawTarget this will probably cause us to crash
   // with nullptr later in the playback, so return false to abort.
@@ -4298,16 +4243,18 @@ inline void RecordedFontData::OutputSimpleEventInfo(
   aStringStream << "Font Data of size " << mData.size();
 }
 
-inline void RecordedFontData::SetFontData(const uint8_t* aData, uint32_t aSize,
+inline bool RecordedFontData::SetFontData(const uint8_t* aData, uint32_t aSize,
                                           uint32_t aIndex) {
   if (!mData.TryAssign(aData, aSize)) {
     mGetFontFileDataSucceeded = false;
     gfxCriticalNote
         << "RecordedFontData failed to allocate data for recording of size "
         << aSize;
+    return false;
   }
   mFontDetails.fontDataKey = SFNTData::GetUniqueKey(aData, aSize, 0, nullptr);
   mFontDetails.index = aIndex;
+  return true;
 }
 
 inline bool RecordedFontData::GetFontDetails(RecordedFontDetails& fontDetails) {

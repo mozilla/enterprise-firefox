@@ -157,7 +157,9 @@
 #include "Extent.h"
 #include "Globals.h"
 #include "Mutex.h"
-#include "PHC.h"
+#ifdef MOZ_PHC
+#  include "PHC.h"
+#endif
 #include "RedBlackTree.h"
 #include "Utils.h"
 #include "Zero.h"
@@ -263,17 +265,54 @@ class ArenaCollection {
     // The main arena allows more dirty pages than the default for other arenas.
     params.mMaxDirty = opt_dirty_max;
     params.mLabel = "Default";
-    mDefaultArena =
-        mLock.Init() ? CreateArena(/* aIsPrivate = */ false, &params) : nullptr;
-    mPurgeListLock.Init();
-    return bool(mDefaultArena);
+
+    if (!mLock.Init() || !mPurgeListLock.Init()) {
+      return false;
+    }
+
+    mDefaultArena = CreateArena(ArenaType::DEFAULT, &params);
+    if (!mDefaultArena) {
+      return false;
+    }
+
+    return true;
   }
 
-  // The requested arena must exist.
-  inline arena_t* GetById(arena_id_t aArenaId, bool aIsPrivate)
-      MOZ_EXCLUDES(mLock);
+  // Initialise mArenaIdKey and mArenaIdRotation for encrypting arena IDs.
+  // this must be done after the rest of the allocator starts
+  // (malloc_initialized must be true) because it might allocate.  But must
+  // also be done before any arena, other than the default arena, is
+  // created.  Therefore it requires gInitLock.
+  void InitCrypt() MOZ_REQUIRES(gInitLock) {
+    MOZ_ASSERT(!mArenaIdKey);
 
-  arena_t* CreateArena(bool aIsPrivate, arena_params_t* aParams)
+    mozilla::Maybe<uint64_t> maybeRandom = mozilla::RandomUint64();
+    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
+    // Save the key and always set the lowest bit to 1, this bit is xor'd
+    // with the lowest bit in the arena address which is always zero and
+    // therefore every arena_id generated will have at least one bit set and
+    // never be equal to zero which is the default arena's ID.
+    mArenaIdKey = maybeRandom.value() | 1;
+
+    maybeRandom = mozilla::RandomUint64();
+    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
+    mArenaIdRotation = maybeRandom.value() & (sizeof(void*) * 8 - 1);
+  }
+
+ private:
+  inline arena_t* GetArenaInternal(arena_id_t aArenaId);
+
+ public:
+  // The requested arena must exist.
+  inline arena_t* GetPrivateArena(arena_id_t aArenaId) MOZ_EXCLUDES(mLock);
+
+  // Get the arena with this key.  The arena may be public or private.
+  // This may only be used by realloc and will be removed again in Bug
+  // 1364359.
+  arena_t* GetAnyArena(arena_id_t aArenaId);
+
+  enum ArenaType { DEFAULT, THREAD_LOCAL, PRIVATE };
+  arena_t* CreateArena(ArenaType aArenaType, arena_params_t* aParams)
       MOZ_EXCLUDES(mLock);
 
   void DisposeArena(arena_t* aArena) MOZ_EXCLUDES(mLock) {
@@ -480,7 +519,7 @@ class ArenaCollection {
 
     MayPurgeAll(PurgeIfThreshold, __func__);
 
-    return aEnable;
+    return !aEnable;
   }
 
   bool IsDeferredPurgeEnabled() MOZ_REQUIRES(mLock) {
@@ -505,12 +544,12 @@ class ArenaCollection {
   // Done:       Purge has completed for all arenas.
   // NeedsMore:  There may be some arenas that needs to be purged now.
   // WantsLater: There is at least one arena that might want a purge later,
-  //             according to aReuseGraceMS.
+  //             according to aMinPurgeDelayMS.
   //
   // Parameters:
   // aPeekOnly:     If true, check only if there is work to do without doing it.
-  // aReuseGraceMS: The time to wait with purge after a page reuse happened
-  //                for an arena.
+  // aMinPurgeDelayMS, aMaxPurgeDelayMS:
+  //                See moz_may_purge_now() in malloc_decls.h.
   // aKeepGoing:    If this returns false purging will cease.
   //
   // This could exit for 3 different reasons.
@@ -518,7 +557,9 @@ class ArenaCollection {
   //  - There are more requests but aKeepGoing() returned false. (returns true)
   //  - One arena is completely purged, (returns true).
   //
-  may_purge_now_result_t MayPurgeSteps(bool aPeekOnly, uint32_t aReuseGraceMS,
+  may_purge_now_result_t MayPurgeSteps(bool aPeekOnly,
+                                       uint32_t aMinPurgeDelayMS,
+                                       uint32_t aMaxPurgeDelayMS,
                                        purge_keep_going_t aKeepGoing,
                                        void* aClosure);
 
@@ -530,7 +571,6 @@ class ArenaCollection {
   }
 
   arena_t* mDefaultArena = nullptr;
-  arena_id_t mLastPublicArenaId MOZ_GUARDED_BY(mLock) = 0;
 
   // Accessing mArenas and mPrivateArenas can only be done while holding mLock.
   Tree mArenas MOZ_GUARDED_BY(mLock);
@@ -652,7 +692,7 @@ void jemalloc_set_profiler_callbacks(
 // Begin arena.
 
 static inline arena_t* thread_local_arena(bool enabled) {
-  arena_t* arena;
+  arena_t* arena = nullptr;
 
   if (enabled) {
     // The arena will essentially be leaked if this function is
@@ -661,10 +701,14 @@ static inline arena_t* thread_local_arena(bool enabled) {
     // with `false`, except maybe at shutdown.
     arena_params_t params;
     params.mLabel = "Thread local";
-    arena = gArenas.CreateArena(/* aIsPrivate = */ false, &params);
-  } else {
+    arena =
+        gArenas.CreateArena(ArenaCollection::ArenaType::THREAD_LOCAL, &params);
+  }
+
+  if (!arena) {
     arena = gArenas.GetDefault();
   }
+
   thread_arena.set(arena);
   return arena;
 }
@@ -1102,6 +1146,7 @@ void arena_t::RemoveChunk(arena_chunk_t* aChunk) {
   MOZ_ASSERT(!aChunk->mIsPurging);
 
   mNumDirty -= aChunk->mNumDirty;
+  mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
   mStats.committed -= aChunk->mNumDirty;
 
   // Count the number of madvised/fresh pages and update the stats.
@@ -1242,7 +1287,7 @@ size_t arena_t::ExtraCommitPages(size_t aReqPages, size_t aRemainingPages) {
   const size_t max_page_cache = mMaxDirty;
 
   // The current size of the page cache, note that we use mNumFresh +
-  // mNumMAdvised here but Purge() does not.
+  // mNumMAdvised here but PurgeLoop() does not.
   const size_t page_cache = mNumDirty + mNumFresh + mNumMAdvised;
 
   if (page_cache > max_page_cache) {
@@ -1314,41 +1359,6 @@ size_t arena_t::ExtraCommitPages(size_t aReqPages, size_t aRemainingPages) {
 }
 #endif
 
-ArenaPurgeResult arena_t::Purge(PurgeCondition aCond, PurgeStats& aStats,
-                                purge_keep_going_t aKeepGoing, void* aClosure)
-    MOZ_EXCLUDES(mLock) {
-  mLock.Lock();
-
-  if (mMustDeleteAfterPurge) {
-    mIsPurgePending = false;
-    mLock.Unlock();
-    return Dying;
-  }
-
-  if (!ShouldContinuePurge(aCond)) {
-    mIsPurgePending = false;
-    mLock.Unlock();
-    return ReachedThresholdOrBusy;
-  }
-
-  arena_chunk_t* chunk = PurgeGetSpareChunk(aStats);
-  if (chunk) {
-    // Release the memory outside of the lock.
-    mLock.Unlock();
-    arena_chunk_dealloc(mChunkAllocator, (void*)chunk, kChunkSize);
-    aStats.system_calls++;
-    return NotDone;
-  }
-
-  chunk = PurgeGetDirtyChunk(aCond, aStats);
-  mLock.Unlock();
-  if (chunk) {
-    return PurgeDirtyPages(chunk, aCond, aStats, aKeepGoing, aClosure);
-  }
-
-  return ReachedThresholdOrBusy;
-}
-
 arena_chunk_t* arena_t::PurgeGetSpareChunk(PurgeStats& aStats)
     MOZ_REQUIRES(mLock) {
   if (mSpares.isEmpty()) {
@@ -1384,8 +1394,7 @@ arena_chunk_t* arena_t::GetExcessSpareChunk() MOZ_REQUIRES(mLock) {
   return nullptr;
 }
 
-arena_chunk_t* arena_t::PurgeGetDirtyChunk(PurgeCondition aCond,
-                                           PurgeStats& aStats)
+arena_chunk_t* arena_t::PurgeGetDirtyChunk(PurgeStats& aStats)
     MOZ_REQUIRES(mLock) {
 #ifdef MOZ_DEBUG
   size_t ndirty = 0;
@@ -1408,17 +1417,15 @@ arena_chunk_t* arena_t::PurgeGetDirtyChunk(PurgeCondition aCond,
   //  * The dirty page count for the arena hits its target,
   //  * Another thread attempts to delete this chunk, or
   //  * The chunk has no more dirty pages.
-  // In any of these cases the loop will break and Purge() will return,
-  // which means it may return before the arena meets its dirty page count
-  // target, the return value is used by the caller to call Purge() again
+  // In any of these cases the loop will break and PurgeDirtyPages() will
+  // return, which means it may return before the arena meets its dirty page
+  // count target, the return value is used by PurgeLoop() to do another step
   // where it will take the next chunk with dirty pages.
   if (mChunksDirty.isEmpty()) {
-    // We have to clear the flag to preserve the invariant that if Purge()
-    // returns anything other than NotDone then the flag is clear. If
-    // there's more purging work to do in other chunks then either other
-    // calls to Purge() (in other threads) will handle it or we rely on
+    // If there's more purging work to do in other chunks then either other
+    // calls to PurgeLoop() (in other threads) will handle it or we rely on
     // ShouldStartPurge() returning true at some point in the future.
-    mIsPurgePending = false;
+    EndPurge();
 
     // There are chunks with dirty pages (because mNumDirty > 0 above) but
     // they're not in mChunksDirty, they might not have enough dirty pages.
@@ -1440,24 +1447,15 @@ arena_chunk_t* arena_t::PurgeGetDirtyChunk(PurgeCondition aCond,
 }
 
 ArenaPurgeResult arena_t::PurgeDirtyPages(arena_chunk_t* aChunk,
-                                          PurgeCondition aCond,
+                                          size_t aTargetDirtyPages,
                                           PurgeStats& aStats,
                                           purge_keep_going_t aKeepGoing,
                                           void* aClosure) MOZ_EXCLUDES(mLock) {
-  // True if we should continue purging memory from this arena.
-  bool continue_purge_arena = true;
-
-  // True if we should continue purging memory in this chunk.
-  bool continue_purge_chunk = true;
-
   // True if at least one Purge operation has occured and therefore we need to
   // call FinishPurgingInChunk() before returning.
   bool purged_once = false;
 
-  // False if aKeepGoing prevents us from finishing this chunk in one go.
-  bool keep_going = true;
-
-  while (continue_purge_chunk && continue_purge_arena && keep_going) {
+  while (true) {
     // This structure is used to communicate between the two PurgePhase
     // functions.
     PurgeInfo purge_info(*this, aChunk, aStats);
@@ -1473,25 +1471,25 @@ ArenaPurgeResult arena_t::PurgeDirtyPages(arena_chunk_t* aChunk,
         return Dying;
       }
 
-      continue_purge_chunk = purge_info.FindDirtyPages(purged_once);
-      continue_purge_arena = purge_info.mArena.ShouldContinuePurge(aCond);
+      const bool continue_purge_chunk = purge_info.FindDirtyPages(purged_once);
+      const bool continue_purge_arena =
+          purge_info.mArena.mNumDirty > aTargetDirtyPages;
 
-      // The code below will exit returning ReachedThresholdOrBusy if these are
-      // both false, so clear mIsPurgePending while we still hold the
-      // lock.
-      if (!continue_purge_chunk && !continue_purge_arena) {
-        purge_info.mArena.mIsPurgePending = false;
+      if (!continue_purge_chunk) {
+        if (!continue_purge_arena &&
+            purge_info.mArena.mNumDirty <= purge_info.mArena.mMaxDirty) {
+          // End the purge while we still hold the lock.
+          purge_info.mArena.EndPurge();
+          return ReachedThresholdOrBusy;
+        }
+        // The arena has not reached its target, or a target purge stopped
+        // above mMaxDirty. The purge does not end, so the arena stays queued.
+        return NotDone;
       }
+      // Note that even if continue_purge_arena is false, then the purge must
+      // still continue, because the pages have already been marked in
+      // FindDirtyPages(). It will exit after phase 2.
     }
-    if (!continue_purge_chunk) {
-      // There's nothing else to do here, our caller may execute Purge() again
-      // if continue_purge_arena is true.
-      return continue_purge_arena ? NotDone : ReachedThresholdOrBusy;
-    }
-    // Note that even if continue_purge_arena is false, then the purge may still
-    // continue (as long as continue_purge_chunk is true). It must because the
-    // pages have already been marked in FindDirtyPages(), then it will exit
-    // after phase 2.
 
 #ifdef MALLOC_DECOMMIT
     pages_decommit(purge_info.DirtyPtr(), purge_info.DirtyLenBytes());
@@ -1505,42 +1503,42 @@ ArenaPurgeResult arena_t::PurgeDirtyPages(arena_chunk_t* aChunk,
 
     // Check budget outside any lock, after the madvise/decommit which is the
     // potentially expensive operation.
-    keep_going = aKeepGoing ? aKeepGoing(aClosure) : true;
+    const bool keep_going = aKeepGoing ? aKeepGoing(aClosure) : true;
 
-    bool arena_is_dying;
     {
       // Phase 2: Mark the pages with their final state (madvised or
       // decommitted) and fix up any other bookkeeping.
       MaybeMutexAutoLock lock(purge_info.mArena.mLock);
       MOZ_ASSERT(aChunk->mIsPurging);
 
-      // We can't early exit if the arena is dying, we have to finish the purge
-      // (which restores the state so the destructor will check it) and maybe
-      // release the old spare arena.
-      arena_is_dying = purge_info.mArena.mMustDeleteAfterPurge;
-
-      continue_purge_chunk = purge_info.UpdatePagesAndCounts();
-      continue_purge_arena = purge_info.mArena.ShouldContinuePurge(aCond);
+      const bool continue_purge_chunk = purge_info.UpdatePagesAndCounts();
+      // A dying arena stops, but finishes purging in this chunk first, so that
+      // an empty chunk becomes a spare chunk that the destructor releases.
+      const bool continue_purge_arena =
+          !purge_info.mArena.mMustDeleteAfterPurge &&
+          purge_info.mArena.mNumDirty > aTargetDirtyPages;
 
       if (!continue_purge_chunk || !continue_purge_arena || !keep_going) {
         // We're going to stop (or pause) purging here so update the chunk's
         // bookkeeping to reflect what we did (so far).
         purge_info.FinishPurgingInChunk(true, continue_purge_chunk);
-        // Only clear mIsPurgePending when truly done. Otherwise the arena
-        // stays marked pending so it gets re-queued for the next purge pass.
-        if (!continue_purge_arena) {
-          purge_info.mArena.mIsPurgePending = false;
+        if (purge_info.mArena.mMustDeleteAfterPurge) {
+          return Dying;
         }
+        if (!continue_purge_arena &&
+            purge_info.mArena.mNumDirty <= purge_info.mArena.mMaxDirty) {
+          // End the purge while we still hold the lock.
+          purge_info.mArena.EndPurge();
+          return ReachedThresholdOrBusy;
+        }
+        // The arena has not reached its target, or a target purge stopped
+        // above mMaxDirty. The purge does not end, so the arena stays queued.
+        return NotDone;
       }
-    }  // MaybeMutexAutoLock
-
-    if (arena_is_dying) {
-      return Dying;
     }
+
     purged_once = true;
   }
-
-  return continue_purge_arena ? NotDone : ReachedThresholdOrBusy;
 }
 
 ArenaPurgeResult arena_t::PurgeLoop(PurgeCondition aCond, const char* aCaller,
@@ -1560,14 +1558,101 @@ ArenaPurgeResult arena_t::PurgeLoop(PurgeCondition aCond, const char* aCaller,
 #endif
 
   uint64_t reuseGraceNS = (uint64_t)aReuseGraceMS * 1000 * 1000;
-  uint64_t now;
+  bool started = false;
+  size_t target_dirty_pages = 0;
   ArenaPurgeResult pr;
-  do {
-    pr = Purge(aCond, purge_stats, aKeepGoing, aClosure);
-    now = aReuseGraceMS ? GetTimestampNS() : 0;
-  } while (pr == NotDone &&
-           (!aReuseGraceMS || (now - mLastPageReuseNS >= reuseGraceNS)) &&
-           (!aKeepGoing || aKeepGoing(aClosure)));
+  while (true) {
+    // Each step first finds a chunk that needs purging with the lock held,
+    // either a spare chunk or one with dirty pages, and then purges it.
+    arena_chunk_t* spare_chunk = nullptr;
+    arena_chunk_t* dirty_chunk = nullptr;
+    {
+      MaybeMutexAutoLock lock(mLock);
+
+      if (mMustDeleteAfterPurge) {
+        mIsPurgePending = false;
+        pr = Dying;
+        break;
+      }
+
+      if (!started) {
+        started = true;
+        switch (aCond) {
+          case PurgeIfThreshold:
+            // This is lower than ShouldStartPurge() to have some hysteresis.
+            target_dirty_pages = mMaxDirty >> 1;
+            break;
+          case PurgeUnconditional:
+            target_dirty_pages = 0;
+            break;
+          case PurgeToTarget:
+            // mMinimumNumDirty dirty pages were unused since the last purge,
+            // release that many, but stop where PurgeIfThreshold would.
+            MOZ_ASSERT(mMinimumNumDirty <= mNumDirty);
+            target_dirty_pages =
+                std::max(mMaxDirty >> 1, mNumDirty - mMinimumNumDirty);
+            // EndPurge() restarts the maximum purge delay, but this purge does
+            // not end if it stops above mMaxDirty or aKeepGoing pauses it.
+            // Restart the delay here, so that the next target purge waits for
+            // it again and only counts the pages unused from now on.
+            RestartMaxPurgeDelay();
+            break;
+        }
+      }
+
+      if (mNumDirty <= target_dirty_pages) {
+        // A target purge keeps the dirty pages in the arena that were reused
+        // since the last purge, so it can stop above mMaxDirty. Then the purge
+        // does not end, and the arena stays queued so that a PurgeIfThreshold
+        // purge releases the rest once the arena stops reusing pages.
+        if (mNumDirty > mMaxDirty) {
+          pr = NotDone;
+          break;
+        }
+        EndPurge();
+        pr = ReachedThresholdOrBusy;
+        break;
+      }
+
+      spare_chunk = PurgeGetSpareChunk(purge_stats);
+      if (!spare_chunk) {
+        dirty_chunk = PurgeGetDirtyChunk(purge_stats);
+        if (!dirty_chunk) {
+          pr = ReachedThresholdOrBusy;
+          break;
+        }
+      }
+    }  // The lock is released here.
+
+    // The above block breaks the loop if there isn't any purging work.
+    MOZ_ASSERT(spare_chunk || dirty_chunk);
+    if (spare_chunk) {
+      arena_chunk_dealloc(mChunkAllocator, (void*)spare_chunk, kChunkSize);
+      purge_stats.system_calls++;
+      pr = NotDone;
+    } else {
+      // PurgeDirtyPages() takes the lock again, before and after it releases
+      // the pages.
+      pr = PurgeDirtyPages(dirty_chunk, target_dirty_pages, purge_stats,
+                           aKeepGoing, aClosure);
+    }
+    if (pr != NotDone) {
+      break;
+    }
+
+    // The arena reused dirty pages within the reuse grace time, so it will
+    // likely reuse more soon. A target purge only releases pages that were
+    // unused since the last purge, so this does not stop it.
+    if (aCond != PurgeToTarget && aReuseGraceMS &&
+        GetTimestampNS() - mLastPageReuseNS < reuseGraceNS) {
+      break;
+    }
+
+    // The caller wants to stop purging now.
+    if (aKeepGoing && !aKeepGoing(aClosure)) {
+      break;
+    }
+  }
 
 #ifdef MOZJEMALLOC_PROFILING_CALLBACKS
   if (callbacks) {
@@ -1634,6 +1719,7 @@ bool arena_t::PurgeInfo::FindDirtyPages(bool aPurgedOnce) {
 
   mChunk->mNumDirty -= mDirtyNPages;
   mArena.mNumDirty -= mDirtyNPages;
+  mArena.mMinimumNumDirty = std::min(mArena.mMinimumNumDirty, mArena.mNumDirty);
 
   // Mark the run as busy so that another thread freeing memory won't try to
   // coalesce it.
@@ -2230,6 +2316,7 @@ void* arena_t::MallocSmall(size_t aSize, bool aZero) {
     num_dirty_before = mNumDirty;
     run = GetNonFullBinRun(bin);
     num_dirty_after = mNumDirty;
+    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
     if (MOZ_UNLIKELY(!run)) {
       return nullptr;
     }
@@ -2269,6 +2356,7 @@ void* arena_t::MallocLarge(size_t aSize, bool aZero) {
     num_dirty_before = mNumDirty;
     ret = AllocRun(aSize, true, aZero);
     num_dirty_after = mNumDirty;
+    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
     if (!ret) {
       return nullptr;
     }
@@ -2342,6 +2430,7 @@ void* arena_t::PallocLarge(size_t aAlignment, size_t aSize, size_t aAllocSize) {
       }
     }
     num_dirty_after = mNumDirty;
+    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
 
     mStats.allocated_large += aSize;
     mStats.operations++;
@@ -2555,6 +2644,14 @@ inline void MozJemalloc::jemalloc_ptr_info(const void* aPtr,
     *aInfo = {TagUnknown, nullptr, 0, 0};
     return;
   }
+
+#ifdef MOZ_PHC
+  // JemallocPtrInfo will safely check if a pointer is known to PHC, but we
+  // also use FastIsPHCPtr() in a short-cut &&.
+  if (phc::FastIsPHCPtr(aPtr) && phc::JemallocPtrInfo(aPtr, aInfo, nullptr)) {
+    return;
+  }
+#endif
 
   // Look for huge allocations before looking for |chunk| in gChunkRTree.
   // This is necessary because |chunk| won't be in gChunkRTree if it's
@@ -2806,9 +2903,9 @@ inline void arena_t::MayDoOrQueuePurge(purge_action_t aAction,
     case purge_action_t::Queue:
       // Note that this thread committed earlier by setting
       // mIsPurgePending to add us to the list. There is a low
-      // chance that in the meantime another thread ran Purge() and cleared
-      // the flag, but that is fine, we'll adjust our bookkeeping when calling
-      // ShouldStartPurge() or Purge() next time.
+      // chance that in the meantime another thread ran PurgeLoop() and
+      // cleared the flag, but that is fine, we'll adjust our bookkeeping when
+      // calling ShouldStartPurge() or PurgeLoop() next time.
       gArenas.AddToOutstandingPurges(this);
       break;
     case purge_action_t::PurgeNow: {
@@ -2823,6 +2920,16 @@ inline void arena_t::MayDoOrQueuePurge(purge_action_t aAction,
       // do nothing.
       break;
   }
+}
+
+void arena_t::EndPurge() {
+  mIsPurgePending = false;
+  RestartMaxPurgeDelay();
+}
+
+void arena_t::RestartMaxPurgeDelay() {
+  mMinimumNumDirty = mNumDirty;
+  mLastPurgeNS = GetTimestampNS();
 }
 
 inline void arena_t::NotifyPageReuse() {
@@ -2892,6 +2999,7 @@ bool arena_t::RallocGrowLarge(arena_chunk_t* aChunk, void* aPtr, size_t aSize,
       mStats.allocated_large += aSize - aOldSize;
       mStats.operations++;
       num_dirty_after = mNumDirty;
+      mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
     } else {
       return false;
     }
@@ -2992,6 +3100,8 @@ arena_t::arena_t(arena_params_t* aParams, bool aIsPrivate)
       mMaxDirtyBase((aParams && aParams->mMaxDirty) ? aParams->mMaxDirty
                                                     : (opt_dirty_max / 8)),
       mLastPageReuseNS(GetTimestampNS()),
+      mMinimumNumDirty(0),
+      mLastPurgeNS(GetTimestampNS()),
       mChunkAllocator(&gSystemChunkAllocator) {
   MaybeMutex::DoLock doLock = MaybeMutex::MUST_LOCK;
   if (aParams) {
@@ -3098,21 +3208,25 @@ arena_t::~arena_t() {
   mId = 0;
 }
 
-arena_t* ArenaCollection::CreateArena(bool aIsPrivate,
+arena_t* ArenaCollection::CreateArena(ArenaType aArenaType,
                                       arena_params_t* aParams) {
+  if (!mArenaIdKey && aArenaType != ArenaType::DEFAULT) {
+    // If this call isn't creating the default arena but mArenaIdKey isn't
+    // yet available, then this CreateArena call is racing with
+    // initialisation.  If this happens then refuse to create an arena,
+    // which isn't ideal however this situation is incredibly rare
+    return nullptr;
+  }
+
   // Allocate the memory for the arena before taking any locks, since it
   // will use the base allocator locks and could run a system call.
-  arena_t* ret = new (fallible) arena_t(aParams, aIsPrivate);
+  arena_t* ret =
+      new (fallible) arena_t(aParams, aArenaType == ArenaType::PRIVATE);
   if (!ret) {
     // Only reached if there is an OOM error.
-
-    // OOM here is quite inconvenient to propagate, since dealing with it
-    // would require a check for failure in the fast path.  Instead, punt
-    // by using the first arena.
-    // In practice, this is an extremely unlikely failure.
     _malloc_message(_getprogname(), ": (malloc) Error initializing arena\n");
 
-    return mDefaultArena;
+    return nullptr;
   }
 
   MutexAutoLock lock(mLock);
@@ -3128,27 +3242,27 @@ arena_t* ArenaCollection::CreateArena(bool aIsPrivate,
     ret->mIsDeferredPurgeEnabled = mIsDeferredPurgeEnabled;
   }
 
-  // For public arenas, it's fine to just use incrementing arena id
-  if (!aIsPrivate) {
-    ret->mId = mLastPublicArenaId++;
-    mArenas.Insert(ret);
-    return ret;
+  if (aArenaType == ArenaType::DEFAULT) {
+    MOZ_ASSERT(!mDefaultArena);
+    // When the default arena is being created mArenaIdKey hasn't been
+    // created yet, so the default arena always has ID 0.
+    MOZ_ASSERT(!mArenaIdKey);
+    ret->mId = 0;
+  } else {
+    // Slightly obfuscate the id by XORing a key generated once, and rotate
+    // the bits by an amount also generated once.
+    ret->mId = std::rotr(reinterpret_cast<arena_id_t>(ret) ^ mArenaIdKey,
+                         mArenaIdRotation);
+    // It's impossible to generate an ID of 0, see InitCrypt().
+    MOZ_ASSERT(ret->mId != 0);
   }
 
-  // For private arenas, slightly obfuscate the id by XORing a key generated
-  // once, and rotate the bits by an amount also generated once.
-  if (mArenaIdKey == 0) {
-    mozilla::Maybe<uint64_t> maybeRandom = mozilla::RandomUint64();
-    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
-    mArenaIdKey = maybeRandom.value();
-    maybeRandom = mozilla::RandomUint64();
-    MOZ_RELEASE_ASSERT(maybeRandom.isSome());
-    mArenaIdRotation = maybeRandom.value() & (sizeof(void*) * 8 - 1);
+  if (aArenaType == ArenaType::PRIVATE) {
+    mPrivateArenas.Insert(ret);
+  } else {
+    mArenas.Insert(ret);
   }
-  arena_id_t id = reinterpret_cast<arena_id_t>(ret) ^ mArenaIdKey;
-  ret->mId =
-      (id >> mArenaIdRotation) | (id << (sizeof(void*) * 8 - mArenaIdRotation));
-  mPrivateArenas.Insert(ret);
+
   return ret;
 }
 
@@ -3519,6 +3633,9 @@ static bool malloc_init_hard() {
   phc_init();
 #endif
 
+  // This may allocate so it is called last.
+  gArenas.InitCrypt();
+
   return true;
 }
 
@@ -3552,12 +3669,9 @@ struct BaseAllocator {
 #include "malloc_decls.h"
 
 inline void* BaseAllocator::malloc(size_t aSize) {
-  void* ret;
-  arena_t* arena;
-
   if (!malloc_init()) {
-    ret = nullptr;
-    goto RETURN;
+    errno = ENOMEM;
+    return nullptr;
   }
 
   if (aSize == 0) {
@@ -3565,11 +3679,19 @@ inline void* BaseAllocator::malloc(size_t aSize) {
   }
   // If mArena is non-null, it must not be in the first page.
   MOZ_DIAGNOSTIC_ASSERT_IF(mArena, (size_t)mArena >= gPageSize);
-  arena = mArena ? mArena : choose_arena(aSize);
-  ret = arena->Malloc(aSize, /* aZero = */ false);
+  arena_t* arena = mArena ? mArena : choose_arena(aSize);
 
-RETURN:
-  if (!ret) {
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::ShouldAllocHot(aSize))) {
+    void* ret = phc::MaybeAlloc(arena->mId, aSize);
+    if (ret) {
+      return ret;
+    }
+  }
+#endif
+
+  void* ret = arena->Malloc(aSize, /* aZero = */ false);
+  if (MOZ_UNLIKELY(!ret)) {
     errno = ENOMEM;
   }
 
@@ -3589,6 +3711,16 @@ inline void* BaseAllocator::memalign(size_t aAlignment, size_t aSize) {
 
   aAlignment = aAlignment < sizeof(void*) ? sizeof(void*) : aAlignment;
   arena_t* arena = mArena ? mArena : choose_arena(aSize);
+
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::ShouldAllocHot(aSize))) {
+    void* ret = phc::MaybeAlloc(arena->mId, aSize, aAlignment);
+    if (ret) {
+      return ret;
+    }
+  }
+#endif
+
   return arena->Palloc(aAlignment, aSize);
 }
 
@@ -3618,9 +3750,94 @@ inline void* BaseAllocator::calloc(size_t aNum, size_t aSize) {
   return ret;
 }
 
-inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
-  void* ret;
+#ifdef MOZ_PHC
+static void* realloc_maybe_phc(void* aPtr, size_t aNewSize,
+                               arena_t* aMaybeArena, bool aFromPHC,
+                               bool aToPHC) {
+  // Get old size and arena.
+  size_t old_size;
+  arena_id_t from_arena_id;
+  arena_t* to_arena;
+  if (aFromPHC) {
+    jemalloc_ptr_info_t info;
+    phc::JemallocPtrInfo(aPtr, &info, &from_arena_id);
+    old_size = info.size;
+    // info.arena.Id is debug-only, so we can't use it, but we can check it
+    // in debug builds.
+    MOZ_ASSERT(from_arena_id == info.arenaId);
 
+    if (aMaybeArena) {
+      to_arena = aMaybeArena;
+      // if aMaybeArena is non-null then we know this was called by
+      // moz_arena_realloc(), that expects to be called with the
+      // arena ID of the original allocation.
+      MOZ_RELEASE_ASSERT(to_arena->mId == from_arena_id);
+    } else {
+      // If the from arena is a private arena then the allocation must stay
+      // there.
+      arena_t* from_arena = gArenas.GetAnyArena(from_arena_id);
+      if (from_arena->mIsPrivate) {
+        to_arena = from_arena;
+      } else {
+        // Otherwise choose a thread local or default arena.  This means
+        // that realloc() may move objects between thread local arenas,
+        // which matches the behavior within mozjemalloc for moving
+        // realloc()s and is invisible to the caller.
+        to_arena = choose_arena(aNewSize);
+      }
+    }
+  } else {
+    auto info = AllocInfo::Get(aPtr);
+    old_size = info.Size();
+    to_arena = info.Arena();
+    from_arena_id = to_arena->mId;
+
+    // moz_arena_realloc() expects to be called with the arena of the
+    // original allocation.
+    MOZ_RELEASE_ASSERT(!aMaybeArena || to_arena == aMaybeArena);
+  }
+
+  // If either the new or old allocation uses or should use PHC,
+  // then always move the allocation.
+  void* to_ptr = nullptr;
+  if (aToPHC) {
+    to_ptr = phc::MaybeAlloc(to_arena->mId, aNewSize);
+  }
+  if (!to_ptr) {
+    if (!aFromPHC) {
+      // If the from pointer was not in PHC and PHC refused to allocate
+      // a to_ptr, then revert to regular realloc since it can probably
+      // avoid a moving realloc (and makes the test suite more
+      // reliable, since this can happen when the test suite disables
+      // PHC on one thread).
+      void* to_ptr = to_arena->Ralloc(aPtr, aNewSize, old_size);
+      if (MOZ_LIKELY(to_ptr)) {
+        return to_ptr;
+      }
+    } else {
+      to_ptr = to_arena->Malloc(aNewSize, /* aZero = */ false);
+    }
+  }
+
+  if (to_ptr) {
+    memcpy(to_ptr, aPtr, std::min(aNewSize, old_size));
+
+    if (aFromPHC) {
+      phc::Free(aPtr);
+    } else {
+      // When aFromPHC is false an earlier branch will have set to_arena
+      // based on the arena of the original allocation.
+      idalloc(aPtr, to_arena);
+    }
+
+    return to_ptr;
+  }
+
+  return nullptr;
+}
+#endif
+
+inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
   if (aSize == 0) {
     aSize = 1;
   }
@@ -3628,35 +3845,55 @@ inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
   if (aPtr) {
     MOZ_RELEASE_ASSERT(malloc_initialized);
 
-    auto info = AllocInfo::Get(aPtr);
-    auto arena = info.Arena();
-    MOZ_RELEASE_ASSERT(!mArena || arena == mArena);
-    ret = arena->Ralloc(aPtr, aSize, info.Size());
-  } else {
-    if (!malloc_init()) {
-      ret = nullptr;
+    void* ret;
+#ifdef MOZ_PHC
+    // Is the old pointer a PHC pointer?
+    bool from_phc = phc::FastIsPHCPtr(aPtr);
+
+    // Should the new memory be allocated in PHC?
+    bool to_phc = phc::ShouldAllocHot(aSize);
+
+    if (MOZ_UNLIKELY(from_phc || to_phc)) {
+      // If either the from or to allocation is/should be in PHC then take
+      // this slow path.
+      ret = realloc_maybe_phc(aPtr, aSize, mArena, from_phc, to_phc);
     } else {
-      arena_t* arena = mArena ? mArena : choose_arena(aSize);
-      ret = arena->Malloc(aSize, /* aZero = */ false);
+#endif
+      auto info = AllocInfo::Get(aPtr);
+      arena_t* arena = info.Arena();
+      MOZ_RELEASE_ASSERT(!mArena || arena == mArena);
+
+      // This is a regular mozjemalloc realloc and might not move.
+      ret = arena->Ralloc(aPtr, aSize, info.Size());
+#ifdef MOZ_PHC
     }
+#endif
+
+    if (MOZ_LIKELY(ret)) {
+      return ret;
+    }
+    errno = ENOMEM;
+    return nullptr;
   }
 
-  if (!ret) {
-    errno = ENOMEM;
-  }
-  return ret;
+  return malloc(aSize);
 }
 
 inline void BaseAllocator::free(void* aPtr) {
-  size_t offset;
-
   // A version of idalloc that checks for nullptr pointer.
-  offset = GetChunkOffsetForPtr(aPtr);
+  MOZ_RELEASE_ASSERT(malloc_initialized || !aPtr);
+
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::FastIsPHCPtr(aPtr))) {
+    phc::Free(aPtr);
+    return;
+  }
+#endif
+
+  size_t offset = GetChunkOffsetForPtr(aPtr);
   if (offset != 0) {
-    MOZ_RELEASE_ASSERT(malloc_initialized);
     arena_dalloc(aPtr, offset, mArena);
   } else if (aPtr) {
-    MOZ_RELEASE_ASSERT(malloc_initialized);
     huge_dalloc(aPtr, mArena);
   }
 }
@@ -3696,6 +3933,12 @@ inline size_t MozJemalloc::malloc_good_size(size_t aSize) {
 }
 
 inline size_t MozJemalloc::malloc_usable_size(usable_ptr_t aPtr) {
+#ifdef MOZ_PHC
+  if (phc::FastIsPHCPtr(aPtr)) {
+    return phc::JemallocUsableSize(aPtr);
+  }
+#endif
+
   return AllocInfo::GetValidated(aPtr).Size();
 }
 
@@ -3858,6 +4101,10 @@ inline void MozJemalloc::jemalloc_stats_internal(
 
   MOZ_ASSERT(aStats->mapped >= aStats->allocated + aStats->waste +
                                    aStats->pages_dirty + aStats->bookkeeping);
+
+#ifdef MOZ_PHC
+  phc::JemallocStats(aStats, aBinStats);
+#endif
 }
 
 inline void MozJemalloc::jemalloc_stats_lite(jemalloc_stats_lite_t* aStats) {
@@ -3889,6 +4136,9 @@ inline void MozJemalloc::jemalloc_stats_lite(jemalloc_stats_lite_t* aStats) {
     }
     aStats->num_operations += gArenas.OperationsDisposedArenas();
   }
+
+  // Note that PHC is not considered for jemalloc_stats_lite, since it would
+  // take a lock.
 }
 
 inline size_t MozJemalloc::jemalloc_stats_num_bins() {
@@ -3905,7 +4155,7 @@ inline void MozJemalloc::jemalloc_set_main_thread() {
 // Explicitly remove all of this chunk's MADV_FREE'd pages from memory.
 static size_t hard_purge_chunk(arena_chunk_t* aChunk) {
   size_t total_npages = 0;
-  // See similar logic in arena_t::Purge().
+  // See similar logic in arena_t::PurgeInfo::FindDirtyPages().
   for (size_t i = gChunkHeaderNumPages; i < gChunkNumPages; i++) {
     // Find all adjacent pages with CHUNK_MAP_MADVISED set.
     size_t npages;
@@ -3981,39 +4231,71 @@ inline void MozJemalloc::jemalloc_free_excess_dirty_pages(void) {
   }
 }
 
-inline arena_t* ArenaCollection::GetById(arena_id_t aArenaId, bool aIsPrivate) {
+inline arena_t* ArenaCollection::GetArenaInternal(arena_id_t aArenaId) {
   if (!malloc_initialized) {
     return nullptr;
   }
 
-  // This function is never called with aIsPrivate = false, let's make sure it
-  // doesn't silently change while we're making that assumption below because
-  // we can't resolve non-private arenas this way.
-  MOZ_RELEASE_ASSERT(aIsPrivate);
   // This function is not expected to be called before at least one private
   // arena was created.
   // coverity[missing_lock]
   MOZ_RELEASE_ASSERT(mArenaIdKey);
-  arena_id_t id = (aArenaId << mArenaIdRotation) |
-                  (aArenaId >> (sizeof(void*) * 8 - mArenaIdRotation));
-  arena_t* result = reinterpret_cast<arena_t*>(id ^ mArenaIdKey);
+
+  arena_t* result = reinterpret_cast<arena_t*>(
+      std::rotl(aArenaId, mArenaIdRotation) ^ mArenaIdKey);
   MOZ_RELEASE_ASSERT(result);
   MOZ_DIAGNOSTIC_ASSERT(result->mMagic == ARENA_MAGIC);
   MOZ_RELEASE_ASSERT(result->mId == aArenaId);
+
+#ifdef MOZ_DEBUG
+  // Beware that this is slow and yet is on the fast path.  It must only be
+  // used in debugging builds.
+  MutexAutoLock lock(mLock);
+  if (result->mIsPrivate) {
+    MOZ_ASSERT(mPrivateArenas.Search(aArenaId));
+  } else {
+    MOZ_ASSERT(mArenas.Search(aArenaId));
+  }
+#endif
+
   return result;
+}
+
+inline arena_t* ArenaCollection::GetPrivateArena(arena_id_t aArenaId) {
+  // The default arena cannot be returned this way.
+  MOZ_ASSERT(aArenaId != 0);
+
+  arena_t* result = GetArenaInternal(aArenaId);
+
+  // The arena must be a private arena.
+  MOZ_RELEASE_ASSERT(result->mIsPrivate);
+
+  return result;
+};
+
+arena_t* ArenaCollection::GetAnyArena(arena_id_t aArenaId) {
+  if (aArenaId == 0) {
+    return mDefaultArena;
+  }
+
+  return GetArenaInternal(aArenaId);
 }
 
 inline arena_id_t MozJemalloc::moz_create_arena_with_params(
     arena_params_t* aParams) {
   if (malloc_init()) {
-    arena_t* arena = gArenas.CreateArena(/* IsPrivate = */ true, aParams);
-    return arena->mId;
+    arena_t* arena =
+        gArenas.CreateArena(ArenaCollection::ArenaType::PRIVATE, aParams);
+    if (arena) {
+      return arena->mId;
+    }
   }
+
   return 0;
 }
 
 inline void MozJemalloc::moz_dispose_arena(arena_id_t aArenaId) {
-  arena_t* arena = gArenas.GetById(aArenaId, /* IsPrivate = */ true);
+  arena_t* arena = gArenas.GetPrivateArena(aArenaId);
   gArenas.DisposeArena(arena);
 }
 
@@ -4066,9 +4348,10 @@ inline bool MozJemalloc::moz_enable_deferred_purge(bool aEnabled) {
 }
 
 inline may_purge_now_result_t MozJemalloc::moz_may_purge_now(
-    bool aPeekOnly, uint32_t aReuseGraceMS, purge_keep_going_t aKeepGoing,
-    void* aClosure) {
-  return gArenas.MayPurgeSteps(aPeekOnly, aReuseGraceMS, aKeepGoing, aClosure);
+    bool aPeekOnly, uint32_t aMinPurgeDelayMS, uint32_t aMaxPurgeDelayMS,
+    purge_keep_going_t aKeepGoing, void* aClosure) {
+  return gArenas.MayPurgeSteps(aPeekOnly, aMinPurgeDelayMS, aMaxPurgeDelayMS,
+                               aKeepGoing, aClosure);
 }
 
 inline void ArenaCollection::AddToOutstandingPurges(arena_t* aArena) {
@@ -4096,23 +4379,30 @@ inline bool ArenaCollection::RemoveFromOutstandingPurges(arena_t* aArena) {
 }
 
 may_purge_now_result_t ArenaCollection::MayPurgeSteps(
-    bool aPeekOnly, uint32_t aReuseGraceMS, purge_keep_going_t aKeepGoing,
-    void* aClosure) {
+    bool aPeekOnly, uint32_t aMinPurgeDelayMS, uint32_t aMaxPurgeDelayMS,
+    purge_keep_going_t aKeepGoing, void* aClosure) {
   // This only works on the main thread because it may process main-thread-only
   // arenas.
   MOZ_ASSERT(IsOnMainThreadWeak());
 
   uint64_t now = GetTimestampNS();
-  uint64_t reuseGraceNS = (uint64_t)aReuseGraceMS * 1000 * 1000;
+  uint64_t minPurgeDelayNS = (uint64_t)aMinPurgeDelayMS * 1000 * 1000;
+  uint64_t maxPurgeDelayNS = (uint64_t)aMaxPurgeDelayMS * 1000 * 1000;
   arena_t* found = nullptr;
+  PurgeCondition cond = PurgeIfThreshold;
   {
     MutexAutoLock lock(mPurgeListLock);
     if (mOutstandingPurges.isEmpty()) {
       return may_purge_now_result_t::Done;
     }
     for (arena_t& arena : mOutstandingPurges) {
-      if (now - arena.mLastPageReuseNS >= reuseGraceNS) {
+      if (now - arena.mLastPageReuseNS >= minPurgeDelayNS) {
         found = &arena;
+        break;
+      }
+      if (maxPurgeDelayNS && now - arena.mLastPurgeNS >= maxPurgeDelayNS) {
+        found = &arena;
+        cond = PurgeToTarget;
         break;
       }
     }
@@ -4126,19 +4416,19 @@ may_purge_now_result_t ArenaCollection::MayPurgeSteps(
 
     // We need to avoid the invalid state where mIsPurgePending is set
     // but the arena is not in the list or about to be added. So remove the
-    // arena from the list before calling Purge().
+    // arena from the list before calling PurgeLoop().
     mOutstandingPurges.remove(found);
   }
 
-  ArenaPurgeResult pr = found->PurgeLoop(PurgeIfThreshold, __func__,
-                                         aReuseGraceMS, aKeepGoing, aClosure);
+  ArenaPurgeResult pr =
+      found->PurgeLoop(cond, __func__, aMinPurgeDelayMS, aKeepGoing, aClosure);
 
   if (pr == ArenaPurgeResult::NotDone) {
     // If there's more work to do we re-insert the arena into the purge queue.
     // If the arena was busy we don't since the other thread that's purging it
     // will finish that work.
 
-    // Note that after the above Purge() and taking the lock below there's a
+    // Note that after the above PurgeLoop() and taking the lock below there's a
     // chance another thread may be purging the arena and clear
     // mIsPurgePending.  Resulting in the state of being in the list
     // with that flag clear.  That's okay since the next time a purge occurs
@@ -4181,8 +4471,7 @@ void ArenaCollection::MayPurgeAll(PurgeCondition aCond, const char* aCaller) {
 #define MALLOC_DECL(name, return_type, ...)                          \
   inline return_type MozJemalloc::moz_arena_##name(                  \
       arena_id_t aArenaId, ARGS_HELPER(TYPED_ARGS, ##__VA_ARGS__)) { \
-    BaseAllocator allocator(                                         \
-        gArenas.GetById(aArenaId, /* IsPrivate = */ true));          \
+    BaseAllocator allocator(gArenas.GetPrivateArena(aArenaId));      \
     return allocator.name(ARGS_HELPER(ARGS, ##__VA_ARGS__));         \
   }
 #define MALLOC_FUNCS MALLOC_FUNCS_MALLOC_BASE
@@ -4308,7 +4597,7 @@ void _malloc_postfork(void) {
 
 #  include "replace_malloc.h"
 
-#  define MALLOC_DECL(name, return_type, ...) CanonicalMalloc::name,
+#  define MALLOC_DECL(name, return_type, ...) MozJemalloc::name,
 
 // The default malloc table, i.e. plain allocations. It never changes. It's
 // used by init(), and not used after that.
@@ -4381,8 +4670,6 @@ extern "C" void logalloc_init(malloc_table_t*, ReplaceMallocBridge**);
 
 extern "C" void dmd_init(malloc_table_t*, ReplaceMallocBridge**);
 #  endif
-
-void phc_init(malloc_table_t*, ReplaceMallocBridge**);
 
 bool Equals(const malloc_table_t& aTable1, const malloc_table_t& aTable2) {
   return memcmp(&aTable1, &aTable2, sizeof(malloc_table_t)) == 0;
@@ -4501,30 +4788,30 @@ MOZ_JEMALLOC_API struct ReplaceMallocBridge* get_bridge(void) {
 // replace_valloc, and default implementations will be automatically derived
 // from replace_memalign.
 static void replace_malloc_init_funcs(malloc_table_t* table) {
-  if (table->posix_memalign == CanonicalMalloc::posix_memalign &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->posix_memalign == MozJemalloc::posix_memalign &&
+      table->memalign != MozJemalloc::memalign) {
     table->posix_memalign =
         AlignedAllocator<ReplaceMalloc::memalign>::posix_memalign;
   }
-  if (table->aligned_alloc == CanonicalMalloc::aligned_alloc &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->aligned_alloc == MozJemalloc::aligned_alloc &&
+      table->memalign != MozJemalloc::memalign) {
     table->aligned_alloc =
         AlignedAllocator<ReplaceMalloc::memalign>::aligned_alloc;
   }
-  if (table->valloc == CanonicalMalloc::valloc &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->valloc == MozJemalloc::valloc &&
+      table->memalign != MozJemalloc::memalign) {
     table->valloc = AlignedAllocator<ReplaceMalloc::memalign>::valloc;
   }
   if (table->moz_create_arena_with_params ==
-          CanonicalMalloc::moz_create_arena_with_params &&
-      table->malloc != CanonicalMalloc::malloc) {
+          MozJemalloc::moz_create_arena_with_params &&
+      table->malloc != MozJemalloc::malloc) {
 #  define MALLOC_DECL(name, ...) \
     table->name = DummyArenaAllocator<ReplaceMalloc>::name;
 #  define MALLOC_FUNCS MALLOC_FUNCS_ARENA_BASE
 #  include "malloc_decls.h"
   }
-  if (table->moz_arena_malloc == CanonicalMalloc::moz_arena_malloc &&
-      table->malloc != CanonicalMalloc::malloc) {
+  if (table->moz_arena_malloc == MozJemalloc::moz_arena_malloc &&
+      table->malloc != MozJemalloc::malloc) {
 #  define MALLOC_DECL(name, ...) \
     table->name = DummyArenaAllocator<ReplaceMalloc>::name;
 #  define MALLOC_FUNCS MALLOC_FUNCS_ARENA_ALLOC

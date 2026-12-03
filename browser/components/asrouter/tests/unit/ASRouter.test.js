@@ -8,10 +8,7 @@ import {
   FAKE_REMOTE_PROVIDER,
   FAKE_REMOTE_SETTINGS_PROVIDER,
 } from "./constants";
-import {
-  ASRouterPreferences,
-  TARGETING_PREFERENCES,
-} from "modules/ASRouterPreferences.sys.mjs";
+import { ASRouterPreferences } from "modules/ASRouterPreferences.sys.mjs";
 import { ASRouterTriggerListeners } from "modules/ASRouterTriggerListeners.sys.mjs";
 import { GlobalOverrider } from "tests/unit/utils";
 import { PanelTestProvider } from "modules/PanelTestProvider.sys.mjs";
@@ -50,7 +47,6 @@ describe("ASRouter", () => {
   let FakeToolbarBadgeHub;
   let FakeMomentsPageHub;
   let FakeSpecialMessageActions;
-  let FakeMessagingSystemAllowlists;
   let ASRouterTargeting;
   let gBrowser;
   let screenImpressions;
@@ -99,8 +95,6 @@ describe("ASRouter", () => {
         resetSharedMessageStorage: sandbox.stub().resolves(),
       },
       sendTelemetry: sandbox.stub().resolves(),
-      clearChildMessages: sandbox.stub().resolves(),
-      clearChildProviders: sandbox.stub().resolves(),
       updateAdminState: sandbox.stub().resolves(),
       dispatchCFRAction: sandbox.stub().resolves(),
     };
@@ -280,7 +274,6 @@ describe("ASRouter", () => {
       // importing these modules into the global scope ourselves.
       GroupsConfigurationProvider: { getMessages: () => Promise.resolve([]) },
       ASRouterPreferences,
-      TARGETING_PREFERENCES,
       ASRouterTargeting,
       ASRouterTriggerListeners,
       QueryCache,
@@ -304,10 +297,6 @@ describe("ASRouter", () => {
       },
       SpecialMessageActions: (FakeSpecialMessageActions = {
         handleAction: sandbox.stub(),
-      }),
-      MessagingSystemAllowlists: (FakeMessagingSystemAllowlists = {
-        ensureInit: sandbox.stub().resolves(),
-        getActionOnlyActions: sandbox.stub().returns([]),
       }),
       TargetingContext: class {
         static combineContexts(...args) {
@@ -671,31 +660,6 @@ describe("ASRouter", () => {
         Router.onPrefChange
       );
     });
-    it("should call clearChildMessages (does nothing, see bug 1899028)", async () => {
-      const messageTargeted = {
-        id: "1",
-        campaign: "foocampaign",
-        targeting: "true",
-        groups: ["cfr"],
-        provider: "cfr",
-      };
-      const messageNotTargeted = {
-        id: "2",
-        campaign: "foocampaign",
-        groups: ["cfr"],
-        provider: "cfr",
-      };
-      await Router.setState({
-        messages: [messageTargeted, messageNotTargeted],
-        providers: [{ id: "cfr" }],
-      });
-      fakeTargetingContext.evalWithDefault.resolves(false);
-
-      await Router.onPrefChange("services.sync.username");
-
-      assert.calledOnce(initParams.clearChildMessages);
-      assert.calledWith(initParams.clearChildMessages, [messageTargeted.id]);
-    });
     it("should call loadMessagesFromAllProviders on pref change", () => {
       ASRouterPreferences.observe(null, null, MESSAGE_PROVIDER_PREF_NAME);
       assert.calledOnce(Router.loadMessagesFromAllProviders);
@@ -706,7 +670,7 @@ describe("ASRouter", () => {
       });
       sandbox.stub(ASRouterPreferences, "getUserPreference");
 
-      await Router.onPrefChange(MESSAGE_PROVIDER_PREF_NAME);
+      await Router.onPrefChange();
 
       assert.calledWithExactly(ASRouterPreferences.getUserPreference, "bar");
     });
@@ -729,7 +693,7 @@ describe("ASRouter", () => {
       assert.lengthOf(Router.state.providers, length);
       assert.isDefined(provider);
     });
-    it("should clear disabled providers on pref change", async () => {
+    it("should remove disabled providers on pref change", async () => {
       const TEST_PROVIDER_ID = "some_provider_id";
       await Router.setState({
         providers: [{ id: TEST_PROVIDER_ID }],
@@ -743,10 +707,11 @@ describe("ASRouter", () => {
         modifiedRemoteProvider,
         FAKE_REMOTE_SETTINGS_PROVIDER,
       ]);
-      await Router.onPrefChange(MESSAGE_PROVIDER_PREF_NAME);
+      await Router.onPrefChange();
 
-      assert.calledOnce(initParams.clearChildProviders);
-      assert.calledWith(initParams.clearChildProviders, [TEST_PROVIDER_ID]);
+      assert.isUndefined(
+        Router.state.providers.find(p => p.id === TEST_PROVIDER_ID)
+      );
     });
   });
 
@@ -959,12 +924,7 @@ describe("ASRouter", () => {
         assert.notCalled(FakeSpecialMessageActions.handleAction);
         assert.notCalled(addImpressionStub);
       });
-      it("rejects a nested MULTI_ACTION even if MULTI_ACTION is allowlisted", () => {
-        // MULTI_ACTION is not blocklisted, so Remote Settings can grant it. It
-        // is still only valid as the top level action.
-        FakeMessagingSystemAllowlists.getActionOnlyActions.returns([
-          "MULTI_ACTION",
-        ]);
+      it("rejects a nested MULTI_ACTION", () => {
         const nestedMulti = {
           id: "NESTED_MULTI",
           template: "action_only",
@@ -1012,43 +972,6 @@ describe("ASRouter", () => {
         assert.notCalled(addImpressionStub);
         assert.notCalled(blockMessageByIdStub);
       });
-      it("allows an action supplied only by the Remote Settings allowlist", async () => {
-        FakeMessagingSystemAllowlists.getActionOnlyActions.returns([
-          "FOO_ACTION",
-        ]);
-        const rsMessage = {
-          id: "RS_ACTION",
-          template: "action_only",
-          content: { action: { type: "FOO_ACTION" } },
-        };
-        Router.routeCFRMessage(rsMessage, browser, {});
-        await Promise.resolve(); // let dispatchCFRAction's async wrapper resolve
-
-        assert.calledOnceWithExactly(
-          FakeSpecialMessageActions.handleAction,
-          rsMessage.content.action,
-          browser
-        );
-        assert.notCalled(addImpressionStub);
-        assert.calledWithMatch(initParams.dispatchCFRAction, {
-          type: "IMPRESSION",
-          data: rsMessage,
-        });
-      });
-      it("rejects an action absent from both baseline and Remote Settings", () => {
-        FakeMessagingSystemAllowlists.getActionOnlyActions.returns([
-          "FOO_ACTION",
-        ]);
-        const badMessage = {
-          id: "BAR",
-          template: "action_only",
-          content: { action: { type: "BAR_ACTION" } },
-        };
-        Router.routeCFRMessage(badMessage, browser, {});
-
-        assert.notCalled(FakeSpecialMessageActions.handleAction);
-        assert.notCalled(addImpressionStub);
-      });
       describe("promptOnly pin actions", () => {
         it("sets promptOnly on a top level PIN_FIREFOX_TO_TASKBAR action", () => {
           const message = {
@@ -1092,24 +1015,13 @@ describe("ASRouter", () => {
           });
         });
         it("sets promptOnly on a PIN_AND_DEFAULT action", () => {
-          FakeMessagingSystemAllowlists.getActionOnlyActions.returns([
-            "PIN_AND_DEFAULT",
-          ]);
-          const message = {
-            id: "PIN_AND_DEFAULT",
-            template: "action_only",
-            content: { action: { type: "PIN_AND_DEFAULT" } },
-          };
-          Router.routeCFRMessage(message, browser, {});
+          const action = { type: "PIN_AND_DEFAULT" };
 
-          assert.calledOnceWithExactly(
-            FakeSpecialMessageActions.handleAction,
-            { type: "PIN_AND_DEFAULT", data: { promptOnly: true } },
-            browser
-          );
-          assert.deepEqual(message.content.action, {
+          assert.deepEqual(Router._withPromptOnlyPinActions(action), {
             type: "PIN_AND_DEFAULT",
+            data: { promptOnly: true },
           });
+          assert.deepEqual(action, { type: "PIN_AND_DEFAULT" });
         });
         it("sets promptOnly on pin actions nested in a MULTI_ACTION", () => {
           const message = {
@@ -1161,39 +1073,6 @@ describe("ASRouter", () => {
             { type: "CONFIRM_LAUNCH_ON_LOGIN" },
             browser
           );
-        });
-      });
-      it("allows MULTI_ACTION mixing baseline and Remote Settings actions", async () => {
-        FakeMessagingSystemAllowlists.getActionOnlyActions.returns([
-          "FOO_ACTION",
-        ]);
-        const multiMessage = {
-          id: "MIXED_MULTI",
-          template: "action_only",
-          content: {
-            action: {
-              type: "MULTI_ACTION",
-              data: {
-                actions: [
-                  { type: "CONFIRM_LAUNCH_ON_LOGIN" },
-                  { type: "FOO_ACTION" },
-                ],
-              },
-            },
-          },
-        };
-        Router.routeCFRMessage(multiMessage, browser, {});
-        await Promise.resolve(); // let dispatchCFRAction's async wrapper resolve
-
-        assert.calledOnceWithExactly(
-          FakeSpecialMessageActions.handleAction,
-          multiMessage.content.action,
-          browser
-        );
-        assert.notCalled(addImpressionStub);
-        assert.calledWithMatch(initParams.dispatchCFRAction, {
-          type: "IMPRESSION",
-          data: multiMessage,
         });
       });
     });
@@ -1939,7 +1818,6 @@ describe("ASRouter", () => {
     it("should set .dispatchCFRAction to null", () => {
       Router.uninit();
       assert.isNull(Router.dispatchCFRAction);
-      assert.isNull(Router.clearChildMessages);
       assert.isNull(Router.sendTelemetry);
     });
     it("should save previousSessionEnd", () => {

@@ -295,7 +295,8 @@ html {
   --mr-smart-window-background-gradient: radial-gradient(190% 105% at 50% 90%, light-dark(#FDF3F2, #4E243F) 0%, light-dark(#ECE4FB, #311764) 100%);
   --mr-screen-background-color: light-dark(var(--color-gray-0), var(--color-gray-70));
   --single-select-border-color: var(--color-gray-60);
-  --single-select-hover-color: light-dark(var(--color-gray-20), var(--color-gray-70));
+  // fallback values can be removed after Nova has reached release
+  --single-select-hover-color: light-dark(var(--color-violet-desaturated-10, var(--color-gray-20)), var(--color-violet-desaturated-70, var(--color-gray-70)));
   --carousel-peek-card-width: 348px;
   --carousel-peek-card-height: 190px;
   --carousel-peek-card-button-size: 11px;
@@ -347,10 +348,11 @@ html {
   --multi-select-notice-background-color: light-dark(color-mix(in srgb, var(--color-violet-10) 40%, transparent), color-mix(in srgb, var(--color-violet-80) 30%, transparent));
   --multi-select-notice-border-color: light-dark(color-mix(in srgb, var(--color-violet-70) 15%, transparent), color-mix(in srgb, var(--color-violet-30) 10%, transparent));
   --multi-select-notice-icon-color: light-dark(var(--color-violet-70), var(--color-violet-30));
+  --single-select-notice-icon-background-color: var(--background-color-information);
   --onboarding-dark-backdrop-color: #210340;
   --center-large-glow-color: light-dark(var(--color-white), var(--onboarding-dark-backdrop-color));
 
-  @media (forced-colors: active) {
+  @media (forced-colors) {
     --picker-background-color: ButtonFace;
     --picker-hover-background-color: SelectedItemText;
     --picker-border-color: ButtonText;
@@ -364,6 +366,7 @@ html {
     --multi-select-notice-background-color: ButtonFace;
     --multi-select-notice-border-color: ButtonText;
     --multi-select-notice-icon-color: ButtonText;
+    --single-select-notice-icon-background-color: ButtonFace;
   }
 
   font-family: system-ui;
@@ -683,6 +686,7 @@ html {
           transition-delay: var(--entrance-delay);
         }
 
+        /* these classes are used in animations with translate, so we need non-logical inset properties */
         &.bottom-left {
           --entrance-block: var(--entrance-distance);
           --entrance-inline: calc(-1 * var(--entrance-distance));
@@ -837,6 +841,7 @@ html {
       .corner-image {
         position: absolute;
 
+        /* these classes are used in animations with translate, so we need non-logical inset properties */
         &.bottom-left {
           bottom: 0;
           left: 0;
@@ -946,7 +951,7 @@ html {
     background-color: var(--multi-select-card-background-color);
     border: 1px solid var(--multi-select-card-border-color);
 
-    @media (forced-colors: active) {
+    @media (forced-colors) {
       background-color: ButtonFace;
       border-color: ButtonText;
     }
@@ -966,6 +971,31 @@ html {
     }
   }
 
+  .screen.AW_AI_KILLSWITCH .tiles-single-select-section .select-item {
+    max-width: var(--size-layout-medium);
+    padding: var(--space-large) var(--space-small);
+
+    .label-text {
+      font-size: var(--font-size-heading-medium);
+    }
+
+    .body-text {
+      margin-block: 0;
+    }
+
+    &:hover {
+      background-color: light-dark(var(--color-violet-desaturated-10), var(--color-violet-desaturated-70));
+    }
+  }
+
+  .screen.AW_AI_KILLSWITCH .single-select-notice-region {
+    max-width: var(--size-layout-xlarge);
+  }
+
+  .screen.AW_MODEL_CHOICE .tiles-single-select-section .select-item {
+    max-width: var(--size-layout-xsmall);
+  }
+
   .screen {
     display: flex;
     position: relative;
@@ -976,26 +1006,37 @@ html {
 
     &.light-text {
       // fallback values can be removed after Nova has reached release
+      // The screen paints its own dark background in every regime, so the
+      // text keeps its light color under prefers-contrast too.
+      // stylelint-disable-next-line stylelint-plugin-mozilla/no-unguarded-high-contrast-token-overrides
       --text-color: var(--color-violet-desaturated-0, rgb(251, 251, 254));
-      --button-text-color-primary: #252428;
-      --button-text-color-primary-hover: #252428;
-      --button-background-color-primary: #D4C1FF;
-      --button-background-color-primary-hover: #B89CFF;
-      --button-background-color-primary-active: #9871FF;
-      --button-text-color: var(--text-color);
+
+      @media not (forced-colors) {
+        --button-text-color-primary: #252428;
+        --button-text-color-primary-hover: #252428;
+        --button-background-color-primary: #D4C1FF;
+        --button-background-color-primary-hover: #B89CFF;
+        --button-background-color-primary-active: #9871FF;
+        --button-text-color: var(--text-color);
+      }
     }
 
     &.dark-text {
       // fallback values can be removed after Nova has reached release
-      --text-color: var(--color-violet-desaturated-90, rgb(21,  20,  26));
-      --button-text-color-primary: #FFF;
-      --button-text-color-primary-hover: #FFF;
-      --button-background-color-primary: #764EDD;
-      --button-background-color-primary-hover: #5939A8;
-      --button-background-color-primary-active: #3E2976;
-      --button-border-color-primary: transparent;
-      --button-border-color-primary-hover: transparent;
-      --button-text-color: var(--text-color);
+      @media not (prefers-contrast) {
+        --text-color: var(--color-violet-desaturated-90, rgb(21,  20,  26));
+      }
+
+      @media not (forced-colors) {
+        --button-text-color-primary: #FFF;
+        --button-text-color-primary-hover: #FFF;
+        --button-background-color-primary: #764EDD;
+        --button-background-color-primary-hover: #5939A8;
+        --button-background-color-primary-active: #3E2976;
+        --button-border-color-primary: transparent;
+        --button-border-color-primary-hover: transparent;
+        --button-text-color: var(--text-color);
+      }
     }
 
     &:dir(rtl) {
@@ -1049,7 +1090,9 @@ html {
             background: var(--color-violet-desaturated-70);
 
             .additional-cta.cta-link {
-              --link-color: var(--color-violet-10);
+              @media not (forced-colors) {
+                --link-color: var(--color-violet-10);
+              }
             }
           }
 
@@ -1518,6 +1561,7 @@ html {
 
           @container card-stack (width <= #{$card-stack-stacked-width}) {
             background: var(--card-stack-bkg-small);
+            border-end-start-radius: 0;
           }
         }
 
@@ -3113,7 +3157,7 @@ html {
         top: calc(100% - 0.15em);
         width: 100%;
         height: 0.3em;
-        left: 0;
+        inset-inline-start: 0;
         z-index: -1;
         transform: scaleY(3);
       }
@@ -3144,6 +3188,56 @@ html {
     flex-direction: column;
     align-items: center;
     margin: 10px auto;
+
+    // Kept in the DOM while empty so that assistive technology announces the
+    // notice when it is revealed.
+    .single-select-notice-region {
+      width: 100%;
+
+      &:not(:empty) {
+        margin-block-start: var(--space-large);
+      }
+    }
+
+    .single-select-notice {
+      display: flex;
+      overflow: hidden;
+      border: 1px solid var(--card-border-color);
+      border-radius: var(--border-radius-medium);
+      background-color: var(--background-color-box);
+      text-align: start;
+
+      @media (prefers-reduced-motion: no-preference) {
+        animation: fadein 0.2s;
+      }
+    }
+
+    .single-select-notice-icon-wrapper {
+      flex: 0 0 auto;
+      padding: var(--space-medium);
+      border-inline-end: 1px solid var(--card-border-color);
+      background-color: var(--single-select-notice-icon-background-color);
+    }
+
+    .single-select-notice-icon {
+      display: block;
+      width: var(--size-item-small);
+      height: var(--size-item-small);
+      -moz-context-properties: fill;
+      fill: var(--multi-select-notice-icon-color);
+    }
+
+    .single-select-notice .link-paragraph {
+      flex: 1 1 auto;
+      margin: 0;
+      padding: var(--space-medium) var(--space-large);
+      font-size: var(--font-size-root);
+      color: var(--text-color);
+
+      .text-link {
+        color: var(--multi-select-notice-icon-color);
+      }
+    }
 
     &.carousel {
       --space-xxsmall: 2px;
@@ -3201,7 +3295,7 @@ html {
       }
     }
 
-    @media (forced-colors: active) {
+    @media (forced-colors) {
       --button-background-color-primary: ButtonText;
       --button-text-color-primary: ButtonFace;
     }
@@ -3283,13 +3377,13 @@ html {
           color: white;
           padding: var(--space-xxsmall) var(--space-small);
           position: absolute;
-          right: 1px;
+          inset-inline-end: 1px;
           top: -10px;
           line-height: 1;
 
           @media (-moz-pref('browser.nova.enabled')) {
             border-radius: var(--border-radius-xlarge);
-            right: 10px;
+            inset-inline-end: 10px;
             top: -12px;
             align-content: center;
           }
@@ -3299,7 +3393,7 @@ html {
             background-color: var(--button-background-color-primary);
             color: var(--button-text-color-primary);
             position: relative;
-            right: unset;
+            inset-inline-end: unset;
             top: unset;
             line-height: 0.75;
             width: 100%;
@@ -3338,6 +3432,7 @@ html {
 
         .icon {
           outline: none;
+          -moz-context-properties: fill;
         }
 
         .text {
@@ -4363,8 +4458,7 @@ html {
     position: absolute;
     z-index: 2;
     top: 0;
-    left: auto;
-    right: 0;
+    inset-inline: auto 0;
     box-sizing: border-box;
     padding: 0;
     margin: var(--space-large);

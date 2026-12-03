@@ -1570,8 +1570,7 @@ void EventStateManager::NotifyTargetUserActivation(WidgetEvent* aEvent,
 
   // Do not treat the click on scrollbar as a user interaction with the web
   // content.
-  if (StaticPrefs::dom_user_activation_ignore_scrollbars() &&
-      (aEvent->mMessage == ePointerDown || aEvent->mMessage == ePointerUp) &&
+  if ((aEvent->mMessage == ePointerDown || aEvent->mMessage == ePointerUp) &&
       aTargetContent->IsInNativeAnonymousSubtree()) {
     nsIContent* current = aTargetContent;
     do {
@@ -6585,7 +6584,7 @@ nsresult EventStateManager::DispatchClickEvents(
   MOZ_ASSERT(aMouseUpEvent);
   MOZ_ASSERT(EventCausesClickEvents(*aMouseUpEvent));
   MOZ_ASSERT(aStatus);
-  MOZ_ASSERT(aClickTarget || aOverrideClickTarget);
+  MOZ_ASSERT(aClickTarget);
 
   bool notDispatchToContents =
       (aMouseUpEvent->mButton == MouseButton::eMiddle ||
@@ -6606,7 +6605,7 @@ nsresult EventStateManager::DispatchClickEvents(
 
   // Fire auxclick event if necessary.
   if (fireAuxClick && *aStatus != nsEventStatus_eConsumeNoDefault &&
-      aClickTarget && aClickTarget->IsInComposedDoc()) {
+      aClickTarget->IsInComposedDoc()) {
     rv = InitAndDispatchClickEvent(aMouseUpEvent, aStatus, ePointerAuxClick,
                                    aPresShell, aClickTarget, currentTarget,
                                    false, aOverrideClickTarget);
@@ -6615,7 +6614,7 @@ nsresult EventStateManager::DispatchClickEvents(
   }
 
   // Fire double click event if click count is 2.
-  if (aMouseUpEvent->mClickCount == 2 && !fireAuxClick && aClickTarget &&
+  if (aMouseUpEvent->mClickCount == 2 && !fireAuxClick &&
       aClickTarget->IsInComposedDoc()) {
     rv = InitAndDispatchClickEvent(aMouseUpEvent, aStatus, eMouseDoubleClick,
                                    aPresShell, aClickTarget, currentTarget,

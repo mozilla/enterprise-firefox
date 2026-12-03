@@ -18,7 +18,6 @@ from collections import defaultdict
 import buildconfig
 import mozfile
 import mozpack.path as mozpath
-import requests
 
 from mozbuild.base import MozbuildObject
 from mozbuild.vendor.host_base import TagNotFound
@@ -26,6 +25,7 @@ from mozbuild.vendor.rewrite_mozbuild import (
     MozBuildFileNotListedException,
     MozBuildRewriteException,
     add_file_to_moz_build_file,
+    moz_build_mentions_file,
     remove_file_from_moz_build_file,
 )
 
@@ -89,14 +89,11 @@ def list_of_paths_to_readable_string(paths):
         elif len(val) < 3:
             final_string += ", ".join([os.path.join(key, v) for v in val]) + ", "
         elif len(val) < 10:
-            final_string += "%s items in %s: %s and %s, " % (
-                len(val),
-                key,
-                ", ".join(val[0:-1]),
-                val[-1],
+            final_string += (
+                f"{len(val)} items in {key}: {', '.join(val[0:-1])} and {val[-1]}, "
             )
         else:
-            final_string += "%s (omitted) items in %s, " % (len(val), key)
+            final_string += f"{len(val)} (omitted) items in {key}, "
 
     if final_string[-2:] == ", ":
         final_string = final_string[:-2]
@@ -211,7 +208,7 @@ class VendorManifest(MozbuildObject):
             return
         elif flavor != "individual-file" and check_for_update:
             # Only print the new revision to stdout
-            print("%s %s" % (new_revision, timestamp))
+            print(f"{new_revision} {timestamp}")
             return
 
         # ==========================================================
@@ -494,7 +491,7 @@ class VendorManifest(MozbuildObject):
                     with open(url[len("file://") :], "rb") as tarinput:
                         tmptarfile.write(tarinput.read())
                 else:
-                    req = requests.get(url, stream=True)
+                    req = self.source_host.session.get(url, stream=True)
                     req.raise_for_status()
                     for data in req.iter_content(4096):
                         tmptarfile.write(data)
@@ -677,8 +674,8 @@ class VendorManifest(MozbuildObject):
 
         replaced = 0
         replacements = [
-            ["  release:", " %s (%s)." % (revision, timestamp)],
-            ["  revision:", " %s" % (revision)],
+            ["  release:", f" {revision} ({timestamp})."],
+            ["  revision:", f" {revision}"],
         ]
 
         for i in range(0, len(yaml)):
@@ -776,8 +773,8 @@ class VendorManifest(MozbuildObject):
 
                 if not os.path.isdir(src):
                     raise Exception(
-                        "Cannot move from a source directory %s that is not a directory"
-                        % src
+                        f"Cannot move from a source directory {src} "
+                        "that is not a directory"
                     )
                 os.makedirs(dst, exist_ok=True)
 
@@ -875,8 +872,10 @@ class VendorManifest(MozbuildObject):
         header_suffixes = (".h", ".hpp")
         tracked_suffixes = source_suffixes + header_suffixes
 
-        files_removed = self.repository.get_changed_files(diff_filter="D")
-        files_added = self.repository.get_changed_files(diff_filter="A")
+        # Registering the vendored changes with version control has staged them
+        # on Git, so they are no longer in the unstaged diff.
+        files_removed = self.repository.get_changed_files("D", mode="staged")
+        files_added = self.repository.get_changed_files("A", mode="staged")
 
         # Filter the files added to just source files we track in moz.build files.
         files_added = [f for f in files_added if f.endswith(source_suffixes)]
@@ -905,6 +904,21 @@ class VendorManifest(MozbuildObject):
             "Found {added} files added and {removed} files removed.",
         )
 
+        # Find the removed files that no moz.build mentions before adding any:
+        # an added file with the same name would make them look listed. The
+        # removals still come last, as a renamed file's old entry helps place it.
+        not_listed_message = (
+            "{f} is not listed in any moz.build file, nothing to remove"
+        )
+        files_to_remove = []
+        unlisted_files_by_name = {}
+        for f in files_removed:
+            if moz_build_mentions_file(f, moz_yaml_dir, vendoring_dir):
+                files_to_remove.append(f)
+            else:
+                unlisted_files_by_name.setdefault(os.path.basename(f), f)
+                self.logInfo({"f": f}, not_listed_message)
+
         should_abort = False
         for f in files_added:
             try:
@@ -917,15 +931,27 @@ class VendorManifest(MozbuildObject):
                     "Could not add {f} to the appropriate moz.build file",
                 )
                 should_abort = True
+                continue
 
-        for f in files_removed:
+            # An added file with the same name as an unlisted removed file may be
+            # that file moved, which nothing built before, so report it for review.
+            removed = unlisted_files_by_name.get(os.path.basename(f))
+            if removed:
+                self.log(
+                    logging.ERROR,
+                    "vendor",
+                    {"f": f, "removed": removed},
+                    "Added {f} to a moz.build file, but it has the same name as "
+                    + "{removed}, which no moz.build file listed. Check whether it "
+                    + "should be built.",
+                )
+                should_abort = True
+
+        for f in files_to_remove:
             try:
                 remove_file_from_moz_build_file(f, moz_yaml_dir, vendoring_dir)
             except MozBuildFileNotListedException:
-                self.logInfo(
-                    {"f": f},
-                    "{f} is not listed in any moz.build file, nothing to remove",
-                )
+                self.logInfo({"f": f}, not_listed_message)
             except MozBuildRewriteException:
                 self.log(
                     logging.ERROR,

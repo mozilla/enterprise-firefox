@@ -8,6 +8,8 @@ const { NimbusTestUtils } = ChromeUtils.importESModule(
 );
 
 const ENABLED_PREF = "browser.widgets.generated.enabled";
+const ORDER_PREF = "browser.widgets.studio.order";
+const NEWTAB_ORDER_PREF = "browser.newtabpage.activity-stream.widgets.order";
 
 add_setup(mockAuthentication);
 
@@ -74,17 +76,230 @@ add_task(async function test_nimbus_enrolment_toggles_tool() {
 
 add_task(async function test_close_button_closes_panel() {
   let panel = await openWidgetsSidebar();
-  ok(
-    BrowserTestUtils.isHidden(document.getElementById("sidebar-panel-header")),
-    "Header hidden"
-  );
+  ok(BrowserTestUtils.isVisible(SidebarController.panelHeader), "Header shown");
 
   await panel.updateComplete;
-  panel.closeButton.click();
+  SidebarController.panelHeader.closeButton.click();
   await TestUtils.waitForCondition(
     () => document.getElementById("sidebar-box").hidden,
     "Panel closed"
   );
+});
+
+async function openMenuByKeyboard(panel) {
+  let shown = BrowserTestUtils.waitForEvent(panel.menu, "shown");
+  panel.menuButton.focus();
+  EventUtils.synthesizeKey("KEY_Enter", {}, window);
+  await shown;
+}
+
+async function closeMenu(panel) {
+  let hidden = BrowserTestUtils.waitForEvent(panel.menu, "hidden");
+  EventUtils.synthesizeKey("KEY_Escape", {}, window);
+  await hidden;
+}
+
+add_task(async function test_menu_button_position_and_name() {
+  let panel = await openWidgetsSidebar();
+  await panel.updateComplete;
+  let panelHeader = SidebarController.panelHeader;
+  await panelHeader.updateComplete;
+  await panel.menuButton.updateComplete;
+  is(panel.menuButton.parentNode, panelHeader, "Menu button is in the header");
+  is(panel.menuButton.slot, "actions", "Menu button uses the actions slot");
+  let menuRect = panel.menuButton.getBoundingClientRect();
+  let closeRect = panelHeader.closeButton.getBoundingClientRect();
+  let gap = parseFloat(getComputedStyle(panel.menuButton).marginInlineEnd);
+  Assert.lessOrEqual(
+    Math.abs(closeRect.left - menuRect.right - gap),
+    1,
+    "Menu button is one end margin before the close button"
+  );
+  await document.l10n.translateFragment(panel.menuButton);
+  await panel.menuButton.updateComplete;
+  ok(panel.menuButton.buttonEl.title, "Menu button has a localized name");
+  is(
+    panel.menuButton.buttonEl.getAttribute("aria-haspopup"),
+    "menu",
+    "Menu button exposes its menu"
+  );
+  panel.menuButton.focus();
+  EventUtils.synthesizeKey("KEY_Tab", {}, window);
+  is(
+    panelHeader.shadowRoot.activeElement,
+    panelHeader.closeButton,
+    "Tab moves from the menu button to the close button"
+  );
+  SidebarController.hide();
+});
+
+add_task(async function test_menu_items_open_links() {
+  for (let signedIn of [false, true]) {
+    setSignedIn(signedIn);
+    let panel = await openWidgetsSidebar();
+    await panel.updateComplete;
+    await panel.menuButton.updateComplete;
+    let openLink = sinon.stub(panel.topWindow, "openTrustedLinkIn");
+    try {
+      await openMenuByKeyboard(panel);
+      let items = panel.menu.querySelectorAll("panel-item");
+      is(items.length, 2, "Menu has two items");
+
+      let hidden = BrowserTestUtils.waitForEvent(panel.menu, "hidden");
+      items[0].click();
+      await hidden;
+      ok(
+        openLink.calledOnceWithExactly("https://connect.mozilla.org/", "tab"),
+        "Share Feedback opens Mozilla Connect in a tab"
+      );
+      openLink.resetHistory();
+
+      await openMenuByKeyboard(panel);
+      hidden = BrowserTestUtils.waitForEvent(panel.menu, "hidden");
+      items[1].focus();
+      EventUtils.synthesizeKey("KEY_Enter", {}, window);
+      await hidden;
+      ok(
+        openLink.calledOnceWithExactly(
+          Services.urlFormatter.formatURLPref("app.support.baseURL") +
+            "firefox-custom-widgets",
+          "tab"
+        ),
+        "About Custom Widgets opens the support page in a tab"
+      );
+    } finally {
+      openLink.restore();
+      SidebarController.hide();
+    }
+  }
+});
+
+add_task(async function test_menu_escape_restores_focus() {
+  let panel = await openWidgetsSidebar();
+  await panel.updateComplete;
+  await panel.menuButton.updateComplete;
+  await openMenuByKeyboard(panel);
+  await closeMenu(panel);
+  is(
+    window.document.activeElement,
+    panel.menuButton,
+    "Escape restores focus to the menu button"
+  );
+  SidebarController.hide();
+});
+
+add_task(async function test_header_actions_cleanup() {
+  let panelHeader = SidebarController.panelHeader;
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await openWidgetsSidebar();
+      is(
+        panelHeader.querySelectorAll(':scope > moz-button[slot="actions"]')
+          .length,
+        1,
+        "Header has exactly one menu button"
+      );
+      is(
+        panelHeader.querySelectorAll(':scope > panel-list[slot="actions"]')
+          .length,
+        1,
+        "Header has exactly one menu"
+      );
+      if (attempt == 0) {
+        SidebarController.hide();
+        await TestUtils.waitForCondition(
+          () => !panelHeader.querySelector(':scope > [slot="actions"]'),
+          "Hiding Widget Studio removes its header actions"
+        );
+      }
+    }
+
+    await SidebarTestUtils.showPanel(window, "viewBookmarksSidebar");
+    is(
+      panelHeader.querySelectorAll(':scope > [slot="actions"]').length,
+      0,
+      "Switching panels removes Widget Studio's header actions"
+    );
+  } finally {
+    SidebarController.hide();
+  }
+});
+
+add_task(async function test_header_menu_removed_while_open() {
+  let panelHeader = SidebarController.panelHeader;
+  for (let pendingOpen of [false, true]) {
+    let panel = await openWidgetsSidebar();
+    await panel.menuButton.updateComplete;
+    let alignment = Promise.withResolvers();
+    let setAlign;
+    try {
+      if (pendingOpen) {
+        setAlign = sinon
+          .stub(panel.menu, "setAlign")
+          .returns(alignment.promise);
+        panel.menuButton.focus();
+        EventUtils.synthesizeKey("KEY_Enter", {}, window);
+        await TestUtils.waitForCondition(
+          () => setAlign.calledOnce,
+          "Menu is waiting for alignment"
+        );
+      } else {
+        await openMenuByKeyboard(panel);
+      }
+
+      await SidebarTestUtils.showPanel(window, "viewBookmarksSidebar");
+      alignment.resolve();
+      await TestUtils.waitForTick();
+
+      is(
+        panelHeader.querySelectorAll(':scope > [slot="actions"]').length,
+        0,
+        `Switching panels removes the ${pendingOpen ? "opening" : "open"} menu and button`
+      );
+      for (let key of ["Tab", "ArrowDown"]) {
+        let event = new KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+        });
+        document.dispatchEvent(event);
+        ok(
+          !event.defaultPrevented,
+          `${key} is not intercepted after removing the ${pendingOpen ? "opening" : "open"} menu`
+        );
+      }
+    } finally {
+      alignment.resolve();
+      setAlign?.restore();
+      SidebarController.hide();
+    }
+  }
+});
+
+add_task(async function test_hide_launcher_header() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["sidebar.visibility", "hide-launcher"]],
+  });
+  try {
+    setSignedIn(false);
+    let panel = await openWidgetsSidebar();
+    let panelHeader = SidebarController.panelHeader;
+    await panelHeader.updateComplete;
+    is(
+      panel.menuButton.parentNode,
+      panelHeader,
+      "Menu button is in the header"
+    );
+    is(panel.menuButton.slot, "actions", "Menu button uses the actions slot");
+    ok(
+      !panel.shadowRoot.querySelector("#close-button, #header-buttons"),
+      "Page has no floating header buttons"
+    );
+    ok(panelHeader.heading, "The shared header has a title");
+  } finally {
+    SidebarController.hide();
+    await SpecialPowers.popPrefEnv();
+  }
 });
 
 add_task(async function test_composer_needs_authentication() {
@@ -112,6 +327,35 @@ add_task(async function test_composer_needs_authentication() {
   SidebarController.hide();
 });
 
+add_task(async function test_composer_shows_disclaimer() {
+  setSignedIn(true);
+  let panel = await openWidgetsSidebar();
+  await panel.updateComplete;
+  let { composer } = panel;
+  await composer.updateComplete;
+  let disclaimer = composer.shadowRoot.querySelector(".disclaimer");
+  ok(disclaimer, "Disclaimer shown under the prompt");
+  await panel.ownerDocument.l10n.translateFragment(disclaimer);
+  is(
+    disclaimer.textContent,
+    "Widgets are built with AI. Check that yours works as expected.",
+    "The disclaimer is translated"
+  );
+  is(
+    composer.shadowRoot.querySelector(".field").nextElementSibling,
+    disclaimer,
+    "The disclaimer follows the prompt field"
+  );
+  is(
+    composer.shadowRoot
+      .querySelector("textarea")
+      .getAttribute("aria-describedby"),
+    disclaimer.id,
+    "The prompt is described by the disclaimer"
+  );
+  SidebarController.hide();
+});
+
 add_task(async function test_panel_composer() {
   setSignedIn(true);
   let panel = await openWidgetsSidebar();
@@ -123,7 +367,7 @@ add_task(async function test_panel_composer() {
     "Composer focused"
   );
 
-  EventUtils.synthesizeKey("KEY_Escape", {}, panel.ownerGlobal);
+  EventUtils.synthesizeKey("KEY_Escape", {}, panel.documentGlobal);
   await panel.updateComplete;
   ok(!panel.composer, "Escape hid composer");
   await TestUtils.waitForCondition(
@@ -131,7 +375,7 @@ add_task(async function test_panel_composer() {
     "Compose button focused"
   );
 
-  panel.closeButton.focus();
+  SidebarController.panelHeader.closeButton.focus();
   panel.handleSidebarFocusedEvent();
   is(
     panel.shadowRoot.activeElement,
@@ -147,15 +391,470 @@ add_task(async function test_panel_composer() {
     () => composer.shadowRoot.activeElement?.localName == "textarea",
     "Composer focused again"
   );
-
-  EventUtils.sendString("weather", panel.ownerGlobal);
-  EventUtils.synthesizeKey("KEY_Enter", {}, panel.ownerGlobal);
-  await panel.updateComplete;
-  ok(!panel.composer, "Submit hid composer");
-  await TestUtils.waitForCondition(
-    () => panel.shadowRoot.activeElement == panel.composeButton,
-    "Compose button focused after submit"
-  );
-  ok(SidebarController.isOpen, "Panel open");
   SidebarController.hide();
 });
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_generated_widgets_listed() {
+    let { WidgetManager } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/WidgetManager.sys.mjs"
+    );
+    let { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs"
+    );
+    registerCleanupFunction(() => {
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    let panel = await openWidgetsSidebar();
+    let a = await installGeneratedWidget({ name: "Widget A" });
+    let b = await installGeneratedWidget({ name: "Widget B" });
+    let { widgets } = panel;
+    let ids = list =>
+      list.map(widget => widget.id).filter(id => id == a || id == b);
+    await TestUtils.waitForCondition(
+      () => ids(widgets.all).length == 2,
+      "Widgets listed"
+    );
+    Assert.deepEqual(ids(widgets.all), [a, b], "Install order");
+    Assert.deepEqual(widgets.order.slice(-2), [a, b], "Order saved");
+    Assert.deepEqual(ids(widgets.disabled), [a, b], "Disabled");
+
+    widgets.order = [b, a];
+    Assert.deepEqual(ids(widgets.all), [b, a], "Saved order");
+
+    WidgetManager.getWidgetByID(b).enabled = true;
+    await TestUtils.waitForCondition(
+      () => ids(widgets.enabled).length == 1,
+      "Widget enabled"
+    );
+    Assert.deepEqual(ids(widgets.enabled), [b], "Enabled");
+    Assert.deepEqual(ids(widgets.disabled), [a], "Disabled");
+
+    SidebarController.hide();
+    await GeneratedWidgetsProvider.uninstall(a);
+    Assert.ok(widgets.order.includes(a), "Kept while closed");
+    ({ widgets } = await openWidgetsSidebar());
+    await TestUtils.waitForCondition(
+      () => !widgets.order.includes(a),
+      "Uninstalled widget unsaved"
+    );
+    Assert.deepEqual(ids(widgets.all), [b], "Uninstalled widget removed");
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_generated_widgets_drawn() {
+    let { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs"
+    );
+    registerCleanupFunction(() => Services.prefs.clearUserPref(ORDER_PREF));
+    let panel = await openWidgetsSidebar();
+    let a = await installGeneratedWidget({ name: "Widget A" });
+    let b = await installGeneratedWidget({ name: "Widget B" });
+    let cards = () =>
+      [...panel.querySelectorAll(":scope > moz-widget")].filter(
+        card => card.widgetId == a || card.widgetId == b
+      );
+    let ids = () => cards().map(card => card.widgetId);
+    await TestUtils.waitForCondition(() => cards().length == 2, "Cards drawn");
+    Assert.deepEqual(ids(), [a, b], "Card order");
+
+    for (let card of cards()) {
+      let url = WebExtensionPolicy.getByID(card.widgetId).getURL("widget.html");
+      await TestUtils.waitForCondition(
+        () =>
+          card.frame?.browsingContext?.currentWindowGlobal?.documentURI?.spec ==
+          url,
+        "Widget page loaded"
+      );
+      is(card.frame.remoteType, "extension", "Extension remote type");
+    }
+
+    panel.widgets.order = panel.widgets.order.toReversed();
+    await TestUtils.waitForCondition(() => ids()[0] == b, "Cards reordered");
+    Assert.deepEqual(ids(), [b, a], "Reversed order");
+
+    await GeneratedWidgetsProvider.uninstall(a);
+    await TestUtils.waitForCondition(() => cards().length == 1, "Card removed");
+    Assert.deepEqual(ids(), [b], "Remaining card");
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_add_to_homepage_button() {
+    registerCleanupFunction(() => {
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    let panel = await openWidgetsSidebar();
+    let id = await installGeneratedWidget({ name: "Widget A" });
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    let button = () => panel.querySelector(".add-to-homepage-button");
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+    ok(!button(), "Hidden without focus");
+
+    card().frame.focus();
+    await TestUtils.waitForCondition(button, "Shown on focus");
+
+    panel.composer.focus();
+    await TestUtils.waitForCondition(
+      () => !button(),
+      "Hidden on focus outside"
+    );
+
+    card().frame.focus();
+    await TestUtils.waitForCondition(button, "Shown on focus again");
+
+    button().scrollIntoView();
+    let win = panel.documentGlobal;
+    EventUtils.synthesizeMouseAtCenter(button(), { type: "mousedown" }, win);
+    await panel.updateComplete;
+    ok(button(), "Shown while pressed");
+    EventUtils.synthesizeMouseAtCenter(button(), { type: "mouseup" }, win);
+    await TestUtils.waitForCondition(() => !button(), "Hidden once enabled");
+    await TestUtils.waitForCondition(
+      () =>
+        win.document.activeElement ==
+        card().querySelector(".move-to-sidebar-button"),
+      "Move to sidebar button focused"
+    );
+    let { WidgetManager } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/WidgetManager.sys.mjs"
+    );
+    ok(WidgetManager.getWidgetByID(id).enabled, "Enabled");
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_enabled_widget_collapsed() {
+    let { WidgetManager } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/WidgetManager.sys.mjs"
+    );
+    let prefBranch = "browser.widgets.test.collapsed";
+    let widget = WidgetManager.register({
+      id: "collapsed-test@widgets",
+      name: "Widget A",
+      src: "about:blank",
+      sizes: ["medium"],
+      generated: true,
+      prefBranch,
+    });
+    let { id } = widget;
+    registerCleanupFunction(() => {
+      WidgetManager.unregister(id);
+      WidgetManager.cleanupPrefs(id);
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    let panel = await openWidgetsSidebar();
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    let header = () => card()?.querySelector(":scope > moz-widget-header");
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+    let frame = card().frame;
+    ok(!header(), "No header while expanded");
+
+    widget.enabled = true;
+    await TestUtils.waitForCondition(() => card().collapsed, "Collapsed");
+    await card().updateComplete;
+    ok(!frame.isConnected, "Frame removed");
+    ok(!card().frame, "No frame");
+    is(header().title, "Widget A", "Header title");
+
+    let button = header().querySelector(".move-to-sidebar-button");
+    await TestUtils.waitForCondition(
+      () => button.ariaLabel == "Move “Widget A” to sidebar",
+      "Button named for the widget"
+    );
+    button.scrollIntoView();
+    EventUtils.synthesizeMouseAtCenter(button, {}, panel.documentGlobal);
+    await TestUtils.waitForCondition(() => !card().collapsed, "Expanded");
+    ok(!widget.enabled, "Disabled");
+    ok(!header(), "Header removed");
+    await TestUtils.waitForCondition(
+      () => panel.documentGlobal.document.activeElement == card().frame,
+      "New frame focused"
+    );
+    isnot(card().frame, frame, "New frame");
+    SidebarController.hide();
+  }
+);
+
+async function openCardMenu(card) {
+  let menu = card.querySelector(':scope > panel-list[slot="menu"]');
+  let host = card;
+  if (card.collapsed) {
+    host = card.querySelector(":scope > moz-widget-header");
+  }
+  await host.updateComplete;
+  let shown = BrowserTestUtils.waitForEvent(menu, "shown");
+  host.shadowRoot.querySelector("#menu-button").focus();
+  EventUtils.synthesizeKey("KEY_Enter", {}, window);
+  await shown;
+  return menu;
+}
+
+async function assertCardMenuButtonName(card, name) {
+  let host = card.collapsed
+    ? card.querySelector(":scope > moz-widget-header")
+    : card;
+  await TestUtils.waitForCondition(
+    () =>
+      host.shadowRoot
+        .querySelector("#menu-button")
+        ?.buttonEl?.getAttribute("aria-label") == `Open “${name}” menu`,
+    "Menu button named for the widget"
+  );
+}
+
+function cardMenuItem(menu, l10nId) {
+  return menu.querySelector(`:scope > panel-item[data-l10n-id="${l10nId}"]`);
+}
+
+async function clickCardMenuItem(menu, item) {
+  let hidden = BrowserTestUtils.waitForEvent(menu, "hidden");
+  EventUtils.synthesizeMouseAtCenter(item, {}, item.documentGlobal);
+  await hidden;
+}
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_card_menu_moves_widget() {
+    let { WidgetManager } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/WidgetManager.sys.mjs"
+    );
+    registerCleanupFunction(() => {
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    let panel = await openWidgetsSidebar();
+    let id = await installGeneratedWidget({ name: "Widget A" });
+    let widget = WidgetManager.getWidgetByID(id);
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+    await assertCardMenuButtonName(card(), "Widget A");
+
+    let menu = await openCardMenu(card());
+    ok(
+      !cardMenuItem(menu, "widget-studio-card-menu-move-to-sidebar"),
+      "No Move to sidebar"
+    );
+    ok(cardMenuItem(menu, "widget-studio-card-menu-delete"), "Delete item");
+    await clickCardMenuItem(
+      menu,
+      cardMenuItem(menu, "widget-studio-card-menu-move-to-homepage")
+    );
+    await TestUtils.waitForCondition(() => card().collapsed, "Collapsed");
+    ok(widget.enabled, "Enabled");
+    await assertCardMenuButtonName(card(), "Widget A");
+
+    menu = await openCardMenu(card());
+    ok(
+      !cardMenuItem(menu, "widget-studio-card-menu-move-to-homepage"),
+      "No Move to homepage"
+    );
+    await clickCardMenuItem(
+      menu,
+      cardMenuItem(menu, "widget-studio-card-menu-move-to-sidebar")
+    );
+    await TestUtils.waitForCondition(() => card().frame, "Expanded");
+    ok(!widget.enabled, "Disabled");
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_card_menu_deletes_after_confirm() {
+    let { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs"
+    );
+    registerCleanupFunction(() => {
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    setSignedIn(true);
+    let panel = await openWidgetsSidebar();
+    let id = await installGeneratedWidget({ name: "Widget A" });
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+
+    for (let button of ["cancel", "accept"]) {
+      let menu = await openCardMenu(card());
+      let opened = BrowserTestUtils.promiseAlertDialogOpen(
+        null,
+        "chrome://browser/content/widgets/delete-widget-dialog.xhtml",
+        { isSubDialog: true }
+      );
+      await clickCardMenuItem(
+        menu,
+        cardMenuItem(menu, "widget-studio-card-menu-delete")
+      );
+      let dialogWin = await opened;
+      let dialogDoc = dialogWin.document;
+      Assert.deepEqual(
+        dialogDoc.l10n.getAttributes(dialogDoc.getElementById("infoTitle")),
+        {
+          id: "widget-studio-delete-confirm-title",
+          args: { name: "Widget A" },
+        },
+        "Title names the widget"
+      );
+      let dialog = dialogDoc.getElementById("deleteWidgetDialog");
+      ok(
+        dialog.getButton("accept").classList.contains("danger-button"),
+        "Delete is destructive"
+      );
+      ok(
+        dialog.getButton("cancel").hasAttribute("default"),
+        "Cancel is the default button"
+      );
+      let closed = BrowserTestUtils.waitForDialogClose(
+        document.getElementById("window-modal-dialog")
+      );
+      dialog.getButton(button).click();
+      await closed;
+      if (button == "cancel") {
+        await panel.updateComplete;
+        ok(card(), "Card kept on cancel");
+        ok(await GeneratedWidgetsProvider.getAddonByID(id), "Add-on kept");
+      }
+    }
+
+    await TestUtils.waitForCondition(() => !card(), "Card removed");
+    await TestUtils.waitForCondition(
+      async () => !(await GeneratedWidgetsProvider.getAddonByID(id)),
+      "Add-on removed"
+    );
+    await TestUtils.waitForCondition(
+      () =>
+        panel.shadowRoot.activeElement &&
+        panel.shadowRoot.activeElement == panel.composer,
+      "Composer focused"
+    );
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_delete_cancels_update() {
+    let { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
+      "moz-src:///toolkit/components/widgets/GeneratedWidgetsProvider.sys.mjs"
+    );
+    let { WidgetGenerator } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/widgets/WidgetGenerator.sys.mjs"
+    );
+    let generate = sinon
+      .stub(WidgetGenerator, "generate")
+      .callsFake(
+        ({ signal }) =>
+          new Promise((resolve, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason))
+          )
+      );
+    registerCleanupFunction(() => {
+      generate.restore();
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    setSignedIn(true);
+    let panel = await openWidgetsSidebar();
+    let id = await installGeneratedWidget({ name: "Recipe scaler" });
+    let otherId = await installGeneratedWidget({ name: "Timer" });
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+
+    let menu = await openCardMenu(card());
+    let opened = BrowserTestUtils.promiseAlertDialogOpen(
+      null,
+      "chrome://browser/content/widgets/delete-widget-dialog.xhtml",
+      { isSubDialog: true }
+    );
+    await clickCardMenuItem(
+      menu,
+      cardMenuItem(menu, "widget-studio-card-menu-delete")
+    );
+    let dialogWin = await opened;
+
+    let run = panel.widgets.create("Make a recipe scaler for four.", id);
+    await TestUtils.waitForCondition(
+      () => panel.widgets.widgetId == id,
+      "Update started"
+    );
+    await TestUtils.waitForCondition(() => !card(), "Updated card hidden");
+    let otherMenu = panel.querySelector(
+      `moz-widget[widget-id="${otherId}"] > panel-list[slot="menu"]`
+    );
+    ok(
+      !cardMenuItem(otherMenu, "widget-studio-card-menu-delete").disabled,
+      "Delete enabled while generating"
+    );
+    let closed = BrowserTestUtils.waitForDialogClose(
+      document.getElementById("window-modal-dialog")
+    );
+    dialogWin.document
+      .getElementById("deleteWidgetDialog")
+      .getButton("accept")
+      .click();
+    await closed;
+
+    is(await run, null, "Update canceled");
+    ok(!panel.widgets.failed, "No failure");
+    await TestUtils.waitForCondition(
+      async () => !(await GeneratedWidgetsProvider.getAddonByID(id)),
+      "Add-on removed"
+    );
+    await panel.updateComplete;
+    ok(!panel.placeholder, "No placeholder");
+    SidebarController.hide();
+  }
+);
+
+add_task(
+  { skip_if: () => !AppConstants.NIGHTLY_BUILD },
+  async function test_card_menu_edits_widget() {
+    registerCleanupFunction(() => {
+      Services.prefs.clearUserPref(ORDER_PREF);
+      Services.prefs.clearUserPref(NEWTAB_ORDER_PREF);
+    });
+    setSignedIn(false);
+    let panel = await openWidgetsSidebar();
+    let id = await installGeneratedWidget({ name: "Widget A" });
+    let card = () => panel.querySelector(`moz-widget[widget-id="${id}"]`);
+    await TestUtils.waitForCondition(() => card()?.frame, "Card drawn");
+    let menu = await openCardMenu(card());
+    ok(
+      !cardMenuItem(menu, "widget-studio-card-menu-edit"),
+      "No Edit when signed out"
+    );
+    let hidden = BrowserTestUtils.waitForEvent(menu, "hidden");
+    EventUtils.synthesizeKey("KEY_Escape", {}, window);
+    await hidden;
+
+    setSignedIn(true);
+    await TestUtils.waitForCondition(
+      () => panel.authentication.authenticated,
+      "Signed in"
+    );
+    menu = await openCardMenu(card());
+    await clickCardMenuItem(
+      menu,
+      cardMenuItem(menu, "widget-studio-card-menu-edit")
+    );
+    await TestUtils.waitForCondition(
+      () => panel.composer?.widget?.id == id,
+      "Composer edits the widget"
+    );
+    is(panel.composer.value, "Widget A", "Stored prompt");
+
+    SidebarController.hide();
+  }
+);

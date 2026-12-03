@@ -176,8 +176,6 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.ReaderViewBinding
 import org.mozilla.fenix.bindings.FindInPageBinding
 import org.mozilla.fenix.bindings.SummarizeToolbarCFRBinding
-import org.mozilla.fenix.biometricauthentication.AuthenticationStatus
-import org.mozilla.fenix.biometricauthentication.BiometricAuthenticationManager
 import org.mozilla.fenix.browser.applinks.AppLinksPromptFragment
 import org.mozilla.fenix.browser.applinks.BrowserFirstHosts
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
@@ -1771,6 +1769,7 @@ abstract class BaseBrowserFragment :
     private fun buildBrowserScreenStore() =
         fragmentStore(BrowserScreenState()) {
             BrowserScreenStore(
+                initialState = it,
                 middleware =
                     listOf(
                         BrowserScreenMiddleware(
@@ -1778,7 +1777,7 @@ abstract class BaseBrowserFragment :
                             crashReporter = requireContext().components.analytics.crashReporter,
                             fragmentManager = childFragmentManager,
                         )
-                    )
+                    ),
             )
         }
 
@@ -2196,10 +2195,6 @@ abstract class BaseBrowserFragment :
         }
         hideToolbar()
 
-        BiometricAuthenticationManager.biometricAuthenticationNeededInfo.shouldShowAuthenticationPrompt = true
-        BiometricAuthenticationManager.biometricAuthenticationNeededInfo.authenticationStatus =
-            AuthenticationStatus.NOT_AUTHENTICATED
-
         getSafeCurrentTab()?.id?.let {
             requireComponents.core.store.dispatch(
                 ContentAction.UpdateExpandedToolbarStateAction(
@@ -2403,7 +2398,9 @@ abstract class BaseBrowserFragment :
     }
 
     final override fun onPictureInPictureModeChanged(isInPipMode: Boolean) {
-        if (isInPipMode) MediaState.pictureInPicture.record(NoExtras())
+        if (isInPipMode) {
+            MediaState.pictureInPicture.record(MediaState.PictureInPictureExtra(source = "fullscreen"))
+        }
         pipFeature?.onPictureInPictureModeChanged(isInPipMode)
     }
 
@@ -2784,8 +2781,8 @@ abstract class BaseBrowserFragment :
     internal fun setAlwaysOpenInAppPreferences() {
         requireComponents.settings.openLinksInExternalApp =
             requireContext().getString(R.string.pref_key_open_links_in_apps_always)
-        requireComponents.settings.openLinksInYoutube =
-            requireContext().getString(R.string.pref_key_open_links_in_youtube_always)
+        requireComponents.settings.openLinksInVideoSharing =
+            requireContext().getString(R.string.pref_key_open_links_in_video_sharing_always)
     }
 
     private fun shouldLaunchAppLinkInApp(url: String): Boolean =

@@ -110,6 +110,16 @@ Check the directory, and add each module that fails to `exclude`:
 ./mach ts check path/to/dir
 ```
 
+`./mach ts summary path/to/dir` counts the errors per file, per error code,
+per unresolved name and per type that lacks a property instead of listing them.
+To compare two states of the directory, save the first run with `--save FILE`,
+then list the errors the second run added or removed with `--diff FILE`.
+
+When many errors are TS2339 or TS2551 on one type, `--members TYPE` lists the
+properties TypeScript can't find on that type, with a count for each. This
+shows what a declaration for the type, such as an interface for a custom
+element, needs to include.
+
 ## Landing the Project
 
 The project should only be landed when the linter passes. It is acceptable to
@@ -147,7 +157,9 @@ it reports no errors for code that uses an `any` value. Three things cause this:
 
 - With `noImplicitAny` off, a parameter without a JSDoc type is silently `any`.
   Documenting a module raises its error count, because each written type gives
-  TypeScript something to check.
+  TypeScript something to check. `./mach ts coverage path/to/dir` counts, for
+  each module directly in the directory, the parameters TypeScript can type,
+  and `--list` names each function with an untyped one.
 - `ChromeUtils.defineESModuleGetters(lazy, …)` makes every property of `lazy`
   `any`. `XPCOMUtils.declareLazy` gives each one the type of its module (see
   [Best Practices](bestPractices.md#xpcomutilsdeclarelazy--definelazy)).

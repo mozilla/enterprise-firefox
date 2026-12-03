@@ -49,6 +49,8 @@ prefs = ["browser.urlbar.suggest.engines=false"]
 
 ["test_UrlbarShared_isOriginUrl.js"]
 
+["test_UrlbarShared_regexps.js"]
+
 ["test_UrlbarShared_stripUnsafeProtocolOnPaste.js"]
 
 ["test_UrlbarShared_unEscapeURIForUI.js"]
@@ -178,6 +180,7 @@ prefs = [
 
 ["test_protocol_swap.js"]
 skip-if = [
+  "os == 'linux' && os_version == '22.04' && arch == 'x86_64' && display == 'wayland'", # Bug 1968543
   "os == 'linux' && os_version == '24.04' && arch == 'x86_64' && display == 'x11'", # Bug 1968543
 ]
 
@@ -185,6 +188,7 @@ skip-if = [
 
 ["test_providerHeuristicFallback.js"]
 skip-if = [
+  "os == 'linux' && os_version == '22.04' && arch == 'x86_64' && display == 'wayland'", # Bug 1968543
   "os == 'linux' && os_version == '24.04' && arch == 'x86_64' && display == 'x11'", # Bug 1968543
 ]
 
@@ -200,6 +204,8 @@ requesttimeoutfactor = 2  # Slow on Linux and Windows
 ["test_providerPlaces.js"]
 
 ["test_providerPlaces_duplicate_entries.js"]
+
+["test_providerPlaces_noConnection.js"]
 
 ["test_providerPlaces_nonEnglish.js"]
 
@@ -248,6 +254,7 @@ skip-if = [
 
 ["test_search_suggestions.js"]
 skip-if = [
+  "os == 'linux' && os_version == '22.04' && arch == 'x86_64' && display == 'wayland'", # Bug 1968543
   "os == 'linux' && os_version == '24.04' && arch == 'x86_64' && display == 'x11'", # Bug 1968543
 ]
 

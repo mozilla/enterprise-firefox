@@ -384,7 +384,13 @@ tasks:
                                 headRev: '${push.revision}'
                       - $switch:
                             'tasks_for == "github-push"':
-                                ownerEmail: '${event.pusher.email}'
+                                # GitHub apps such as Lando push without an email, use
+                                # the committer's then. Chain of trust rebuilds the event
+                                # with only `pusher.email`, set to the resulting owner.
+                                ownerEmail:
+                                    $if: 'event.pusher.email'
+                                    then: '${event.pusher.email}'
+                                    else: '${event.head_commit.committer.email}'
                                 baseRepoUrl: '${event.repository.html_url}'
                                 repoUrl: '${event.repository.html_url}'
                                 project: '${event.repository.name}'
@@ -581,7 +587,7 @@ tasks:
                                                     ACTION_INPUT: {$json: {$eval: 'input'}}
                                                     ACTION_CALLBACK: '${action.cb_name}'
                                   cache:
-                                      "${trustDomain}-level-${level}-${project}-checkouts-git-shallow-v1": /builds/worker/checkouts
+                                      "${trustDomain}-level-${level}-checkouts-git-shallow-v1": /builds/worker/checkouts
 
                                   features:
                                       taskclusterProxy: true
@@ -760,7 +766,7 @@ tasks:
                               'baseRef == "enterprise-beta" || baseRef == "refs/heads/enterprise-beta"': "refs/heads/beta"
                               'baseRef == "enterprise-release" || baseRef == "refs/heads/enterprise-release"': "refs/heads/release"
                               $default: "master"
-                  commBaseRev: 68d3f77640c062737e16777bbddbcc3c25a12704
+                  commBaseRev: 7870c39acf89b552587ed7365b55359311d027d2
                   commHeadRepoUrl: https://github.com/thunderbird/thunderbird-desktop
                   commHeadRef:
                       $if: 'project == "enterprise-firefox-try"'
@@ -771,7 +777,7 @@ tasks:
                               'baseRef == "enterprise-beta" || baseRef == "refs/heads/enterprise-beta"': "refs/heads/beta"
                               'baseRef == "enterprise-release" || baseRef == "refs/heads/enterprise-release"': "refs/heads/release"
                               $default: "master"
-                  commHeadRev: 68d3f77640c062737e16777bbddbcc3c25a12704
+                  commHeadRev: 7870c39acf89b552587ed7365b55359311d027d2
                   shortRef:
                       $if: 'ref[:11] == "refs/heads/"'
                       then: {$eval: 'ref[11:]'}

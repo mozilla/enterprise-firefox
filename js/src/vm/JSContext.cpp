@@ -880,7 +880,7 @@ void InternalJobQueue::runJobs(JSContext* cx) {
 
       cx->runtime()->offThreadPromiseState.ref().internalDrain(cx);
 
-      job = JS::DequeueNextMicroTask(cx);
+      JS::DequeueNextMicroTask(cx, &job);
       MOZ_ASSERT(job->isJS());
 
       // If the next job is the last job in the job queue, allow
@@ -991,42 +991,42 @@ void js::MicroTaskQueueElement::trace(JSTracer* trc) {
   microTask_.trace(trc, "microtask-queue-entry");
 }
 
-mozilla::Maybe<JS::MicroTask> js::MicroTaskQueueSet::popDebugFront() {
-  JS_LOG(mtq, Info, "JS Drain Queue: popDebugFront");
-  if (!debugMicroTaskQueue.empty()) {
-    auto p = mozilla::Some(debugMicroTaskQueue.front().toMicroTask());
-    debugMicroTaskQueue.popFront();
-    return p;
+static void PopFrontInto(js::MicroTaskQueue& queue,
+                         JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  out.get().reset();
+  if (!queue.empty()) {
+    // Copy front, then pop.
+    out.get().emplace(queue.front().toMicroTask());
+    queue.popFront();
   }
-  return mozilla::Nothing();
 }
 
-mozilla::Maybe<JS::MicroTask> js::MicroTaskQueueSet::popFront() {
+void js::MicroTaskQueueSet::popFront(
+    JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
   JS_LOG(mtq, Info, "JS Drain Queue");
-  if (!debugMicroTaskQueue.empty()) {
-    auto p = mozilla::Some(debugMicroTaskQueue.front().toMicroTask());
-    debugMicroTaskQueue.popFront();
-    return p;
-  }
-  if (!microTaskQueue.empty()) {
-    auto p = mozilla::Some(microTaskQueue.front().toMicroTask());
-    microTaskQueue.popFront();
-    return p;
-  }
-
-  return mozilla::Nothing();
+  PopFrontInto(nextQueue(), out);
 }
 
-mozilla::Maybe<JS::MicroTask> js::MicroTaskQueueSet::peekFront() {
-  JS_LOG(mtq, Info, "JS Peek Queue");
-  if (!debugMicroTaskQueue.empty()) {
-    return mozilla::Some(debugMicroTaskQueue.front().toMicroTask());
-  }
-  if (!microTaskQueue.empty()) {
-    return mozilla::Some(microTaskQueue.front().toMicroTask());
-  }
+void js::MicroTaskQueueSet::popDebugFront(
+    JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  JS_LOG(mtq, Info, "JS Drain Queue: popDebugFront");
+  PopFrontInto(debugMicroTaskQueue, out);
+}
 
-  return mozilla::Nothing();
+void js::MicroTaskQueueSet::popRegularFront(
+    JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  JS_LOG(mtq, Info, "JS Drain Queue: popRegularFront");
+  PopFrontInto(microTaskQueue, out);
+}
+
+void js::MicroTaskQueueSet::peekFront(
+    JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  JS_LOG(mtq, Info, "JS Peek Queue");
+  out.get().reset();
+  MicroTaskQueue& queue = nextQueue();
+  if (!queue.empty()) {
+    out.get().emplace(queue.front().toMicroTask());
+  }
 }
 
 bool js::MicroTaskQueueSet::enqueueRegularMicroTask(
@@ -1072,19 +1072,24 @@ JS_PUBLIC_API bool JS::PrependMicroTask(JSContext* cx,
   return cx->microTaskQueues->prependRegularMicroTask(cx, entry);
 }
 
-JS_PUBLIC_API mozilla::Maybe<JS::MicroTask> JS::DequeueNextMicroTask(
-    JSContext* cx) {
-  return cx->microTaskQueues->popFront();
+JS_PUBLIC_API void JS::DequeueNextMicroTask(
+    JSContext* cx, JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  cx->microTaskQueues->popFront(out);
 }
 
-JS_PUBLIC_API mozilla::Maybe<JS::MicroTask> JS::DequeueNextDebuggerMicroTask(
-    JSContext* cx) {
-  return cx->microTaskQueues->popDebugFront();
+JS_PUBLIC_API void JS::DequeueNextDebuggerMicroTask(
+    JSContext* cx, JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  cx->microTaskQueues->popDebugFront(out);
 }
 
-JS_PUBLIC_API mozilla::Maybe<JS::MicroTask> JS::PeekNextMicroTask(
-    JSContext* cx) {
-  return cx->microTaskQueues->peekFront();
+JS_PUBLIC_API void JS::DequeueNextRegularMicroTask(
+    JSContext* cx, JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  cx->microTaskQueues->popRegularFront(out);
+}
+
+JS_PUBLIC_API void JS::PeekNextMicroTask(
+    JSContext* cx, JS::MutableHandle<mozilla::Maybe<JS::MicroTask>> out) {
+  cx->microTaskQueues->peekFront(out);
 }
 
 JS_PUBLIC_API bool JS::HasAnyMicroTasks(JSContext* cx) {
@@ -1133,17 +1138,6 @@ JS_PUBLIC_API bool JS::HasRegularMicroTasks(JSContext* cx) {
   return !cx->microTaskQueues->microTaskQueue.empty();
 }
 
-JS_PUBLIC_API mozilla::Maybe<JS::MicroTask> JS::DequeueNextRegularMicroTask(
-    JSContext* cx) {
-  auto& queue = cx->microTaskQueues->microTaskQueue;
-  if (!queue.empty()) {
-    auto p = mozilla::Some(queue.front().toMicroTask());
-    queue.popFront();
-    return p;
-  }
-  return mozilla::Nothing();
-}
-
 mozilla::GenericErrorResult<OOM> JSContext::alreadyReportedOOM() {
   MOZ_ASSERT(isThrowingOutOfMemory());
   return mozilla::Err(JS::OOM());
@@ -1158,6 +1152,7 @@ JSContext::JSContext(JSRuntime* runtime, const JS::ContextOptions& options)
       runtime_(runtime),
       options_(this, options),
       measuringExecutionTimeEnabled_(this, false),
+      zoneNeedsMarkingBarrier_(this, 0),
       jitActivation(this, nullptr),
       isolate(this, nullptr),
       activation_(this, nullptr),
@@ -1514,6 +1509,12 @@ size_t JSContext::sizeOfIncludingThis(
 #ifdef DEBUG
 bool JSContext::inAtomsZone() const { return zone_->isAtomsZone(); }
 #endif
+
+void JSContext::zoneNeedsMarkingBarrierChanged(JS::Zone* zone) {
+  if (zone == zone_) {
+    zoneNeedsMarkingBarrier_ = zone->needsMarkingBarrierRaw();
+  }
+}
 
 void JSContext::trace(JSTracer* trc) {
   cycleDetectorVector().trace(trc);

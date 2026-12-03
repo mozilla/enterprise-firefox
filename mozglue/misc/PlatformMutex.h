@@ -11,7 +11,7 @@
 
 #include "mozilla/Types.h"
 
-#if defined(XP_WIN)
+#if defined(XP_WIN) || defined(XP_LINUX)
 #  include "mozilla/Futex.h"
 #elif !defined(__wasi__)
 #  include <pthread.h>
@@ -25,12 +25,13 @@ class ConditionVariableImpl;
 
 class MutexImpl {
  public:
-#if defined(XP_WIN)
+#if (defined(XP_WIN) || defined(XP_LINUX)) && !defined(MOZ_TSAN)
   constexpr MutexImpl() = default;
+  ~MutexImpl() = default;
 #else
   explicit MFBT_API MutexImpl();
-#endif
   MFBT_API ~MutexImpl();
+#endif
 
   MutexImpl(const MutexImpl&) = delete;
   void operator=(const MutexImpl&) = delete;
@@ -53,7 +54,7 @@ class MutexImpl {
   void mutexLock();
   bool mutexTryLock();
 
-#if defined(XP_WIN)
+#if defined(XP_WIN) || defined(XP_LINUX)
   SmallFutex mFutex;
   static_assert(std::atomic<uint8_t>::is_always_lock_free);
   static_assert(sizeof(std::atomic<uint8_t>) == sizeof(uint8_t));

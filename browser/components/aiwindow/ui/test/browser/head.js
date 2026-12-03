@@ -37,6 +37,7 @@ ChromeUtils.defineESModuleGetters(this, {
   SmartbarMentionsPanelSearch:
     "moz-src:///browser/components/urlbar/SmartbarMentionsPanelSearch.sys.mjs",
   PlacesTestUtils: "resource://testing-common/PlacesTestUtils.sys.mjs",
+  promptRecordVersion: "resource://testing-common/AIWindowTestUtils.sys.mjs",
   Region: "resource://gre/modules/Region.sys.mjs",
   SearchTestUtils: "resource://testing-common/SearchTestUtils.sys.mjs",
   SessionStore:
@@ -65,11 +66,7 @@ const { JourneyStore } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/memories/journeys/JourneyStore.sys.mjs"
 );
 
-const {
-  ResumeActivity,
-  _clearDismissedResumeMemoriesForTesting,
-  _resetResumeSectionHiddenForTesting,
-} = ChromeUtils.importESModule(
+const { ResumeActivity } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/ui/modules/ResumeActivity.sys.mjs"
 );
 
@@ -97,53 +94,30 @@ function waitForSmartbarAction(browser, expectedAction) {
   return AIWindowTestUtils.waitForSmartbarAction(browser, expectedAction);
 }
 
-function startMockOpenAI(options) {
-  return AIWindowTestUtils.startMockOpenAI(options);
-}
-
-function stopMockOpenAI(server) {
-  return AIWindowTestUtils.stopMockOpenAI(server);
-}
-
-function withServer(serverOptions, task) {
-  return AIWindowTestUtils.withServer(serverOptions, task);
-}
-
 let gIntentEngineStub;
 
 // Minimal RS records returned by the global getRemoteClient stub.
-// Version numbers must match FEATURE_MAJOR_VERSIONS in models/Utils.sys.mjs.
 const MOCK_RS_RECORDS = [
-  ["chat", 12],
-  ["title-generation", 2],
-  ["tab-group-naming", 2],
-  ["conversation-starters-sidebar-system", 1],
-  ["conversation-suggestions-sidebar-starter", 3],
-  ["conversation-suggestions-followup", 1],
-  ["conversation-suggestions-assistant-limitations", 1],
-  ["conversation-suggestions-memories", 1],
-  ["memories-initial-generation-system", 2],
-  ["memories-initial-generation-user", 2],
-  ["memories-sensitivity-filter-system", 1],
-  ["memories-sensitivity-filter-user", 1],
-  ["memories-quality-filter-system", 1],
-  ["memories-quality-filter-user", 1],
-  ["memories-message-classification-system", 1],
-  ["memories-message-classification-user", 1],
-  ["search-answer-generation", 1],
+  "title-generation",
+  "conversation-starters-sidebar-system",
+  "conversation-suggestions-sidebar-starter",
+  "conversation-suggestions-followup",
+  "conversation-suggestions-assistant-limitations",
+  "conversation-suggestions-memories",
+  "memories-message-classification-system",
+  "memories-message-classification-user",
+  "search-answer-generation",
 ]
-  .map(([feature, major]) => ({
+  .map(feature => ({
     feature,
-    // chat uses "generic" as the fallback model name (see selectMainConfig);
-    // all other features use "test-model" with is_default: true.
-    model: feature === "chat" ? "generic" : "test-model",
+    model: "test-model",
     service_type: "ai",
     parameters: {},
     prompts:
       feature === "conversation-suggestions-sidebar-starter"
         ? "Generate {n} prompts for {current_tab}.\nOpen tabs: {open_tabs}"
         : "Test system prompt.",
-    version: `v${major}.0`,
+    version: promptRecordVersion(feature),
     is_default: true,
   }))
   // Chat resolves model+params from v2 kind:"params" records (one generic
@@ -158,7 +132,7 @@ const MOCK_RS_RECORDS = [
       purpose: "chat",
       parameters: {},
       prompts: "Test system prompt.",
-      version: "v12.0",
+      version: promptRecordVersion("chat"),
       is_default: true,
     },
     {
@@ -176,7 +150,7 @@ const MOCK_RS_RECORDS = [
       service_type: "ai",
       purpose: "chat",
       parameters: {},
-      version: "v12.0",
+      version: promptRecordVersion("chat"),
     },
     {
       kind: "params",
@@ -194,7 +168,7 @@ const MOCK_RS_RECORDS = [
       purpose: "chat",
       parameters: {},
       prompts: "Test system prompt.",
-      version: "v12.0",
+      version: promptRecordVersion("chat"),
     },
     {
       kind: "params",
@@ -211,7 +185,7 @@ const MOCK_RS_RECORDS = [
       service_type: "ai",
       purpose: "chat",
       parameters: {},
-      version: "v12.0",
+      version: promptRecordVersion("chat"),
     },
     // The relevant-memories module is loaded for the chat model, so it resolves
     // via the "generic" fallback rather than is_default like the v1 records.
@@ -223,7 +197,7 @@ const MOCK_RS_RECORDS = [
       parameters: {},
       is_default: true,
       modules: [{ name: "relevant-memories", version: "1.0" }],
-      version: "v1.0",
+      version: promptRecordVersion("memories-context"),
     },
     {
       kind: "module",
@@ -249,7 +223,7 @@ const MOCK_RS_RECORDS = [
         { name: "system-instructions", version: "v2.0" },
         { name: "user-data", version: "v2.0" },
       ],
-      version: "v2.0",
+      version: promptRecordVersion("tab-group-naming"),
       is_default: true,
     },
     {
@@ -282,7 +256,7 @@ const MOCK_RS_RECORDS = [
         { name: "system-instructions", version: "v1.0" },
         { name: "user-data", version: "v1.0" },
       ],
-      version: "v1.0",
+      version: promptRecordVersion("agent-monitor-setup"),
       is_default: true,
     },
     {
@@ -329,14 +303,10 @@ const MOCK_RS_RECORDS = [
 
 // Auto's chat record, routing to an existing model choice like the real one.
 const MOCK_AUTO_RS_RECORD = (() => {
-  const {
-    AUTO_MODEL_CHOICE_ID,
-    FALLBACK_MODELS,
-    FEATURE_MAJOR_VERSIONS,
-    MODEL_FEATURES,
-  } = ChromeUtils.importESModule(
-    "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
-  );
+  const { AUTO_MODEL_CHOICE_ID, FALLBACK_MODELS, MODEL_FEATURES } =
+    ChromeUtils.importESModule(
+      "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
+    );
   return {
     kind: "params",
     feature: MODEL_FEATURES.CHAT,
@@ -347,7 +317,7 @@ const MOCK_AUTO_RS_RECORD = (() => {
     service_type: "ai",
     purpose: "chat",
     parameters: {},
-    version: `v${FEATURE_MAJOR_VERSIONS[MODEL_FEATURES.CHAT]}.0`,
+    version: promptRecordVersion(MODEL_FEATURES.CHAT),
   };
 })();
 
@@ -401,15 +371,26 @@ async function withModelChoiceWindow(
     if (win) {
       await BrowserTestUtils.closeWindow(win);
     }
-    await engineManager.rejectAllRequests();
-    engineManager.cleanupMocks();
+    await engineManager.cleanupMocks();
     _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });
     _clearModelsDataCacheForTesting();
     await SpecialPowers.popPrefEnv();
   }
 }
 
+// Cleanup functions run in the order they were registered, so registering this
+// first closes the shared windows before the test search engine is removed:
+// a window left open would query the restored default engine.
+const gSharedWindows = new Set();
+
 add_setup(async function () {
+  registerCleanupFunction(async () => {
+    for (const win of gSharedWindows) {
+      await BrowserTestUtils.closeWindow(win);
+    }
+    gSharedWindows.clear();
+  });
+
   if (parseInt(Services.env.get("MOZ_CHAOSMODE"), 16)) {
     // When running chaos mode in --verify test runs, the amount of time
     // that we spend on animations dramatically increases the time that
@@ -421,7 +402,6 @@ add_setup(async function () {
 
   await SpecialPowers.pushPrefEnv({
     set: [
-      ["browser.smartwindow.endpoint", "http://localhost:0/v1"],
       ["browser.smartwindow.enabled", true],
       ["browser.smartwindow.firstrun.hasCompleted", true],
       ["browser.smartwindow.chat.interactionCount", 0],
@@ -451,10 +431,12 @@ add_setup(async function () {
       ];
     },
   };
-  gIntentEngineStub = sinon
+  // A sandbox of its own keeps a test's sinon.restore() from removing it.
+  const headSandbox = sinon.createSandbox();
+  gIntentEngineStub = headSandbox
     .stub(IntentClassifier, "_createEngine")
     .resolves(fakeIntentEngine);
-  registerCleanupFunction(() => gIntentEngineStub.restore());
+  registerCleanupFunction(() => headSandbox.restore());
 
   // Stub the RS client so PromptLoader.buildConversation never hits real Remote Settings.
   _setRemoteClientForTesting({ get: async () => MOCK_RS_RECORDS });
@@ -466,6 +448,7 @@ add_setup(async function () {
   registerCleanupFunction(() => {
     _setLoadPromptForTesting(null);
   });
+  registerCleanupFunction(clearSmartWindowUsagePrefs);
 });
 
 /**
@@ -554,6 +537,72 @@ async function openAIWindowSidebar(win, url = "about:blank") {
 }
 
 /**
+ * Clears the prefs a Smart Window writes while it is in use, so they do not
+ * outlive the test file that opened it.
+ */
+function clearSmartWindowUsagePrefs() {
+  Services.prefs.clearUserPref("browser.smartwindow.lastSmartWindowUsageTime");
+  Services.prefs.clearUserPref("browser.smartwindow.lastLLMTelemetryRunTime");
+  Services.prefs.clearUserPref("places.semanticHistory.initialized");
+}
+
+/**
+ * Opens the Smart Window that a file's tests share, closed after them.
+ *
+ * @returns {Promise<ChromeWindow>}
+ */
+async function openSharedAIWindow() {
+  const win = await openAIWindow();
+  gSharedWindows.add(win);
+  return win;
+}
+
+/**
+ * Runs `task` with model requests mocked, then rejects the requests it left
+ * pending. For setup that tests' own MockEngineManagers don't cover, such as
+ * opening the window they share.
+ *
+ * @template T
+ * @param {(mockEngine: MockEngineManager) => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+async function withMockedEngines(task) {
+  const { MockEngineManager } = ChromeUtils.importESModule(
+    "resource://testing-common/AIWindowTestUtils.sys.mjs"
+  );
+  const mockEngine = new MockEngineManager();
+  try {
+    return await task(mockEngine);
+  } finally {
+    await mockEngine.cleanupMocks();
+  }
+}
+
+/**
+ * Replaces every tab in the window with a fresh Smart Window full page, so a
+ * test starts on a new page and the window only holds the tabs it opens. The
+ * replaced tabs skip session history, which the smartbar also offers. Needs
+ * browser.newtab.preload=false: the new tab can otherwise take the preloaded
+ * page and never finish loading.
+ *
+ * @param {ChromeWindow} win
+ * @returns {Promise<Element>} The page's ai-window element.
+ */
+async function openOnlyAIWindowTab(win) {
+  const tab = await BrowserTestUtils.openNewForegroundTab(
+    win.gBrowser,
+    AIWINDOW_URL
+  );
+  for (const other of win.gBrowser.tabs.filter(t => t != tab)) {
+    BrowserTestUtils.removeTab(other, { skipSessionStore: true });
+  }
+  return TestUtils.waitForCondition(
+    () => tab.linkedBrowser.contentDocument?.querySelector("ai-window"),
+    "Wait for ai-window element"
+  );
+}
+
+/**
  * NOTE: If using to navigate to https://example.com/ make sure
  * to use a trailing slash in the URL or this function will hang.
  *
@@ -580,6 +629,46 @@ async function getPromptButtons(browser) {
   return promptsEl.shadowRoot.querySelectorAll(".sw-prompt-button");
 }
 
+/**
+ * Waits for the ai-window's resume cards to load.
+ *
+ * @param {Browser} browser
+ * @returns {Promise<Element>} The ai-window element
+ */
+async function waitForResumeCards(browser) {
+  const aiWindow = await TestUtils.waitForCondition(
+    () => browser.contentDocument?.querySelector("ai-window"),
+    "Wait for ai-window element"
+  );
+  await TestUtils.waitForCondition(
+    () => aiWindow.resumeCards.length,
+    "Wait for resume cards to load"
+  );
+  return aiWindow;
+}
+
+/**
+ * @param {Element} aiWindow
+ * @returns {Array<Element>} The rendered smartwindow-resume-card elements
+ */
+function getResumeCardElements(aiWindow) {
+  const section = aiWindow.shadowRoot.querySelector(
+    "smartwindow-resume-section"
+  );
+  return Array.from(
+    section?.shadowRoot.querySelectorAll("smartwindow-resume-card") ?? []
+  );
+}
+
+/**
+ * Clicks a resume card's body, which resumes the card.
+ *
+ * @param {Element} card - The smartwindow-resume-card element
+ */
+function clickResumeCard(card) {
+  card.shadowRoot.querySelector(".resume-card-title").click();
+}
+
 async function getDismissButton(browser) {
   const aiWindow = await TestUtils.waitForCondition(
     () => browser.contentDocument?.querySelector("ai-window"),
@@ -601,6 +690,16 @@ async function getConversationId(browser) {
     "Wait for ai-window element"
   );
   return aiWindow.conversationId.toString();
+}
+
+/**
+ * Session state such as dismissals is keyed by memory id, so ids that differ
+ * on every call keep it from carrying over to the next test or test-verify run.
+ *
+ * @returns {string}
+ */
+function memoryIdSuffix() {
+  return Services.uuid.generateUUID().toString().slice(1, 9);
 }
 
 /**
@@ -637,8 +736,6 @@ async function _stubResumeActivityGenerationCore(
     await JourneyStore.addOrUpdateJourney(journey);
   }
   const suggestSpy = sb.spy(JourneyManager, "suggestJourneysToResume");
-  // Prevent dismissals from leaking between tests.
-  _clearDismissedResumeMemoriesForTesting();
   JourneyManager._setGetConversationsByIdForTesting(async () => []);
   JourneyManager._setLoadPromptForTesting(async () => ({
     prompt: "Test prompt",
@@ -647,6 +744,9 @@ async function _stubResumeActivityGenerationCore(
 
   const originalAvailableLocales = Services.locale.availableLocales;
   const originalRequestedLocales = Services.locale.requestedLocales;
+  const hadRequestedPref = Services.prefs.prefHasUserValue(
+    "intl.locale.requested"
+  );
   Services.locale.availableLocales = ["en-US"];
   Services.locale.requestedLocales = ["en-US"];
 
@@ -657,12 +757,15 @@ async function _stubResumeActivityGenerationCore(
       JourneyManager._setGetConversationsByIdForTesting(null);
       JourneyManager._setLoadPromptForTesting(null);
       await JourneyStore.clear();
-      _clearDismissedResumeMemoriesForTesting();
       for (const { url } of urls) {
         await PlacesUtils.history.remove(url);
       }
       Services.locale.availableLocales = originalAvailableLocales;
       Services.locale.requestedLocales = originalRequestedLocales;
+      // Setting requestedLocales leaves a user value even when restoring one.
+      if (!hadRequestedPref) {
+        Services.prefs.clearUserPref("intl.locale.requested");
+      }
     },
   };
 }
@@ -675,13 +778,14 @@ async function _stubResumeActivityGenerationCore(
  * @param {?string} [options.token]
  */
 async function stubResumeActivityGeneration(sb, { token } = {}) {
+  const suffix = memoryIdSuffix();
   const urls = [1, 2, 3, 4, 5].map(id => ({
     url: `https://example.com/${id}`,
     title: `Example ${id}`,
   }));
   const memories = [
     {
-      id: "memory-1",
+      id: `memory-1-${suffix}`,
       memory_summary: "Research project",
       sensitivity_category: MEMORY_SENSITIVITY_CATEGORY_NOT_SENSITIVE,
       lifetime_accessed_count: 0,
@@ -693,7 +797,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
       },
     },
     {
-      id: "memory-2",
+      id: `memory-2-${suffix}`,
       memory_summary: "Trip planning",
       sensitivity_category: MEMORY_SENSITIVITY_CATEGORY_NOT_SENSITIVE,
       lifetime_accessed_count: 0,
@@ -705,7 +809,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
   ];
   const journeys = [
     {
-      memoryId: "memory-1",
+      memoryId: `memory-1-${suffix}`,
       headline: "Pick up your research",
       status: "Continue reading",
     },
@@ -725,6 +829,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
  * @param {number} memoryCount
  */
 async function stubResumeActivityGenerationPool(sb, memoryCount) {
+  const suffix = memoryIdSuffix();
   const urls = Array.from({ length: memoryCount }, (_, i) => ({
     url: `https://example.com/pool-${i}`,
     title: `Example ${i}`,
@@ -732,7 +837,7 @@ async function stubResumeActivityGenerationPool(sb, memoryCount) {
   // Memory `i` is `i` days old with `i` component summaries, so suggestions
   // keep pool order and each card's telemetry is predictable.
   const memories = urls.map((page, i) => ({
-    id: `pool-memory-${i}`,
+    id: `pool-memory-${i}-${suffix}`,
     memory_summary: `Research topic ${i}`,
     strength: i * 4.25,
     created_at: Date.now() - i * 24 * 60 * 60 * 1000,
@@ -754,15 +859,16 @@ async function stubResumeActivityGenerationPool(sb, memoryCount) {
 }
 
 /**
- * Shared setup/teardown for tests that click a resume pill: enables the
- * memories prefs, stores a journey so a real pill renders,
- * opens the AI Window, and hands the caller its buttons to click. `run`
+ * Shared setup/teardown for tests that click a resume card: enables the
+ * memories prefs, stores a journey so a real card renders,
+ * opens the AI Window, and hands the caller its first card. `run`
  * supplies whatever additional stubs it needs (engine build, fetchWithHistory,
  * etc.) via its own sandbox before calling this.
  *
  * @param {object} sb - Sinon sandbox, owned and restored by the caller
  * @param {Function} run - Async callback invoked with
- *   {win, browser, aiWindow, buttons}
+ *   {win, browser, aiWindow, resumeCard, since}, where `since` is a
+ *   Date.now() value taken before the stub ran
  * @param {object} [options]
  * @param {?string} [options.token] - Token for mock-server-backed
  *   chat completion.
@@ -774,6 +880,7 @@ async function testResumeActivityClick(sb, run, { token } = {}) {
       ["browser.smartwindow.memories.generateFromHistory", true],
     ],
   });
+  const since = Date.now();
   const resumeActivityStubs = await stubResumeActivityGeneration(sb, {
     token,
   });
@@ -782,11 +889,12 @@ async function testResumeActivityClick(sb, run, { token } = {}) {
     win = await openAIWindow();
     const browser = win.gBrowser.selectedBrowser;
     const aiWindow = browser.contentDocument.querySelector("ai-window");
-    const buttons = await TestUtils.waitForCondition(async () => {
-      const found = await getPromptButtons(browser);
-      return found.length ? found : false;
-    }, "Wait for prompt buttons to replace loading skeletons");
-    await run({ win, browser, aiWindow, buttons });
+    await waitForResumeCards(browser);
+    const resumeCard = await TestUtils.waitForCondition(
+      () => getResumeCardElements(aiWindow)[0],
+      "Wait for a resume card to render"
+    );
+    await run({ win, browser, aiWindow, resumeCard, since });
   } finally {
     if (win) {
       await BrowserTestUtils.closeWindow(win);
@@ -794,129 +902,6 @@ async function testResumeActivityClick(sb, run, { token } = {}) {
     await resumeActivityStubs.cleanup();
     await SpecialPowers.popPrefEnv();
   }
-}
-
-/**
- * @typedef {object} EngineRunResponse
- * @property {string} [finalOutput] - The text content returned by the mock
- *   engine's run() method. Used by non-chat features like title generation.
- */
-
-/**
- * @typedef {object} StubEngineNetworkBoundariesConfig
- * @property {Set<string>} [passthroughFeatures] - Feature names that use the
- *   real openAIEngine.build (going through RemoteSettings, ML engine creation,
- *   and the mock HTTP server). All other features get a mock engine that
- *   resolves immediately. Defaults to new Set(["chat"]).
- * @property {string} [token] - Value that the stubbed
- *   getToken resolves with. Defaults to "mock-fxa-token".
- * @property {EngineRunResponse} [engineRunResponse] - What the mock engine's
- *   run() resolves with for non-passthrough features. Defaults to
- *   { finalOutput: "Mock" }.
- * @property {MockOpenAIServerOptions|null} [serverOptions] - Options passed
- *   to startMockOpenAI. When non-null, a mock server is started and the
- *   endpoint pref is pushed so passthrough features route to it. Defaults to
- *   {} which starts a server with startMockOpenAI defaults (single-chunk
- *   "Hello from mock." stream). Pass null to skip starting a server.
- */
-
-/**
- * @typedef {object} StubEngineNetworkBoundariesResult
- * @property {Function} restore - Async cleanup function that restores all
- *   stubs, pops the endpoint pref, and stops the mock server.
- * @property {number|null} port - The mock server's port number, or null when
- *   no server was started.
- * @property {Array<object>} capturedRequests - Array that collects every
- *   parsed request body sent to the mock server. Empty when no server was
- *   started. Mutate .length = 0 to clear between phases of a test.
- */
-
-/**
- * Stubs openAIEngine.build and AuthProvider.getToken so that
- * background async operations (title generation, conversation starters, etc.)
- * resolve immediately instead of going through RemoteSettings / ML engine
- * creation / FxA token fetching. Without this, fire-and-forget calls like
- * #addConversationTitle() can leave suspended async chains that prevent
- * window GC, causing leaked-window failures under --verify.
- *
- * Features listed in passthroughFeatures still use the real build path
- * (e.g. "chat" needs to hit the mock HTTP server).
- *
- * By default starts a mock OpenAI HTTP server and pushes the endpoint pref
- * so passthrough features route to it. Pass serverOptions: null to skip.
- *
- * Call the returned async restore function to clean up stubs, pop prefs, and
- * stop the server.
- *
- * @deprecated Please use MockEngineManager in AIWindowTestUtils.sys.mjs.
- *   TODO (Bug 2045844): Remove and replace existing usages across test files.
- * @param {StubEngineNetworkBoundariesConfig} [config]
- * @returns {Promise<StubEngineNetworkBoundariesResult>}
- */
-async function stubEngineNetworkBoundaries({
-  passthroughFeatures = new Set(["chat"]),
-  token = "mock-fxa-token",
-  engineRunResponse = { finalOutput: "Mock" },
-  serverOptions = {},
-} = {}) {
-  // Save the original build before stubbing so passthrough features (e.g.
-  // "chat") can still create a real engine that routes requests to the mock
-  // HTTP server via RemoteSettings + EngineProcess.
-  const originalBuild = openAIEngine.build.bind(openAIEngine);
-  const buildStub = sinon
-    .stub(openAIEngine, "build")
-    .callsFake(async (featureOrConfig, ...rest) => {
-      const feature =
-        typeof featureOrConfig === "object" && featureOrConfig !== null
-          ? featureOrConfig.feature
-          : featureOrConfig;
-      if (passthroughFeatures.has(feature)) {
-        return originalBuild(featureOrConfig, ...rest);
-      }
-      // Non-passthrough features get a mock engine whose methods resolve
-      // synchronously, preventing dangling async chains.
-      return {
-        feature,
-        model:
-          typeof featureOrConfig === "object"
-            ? featureOrConfig.model
-            : "test-model",
-        async run() {
-          return engineRunResponse;
-        },
-        runWithGenerator() {},
-      };
-    });
-
-  const tokenStub = sinon.stub(AuthProvider, "getToken").resolves(token);
-
-  const capturedRequests = [];
-  let server = null;
-  let port = null;
-  if (serverOptions) {
-    const callerOnRequest = serverOptions.onRequest;
-    ({ server, port } = startMockOpenAI({
-      ...serverOptions,
-      onRequest(body) {
-        capturedRequests.push(body);
-        callerOnRequest?.(body);
-      },
-    }));
-    await SpecialPowers.pushPrefEnv({
-      set: [["browser.smartwindow.endpoint", `http://localhost:${port}/v1`]],
-    });
-  }
-
-  async function restore() {
-    buildStub.restore();
-    tokenStub.restore();
-    if (server) {
-      await SpecialPowers.popPrefEnv();
-      await stopMockOpenAI(server);
-    }
-  }
-
-  return { restore, port, capturedRequests };
 }
 
 /**
@@ -1714,28 +1699,6 @@ async function getSidebarChatMessages(sidebarBrowser) {
 const RENDER_TIMEOUT_MS = 15000;
 
 /**
- * Resolves the #aichat-browser frame for the AI Window hosted in the given
- * browser. By the time the post-response helpers below run, both ai-window and
- * #aichat-browser already exist, so the check resolves immediately; the bound
- * just guarantees a fast, clear failure if they ever don't.
- *
- * @param {MozBrowser} browser - The browser hosting the AI Window
- *
- * @returns {Promise<MozBrowser>} The #aichat-browser frame
- */
-function getAIChatBrowser(browser) {
-  return BrowserTestUtils.waitForMutationCondition(
-    browser.contentDocument.documentElement,
-    { childList: true, subtree: true },
-    () =>
-      browser.contentDocument
-        ?.querySelector("ai-window")
-        ?.shadowRoot?.querySelector("#aichat-browser"),
-    { msg: "ai-window #aichat-browser", timeout: RENDER_TIMEOUT_MS }
-  );
-}
-
-/**
  * Runs a SpecialPowers.spawn task bounded by a timeout. The content task can use
  * plain ContentTaskUtils.waitForMutationCondition (event-driven, no polling),
  * which never rejects on its own; this wrapper races the spawn against a timer so
@@ -1789,7 +1752,7 @@ async function checkForElementInChatMessage(
   selector,
   nthElement = -1
 ) {
-  const aiChatBrowser = await getAIChatBrowser(browser);
+  const aiChatBrowser = await getAichatBrowser(browser);
 
   return spawnBounded(
     aiChatBrowser,
@@ -1829,7 +1792,7 @@ async function checkForNumberOfElementsInChatMessage(
   amount,
   nthElement = -1
 ) {
-  const aiChatBrowser = await getAIChatBrowser(browser);
+  const aiChatBrowser = await getAichatBrowser(browser);
 
   return spawnBounded(
     aiChatBrowser,

@@ -28,6 +28,11 @@ import {
   LoginEntryWithMeta,
   BulkResultEntry,
   createLoginStoreWithNssKeymanager,
+  AuthenticationError,
+  InvalidKey,
+  MissingKey,
+  NssAuthenticationError,
+  NssUninitialized,
 } from "moz-src:///toolkit/components/uniffi-bindgen-gecko-js/components/generated/RustLogins.sys.mjs";
 
 // AuthenticationCanceled must come from db_crypto, not logins: it is the error
@@ -288,6 +293,10 @@ class RustLoginsStoreAdapter {
     return this.#store.listCandidatesByOrigin(origins, domains);
   }
 
+  async checkDecryptability() {
+    return this.#store.checkDecryptability();
+  }
+
   // getMany() returns the rows in whatever order the query gives it, so sort
   // them back into the order of `ids`. Callers hand the logins on in the order
   // they receive them, and both the deduping in LoginManagerParent and the
@@ -441,6 +450,12 @@ class RustLoginStorageAuthenticator extends PrimaryPasswordAuthenticator {
   // the resulting store failure into NS_ERROR_ABORT (matching crypto-SDR).
   authCanceled = false;
 
+  #shutDown = false;
+  #cancelPendingPrompt = null;
+
+  // Set while a background check runs that must never prompt.
+  declinePrompts = false;
+
   constructor() {
     super();
     this.#logger = lazy.LoginHelper.createLogger(
@@ -451,8 +466,48 @@ class RustLoginStorageAuthenticator extends PrimaryPasswordAuthenticator {
   // Called by Rust when the NSS key needs to be unlocked. Concurrent calls are not
   // possible: all store operations hold the store's internal Mutex<LoginDb> while
   // calling get_key(), so this method is always invoked serially.
-  async getPrimaryPassword() {
+  //
+  // Rust waits on the returned promise rather than on the prompt, so that
+  // shutdown() can release it while the prompt is still open.
+  getPrimaryPassword() {
     this.#logger.log("getPrimaryPassword called");
+    if (this.declinePrompts) {
+      this.#logger.log("declining, a background check never prompts");
+      return Promise.reject(
+        new AuthenticationCanceled("Background check never prompts")
+      );
+    }
+    if (this.#shutDown) {
+      this.#logger.log("declining, the storage is shutting down");
+      this.authCanceled = true;
+      return Promise.reject(new AuthenticationCanceled("Shutting down"));
+    }
+    const { promise, resolve, reject } = Promise.withResolvers();
+    this.#cancelPendingPrompt = reject;
+    this.#promptForPrimaryPassword()
+      .then(resolve, reject)
+      .finally(() => {
+        if (this.#cancelPendingPrompt === reject) {
+          this.#cancelPendingPrompt = null;
+        }
+      });
+    return promise;
+  }
+
+  // A window-modal prompt spins a nested event loop, and shutdown can run
+  // inside it, so the prompt cannot return before shutdown is done. Stop the
+  // store from waiting on it, and decline any further prompt.
+  shutdown() {
+    this.#shutDown = true;
+    if (this.#cancelPendingPrompt) {
+      this.#logger.log("cancelling the pending prompt for shutdown");
+      this.authCanceled = true;
+      this.#cancelPendingPrompt(new AuthenticationCanceled("Shutting down"));
+      this.#cancelPendingPrompt = null;
+    }
+  }
+
+  async #promptForPrimaryPassword() {
     // Removed by bug 2067167. Declining is a workaround for requestReauth()
     // locking the token out from under in-flight store operations; once re-auth
     // stops relocking the token there is nothing left to decline.
@@ -534,6 +589,63 @@ export class LoginManagerRustStorage {
     return "rust";
   }
 
+  /**
+   * Records how many logins do not decrypt with the current key. Only for
+   * profiles without a primary password. The check never prompts: a primary
+   * password set later in the session declines the prompt, and nothing is
+   * recorded.
+   */
+  async recordDecryptability() {
+    const authenticator = this.#authenticator;
+    if (
+      !authenticator ||
+      Services.startup.shuttingDown ||
+      Services.ppmm.sharedData.get("isPrimaryPasswordSet") !== false
+    ) {
+      return;
+    }
+    let extra = null;
+    authenticator.declinePrompts = true;
+    try {
+      const { total, undecryptable } =
+        await this.#storageAdapter.checkDecryptability();
+      extra = { result: "ok", total, undecryptable };
+    } catch (e) {
+      const errorKind = this.#keyErrorKind(e);
+      if (errorKind) {
+        extra = { result: "error", error_kind: errorKind };
+      }
+    } finally {
+      authenticator.declinePrompts = false;
+    }
+    if (extra) {
+      Glean.pwmgr.rustStoreDecryptability.record(extra);
+    }
+  }
+
+  /**
+   * @param {Error} e The error checkDecryptability() threw.
+   * @returns {string|null} The kind of key error, or null for an error that
+   *   is not about the key, such as a store closed at shutdown, or for a
+   *   declined prompt.
+   */
+  #keyErrorKind(e) {
+    if (
+      e instanceof NssUninitialized ||
+      e instanceof NssAuthenticationError ||
+      e instanceof AuthenticationError
+    ) {
+      return "nss_auth";
+    }
+    if (e instanceof MissingKey) {
+      return "missing_key";
+    }
+    if (e instanceof InvalidKey) {
+      return "invalid_key";
+    }
+    return null;
+  }
+
   get initTimings() {
     return this.#initTimings;
   }
@@ -613,6 +725,7 @@ export class LoginManagerRustStorage {
     // TODO: Currently we do not mark the instance as closed, not sure if later
     // calls would be rejected elsewhere.
 
+    this.#authenticator?.shutdown();
     // Null when initialization failed, which shuts the store down itself.
     await this.#storageAdapter?.shutdown();
   }
@@ -712,7 +825,7 @@ export class LoginManagerRustStorage {
     try {
       result = await this.#addLoginsWithResults(logins, continueOnDuplicates);
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "add");
     }
 
     // Return only successfully added logins, matching the JSON backend.
@@ -883,7 +996,7 @@ export class LoginManagerRustStorage {
 
       return finalLogin;
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "modify");
     }
   }
 
@@ -905,7 +1018,7 @@ export class LoginManagerRustStorage {
         ]);
       }
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "record_password_use");
     }
   }
 
@@ -917,7 +1030,7 @@ export class LoginManagerRustStorage {
     try {
       return await this.#storageAdapter.getBreachAlertDismissalsByLoginGUID();
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "breach_dismissals");
     }
   }
 
@@ -939,7 +1052,7 @@ export class LoginManagerRustStorage {
     try {
       return await this.#storageAdapter.list();
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "list");
     }
   }
 
@@ -950,11 +1063,25 @@ export class LoginManagerRustStorage {
    * NS_ERROR_ABORT for that, the way crypto-SDR reports it, rather than a raw
    * Rust error.
    *
+   * A key that is missing or invalid, or a single login that does not
+   * decrypt, reaches callers the same way for now. Every key and crypto
+   * failure, including those of writes that callers still see as raw errors,
+   * is recorded with its kind in pwmgr.rust_storage_crypto_error.
+   *
    * @param {Error} e The error the store threw.
+   * @param {string} operation The store operation that failed, for telemetry.
    * @returns {Error} NS_ERROR_ABORT if the primary password was unavailable,
    *   otherwise `e` unchanged, for the caller to rethrow.
    */
-  #translateLockedError(e) {
+  #translateLockedError(e, operation) {
+    const failure = this.#classifyStoreError(e);
+    if (failure) {
+      Glean.pwmgr.rustStorageCryptoError.record({
+        operation,
+        error_kind: failure.kind,
+        direction: failure.direction,
+      });
+    }
     if (
       !this.#authenticator?.authCanceled &&
       !/decryption failed/i.test(e.message)
@@ -965,6 +1092,49 @@ export class LoginManagerRustStorage {
       this.#authenticator.authCanceled = false;
     }
     return Components.Exception("Primary password locked", Cr.NS_ERROR_ABORT);
+  }
+
+  /**
+   * The Rust store wraps every error of the key manager into an encryption or
+   * decryption failure that only carries a message, so the kind is read from
+   * that.
+   *
+   * @param {Error} e The error the store threw.
+   * @returns {{kind: string, direction: string}|null} The kind is "canceled",
+   *   "nss_auth", "missing_key", "invalid_key", "undecryptable" or
+   *   "encryption_failed"; the direction is "decrypt", "encrypt" or, for a
+   *   cancelled prompt behind an unrelated error, "unknown". Null for an error
+   *   that is not about the key, encryption or decryption.
+   */
+  #classifyStoreError(e) {
+    const message = String(e?.message ?? "");
+    let direction = null;
+    if (/decryption failed/i.test(message)) {
+      direction = "decrypt";
+    } else if (/encryption failed/i.test(message)) {
+      direction = "encrypt";
+    }
+    if (this.#authenticator?.authCanceled) {
+      return { kind: "canceled", direction: direction ?? "unknown" };
+    }
+    if (!direction) {
+      return null;
+    }
+    let kind;
+    if (/authentication cancelled/i.test(message)) {
+      kind = "canceled";
+    } else if (
+      /NSS not initialized|error during authentication/i.test(message)
+    ) {
+      kind = "nss_auth";
+    } else if (/Encryption key is missing/i.test(message)) {
+      kind = "missing_key";
+    } else if (/Encryption key is not valid/i.test(message)) {
+      kind = "invalid_key";
+    } else {
+      kind = direction == "decrypt" ? "undecryptable" : "encryption_failed";
+    }
+    return { kind, direction };
   }
 
   async searchLoginsAsync(matchData, includeDeleted) {
@@ -1001,7 +1171,7 @@ export class LoginManagerRustStorage {
       );
       return logins;
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "search");
     }
   }
 
@@ -1194,7 +1364,7 @@ export class LoginManagerRustStorage {
         login.QueryInterface(Ci.nsILoginMetaInfo).guid
       );
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "vulnerable_passwords");
     }
   }
 
@@ -1213,7 +1383,7 @@ export class LoginManagerRustStorage {
     try {
       return await this.#storageAdapter.arePotentiallyVulnerablePasswords(ids);
     } catch (e) {
-      throw this.#translateLockedError(e);
+      throw this.#translateLockedError(e, "vulnerable_passwords");
     }
   }
 

@@ -5,14 +5,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <dimen name="crash_reporter_close_tab_button_horizontal_margin">26dp</dimen>
     <dimen name="crash_reporter_close_tab_button_bottom_margin">24dp</dimen>
-    <dimen name="glyph_button_height">48dp</dimen>
-    <dimen name="glyph_button_width">48dp</dimen>
-    <dimen name="mozac_browser_menu_width_min" tools:ignore="UnusedResources">112dp</dimen>
-    <dimen name="mozac_browser_menu_width_max" tools:ignore="UnusedResources">314dp</dimen>
-    <dimen name="mozac_browser_menu_item_checkbox_container_padding_end" tools:ignore="UnusedResources">0dp</dimen>
-    <dimen name="mozac_browser_menu_item_checkbox_text_label_padding_end" tools:ignore="UnusedResources">8dp</dimen>
-    <dimen name="mozac_browser_menu_item_image_checkbox_padding_start" tools:ignore="UnusedResources">8dp</dimen>
-    <dimen name="mozac_browser_menu_item_image_checkbox_padding_end" tools:ignore="UnusedResources">16dp</dimen>
     <dimen name="library_item_height">56dp</dimen>
     <dimen name="library_item_icon_margin_horizontal">16dp</dimen>
     <dimen name="history_favicon_width_height">48dp</dimen>
@@ -33,14 +25,7 @@
     <dimen name="phone_feature_label_recommended_text_size">14sp</dimen>
     <dimen name="site_permissions_exceptions_item_text_size">18sp</dimen>
     <dimen name="site_permissions_exceptions_item_height">56dp</dimen>
-    <dimen name="component_collection_creation_list_margin">16dp</dimen>
-    <dimen name="exceptions_description_margin">12dp</dimen>
-    <dimen name="component_exceptions_learn_more_height">48dp</dimen>
-    <dimen name="component_tp_exceptions_icon_size">48dp</dimen>
     <dimen name="custom_checkbox_alignment_margin">68dp</dimen>
-
-    <dimen name="context_menu_height">48dp</dimen>
-    <dimen name="context_menu_x_offset">8dp</dimen>
 
     <!--Preferences-->
     <dimen name="checkbox_preference_padding_vertical">12dp</dimen>
@@ -127,8 +112,6 @@
     <dimen name="addon_details_rating_view_margin_end">6dp</dimen>
 
     <!-- Tabs Tray -->
-    <dimen name="tab_tray_new_collection_padding_start">24dp</dimen>
-    <dimen name="tab_tray_new_collection_drawable_padding">28dp</dimen>
     <!--  Keeps FAB and snackbar from covering last item in list -->
     <dimen name="tab_tray_list_bottom_padding">140dp</dimen>
     <dimen name="tab_tray_grid_bottom_padding">40dp</dimen>
@@ -143,7 +126,6 @@
 
     <!-- a11y -->
     <dimen name="accessibility_min_height">48dp</dimen>
-    <dimen name="tap_increase_2">2dp</dimen>
 
     <!-- Browser Menu -->
     <dimen name="browser_menu_max_width">640dp</dimen>

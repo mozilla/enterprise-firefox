@@ -4,7 +4,7 @@
 """Launch a Firefox build under Marionette for the probe scripts.
 
 Not a command. `contrast.py` and `pair_walk.py` beside it import it, and so do
-`desktop-theme-probing`'s `firefox-probe.py` and `marker-probe.py`:
+`desktop-probing`'s `firefox-probe.py` and `marker-probe.py`:
 `add_launch_arguments()` gives a parser the launch flags, and
 `run(args, prog, body)` launches the binary, verifies the prefs, calls
 `body(client)` and tears the browser down, returning the process exit code.
@@ -81,7 +81,7 @@ def import_marionette(prog):
                 sys.path.pop(0)
     sys.exit(
         f"{prog}: cannot import marionette_driver. Run this script as "
-        "`./mach python --virtualenv wpt <path>` from a Firefox checkout."
+        "`./mach python --virtualenv desktop-theme <path>` from a Firefox checkout."
     )
 
 
@@ -594,6 +594,34 @@ def run_steps(
         else:
             raise ValueError(f"unknown step {kind!r}")
 
+    if not headless and any("grab" in step for step in steps):
+        # Lifting the harness's remote-control cue repaints every window, so
+        # it happens once before the first step, not before each grab, which
+        # may be catching a stale paint.
+        # A window the OS covers or minimizes may stop ticking, so each
+        # window's paint wait gives up after 500 ms.
+        try:
+            with client.using_context("chrome"):
+                client.execute_script(
+                    """
+                    const painted = [];
+                    for (const win of Services.wm.getEnumerator(null)) {
+                      win.document.documentElement.removeAttribute("remotecontrol");
+                      painted.push(Promise.race([
+                        new Promise(r => win.requestAnimationFrame(() => win.requestAnimationFrame(r))),
+                        new Promise(r => setTimeout(r, 500)),
+                      ]));
+                    }
+                    return Promise.all(painted);
+                    """
+                )
+        except Exception as e:  # noqa: BLE001
+            print(
+                f"{prog}: lifting the remote-control cue failed, so grabs may "
+                f"show it: {type(e).__name__}: {e}",
+                file=sys.stderr,
+            )
+
     for step in steps:
         ((kind, value),) = step.items()
         entry = {"step": kind, "value": value, "t": round(time.time() * 1000)}
@@ -696,7 +724,7 @@ STALE_BUILD_SIGNATURES = (
 # stale-build signature before StaleBuildWatch stops the browser.
 STALE_BUILD_GRACE = 20
 
-STALE_BUILD_HINT = "(desktop-theme-probing references/build-freshness.md §1)"
+STALE_BUILD_HINT = "(desktop-probing references/build-freshness.md §1)"
 
 
 def find_stale_build(log_path):

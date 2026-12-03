@@ -9,16 +9,21 @@
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import { IPProtectionActivator } from "moz-src:///toolkit/components/ipprotection/IPProtectionActivator.sys.mjs";
+import { IPPNetErrorUtils } from "moz-src:///toolkit/components/ipprotection/IPPNetErrorUtils.sys.mjs";
 
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  CustomizableUI:
+    "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
   IPPAutoActivation:
     "moz-src:///toolkit/components/ipprotection/IPPAutoActivation.sys.mjs",
   IPProtection:
     "moz-src:///browser/components/ipprotection/IPProtection.sys.mjs",
   IPProtectionPanel:
     "moz-src:///browser/components/ipprotection/IPProtectionPanel.sys.mjs",
+  IPProtectionWidget:
+    "moz-src:///browser/components/ipprotection/IPProtection.sys.mjs",
   IPProtectionService:
     "moz-src:///toolkit/components/ipprotection/IPProtectionService.sys.mjs",
   IPProtectionStates:
@@ -29,6 +34,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 if (AppConstants.MOZ_ENTERPRISE) {
   ChromeUtils.defineESModuleGetters(lazy, {
+    AccessConnector:
+      "moz-src:///browser/components/ipprotection/enterprise/AccessConnector.sys.mjs",
     IPPEnterpriseAuthProvider:
       "moz-src:///toolkit/components/ipprotection/enterprise/IPPEnterpriseAuthProvider.sys.mjs",
   });
@@ -48,6 +55,19 @@ class UIHelper {
     this.handleEvent = this.#handleEvent.bind(this);
   }
 
+  /**
+   * The manager for the current build's per-window UI: AccessConnector for
+   * the enterprise urlbar button, IPProtection for the toolbar widget
+   * otherwise.
+   *
+   * @returns {AccessConnector|IPProtectionWidget}
+   */
+  get #uiManager() {
+    return AppConstants.MOZ_ENTERPRISE
+      ? lazy.AccessConnector
+      : lazy.IPProtection;
+  }
+
   init() {
     lazy.IPProtectionService.addEventListener(
       "IPProtectionService:StateChanged",
@@ -62,27 +82,35 @@ class UIHelper {
       "IPProtectionService:StateChanged",
       this.handleEvent
     );
-    lazy.IPProtection.uninit();
+    this.#uiManager.uninit();
   }
 
   #handleEvent(_event) {
     const state = lazy.IPProtectionService.state;
 
     if (
-      !lazy.IPProtection.isInitialized &&
-      !AppConstants.MOZ_ENTERPRISE &&
+      !this.#uiManager.isInitialized &&
       state !== lazy.IPProtectionStates.UNINITIALIZED &&
       state !== lazy.IPProtectionStates.UNAVAILABLE
     ) {
-      lazy.IPProtection.init();
+      this.#uiManager.init();
     }
 
     if (
-      lazy.IPProtection.isInitialized &&
+      !this.#uiManager.isInitialized &&
+      state === lazy.IPProtectionStates.UNAVAILABLE
+    ) {
+      lazy.CustomizableUI.markWidgetUnavailable(
+        lazy.IPProtectionWidget.WIDGET_ID
+      );
+    }
+
+    if (
+      this.#uiManager.isInitialized &&
       (state === lazy.IPProtectionStates.UNINITIALIZED ||
         state === lazy.IPProtectionStates.UNAVAILABLE)
     ) {
-      lazy.IPProtection.uninit();
+      this.#uiManager.uninit();
     }
   }
 }
@@ -114,5 +142,10 @@ IPProtectionActivator.setAuthProvider(authProvider);
 if (!AppConstants.MOZ_ENTERPRISE) {
   lazy.IPPAutoActivation.isPremium = () => lazy.IPProtectionPanel.isPremium();
 }
+
+IPPNetErrorUtils.onReconnect = (browsingContext, reconnect) =>
+  lazy.IPProtection.getPanel(browsingContext.topChromeWindow)?.showReconnect(
+    reconnect
+  ) ?? reconnect();
 
 export { IPProtectionActivator };

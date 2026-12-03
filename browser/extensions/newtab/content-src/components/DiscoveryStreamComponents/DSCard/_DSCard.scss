@@ -99,6 +99,27 @@ $ds-card-image-gradient-solid: rgba(0, 0, 0, 100%);
     position: relative;
   }
 
+  .ds-card-editors-pick-badge {
+    position: absolute;
+    inset-block-start: var(--space-small);
+    inset-inline-start: var(--space-small);
+    display: inline-flex;
+    min-block-size: var(--space-xlarge);
+    --editors-pick-badge-background-color: light-dark(
+      var(--color-orange-20),
+      var(--color-orange-60)
+    );
+
+    background-color: var(--editors-pick-badge-background-color);
+    // Ensure the background fill matches the badge's own border radius.
+    border-radius: var(--badge-border-radius);
+
+    // Outside forced colors only, so the badge keeps its outline there.
+    @media (forced-colors: none) {
+      --badge-border-color: transparent;
+    }
+  }
+
   .card-stp-button-hover-background {
     opacity: 0;
     width: 100%;
@@ -429,7 +450,7 @@ $ds-card-image-gradient-solid: rgba(0, 0, 0, 100%);
       }
     }
 
-    @media (forced-colors: active) {
+    @media (forced-colors) {
       &:not(.placeholder) {
         border: var(--border-width) solid var(--card-border-color);
       }
@@ -673,7 +694,7 @@ $ds-card-image-gradient-solid: rgba(0, 0, 0, 100%);
     background-color: var(--button-background-color-ghost);
     color: var(--button-text-color-ghost);
 
-    @media (forced-colors: active) {
+    @media (forced-colors) {
       border: var(--border-width) solid var(--button-border-color-ghost);
     }
   }
@@ -688,7 +709,7 @@ $ds-card-image-gradient-solid: rgba(0, 0, 0, 100%);
     .context-menu-button[aria-expanded='true'] {
       background-color: var(--button-background-color-ghost-hover);
 
-      @media (forced-colors: active) {
+      @media (forced-colors) {
         border-color: var(--button-border-color-ghost-hover);
         fill: var(--button-text-color-ghost-hover);
       }

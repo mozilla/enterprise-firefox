@@ -205,7 +205,7 @@ bool nsCSPContext::permitsInternal(
   nsAutoString violatedDirectiveString;
   for (uint32_t p = 0; p < mPolicies.Length(); p++) {
     if (!mPolicies[p]->permits(aDir, aLoadInfo, aContentLocation,
-                               !!aOriginalURIIfRedirect, aSpecific,
+                               aOriginalURIIfRedirect, aSpecific,
                                upgradeInsecure, violatedDirective,
                                violatedDirectiveString)) {
       // If the policy is violated and not report-only, reject the load and

@@ -1,5 +1,4 @@
 [DEFAULT]
-tags = "condprof"
 prefs = [
   "formhelper.autozoom.force-disable.test-only=true",
   "network.http.referer.sendFromRefresh=false",
@@ -421,6 +420,8 @@ skip-if = [
 
 ["test_find_nac.html"]
 
+["test_fluent_console_message.html"]
+
 ["test_focus_design_mode.html"]
 support-files = ["file_focus_design_mode_inner.html"]
 
@@ -657,6 +658,8 @@ support-files = ["file_sandbox_and_document_uri.html"]
 support-files = ["file_selection_change_null_presshell.html"]
 
 ["test_selection_cross_shadow_boundary_offset_after_mutation.html"]
+
+["test_selection_listener_range_order.html"]
 
 ["test_setInterval_from_start.html"]
 

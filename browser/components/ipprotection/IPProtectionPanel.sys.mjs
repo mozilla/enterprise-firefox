@@ -19,6 +19,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
     "moz-src:///browser/components/ipprotection/IPPOnboardingMessageHelper.sys.mjs",
   IPPMode:
     "moz-src:///toolkit/components/ipprotection/IPPChannelFilter.sys.mjs",
+  IPPNetworkUtils:
+    "moz-src:///toolkit/components/ipprotection/IPPNetworkUtils.sys.mjs",
   ERRORS: "moz-src:///toolkit/components/ipprotection/IPPProxyManager.sys.mjs",
   IPPProxyManager:
     "moz-src:///toolkit/components/ipprotection/IPPProxyManager.sys.mjs",
@@ -132,6 +134,9 @@ export class IPProtectionPanel {
    * @typedef {object} State
    * @property {boolean} isProtectionEnabled
    *  The timestamp in milliseconds since IP Protection was enabled
+   * @property {boolean} isDefaultMode
+   *  True if the proxy connection uses the default mode (the mode a
+   *  user-started connection gets), even if it has since failed.
    * @property {string} location
    *  The location country code
    * @property {Array<{code: string, available: boolean}>} locationsList
@@ -160,6 +165,8 @@ export class IPProtectionPanel {
    *  True if the VPN service is in the process of connecting, else false.
    * @property {boolean} isActive
    *  True if the VPN proxy is active, else false.
+   * @property {boolean} isRetrying
+   *  True while a connection is being retried from the error state.
    * @property {boolean} isPremium
    * True if the current device has Firefox set as the default browser or the user has a Mozilla VPN subscription
    * Initially false; recomputed asynchronously before the panel is shown.
@@ -469,6 +476,7 @@ export class IPProtectionPanel {
         lazy.IPProtectionService.state ===
         lazy.IPProtectionStates.UNAUTHENTICATED,
       isProtectionEnabled: lazy.IPPProxyManager.isDefaultModeActive,
+      isDefaultMode: lazy.IPPProxyManager.mode === lazy.IPPMode.getDefault(),
       location: lazy.EGRESS_LOCATION || null,
       locationsList: lazy.IPProtectionServerlist.countries,
       error: "",
@@ -485,6 +493,7 @@ export class IPProtectionPanel {
       isActivating:
         lazy.IPPProxyManager.state === lazy.IPPProxyStates.ACTIVATING,
       isActive: lazy.IPPProxyManager.state === lazy.IPPProxyStates.ACTIVE,
+      isRetrying: false,
       isEnrolling: lazy.IPProtectionService.authProvider.isEnrolling,
       isPremium: false,
       isDefaultBrowser: false,
@@ -586,7 +595,11 @@ export class IPProtectionPanel {
     element.requestUpdate();
   }
 
-  async #startProxy() {
+  /**
+   * @param {import("moz-src:///toolkit/components/ipprotection/IPPChannelFilter.sys.mjs").IPPProxyMode} [mode]
+   *   Mode for the connection. When omitted, browser.ipProtection.mode decides.
+   */
+  async #startProxy(mode) {
     const win = this.#window.get();
     const inPrivateBrowsing =
       !!win && lazy.PrivateBrowsingUtils.isWindowPrivate(win);
@@ -605,7 +618,8 @@ export class IPProtectionPanel {
     const { error } = await lazy.IPPProxyManager.start(
       true,
       inPrivateBrowsing,
-      country
+      country,
+      mode
     );
     // Cancellation, an exhausted quota and a not-ready proxy are already
     // represented elsewhere in the UI, so they must not raise an error message.
@@ -615,7 +629,9 @@ export class IPProtectionPanel {
       lazy.ERRORS.NOT_READY,
     ];
     if (error && !handledElsewhere.includes(error)) {
-      const errorMessage = this.#errorMessage(error);
+      const errorMessage = this.state.error
+        ? this.state.error
+        : this.#errorMessage(error);
       this.setState({
         error: errorMessage,
         showSiteInclusionPrompt: false,
@@ -641,8 +657,50 @@ export class IPProtectionPanel {
     }
   }
 
+  /**
+   * Retries a failed connection from the error state, in the mode it had. The
+   * error stays visible, in its trying again state, until the connection is
+   * active or paused, so a failed retry returns to the same error.
+   */
+  async #retryProxy() {
+    if (this.state.isRetrying) {
+      return;
+    }
+    const mode = lazy.IPPProxyManager.mode ?? undefined;
+    await this.#whileRetrying(() => this.#startProxy(mode));
+  }
+
+  /**
+   * Opens the panel in its trying again state for a reconnect started outside
+   * it, such as from the VPN error page. A failed reconnect returns the panel
+   * to the error.
+   *
+   * @param {() => Promise<{started: boolean, error?: string}>} reconnect
+   *   Starts the reconnect.
+   * @returns {Promise<{started: boolean, error?: string}>}
+   */
+  showReconnect(reconnect) {
+    if (this.state.isRetrying) {
+      return reconnect();
+    }
+    this.setState({ error: this.state.error || this.#getProxyErrorType() });
+    this.open();
+    return this.#whileRetrying(reconnect);
+  }
+
+  async #whileRetrying(retry) {
+    this.setState({ isRetrying: true });
+    try {
+      return await retry();
+    } finally {
+      this.setState({ isRetrying: false });
+    }
+  }
+
   #errorMessage(error) {
-    if (error == lazy.ERRORS.NETWORK) {
+    // Providers also report an unreachable service as a network error, which
+    // must not be presented as the user being offline.
+    if (error == lazy.ERRORS.NETWORK && lazy.IPPNetworkUtils.isOffline) {
       return error;
     }
     return lazy.ERRORS.GENERIC;
@@ -1038,6 +1096,7 @@ export class IPProtectionPanel {
     doc.addEventListener("IPProtection:ClickUpgrade", this.handleEvent);
     doc.addEventListener("IPProtection:Close", this.handleEvent);
     doc.addEventListener("IPProtection:UserEnable", this.handleEvent);
+    doc.addEventListener("IPProtection:UserRetry", this.handleEvent);
     doc.addEventListener("IPProtection:UserDisable", this.handleEvent);
     doc.addEventListener("IPProtection:OptIn", this.handleEvent);
     doc.addEventListener("IPProtection:UserEnableVPNForSite", this.handleEvent);
@@ -1067,6 +1126,7 @@ export class IPProtectionPanel {
     doc.removeEventListener("IPProtection:ClickUpgrade", this.handleEvent);
     doc.removeEventListener("IPProtection:Close", this.handleEvent);
     doc.removeEventListener("IPProtection:UserEnable", this.handleEvent);
+    doc.removeEventListener("IPProtection:UserRetry", this.handleEvent);
     doc.removeEventListener("IPProtection:UserDisable", this.handleEvent);
     doc.removeEventListener("IPProtection:OptIn", this.handleEvent);
     doc.removeEventListener(
@@ -1501,6 +1561,8 @@ export class IPProtectionPanel {
         Services.prefs.setBoolPref(SITE_INCLUSION_PROMPT_SHOWN_PREF, true);
         this.setState({ showSiteInclusionPrompt: true });
       }
+    } else if (event.type == "IPProtection:UserRetry") {
+      this.#retryProxy();
     } else if (event.type == "IPProtection:UserDisable") {
       this.#stopProxy();
       Services.prefs.setBoolPref("browser.ipProtection.userEnabled", false);
@@ -1521,7 +1583,13 @@ export class IPProtectionPanel {
       event.type == "IPProtectionService:StateChanged" ||
       event.type === "IPPAuthProvider:StateChanged"
     ) {
-      const errorType = this.#getProxyErrorType();
+      const keepErrorState =
+        this.state.isRetrying &&
+        lazy.IPPProxyManager.state !== lazy.IPPProxyStates.ACTIVE &&
+        lazy.IPPProxyManager.state !== lazy.IPPProxyStates.PAUSED;
+      const errorType = keepErrorState
+        ? this.state.error
+        : this.#getProxyErrorType();
       const paused = lazy.IPPProxyManager.state === lazy.IPPProxyStates.PAUSED;
 
       this.setState({
@@ -1529,6 +1597,9 @@ export class IPProtectionPanel {
           lazy.IPProtectionService.state ===
           lazy.IPProtectionStates.UNAUTHENTICATED,
         isProtectionEnabled: lazy.IPPProxyManager.isDefaultModeActive,
+        isDefaultMode: keepErrorState
+          ? this.state.isDefaultMode
+          : lazy.IPPProxyManager.mode === lazy.IPPMode.getDefault(),
         hasUpgraded: lazy.IPProtectionService.authProvider.hasUpgraded,
         error: errorType,
         isActivating:

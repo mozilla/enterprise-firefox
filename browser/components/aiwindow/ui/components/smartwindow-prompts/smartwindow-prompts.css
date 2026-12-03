@@ -15,8 +15,15 @@
    * plain "center" on an overflowing flex line pushes the start past the
    * initial scroll position, clipping the first pill. */
   justify-content: safe center;
+  margin: 0 auto;
+  /* Capping width per design spec */
+  /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
+  max-width: calc(545px - var(--space-large) * 2);
   overflow-x: auto;
   overflow-y: hidden;
+  /* Room for pill shadows, which the scroll container would otherwise clip. */
+  padding-inline: var(--space-large);
+  scroll-padding-inline: var(--space-large);
   overscroll-behavior-inline: contain;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
@@ -127,11 +134,13 @@
  * class, which tests use to mean "a real, clickable prompt". */
 .sw-prompts-container,
 .sw-prompt-button {
-  --button-background-color: light-dark(var(--color-violet-0), var(--color-gray-80));
-  --button-background-color-active: light-dark(color-mix(in srgb, var(--color-violet-50) 25%, transparent), color-mix(in srgb, white 15%, transparent));
-  --button-background-color-disabled: var(--color-gray-20);
-  --button-background-color-hover: light-dark(color-mix(in srgb, var(--color-violet-50) 15%, transparent), color-mix(in srgb, white 10%, transparent));
-  --button-background-color-selected: light-dark(color-mix(in srgb, var(--color-violet-50) 25%, transparent), color-mix(in srgb, white 15%, transparent));
+  @media not (forced-colors) {
+    --button-background-color: light-dark(var(--color-violet-0), var(--color-gray-80));
+    --button-background-color-active: light-dark(color-mix(in srgb, var(--color-violet-50) 25%, transparent), color-mix(in srgb, white 15%, transparent));
+    --button-background-color-disabled: var(--color-gray-20);
+    --button-background-color-hover: light-dark(color-mix(in srgb, var(--color-violet-50) 15%, transparent), color-mix(in srgb, white 10%, transparent));
+    --button-background-color-selected: light-dark(color-mix(in srgb, var(--color-violet-50) 25%, transparent), color-mix(in srgb, white 15%, transparent));
+  }
   --button-border-radius: var(--border-radius-circle);
   --button-font-size: var(--font-size-small);
   --button-font-weight: var(--font-weight);
@@ -431,7 +440,9 @@
 
     --button-background-color: var(--prompt-button-background-color);
     --button-background-color-active: var(--prompt-button-background-color);
-    --button-background-color-disabled: var(--color-gray-20);
+    @media not (forced-colors) {
+      --button-background-color-disabled: var(--color-gray-20);
+    }
     --button-background-color-hover: var(--prompt-button-background-color);
     --button-background-color-selected: var(--prompt-button-background-color);
 

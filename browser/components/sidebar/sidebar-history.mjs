@@ -8,6 +8,7 @@ import {
   classMap,
   html,
   ifDefined,
+  keyed,
   when,
   nothing,
 } from "chrome://global/content/vendor/lit.all.mjs";
@@ -224,6 +225,10 @@ export class SidebarHistory extends SidebarPage {
     return URL.parse(url)?.hostname ? url : null;
   }
 
+  getUserContextIdToOpen(row) {
+    return this.controller.getUserContextIdToOpen(row, this.topWindow);
+  }
+
   async handleCommandEvent(e) {
     let label;
     switch (e.target.id) {
@@ -335,25 +340,56 @@ export class SidebarHistory extends SidebarPage {
     });
   }
 
+  #uniqueByUrlAndContainer(items) {
+    const seen = new Map();
+    for (const item of items) {
+      const key = `${item.url}|${item.userContextId ?? 0}`;
+      if (!seen.has(key)) {
+        seen.set(key, item);
+      }
+    }
+    return [...seen.values()];
+  }
+
   #openAllInTabs(e, items) {
-    const urls = [...new Set(items.map(item => item.url))];
-    if (!lazy.OpenInTabsUtils.confirmOpenInTabs(urls.length, this.topWindow)) {
+    const uniqueItems = this.#uniqueByUrlAndContainer(items);
+    if (
+      !lazy.OpenInTabsUtils.confirmOpenInTabs(
+        uniqueItems.length,
+        this.topWindow
+      )
+    ) {
       return;
     }
     const tabset = [];
-    for (const uri of urls) {
+    for (const item of uniqueItems) {
       // The only reason to know if a url is bookmarked is for calling
       // markPageAsFollowedBookmark, that will annotate the visit with TRANSITION_BOOKMARK.
       // But the new frecency doesn't need that info, it can derive it iself,
       // so we can just pass isBookmark: false and lose nothing
-      tabset.push({ uri, isBookmark: false });
+      tabset.push({
+        uri: item.url,
+        isBookmark: false,
+        userContextId: this.getUserContextIdToOpen(item),
+      });
     }
     lazy.PlacesUIUtils.openTabset(tabset, e, this.topWindow);
   }
 
   #deletePagesFromHistory(items) {
-    const pageGuids = new Set(items.map(item => item.pageGuid));
-    return lazy.PlacesUtils.history.remove([...pageGuids]);
+    const urlsByContainer = Map.groupBy(
+      this.#uniqueByUrlAndContainer(items),
+      item => item.userContextId
+    );
+    return Promise.all(
+      Array.from(urlsByContainer, ([userContextId, containerItems]) => {
+        const filter = { url: containerItems.map(item => item.url) };
+        if (userContextId !== undefined) {
+          filter.userContextId = userContextId;
+        }
+        return lazy.PlacesUtils.history.removeVisitsByFilter(filter);
+      })
+    );
   }
 
   /**
@@ -405,7 +441,9 @@ export class SidebarHistory extends SidebarPage {
   }
 
   handleNavigateToLink(e) {
-    this.navigateToPlacesLink(e, e.originalTarget.url);
+    this.navigateToPlacesLink(e, e.originalTarget.url, {
+      userContextId: this.getUserContextIdToOpen(e.originalTarget),
+    });
     Glean.sidebar.link.history.add(1);
     this.treeView.resetSelection();
     this.treeView.selectRowInList(e.currentTarget, e.originalTarget.guid);
@@ -500,12 +538,20 @@ export class SidebarHistory extends SidebarPage {
   #historyCardsTemplate() {
     const { historyVisits } = this.controller;
     switch (this.controller.sortOption) {
-      case "date":
-        return historyVisits.map(({ l10nId, items }, i) =>
-          this.#dateCardTemplate(l10nId, i, items, {
-            setSize: historyVisits.length,
-          })
-        );
+      case "date": {
+        return historyVisits.map((dateCardEntry, i) => {
+          const template = this.#dateCardTemplate(
+            dateCardEntry.l10nId,
+            i,
+            dateCardEntry.items,
+            {
+              setSize: historyVisits.length,
+              dateCardEntry,
+            }
+          );
+          return keyed(dateCardEntry.container, template);
+        });
+      }
       case "site":
         return historyVisits.map(({ domain, items }, i) =>
           this.#siteCardTemplate(domain, i, items, {
@@ -532,7 +578,20 @@ export class SidebarHistory extends SidebarPage {
     }
   }
 
-  #dateCardTemplate(l10nId, index, items, { isDateSite = false, setSize }) {
+  #dateCardTemplate(
+    l10nId,
+    index,
+    items,
+    { isDateSite = false, setSize, dateCardEntry }
+  ) {
+    let date;
+    if (dateCardEntry?.startDate) {
+      // The HistoryDateRegistry API supplies a start date in the card itself,
+      // so we don't have to reach for the bucket's first visit.
+      date = dateCardEntry?.startDate?.getTime();
+    } else {
+      date = isDateSite ? items[0][1][0].time : items[0].time;
+    }
     return html` <moz-card
       type="accordion"
       class="date-card"
@@ -543,11 +602,9 @@ export class SidebarHistory extends SidebarPage {
       ?expanded=${index < DAYS_EXPANDED_INITIALLY}
       .historyItems=${items}
       data-l10n-id=${l10nId}
-      data-l10n-args=${JSON.stringify({
-        date: isDateSite ? items[0][1][0].time : items[0].time,
-      })}
+      data-l10n-args=${JSON.stringify({ date })}
       @keydown=${this.keydownHandler}
-      @toggle=${this.#onCardToggle}
+      @toggle=${event => this.#onCardToggle(event, dateCardEntry)}
     >
       ${isDateSite
         ? html`<div role="group">
@@ -594,7 +651,13 @@ export class SidebarHistory extends SidebarPage {
     </moz-card>`;
   }
 
-  #onCardToggle() {
+  #onCardToggle(event, dateCardEntry) {
+    if (dateCardEntry?.container) {
+      this.controller.toggleContainerExpanded(
+        dateCardEntry,
+        event.currentTarget.expanded
+      );
+    }
     this.dispatchEvent(new CustomEvent("folder-toggle"));
   }
 
@@ -628,20 +691,15 @@ export class SidebarHistory extends SidebarPage {
   }
 
   #emptyMessageTemplate() {
-    const nova = Services.prefs.getBoolPref("browser.nova.enabled", false);
     let descriptionHeader;
     let descriptionLabels;
     let descriptionLink;
 
     if (Services.prefs.getBoolPref(NEVER_REMEMBER_HISTORY_PREF, false)) {
       // History pref set to never remember history
-      descriptionHeader = nova
-        ? "firefoxview-dont-remember-history-empty-header-3"
-        : "firefoxview-dont-remember-history-empty-header-2";
+      descriptionHeader = "firefoxview-dont-remember-history-empty-header-3";
       descriptionLabels = [
-        nova
-          ? "firefoxview-dont-remember-history-empty-description-2"
-          : "firefoxview-dont-remember-history-empty-description-one",
+        "firefoxview-dont-remember-history-empty-description-2",
       ];
 
       descriptionLink = {
@@ -649,23 +707,14 @@ export class SidebarHistory extends SidebarPage {
         name: "history-settings-url-two",
       };
     } else {
-      descriptionHeader = nova
-        ? "firefoxview-history-empty-header-2"
-        : "firefoxview-history-empty-header";
-      descriptionLabels = nova
-        ? ["firefoxview-history-empty-description-2"]
-        : [
-            "firefoxview-history-empty-description",
-            "firefoxview-history-empty-description-two",
-          ];
+      descriptionHeader = "firefoxview-history-empty-header-2";
+      descriptionLabels = ["firefoxview-history-empty-description-2"];
       descriptionLink = {
         url: "about:preferences#privacy",
         name: "history-settings-url",
       };
     }
-    let asset = nova
-      ? "chrome://browser/skin/sidebar/kit-page-history.svg"
-      : "chrome://browser/content/firefoxview/history-empty.svg";
+    let asset = "chrome://browser/skin/sidebar/kit-page-history.svg";
 
     return html`
       <fxview-empty-state
@@ -743,7 +792,7 @@ export class SidebarHistory extends SidebarPage {
   }
 
   openMenu(e) {
-    const menuPos = this.sidebarController._positionStart
+    const menuPos = this.sidebarController.positionStart
       ? "after_start" // Sidebar is on the left. Open menu to the right.
       : "after_end"; // Sidebar is on the right. Open menu to the left.
     this._menu.openPopup(e.target, menuPos, 0, 0, false, false, e);

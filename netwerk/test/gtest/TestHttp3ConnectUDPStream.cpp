@@ -3,254 +3,16 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include "Http3ConnectUDPStream.h"
-#include "Http3Session.h"
+#include "Http3TestStubs.h"
 #include "TestCommon.h"
 #include "gtest/gtest.h"
-#include "mozilla/Components.h"
-#include "nsHttpConnectionInfo.h"
-#include "nsHttpHandler.h"
-#include "nsHttpRequestHead.h"
-#include "nsIIOService.h"
-#include "nsIProtocolHandler.h"
-#include "nsIProtocolProxyService.h"
 #include "nsIUDPSocket.h"
-#include "nsProxyInfo.h"
-#include "nsStringStream.h"
 #include "nsThreadUtils.h"
 
 using namespace mozilla;
 using namespace mozilla::net;
 
-static const char* kProxyHost = "proxy.org";
-static const char* kHost = "example.com";
-static const int32_t kPort = 4433;
-static const char* kMasqueTemplate =
-    "/.well-known/masque/udp/{target_host}/{target_port}/";
 static const char* kPathHeader = "/.well-known/masque/udp/example.com/4433/";
-
-class Http3SessionStub final : public Http3SessionBase {
- public:
-  NS_INLINE_DECL_REFCOUNTING(Http3SessionStub, override)
-
-  nsresult TryActivating(const nsACString& aMethod, const nsACString& aScheme,
-                         const nsACString& aAuthorityHeader,
-                         const nsACString& aPath, const nsACString& aHeaders,
-                         uint64_t* aStreamId,
-                         Http3StreamBase* aStream) override {
-    mPathHeader = aPath;
-    mAuthHeader = aAuthorityHeader;
-    return NS_OK;
-  }
-
-  void CloseSendingSide(uint64_t aStreamId) override {}
-
-  void SendHTTPDatagram(uint64_t aStreamId, nsTArray<uint8_t>& aData,
-                        uint64_t aTrackingId) override {
-    mOutputData.AppendElements(aData);
-  }
-
-  nsresult SendRequestBody(uint64_t aStreamId, const char* buf, uint32_t count,
-                           uint32_t* countRead) override {
-    return NS_OK;
-  }
-
-  nsresult ReadResponseData(uint64_t aStreamId, char* aBuf, uint32_t aCount,
-                            uint32_t* aCountWritten, bool* aFin) override {
-    *aCountWritten = 0;
-    *aFin = false;
-    return NS_OK;
-  }
-
-  nsresult SendPriorityUpdateFrame(uint64_t aStreamId, uint8_t aPriorityUrgency,
-                                   bool aPriorityIncremental) override {
-    return NS_OK;
-  }
-
-  void ConnectSlowConsumer(Http3StreamBase* stream) override {}
-
-  void CloseWebTransportConn() override {}
-
-  void StreamHasDataToWrite(Http3StreamBase* aStream) override {
-    mReadyForWrite.AppendElement(aStream);
-  }
-
-  bool CloseWebTransport(uint64_t aSessionId, uint32_t aError,
-                         const nsACString& aMessage,
-                         mozilla::dom::WebTransportStatsData& aStats) override {
-    return false;
-  }
-
-  void SetDatagramMaxBufferedDatagrams(
-      uint64_t aSessionId, uint32_t aMaxBufferedDatagrams) override {}
-
-  void SetDatagramMaxAge(uint64_t aSessionId, double aMaxAge) override {}
-  bool GetWebTransportSessionStats(
-      uint64_t aSessionId,
-      mozilla::dom::WebTransportStatsData& aStats) override {
-    return false;
-  }
-
-  void SetWebTransportAnticipatedConcurrentIncomingUnidirectionalStreams(
-      uint64_t aSessionId, uint16_t aValue) override {}
-
-  void SetWebTransportAnticipatedConcurrentIncomingBidirectionalStreams(
-      uint64_t aSessionId, uint16_t aValue) override {}
-
-  void SendDatagram(Http3WebTransportSession* aSession,
-                    nsTArray<uint8_t>& aData, uint64_t aTrackingId,
-                    uint64_t aSendGroupId, int64_t aSendOrder,
-                    TimeStamp aTimestamp) override {}
-
-  uint64_t MaxDatagramSize(uint64_t aSessionId) override { return 0; }
-
-  nsresult ExportWebTransportKeyingMaterial(
-      uint64_t aSessionId, const nsTArray<uint8_t>& aLabel,
-      const nsTArray<uint8_t>& aContext, uint32_t aOutputLength,
-      nsTArray<uint8_t>& aKeyingMaterial) override {
-    return NS_OK;
-  }
-
-  nsresult RegisterWebTransportSendGroup(uint64_t aSessionId,
-                                         uint64_t aGroupId) override {
-    return NS_OK;
-  }
-
-  nsresult GetWebTransportSessionProtocol(uint64_t aSessionId,
-                                          nsACString& aProtocol) override {
-    return NS_OK;
-  }
-
-  nsresult TryActivatingWebTransportStream(uint64_t* aStreamId,
-                                           Http3StreamBase* aStream) override {
-    *aStreamId = 0;
-    return NS_OK;
-  }
-
-  void ResetWebTransportStream(Http3WebTransportStream* aStream,
-                               uint64_t aErrorCode) override {}
-
-  void StreamStopSending(Http3WebTransportStream* aStream,
-                         uint64_t aErrorCode) override {}
-
-  void SetSendOrder(Http3StreamBase* aStream, int64_t aSendOrder) override {}
-
-  void SetSendGroup(Http3StreamBase* aStream, uint64_t aSendGroupId) override {}
-
-  void ProcessOutput() {
-    for (const auto& stream : mReadyForWrite) {
-      (void)stream->ReadSegments();
-    }
-    mReadyForWrite.Clear();
-  }
-
-  void FinishTunnelSetup(nsAHttpTransaction* aTransaction) override {
-    mFinishTunnelSetupCalled = true;
-  }
-
-  bool FinishTunnelSetupCalled() const { return mFinishTunnelSetupCalled; }
-
-  nsTArray<uint8_t> TakeOutputData() { return std::move(mOutputData); }
-
-  const nsCString& PathHeader() { return mPathHeader; }
-  const nsCString& AuthHeader() { return mAuthHeader; }
-
- private:
-  ~Http3SessionStub() = default;
-
-  nsTArray<RefPtr<Http3StreamBase>> mReadyForWrite;
-  nsTArray<uint8_t> mOutputData;
-  nsCString mPathHeader;
-  nsCString mAuthHeader;
-  bool mFinishTunnelSetupCalled = false;
-};
-
-class DummyHttpTransaction : public nsAHttpTransaction {
- public:
-  NS_DECL_THREADSAFE_ISUPPORTS
-
-  DummyHttpTransaction() {
-    nsCString buffer;
-    buffer.AssignLiteral("capsule-protocol = ?1\r\n\r\n");
-    NS_NewCStringInputStream(getter_AddRefs(mRequestStream), buffer);
-
-    nsCOMPtr<nsIProtocolProxyService> pps;
-    pps = mozilla::components::ProtocolProxy::Service();
-    if (pps) {
-      nsCOMPtr<nsIProxyInfo> info;
-      nsresult rv = pps->NewMASQUEProxyInfo(
-          nsCString(kProxyHost), -1, nsCString(kMasqueTemplate), ""_ns, ""_ns,
-          0, 0, nullptr, getter_AddRefs(info));
-      if (NS_FAILED(rv)) {
-        return;
-      }
-      mConnInfo = new nsHttpConnectionInfo(
-          nsCString(kHost), kPort, ""_ns, ""_ns,
-          static_cast<nsProxyInfo*>(info.get()), OriginAttributes());
-    }
-  }
-
-  static nsresult ReadRequestSegment(nsIInputStream* stream, void* closure,
-                                     const char* buf, uint32_t offset,
-                                     uint32_t count, uint32_t* countRead) {
-    DummyHttpTransaction* trans = (DummyHttpTransaction*)closure;
-    return trans->mReader->OnReadSegment(buf, count, countRead);
-  }
-
-  void SetConnection(nsAHttpConnection*) override {}
-  nsAHttpConnection* Connection() override { return nullptr; }
-  void GetSecurityCallbacks(nsIInterfaceRequestor**) override {}
-  void OnTransportStatus(nsITransport* transport, nsresult status,
-                         int64_t progress) override {}
-  bool IsDone() override { return mIsDone; }
-  nsresult Status() override { return NS_OK; }
-  uint32_t Caps() override { return 0; }
-  [[nodiscard]] nsresult ReadSegments(nsAHttpSegmentReader* reader,
-                                      uint32_t count,
-                                      uint32_t* countRead) override {
-    mReader = reader;
-    (void)mRequestStream->ReadSegments(ReadRequestSegment, this, count,
-                                       countRead);
-    mReader = nullptr;
-    return NS_OK;
-  }
-  [[nodiscard]] nsresult WriteSegments(nsAHttpSegmentWriter* writer,
-                                       uint32_t count,
-                                       uint32_t* countWritten) override {
-    char buf[1024];
-    (void)writer->OnWriteSegment(buf, 1024, countWritten);
-    mIsDone = true;
-    return NS_OK;
-  }
-  void Close(nsresult reason) override {}
-  nsHttpConnectionInfo* ConnectionInfo() override { return mConnInfo.get(); }
-  void SetProxyConnectFailed() override {}
-  nsHttpRequestHead* RequestHead() override {
-    if (mRequestHead) {
-      return mRequestHead.get();
-    }
-
-    mRequestHead = std::make_unique<nsHttpRequestHead>();
-
-    (void)mRequestHead->SetHeader(nsHttp::Host, "example.com"_ns);
-    return mRequestHead.get();
-  }
-  uint32_t Http1xTransactionCount() override { return 0; }
-  [[nodiscard]] nsresult TakeSubTransactions(
-      nsTArray<RefPtr<nsAHttpTransaction>>& outTransactions) override {
-    return NS_OK;
-  }
-
- private:
-  virtual ~DummyHttpTransaction() = default;
-
-  nsAHttpSegmentReader* mReader{nullptr};
-  nsCOMPtr<nsIInputStream> mRequestStream;
-  UniquePtr<nsHttpRequestHead> mRequestHead;
-  bool mIsDone = false;
-  RefPtr<nsHttpConnectionInfo> mConnInfo;
-};
-
-NS_IMPL_ISUPPORTS(DummyHttpTransaction, nsISupportsWeakReference)
 
 class UDPListener final : public nsIUDPSocketSyncListener {
  public:
@@ -259,10 +21,15 @@ class UDPListener final : public nsIUDPSocketSyncListener {
   UDPListener() = default;
 
   NS_IMETHOD OnPacketReceived(nsIUDPSocket* aSocket) override {
-    nsTArray<uint8_t> data;
-    NetAddr addr{};
-    (void)aSocket->RecvWithAddr(&addr, data);
-    mReceivedData.AppendElements(data);
+    while (true) {
+      nsTArray<uint8_t> data;
+      NetAddr addr{};
+      (void)aSocket->RecvWithAddr(&addr, data);
+      if (data.IsEmpty()) {
+        break;
+      }
+      mReceivedData.AppendElements(data);
+    }
     return NS_OK;
   }
 
@@ -283,24 +50,6 @@ class UDPListener final : public nsIUDPSocketSyncListener {
 };
 
 NS_IMPL_ISUPPORTS(UDPListener, nsIUDPSocketSyncListener)
-
-static void InitHttpHandler() {
-  if (gHttpHandler) {
-    return;
-  }
-
-  nsresult rv;
-  nsCOMPtr<nsIIOService> ios = do_GetIOService(&rv);
-  if (NS_FAILED(rv)) {
-    return;
-  }
-
-  nsCOMPtr<nsIProtocolHandler> handler;
-  rv = ios->GetProtocolHandler("http", getter_AddRefs(handler));
-  if (NS_FAILED(rv)) {
-    return;
-  }
-}
 
 static already_AddRefed<Http3ConnectUDPStream> CreateUDPStream(
     Http3SessionStub* aSession) {
@@ -423,6 +172,95 @@ TEST(ConnectUDP, SendData)
   udp->Close();
 }
 
+TEST(ConnectUDP, SendDataPausedAndResumed)
+{
+  InitHttpHandler();
+
+  RefPtr<Http3SessionStub> session = new Http3SessionStub();
+  RefPtr<Http3ConnectUDPStream> stream = CreateUDPStream(session);
+  nsCOMPtr<nsIUDPSocket> udp = static_cast<nsIUDPSocket*>(stream.get());
+  ASSERT_TRUE(udp);
+
+  NetAddr peerAddr;
+  peerAddr.InitFromString("127.0.0.1"_ns);
+  nsTArray<uint8_t> data;
+  ConnectUdp::testing::CreateTestData(100, data);
+  uint32_t written = 0;
+
+  // The datagram is queued, but the session asks us to stop sending.
+  session->SetSendHTTPDatagramResult(NS_SUCCESS_SENDING_PAUSED);
+  nsresult rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_OK);
+  nsTArray<uint8_t> output = session->TakeOutputData();
+  ConnectUdp::testing::ValidateData(data, output);
+
+  // While paused, datagrams must be refused rather than queued or dropped.
+  session->SetSendHTTPDatagramResult(NS_OK);
+  rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_BASE_STREAM_WOULD_BLOCK);
+  ASSERT_TRUE(session->TakeOutputData().IsEmpty());
+  ASSERT_EQ(stream->ByteCountSent(), 100u);
+
+  stream->OnOutgoingDatagramSpaceAvailable();
+
+  data.Clear();
+  ConnectUdp::testing::CreateTestData(200, data);
+  rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_OK);
+  output = session->TakeOutputData();
+  ConnectUdp::testing::ValidateData(data, output);
+  ASSERT_EQ(stream->ByteCountSent(), 300u);
+
+  udp->Close();
+}
+
+TEST(ConnectUDP, SendDataRejectedAndResumed)
+{
+  InitHttpHandler();
+
+  RefPtr<Http3SessionStub> session = new Http3SessionStub();
+  RefPtr<Http3ConnectUDPStream> stream = CreateUDPStream(session);
+  nsCOMPtr<nsIUDPSocket> udp = static_cast<nsIUDPSocket*>(stream.get());
+  ASSERT_TRUE(udp);
+
+  NetAddr peerAddr;
+  peerAddr.InitFromString("127.0.0.1"_ns);
+  nsTArray<uint8_t> data;
+  ConnectUdp::testing::CreateTestData(100, data);
+  uint32_t written = 0;
+
+  // The session rejects the datagram, e.g. because a capsule hit the request
+  // stream's flow-control limit.
+  session->SetSendHTTPDatagramResult(NS_BASE_STREAM_WOULD_BLOCK);
+  nsresult rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_BASE_STREAM_WOULD_BLOCK);
+  ASSERT_TRUE(session->TakeOutputData().IsEmpty());
+  ASSERT_EQ(stream->ByteCountSent(), 0u);
+
+  // Sending stays paused until space is available, even if the session could
+  // take the datagram now.
+  session->SetSendHTTPDatagramResult(NS_OK);
+  rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_BASE_STREAM_WOULD_BLOCK);
+  ASSERT_TRUE(session->TakeOutputData().IsEmpty());
+
+  stream->OnOutgoingDatagramSpaceAvailable();
+
+  rv =
+      udp->SendWithAddress(&peerAddr, data.Elements(), data.Length(), &written);
+  ASSERT_EQ(rv, NS_OK);
+  nsTArray<uint8_t> output = session->TakeOutputData();
+  ConnectUdp::testing::ValidateData(data, output);
+  ASSERT_EQ(stream->ByteCountSent(), 100u);
+
+  udp->Close();
+}
+
 TEST(ConnectUDP, RecvData)
 {
   InitHttpHandler();
@@ -444,16 +282,27 @@ TEST(ConnectUDP, RecvData)
   ConnectUdp::testing::CreateTestData(100, data);
   stream->OnDatagramReceived(std::move(data));
 
+  // No flush
   nsTArray<uint8_t> input = listener->TakeInputData();
+  ASSERT_EQ(input.Length(), 0u);
+
+  // Flush after a single datagram
+  stream->FlushIncomingDatagrams();
+  input = listener->TakeInputData();
   ASSERT_EQ(input.Length(), 100u);
 
   ConnectUdp::testing::CreateTestData(200, data);
   stream->OnDatagramReceived(std::move(data));
 
-  input = listener->TakeInputData();
-  ASSERT_EQ(input.Length(), 200u);
+  ConnectUdp::testing::CreateTestData(200, data);
+  stream->OnDatagramReceived(std::move(data));
 
-  ASSERT_EQ(stream->ByteCountReceived(), 300u);
+  // Flush after two datagrams
+  stream->FlushIncomingDatagrams();
+  input = listener->TakeInputData();
+  ASSERT_EQ(input.Length(), 400u);
+
+  ASSERT_EQ(stream->ByteCountReceived(), 500u);
 
   udp->Close();
 

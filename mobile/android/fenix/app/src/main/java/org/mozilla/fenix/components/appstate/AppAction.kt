@@ -4,6 +4,7 @@
 
 package org.mozilla.fenix.components.appstate
 
+import androidx.annotation.StringRes
 import com.google.android.material.snackbar.BaseTransientBottomBar.LENGTH_SHORT
 import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.state.content.DownloadState
@@ -35,6 +36,7 @@ import org.mozilla.fenix.home.recentsyncedtabs.RecentSyncedTab
 import org.mozilla.fenix.home.recentsyncedtabs.RecentSyncedTabState
 import org.mozilla.fenix.home.recenttabs.RecentTab
 import org.mozilla.fenix.home.recentvisits.RecentlyVisitedItem
+import org.mozilla.fenix.home.sports.LiveMatchRefreshSource
 import org.mozilla.fenix.home.sports.MatchCard
 import org.mozilla.fenix.home.sports.SportCardErrorState
 import org.mozilla.fenix.home.topsites.AddShortcutEntryPoint
@@ -64,9 +66,6 @@ sealed class AppAction : Action {
 
     /** Updates whether the first frame of the homescreen has been [drawn]. */
     data class UpdateFirstFrameDrawn(val drawn: Boolean) : AppAction()
-
-    /** Updates whether the fox peek animation should play on the next homepage view. */
-    data class UpdateShowFoxPeekAnimation(val ready: Boolean) : AppAction()
 
     data class AddNonFatalCrash(val crash: NativeCodeCrash) : AppAction()
 
@@ -790,6 +789,19 @@ sealed class AppAction : Action {
          */
         data class VisibilityChanged(val isVisible: Boolean) : SportsWidgetAction()
 
+        /** Dispatched to fetch the latest matches. */
+        data object FetchMatches : SportsWidgetAction()
+
+        /** Dispatched to request refreshing the latest sports matches. */
+        data class RefreshRequested(val source: LiveMatchRefreshSource) : SportsWidgetAction()
+
+        /**
+         * Dispatched when the homepage enters or leaves the foreground.
+         *
+         * @property isInForeground Whether the homepage is in the foreground.
+         */
+        data class HomepageForegroundChanged(val isInForeground: Boolean) : SportsWidgetAction()
+
         /**
          * Dispatched when new match data is available. Clears any active error.
          *
@@ -834,8 +846,10 @@ sealed class AppAction : Action {
          * [IPProtectionSnackbarAction] dispatched to show a snackbar with a custom title and with an action that
          * navigates the user into the IP Protection settings screen.
          *
-         * @property title The title to display in the snackbar.
+         * @property titleResId The resource ID of the title to display in the snackbar.
+         * @property arguments The placeholder arguments to use in the snackbar.
          */
-        data class ShowActionSettingsSnackbar(val title: String) : IPProtectionSnackbarAction()
+        data class ShowActionSettingsSnackbar(@StringRes val titleResId: Int, val arguments: List<Any> = emptyList()) :
+            IPProtectionSnackbarAction()
     }
 }
