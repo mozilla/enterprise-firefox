@@ -3216,25 +3216,6 @@ class MAssertRange : public MUnaryInstruction, public NoTypePolicy::Data {
 #endif
 };
 
-class MAssertClass : public MUnaryInstruction, public NoTypePolicy::Data {
-  const JSClass* class_;
-
-  MAssertClass(MDefinition* obj, const JSClass* clasp)
-      : MUnaryInstruction(classOpcode, obj), class_(clasp) {
-    MOZ_ASSERT(obj->type() == MIRType::Object);
-
-    setGuard();
-    setResultType(MIRType::None);
-  }
-
- public:
-  INSTRUCTION_HEADER(AssertClass)
-  TRIVIAL_NEW_WRAPPERS
-
-  const JSClass* getClass() const { return class_; }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
 // Eager initialization of arguments object for inlined function
 class MCreateInlinedArgumentsObject : public MVariadicInstruction,
                                       public NoFloatPolicyAfter<0>::Data {
@@ -5976,32 +5957,6 @@ class MBigIntPtrRsh : public MBigIntPtrBinaryBitwiseInstruction {
   ALLOW_CLONE(MBigIntPtrRsh)
 };
 
-class MBigIntPtrBitNot : public MUnaryInstruction, public NoTypePolicy::Data {
-  explicit MBigIntPtrBitNot(MDefinition* input)
-      : MUnaryInstruction(classOpcode, input) {
-    MOZ_ASSERT(input->type() == MIRType::IntPtr);
-    setResultType(MIRType::IntPtr);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrBitNot)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrBitNot)
-};
-
 class MConcat : public MBinaryInstruction,
                 public MixPolicy<ConvertToStringPolicy<0>,
                                  ConvertToStringPolicy<1>>::Data {
@@ -6954,27 +6909,6 @@ class MStoreElement : public MTernaryInstruction,
   void setCanUseElementPostBarrier() { canUseElementPostBarrier_ = true; }
 
   ALLOW_CLONE(MStoreElement)
-};
-
-// Stores MagicValue(JS_ELEMENTS_HOLE) and marks the elements as non-packed.
-class MStoreHoleValueElement : public MBinaryInstruction,
-                               public NoTypePolicy::Data {
-  MStoreHoleValueElement(MDefinition* elements, MDefinition* index)
-      : MBinaryInstruction(classOpcode, elements, index) {
-    MOZ_ASSERT(elements->type() == MIRType::Elements);
-    MOZ_ASSERT(index->type() == MIRType::Int32);
-  }
-
- public:
-  INSTRUCTION_HEADER(StoreHoleValueElement)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, elements), (1, index))
-
-  AliasSet getAliasSet() const override {
-    return AliasSet::Store(AliasSet::Element | AliasSet::ObjectFields);
-  }
-
-  ALLOW_CLONE(MStoreHoleValueElement)
 };
 
 // Like MStoreElement, but also supports index == initialized length. The

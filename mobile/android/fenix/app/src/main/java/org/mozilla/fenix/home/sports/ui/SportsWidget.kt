@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -17,6 +18,7 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import mozilla.components.compose.base.theme.layout.AcornWindowSize
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.appstate.sports.SportsWidgetState
+import org.mozilla.fenix.home.sports.LiveMatchRefreshSource
 import org.mozilla.fenix.home.sports.MatchCard as MatchCardState
 import org.mozilla.fenix.home.sports.MatchStatus
 import org.mozilla.fenix.home.sports.SportCardErrorState
@@ -42,18 +44,20 @@ private const val FULL_WIDTH_FRACTION = 1f
  * @param onWallpapers Invoked when "Wallpapers" menu item is selected.
  * @param onShare Invoked with the label of the visible match card when "Share" menu item is selected.
  * @param onRemove Invoked when "Remove widget" menu item is selected.
+ * @param onShown Invoked once when the widget is shown on the homepage.
  */
 @Suppress("LongParameterList")
 @Composable
 fun SportsWidget(
     state: SportsWidgetState,
     modifier: Modifier = Modifier,
-    onRefresh: () -> Unit = {},
+    onRefresh: (LiveMatchRefreshSource) -> Unit = {},
     onMatchClicked: () -> Unit = {},
     onMatchesAndResults: () -> Unit = {},
     onWallpapers: () -> Unit = {},
     onShare: (label: String?) -> Unit = {},
     onRemove: () -> Unit = {},
+    onShown: () -> Unit = {},
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val widthFraction =
@@ -68,6 +72,8 @@ fun SportsWidget(
                 onMatchClicked = onMatchClicked,
             )
         }
+
+    SideEffect(Unit) { onShown() }
 
     SportsCardPager(
         pages = pages.pages,
@@ -104,7 +110,7 @@ internal data class SportsWidgetPages(
 internal fun sportsWidgetPages(
     matchCards: List<MatchCardState>,
     errorState: SportCardErrorState?,
-    onRefresh: () -> Unit,
+    onRefresh: (LiveMatchRefreshSource) -> Unit,
     onMatchClicked: () -> Unit,
 ): SportsWidgetPages {
     val hasLiveMatch = matchCards.any { card -> card.matches.any { it.matchStatus.isLive() } }
@@ -131,7 +137,7 @@ internal fun sportsWidgetPages(
                     MatchCard(
                         state = card,
                         errorState = errorState,
-                        onRefresh = { onRefresh() },
+                        onRefresh = onRefresh,
                         onMatchClicked = onMatchClicked,
                         pageNumber = pageNumber,
                         pageCount = pageCount,

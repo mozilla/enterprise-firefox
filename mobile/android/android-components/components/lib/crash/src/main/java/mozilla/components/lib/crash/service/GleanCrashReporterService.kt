@@ -5,7 +5,6 @@
 package mozilla.components.lib.crash.service
 
 import android.content.Context
-import android.os.Build
 import androidx.annotation.VisibleForTesting
 import java.io.File
 import java.io.FileOutputStream
@@ -47,6 +46,7 @@ class GleanCrashReporterService(
     private val appBuildId: String? = null,
     private val serverEndpoint: String? = null,
     private val isUploadEnabled: Boolean = true,
+    private val appName: String? = null,
 ) : CrashTelemetryService {
     companion object {
         // This file is stored in the application's data directory, so it should be located in the
@@ -223,12 +223,9 @@ class GleanCrashReporterService(
     }
 
     private fun setCommonPingFields(extras: MutableMap<String, JsonElement>, crash: Crash) {
-        extras.setIfAbsent(Annotation.CrashTime) { JsonPrimitive((crash.timestamp / 1000).toString()) }
-        // CrashEventID and platform info may already be present for native crashes
-        extras.setIfAbsent(Annotation.CrashEventID) { JsonPrimitive(crash.uuid) }
-        extras.setIfAbsent(Annotation.OS) { JsonPrimitive("Android") }
-        extras.setIfAbsent(Annotation.OSVersion) { JsonPrimitive("${Build.VERSION.SDK_INT}") }
-        extras.setIfAbsent(Annotation.CPUArchitecture) { JsonPrimitive(Crash.CPU_ARCH) }
+        crash.commonAnnotations(Crash.AppPackageInfo.from(context)).forEach { (key, value) ->
+            extras.setIfAbsent(key) { JsonPrimitive(value) }
+        }
     }
 
     override fun record(crash: Crash.UncaughtExceptionCrash) {
@@ -244,6 +241,7 @@ class GleanCrashReporterService(
             appChannel?.let { extras[Annotation.ReleaseChannel] = JsonPrimitive(it) }
             appVersion?.let { extras[Annotation.Version] = JsonPrimitive(it) }
             appBuildId?.let { extras[Annotation.BuildID] = JsonPrimitive(it) }
+            appName?.let { extras[Annotation.ProductName] = JsonPrimitive(it) }
             extras[Annotation.JavaException] = JsonPrimitive(crash.throwable.getStacktraceAsJsonString())
             extras[Annotation.CrashType] = JsonPrimitive("uncaught exception")
 
@@ -328,6 +326,7 @@ class GleanCrashReporterService(
             }
             extras.setIfAbsent(Annotation.ProcessType) { JsonPrimitive(processType) }
             crash.remoteType?.let { extras.setIfAbsent(Annotation.RemoteType) { JsonPrimitive(it) } }
+            appName?.let { extras.setIfAbsent(Annotation.ProductName) { JsonPrimitive(it) } }
             extras.setIfAbsent(Annotation.CrashType) {
                 JsonPrimitive("${if (!crash.isFatal) "non-" else ""}fatal native crash")
             }

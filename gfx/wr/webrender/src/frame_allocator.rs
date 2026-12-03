@@ -120,6 +120,12 @@ impl FrameAllocator {
         unsafe { Global.grow(ptr, old_layout, new_layout) }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn shrink_fallback(ptr: NonNull<u8>, old_layout: Layout, new_layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { Global.shrink(ptr, old_layout, new_layout) }
+    }
+
     #[cfg(not(debug_assertions))]
     fn check_frame_id(&self) {}
 
@@ -213,7 +219,7 @@ unsafe impl Allocator for FrameAllocator {
         new_layout: Layout
     ) -> Result<NonNull<[u8]>, AllocError> {
         if self.inner.is_null() {
-            return FrameAllocator::grow_fallback(ptr, old_layout, new_layout);
+            return FrameAllocator::shrink_fallback(ptr, old_layout, new_layout);
         }
 
         self.check_frame_id();
@@ -353,12 +359,25 @@ impl FrameMemory {
     pub fn assert_memory_reusable(&self) {
         if let Some(ptr) = self.allocator {
             unsafe {
+                let inner = ptr.as_ref();
+                // The bump allocator counts allocations separately from
+                // `live_alloc_count`. If the counts disagree, one of them was
+                // likely overwritten.
+                let (bump_live, bump_allocs, bump_deallocs) = inner.bump.allocation_counts();
                 // If this assert blows up, it means an allocation is still alive.
-                assert_eq!(ptr.as_ref().live_alloc_count.load(Ordering::Acquire), 0);
+                assert_eq!(
+                    inner.live_alloc_count.load(Ordering::Acquire), 0,
+                    "Live frame allocations (bump: {} live, {} allocs, {} deallocs)",
+                    bump_live, bump_allocs, bump_deallocs,
+                );
                 // If this assert blows up, it means one or several FrameAllocators
                 // from the previous frame are still alive.
                 let references_created = *self.references_created.get();
-                assert_eq!(ptr.as_ref().references_dropped.load(Ordering::Acquire), references_created);
+                assert_eq!(
+                    inner.references_dropped.load(Ordering::Acquire), references_created,
+                    "Live frame allocators (dropped vs created, bump: {} live, {} allocs, {} deallocs)",
+                    bump_live, bump_allocs, bump_deallocs,
+                );
             }
         }
     }
@@ -472,4 +491,12 @@ fn frame_memory_simple() {
     });
 
     handle.join().unwrap();
+}
+
+#[test]
+fn frame_allocator_fallback_shrink() {
+    let mut v: FrameVec<u32> = FrameAllocator::fallback().new_vec_with_capacity(1024);
+    v.push(1);
+    v.shrink_to_fit();
+    assert_eq!(&v[..], &[1]);
 }

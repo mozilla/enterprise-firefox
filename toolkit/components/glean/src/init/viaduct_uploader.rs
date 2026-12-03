@@ -91,10 +91,12 @@ impl PingUploader for ViaductUploader {
                 RequestHeaderError(_)
                 | BackendError(_)
                 | NetworkError(_)
+                | NetworkTimeoutError
                 | BackendNotInitialized
                 | SetBackendError
                 | OhttpConfigFetchFailed(_)
                 | OhttpRequestError(_)
+                | OhttpResponseHttpError { .. }
                 | OhttpResponseError(_) => UploadResult::recoverable_failure(),
             },
             Err(ViaductUploaderError::Bhttp(_) | ViaductUploaderError::Ohttp(_)) => {

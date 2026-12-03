@@ -149,6 +149,13 @@ static void BuildDisplayListForTopLayerFrame(nsDisplayListBuilder* aBuilder,
   nsDisplayListBuilder::AutoBuildingDisplayList buildingForChild(
       aBuilder, aFrame, visible, dirty);
 
+  // Like nsIFrame::BuildDisplayListForChild does for other frames, mark the
+  // top layer frame as visible since we're painting it.
+  if (aBuilder->IsPaintingToWindow() && aFrame->TrackingVisibility() &&
+      aFrame->IsVisibleForPainting()) {
+    aFrame->PresShell()->EnsureFrameInApproximatelyVisibleList(aFrame);
+  }
+
   nsDisplayList list;
   aFrame->BuildDisplayListForStackingContext(aBuilder, &list);
   aList->AppendToTop(&list);
@@ -229,7 +236,8 @@ nsDisplayWrapList* ViewportFrame::BuildDisplayListForContentTopLayer(
       continue;
     }
     if (frame->IsHiddenByContentVisibilityOnAnyAncestor(
-            nsIFrame::IncludeContentVisibility::Hidden)) {
+            nsIFrame::IncludeContentVisibility::Hidden) ||
+        frame->HasAnyStateBits(NS_FRAME_POSITION_VISIBILITY_HIDDEN)) {
       continue;
     }
 

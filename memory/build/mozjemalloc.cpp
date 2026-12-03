@@ -157,7 +157,9 @@
 #include "Extent.h"
 #include "Globals.h"
 #include "Mutex.h"
-#include "PHC.h"
+#ifdef MOZ_PHC
+#  include "PHC.h"
+#endif
 #include "RedBlackTree.h"
 #include "Utils.h"
 #include "Zero.h"
@@ -297,8 +299,17 @@ class ArenaCollection {
     mArenaIdRotation = maybeRandom.value() & (sizeof(void*) * 8 - 1);
   }
 
+ private:
+  inline arena_t* GetArenaInternal(arena_id_t aArenaId);
+
+ public:
   // The requested arena must exist.
   inline arena_t* GetPrivateArena(arena_id_t aArenaId) MOZ_EXCLUDES(mLock);
+
+  // Get the arena with this key.  The arena may be public or private.
+  // This may only be used by realloc and will be removed again in Bug
+  // 1364359.
+  arena_t* GetAnyArena(arena_id_t aArenaId);
 
   enum ArenaType { DEFAULT, THREAD_LOCAL, PRIVATE };
   arena_t* CreateArena(ArenaType aArenaType, arena_params_t* aParams)
@@ -2634,6 +2645,14 @@ inline void MozJemalloc::jemalloc_ptr_info(const void* aPtr,
     return;
   }
 
+#ifdef MOZ_PHC
+  // JemallocPtrInfo will safely check if a pointer is known to PHC, but we
+  // also use FastIsPHCPtr() in a short-cut &&.
+  if (phc::FastIsPHCPtr(aPtr) && phc::JemallocPtrInfo(aPtr, aInfo, nullptr)) {
+    return;
+  }
+#endif
+
   // Look for huge allocations before looking for |chunk| in gChunkRTree.
   // This is necessary because |chunk| won't be in gChunkRTree if it's
   // the second or subsequent chunk in a huge allocation.
@@ -3650,12 +3669,9 @@ struct BaseAllocator {
 #include "malloc_decls.h"
 
 inline void* BaseAllocator::malloc(size_t aSize) {
-  void* ret;
-  arena_t* arena;
-
   if (!malloc_init()) {
-    ret = nullptr;
-    goto RETURN;
+    errno = ENOMEM;
+    return nullptr;
   }
 
   if (aSize == 0) {
@@ -3663,11 +3679,19 @@ inline void* BaseAllocator::malloc(size_t aSize) {
   }
   // If mArena is non-null, it must not be in the first page.
   MOZ_DIAGNOSTIC_ASSERT_IF(mArena, (size_t)mArena >= gPageSize);
-  arena = mArena ? mArena : choose_arena(aSize);
-  ret = arena->Malloc(aSize, /* aZero = */ false);
+  arena_t* arena = mArena ? mArena : choose_arena(aSize);
 
-RETURN:
-  if (!ret) {
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::ShouldAllocHot(aSize))) {
+    void* ret = phc::MaybeAlloc(arena->mId, aSize);
+    if (ret) {
+      return ret;
+    }
+  }
+#endif
+
+  void* ret = arena->Malloc(aSize, /* aZero = */ false);
+  if (MOZ_UNLIKELY(!ret)) {
     errno = ENOMEM;
   }
 
@@ -3687,6 +3711,16 @@ inline void* BaseAllocator::memalign(size_t aAlignment, size_t aSize) {
 
   aAlignment = aAlignment < sizeof(void*) ? sizeof(void*) : aAlignment;
   arena_t* arena = mArena ? mArena : choose_arena(aSize);
+
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::ShouldAllocHot(aSize))) {
+    void* ret = phc::MaybeAlloc(arena->mId, aSize, aAlignment);
+    if (ret) {
+      return ret;
+    }
+  }
+#endif
+
   return arena->Palloc(aAlignment, aSize);
 }
 
@@ -3716,9 +3750,94 @@ inline void* BaseAllocator::calloc(size_t aNum, size_t aSize) {
   return ret;
 }
 
-inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
-  void* ret;
+#ifdef MOZ_PHC
+static void* realloc_maybe_phc(void* aPtr, size_t aNewSize,
+                               arena_t* aMaybeArena, bool aFromPHC,
+                               bool aToPHC) {
+  // Get old size and arena.
+  size_t old_size;
+  arena_id_t from_arena_id;
+  arena_t* to_arena;
+  if (aFromPHC) {
+    jemalloc_ptr_info_t info;
+    phc::JemallocPtrInfo(aPtr, &info, &from_arena_id);
+    old_size = info.size;
+    // info.arena.Id is debug-only, so we can't use it, but we can check it
+    // in debug builds.
+    MOZ_ASSERT(from_arena_id == info.arenaId);
 
+    if (aMaybeArena) {
+      to_arena = aMaybeArena;
+      // if aMaybeArena is non-null then we know this was called by
+      // moz_arena_realloc(), that expects to be called with the
+      // arena ID of the original allocation.
+      MOZ_RELEASE_ASSERT(to_arena->mId == from_arena_id);
+    } else {
+      // If the from arena is a private arena then the allocation must stay
+      // there.
+      arena_t* from_arena = gArenas.GetAnyArena(from_arena_id);
+      if (from_arena->mIsPrivate) {
+        to_arena = from_arena;
+      } else {
+        // Otherwise choose a thread local or default arena.  This means
+        // that realloc() may move objects between thread local arenas,
+        // which matches the behavior within mozjemalloc for moving
+        // realloc()s and is invisible to the caller.
+        to_arena = choose_arena(aNewSize);
+      }
+    }
+  } else {
+    auto info = AllocInfo::Get(aPtr);
+    old_size = info.Size();
+    to_arena = info.Arena();
+    from_arena_id = to_arena->mId;
+
+    // moz_arena_realloc() expects to be called with the arena of the
+    // original allocation.
+    MOZ_RELEASE_ASSERT(!aMaybeArena || to_arena == aMaybeArena);
+  }
+
+  // If either the new or old allocation uses or should use PHC,
+  // then always move the allocation.
+  void* to_ptr = nullptr;
+  if (aToPHC) {
+    to_ptr = phc::MaybeAlloc(to_arena->mId, aNewSize);
+  }
+  if (!to_ptr) {
+    if (!aFromPHC) {
+      // If the from pointer was not in PHC and PHC refused to allocate
+      // a to_ptr, then revert to regular realloc since it can probably
+      // avoid a moving realloc (and makes the test suite more
+      // reliable, since this can happen when the test suite disables
+      // PHC on one thread).
+      void* to_ptr = to_arena->Ralloc(aPtr, aNewSize, old_size);
+      if (MOZ_LIKELY(to_ptr)) {
+        return to_ptr;
+      }
+    } else {
+      to_ptr = to_arena->Malloc(aNewSize, /* aZero = */ false);
+    }
+  }
+
+  if (to_ptr) {
+    memcpy(to_ptr, aPtr, std::min(aNewSize, old_size));
+
+    if (aFromPHC) {
+      phc::Free(aPtr);
+    } else {
+      // When aFromPHC is false an earlier branch will have set to_arena
+      // based on the arena of the original allocation.
+      idalloc(aPtr, to_arena);
+    }
+
+    return to_ptr;
+  }
+
+  return nullptr;
+}
+#endif
+
+inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
   if (aSize == 0) {
     aSize = 1;
   }
@@ -3726,35 +3845,55 @@ inline void* BaseAllocator::realloc(void* aPtr, size_t aSize) {
   if (aPtr) {
     MOZ_RELEASE_ASSERT(malloc_initialized);
 
-    auto info = AllocInfo::Get(aPtr);
-    auto arena = info.Arena();
-    MOZ_RELEASE_ASSERT(!mArena || arena == mArena);
-    ret = arena->Ralloc(aPtr, aSize, info.Size());
-  } else {
-    if (!malloc_init()) {
-      ret = nullptr;
+    void* ret;
+#ifdef MOZ_PHC
+    // Is the old pointer a PHC pointer?
+    bool from_phc = phc::FastIsPHCPtr(aPtr);
+
+    // Should the new memory be allocated in PHC?
+    bool to_phc = phc::ShouldAllocHot(aSize);
+
+    if (MOZ_UNLIKELY(from_phc || to_phc)) {
+      // If either the from or to allocation is/should be in PHC then take
+      // this slow path.
+      ret = realloc_maybe_phc(aPtr, aSize, mArena, from_phc, to_phc);
     } else {
-      arena_t* arena = mArena ? mArena : choose_arena(aSize);
-      ret = arena->Malloc(aSize, /* aZero = */ false);
+#endif
+      auto info = AllocInfo::Get(aPtr);
+      arena_t* arena = info.Arena();
+      MOZ_RELEASE_ASSERT(!mArena || arena == mArena);
+
+      // This is a regular mozjemalloc realloc and might not move.
+      ret = arena->Ralloc(aPtr, aSize, info.Size());
+#ifdef MOZ_PHC
     }
+#endif
+
+    if (MOZ_LIKELY(ret)) {
+      return ret;
+    }
+    errno = ENOMEM;
+    return nullptr;
   }
 
-  if (!ret) {
-    errno = ENOMEM;
-  }
-  return ret;
+  return malloc(aSize);
 }
 
 inline void BaseAllocator::free(void* aPtr) {
-  size_t offset;
-
   // A version of idalloc that checks for nullptr pointer.
-  offset = GetChunkOffsetForPtr(aPtr);
+  MOZ_RELEASE_ASSERT(malloc_initialized || !aPtr);
+
+#ifdef MOZ_PHC
+  if (MOZ_UNLIKELY(phc::FastIsPHCPtr(aPtr))) {
+    phc::Free(aPtr);
+    return;
+  }
+#endif
+
+  size_t offset = GetChunkOffsetForPtr(aPtr);
   if (offset != 0) {
-    MOZ_RELEASE_ASSERT(malloc_initialized);
     arena_dalloc(aPtr, offset, mArena);
   } else if (aPtr) {
-    MOZ_RELEASE_ASSERT(malloc_initialized);
     huge_dalloc(aPtr, mArena);
   }
 }
@@ -3794,6 +3933,12 @@ inline size_t MozJemalloc::malloc_good_size(size_t aSize) {
 }
 
 inline size_t MozJemalloc::malloc_usable_size(usable_ptr_t aPtr) {
+#ifdef MOZ_PHC
+  if (phc::FastIsPHCPtr(aPtr)) {
+    return phc::JemallocUsableSize(aPtr);
+  }
+#endif
+
   return AllocInfo::GetValidated(aPtr).Size();
 }
 
@@ -3956,6 +4101,10 @@ inline void MozJemalloc::jemalloc_stats_internal(
 
   MOZ_ASSERT(aStats->mapped >= aStats->allocated + aStats->waste +
                                    aStats->pages_dirty + aStats->bookkeeping);
+
+#ifdef MOZ_PHC
+  phc::JemallocStats(aStats, aBinStats);
+#endif
 }
 
 inline void MozJemalloc::jemalloc_stats_lite(jemalloc_stats_lite_t* aStats) {
@@ -3987,6 +4136,9 @@ inline void MozJemalloc::jemalloc_stats_lite(jemalloc_stats_lite_t* aStats) {
     }
     aStats->num_operations += gArenas.OperationsDisposedArenas();
   }
+
+  // Note that PHC is not considered for jemalloc_stats_lite, since it would
+  // take a lock.
 }
 
 inline size_t MozJemalloc::jemalloc_stats_num_bins() {
@@ -4079,13 +4231,10 @@ inline void MozJemalloc::jemalloc_free_excess_dirty_pages(void) {
   }
 }
 
-inline arena_t* ArenaCollection::GetPrivateArena(arena_id_t aArenaId) {
+inline arena_t* ArenaCollection::GetArenaInternal(arena_id_t aArenaId) {
   if (!malloc_initialized) {
     return nullptr;
   }
-
-  // The default arena cannot be returned this way.
-  MOZ_ASSERT(aArenaId != 0);
 
   // This function is not expected to be called before at least one private
   // arena was created.
@@ -4097,14 +4246,39 @@ inline arena_t* ArenaCollection::GetPrivateArena(arena_id_t aArenaId) {
   MOZ_RELEASE_ASSERT(result);
   MOZ_DIAGNOSTIC_ASSERT(result->mMagic == ARENA_MAGIC);
   MOZ_RELEASE_ASSERT(result->mId == aArenaId);
-  // The arena must be a private arena.
-  MOZ_RELEASE_ASSERT(result->mIsPrivate);
+
 #ifdef MOZ_DEBUG
+  // Beware that this is slow and yet is on the fast path.  It must only be
+  // used in debugging builds.
   MutexAutoLock lock(mLock);
-  MOZ_ASSERT(mPrivateArenas.Search(aArenaId));
+  if (result->mIsPrivate) {
+    MOZ_ASSERT(mPrivateArenas.Search(aArenaId));
+  } else {
+    MOZ_ASSERT(mArenas.Search(aArenaId));
+  }
 #endif
 
   return result;
+}
+
+inline arena_t* ArenaCollection::GetPrivateArena(arena_id_t aArenaId) {
+  // The default arena cannot be returned this way.
+  MOZ_ASSERT(aArenaId != 0);
+
+  arena_t* result = GetArenaInternal(aArenaId);
+
+  // The arena must be a private arena.
+  MOZ_RELEASE_ASSERT(result->mIsPrivate);
+
+  return result;
+};
+
+arena_t* ArenaCollection::GetAnyArena(arena_id_t aArenaId) {
+  if (aArenaId == 0) {
+    return mDefaultArena;
+  }
+
+  return GetArenaInternal(aArenaId);
 }
 
 inline arena_id_t MozJemalloc::moz_create_arena_with_params(
@@ -4423,7 +4597,7 @@ void _malloc_postfork(void) {
 
 #  include "replace_malloc.h"
 
-#  define MALLOC_DECL(name, return_type, ...) CanonicalMalloc::name,
+#  define MALLOC_DECL(name, return_type, ...) MozJemalloc::name,
 
 // The default malloc table, i.e. plain allocations. It never changes. It's
 // used by init(), and not used after that.
@@ -4496,8 +4670,6 @@ extern "C" void logalloc_init(malloc_table_t*, ReplaceMallocBridge**);
 
 extern "C" void dmd_init(malloc_table_t*, ReplaceMallocBridge**);
 #  endif
-
-void phc_init(malloc_table_t*, ReplaceMallocBridge**);
 
 bool Equals(const malloc_table_t& aTable1, const malloc_table_t& aTable2) {
   return memcmp(&aTable1, &aTable2, sizeof(malloc_table_t)) == 0;
@@ -4616,30 +4788,30 @@ MOZ_JEMALLOC_API struct ReplaceMallocBridge* get_bridge(void) {
 // replace_valloc, and default implementations will be automatically derived
 // from replace_memalign.
 static void replace_malloc_init_funcs(malloc_table_t* table) {
-  if (table->posix_memalign == CanonicalMalloc::posix_memalign &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->posix_memalign == MozJemalloc::posix_memalign &&
+      table->memalign != MozJemalloc::memalign) {
     table->posix_memalign =
         AlignedAllocator<ReplaceMalloc::memalign>::posix_memalign;
   }
-  if (table->aligned_alloc == CanonicalMalloc::aligned_alloc &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->aligned_alloc == MozJemalloc::aligned_alloc &&
+      table->memalign != MozJemalloc::memalign) {
     table->aligned_alloc =
         AlignedAllocator<ReplaceMalloc::memalign>::aligned_alloc;
   }
-  if (table->valloc == CanonicalMalloc::valloc &&
-      table->memalign != CanonicalMalloc::memalign) {
+  if (table->valloc == MozJemalloc::valloc &&
+      table->memalign != MozJemalloc::memalign) {
     table->valloc = AlignedAllocator<ReplaceMalloc::memalign>::valloc;
   }
   if (table->moz_create_arena_with_params ==
-          CanonicalMalloc::moz_create_arena_with_params &&
-      table->malloc != CanonicalMalloc::malloc) {
+          MozJemalloc::moz_create_arena_with_params &&
+      table->malloc != MozJemalloc::malloc) {
 #  define MALLOC_DECL(name, ...) \
     table->name = DummyArenaAllocator<ReplaceMalloc>::name;
 #  define MALLOC_FUNCS MALLOC_FUNCS_ARENA_BASE
 #  include "malloc_decls.h"
   }
-  if (table->moz_arena_malloc == CanonicalMalloc::moz_arena_malloc &&
-      table->malloc != CanonicalMalloc::malloc) {
+  if (table->moz_arena_malloc == MozJemalloc::moz_arena_malloc &&
+      table->malloc != MozJemalloc::malloc) {
 #  define MALLOC_DECL(name, ...) \
     table->name = DummyArenaAllocator<ReplaceMalloc>::name;
 #  define MALLOC_FUNCS MALLOC_FUNCS_ARENA_ALLOC

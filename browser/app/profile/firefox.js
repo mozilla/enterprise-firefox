@@ -847,20 +847,15 @@ pref("places.semanticHistory.supportedRegions", "[[\"AU\",[\"en-*\"]],[\"CA\",[\
 
 // Embedding family used by Places semantic history. "static" or "contextual".
 // Settable via Nimbus (semanticHistoryEmbeddingType). An empty (or invalid)
-// value lets the family be picked from the home region, the locale and the OS.
+// value uses contextual on Mac/Windows and static elsewhere.
 pref("places.semanticHistory.embeddingType", "");
-
-// Region / locale pairs that get multilingual (contextual) embeddings. Same
-// format as supportedRegions, except a "*" region matches any region, so the
-// entries below read as "France in English or French, or French anywhere".
-pref("places.semanticHistory.multilingualEmbeddingRegions", "[[\"FR\",[\"en-*\",\"fr-*\"]],[\"*\",[\"fr-*\"]]]");
 
 // Dev / debug overrides for the contextual engine. Not exposed via Nimbus.
 pref("browser.ml.embedGen.textEmbeddingSize", 384);
 pref("browser.ml.embedGen.textEmbeddingFeatureModel", "");
 
 // Minimum length threshold for semantic history search
-pref("browser.urlbar.suggest.semanticHistory.minLength", 5);
+pref("browser.urlbar.suggest.semanticHistory.minLength", 8);
 
 // If `browser.urlbar.addons.featureGate` is true, this controls whether
 // addons suggestions are turned on.
@@ -1518,17 +1513,13 @@ pref("browser.history_swipe_animation.disabled", false);
   // horizontal scroll event. Thus, we can't assign anything other than normal
   // scrolling to shift+wheel.
   pref("mousewheel.with_shift.action", 1);
-  pref("mousewheel.with_alt.action", 2);
   pref("mousewheel.with_control.action", 1);
 #else
   // On the other platforms (non-macOS), user may use legacy mouse which
   // supports only vertical wheel but want to scroll horizontally.  For such
   // users, we should provide horizontal scroll with shift+wheel (same as
-  // Chrome). However, shift+wheel was used for navigating history.  For users
-  // who want to keep using this feature, let's enable it with alt+wheel.  This
-  // is better for consistency with macOS users.
+  // Chrome).
   pref("mousewheel.with_shift.action", 4);
-  pref("mousewheel.with_alt.action", 2);
 #endif
 
 pref("mousewheel.with_meta.action", 1);
@@ -2687,11 +2678,6 @@ pref("browser.smartwindow.searchQuery.apiKey", "");
 // Smart Window: when true, search_the_web returns Exa snippets straight to the
 // main assistant instead of generating an answer from background page reads.
 pref("browser.smartwindow.searchTheWebFast", true);
-
-// Smart Window: when true, search_the_web asks Exa's /answers service for a
-// written answer and its citations in one call. Takes precedence over
-// browser.smartwindow.searchTheWebFast.
-pref("browser.smartwindow.searchTheWebAnswers", false);
 
 // Smart Window: how many times search_the_web may reach the search provider
 // while the assistant writes one response. Further calls are refused and the

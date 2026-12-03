@@ -5,14 +5,14 @@
 /**
  * A generated surface before hydration.
  *
- * @typedef {import("../../models/aitab/AITab.sys.mjs").A2UISurface} A2UISurface
+ * @typedef {import("../../models/aitab/AITabValidation.sys.mjs").A2UISurface} A2UISurface
  */
 
 /**
  * A component with its catalog properties.
  *
- * @typedef {import("../../models/aitab/AITab.sys.mjs").A2UIComponent &
- *   import("../../models/aitab/AITab.sys.mjs").A2UIComponentProps} AITabComponent
+ * @typedef {import("../../models/aitab/AITabValidation.sys.mjs").A2UIComponent &
+ *   import("../../models/aitab/AITabValidation.sys.mjs").A2UIComponentProps} AITabComponent
  */
 
 /**
@@ -46,6 +46,19 @@ const IMAGE_POLICIES = Object.freeze({
   },
   Highlights: { policy: IMAGE_POLICY.ALL_OR_NONE, collection: "items" },
 });
+
+/**
+ * @param {HydratedAITabData} page - Hydrated page with resolved image bindings.
+ * @returns {Set<string>} Original image URLs selected for the page.
+ */
+export function getImageUrls(page) {
+  const urls = page.children.flatMap(child => {
+    const collection = IMAGE_POLICIES[child.component]?.collection;
+    const items = collection ? child[collection] : [child];
+    return items.map(item => item?.image?.src);
+  });
+  return new Set(urls.filter(Boolean));
+}
 
 /**
  * Parses A2UI JSON objects to prepare for rendering
@@ -104,6 +117,34 @@ export class A2UI {
     this.#getChildren(root, page);
 
     return page;
+  }
+
+  /**
+   * Replaces source images with local thumbnails and drops images without one.
+   *
+   * @param {HydratedAITabData} page - Render copy to update with local sources.
+   * @param {Map<string, string>} thumbnails - Cached thumbnails by original URL.
+   */
+  replaceImagesWithThumbnails(page, thumbnails) {
+    const useThumbnail = item => {
+      if (!item?.image) {
+        return item;
+      }
+      const { image, ...rest } = item;
+      const src = thumbnails.get(image.src);
+      return src ? { ...rest, image: { ...image, src } } : rest;
+    };
+
+    page.children = page.children.map(child => {
+      const collection = IMAGE_POLICIES[child.component]?.collection;
+      if (!collection) {
+        return useThumbnail(child);
+      }
+      return this.#applyImagePolicy({
+        ...child,
+        [collection]: child[collection].map(useThumbnail),
+      });
+    });
   }
 
   #hydrateList(component, dataModel = undefined) {

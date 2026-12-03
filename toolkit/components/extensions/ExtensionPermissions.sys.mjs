@@ -11,7 +11,6 @@ const lazy = XPCOMUtils.declareLazy({
   AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
   AddonManagerPrivate: "resource://gre/modules/AddonManager.sys.mjs",
   Extension: "resource://gre/modules/Extension.sys.mjs",
-  ExtensionCommon: "resource://gre/modules/ExtensionCommon.sys.mjs",
   ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
   FileUtils: "resource://gre/modules/FileUtils.sys.mjs",
   JSONFile: "resource://gre/modules/JSONFile.sys.mjs",
@@ -602,6 +601,16 @@ export var ExtensionPermissions = {
   },
 };
 
+/**
+ * @type {Record<ExtensionGuardSource, string>}
+ * Origin controls messages for ExtensionGuardSource in MatchPattern.webidl.
+ */
+const GUARD_MESSAGE_IDS = {
+  "enterprise-global": "origin-controls-state-blocked-by-policy",
+  "enterprise-per-extension": "origin-controls-state-blocked-by-policy",
+  "mozilla-fxa": "origin-controls-state-blocked-by-mozilla",
+};
+
 export var OriginControls = {
   /**
    * @typedef {object} NativeTab
@@ -645,6 +654,8 @@ export var OriginControls = {
    * @param {boolean} allDomains      option to access to all domains.
    * @param {boolean} hasAccess       extension currently has access to host.
    * @param {boolean} temporaryAccess extension has temporary access to the tab.
+   * @param {boolean} quarantined     extension is quarantined from this host.
+   * @param {ExtensionGuardSource} guardSource guard that blocks this host.
    */
 
   /**
@@ -697,21 +708,26 @@ export var OriginControls = {
       hasAccess = csPatternMatches && !quarantinedFrom;
     }
 
-    // If extension is quarantined from this host, but could otherwise have
-    // access (via activeTab, optional, allowedOrigins or content scripts).
-    let quarantined =
-      quarantinedFrom &&
-      (activeTab ||
-        couldRequest ||
-        csPatternMatches ||
-        policy.allowedOrigins.matches(uri));
+    // Whether the extension could have access but for quarantine or guards
+    // (via activeTab, optional, allowedOrigins or content scripts).
+    let couldHaveAccess =
+      activeTab ||
+      couldRequest ||
+      csPatternMatches ||
+      policy.allowedOrigins.matches(uri);
+    let quarantined = quarantinedFrom && couldHaveAccess;
+    let guardSource = policy.checkGuarded(uri);
 
     if (
       quarantined ||
       (uri.scheme !== "https" && uri.scheme !== "http") ||
       WebExtensionPolicy.isRestrictedURI(uri) ||
+      guardSource ||
       (!couldRequest && !hasAccess && !activeTab)
     ) {
+      if (guardSource && couldHaveAccess && !quarantined) {
+        return { noAccess: true, quarantined, guardSource };
+      }
       return { noAccess: true, quarantined };
     }
 
@@ -914,10 +930,14 @@ export var OriginControls = {
       : "origin-controls-state-runnable-hover-run";
 
     if (state.noAccess) {
+      let messageId = "origin-controls-state-no-access";
+      if (state.quarantined) {
+        messageId = "origin-controls-state-quarantined";
+      } else if (GUARD_MESSAGE_IDS[state.guardSource]) {
+        messageId = GUARD_MESSAGE_IDS[state.guardSource];
+      }
       return {
-        default: state.quarantined
-          ? "origin-controls-state-quarantined"
-          : "origin-controls-state-no-access",
+        default: messageId,
         onHover: isAction ? onHoverForAction : null,
       };
     }
@@ -1046,12 +1066,89 @@ export function setEnterpriseGuards(policyJson) {
       source: key === "*" ? "enterprise-global" : "enterprise-per-extension",
     });
   }
-  // Throws on malformed patterns -- validation before writing to sharedData.
-  lazy.ExtensionCommon.GuardSets.updateAll(inits);
-
-  Services.ppmm.sharedData.set("extensions/guards", inits);
-  Services.ppmm.sharedData.flush();
+  GuardSets.set("enterprise", inits);
 }
+
+export var GuardSets = {
+  /**
+   * Per layer, guard inits by extension ID, and "*" for the default.
+   * Order is visible here: first layer that denies a URI is reported.
+   *
+   * @type {Map<string, Map<string, ExtensionGuardSetInit>>}
+   */
+  layers: new Map(Object.entries({ enterprise: new Map(), fxa: new Map() })),
+
+  /** Extension IDs approved for FxA hosts through Remote Settings. */
+  fxaApprovedIds: new Set(),
+
+  init() {
+    this.observe();
+    Services.prefs.addObserver("extensions.guards.fxa", this);
+  },
+
+  /** The extension's own entry per layer, false if the layer doesn't apply. */
+  getOwn(extension) {
+    /** @type {{[layer: string]: ExtensionGuardSetInit | false}} */
+    let guards = {};
+    for (let [layer, inits] of this.layers) {
+      if (inits.has(extension.id)) {
+        guards[layer] = inits.get(extension.id);
+      }
+    }
+    if (
+      this.fxaApprovedIds.has(extension.id) ||
+      // FxA guards get the same exemptions as restricted domains today.
+      extension.hasPermission("mozillaAddons")
+    ) {
+      guards.fxa = false;
+    }
+    return guards;
+  },
+
+  /** Update the fxa layer from the pref. */
+  observe() {
+    let fxa = new Map();
+    let hosts = Services.prefs.getStringPref("extensions.guards.fxa", "");
+    let deny = hosts.split(/[\s,]+/).flatMap(h => (h ? `*://${h}/*` : []));
+    if (deny.length) {
+      fxa.set("*", { deny, source: "mozilla-fxa" });
+    }
+    this.set("fxa", fxa);
+  },
+
+  /** Replace the extension IDs exempt from the fxa layer. */
+  updateFxaApprovedIds(ids) {
+    this.fxaApprovedIds = new Set(ids);
+    this.observe();
+  },
+
+  /**
+   * Replace a layer, send its default and extension entries to all processes.
+   * Throws on malformed patterns, before anything is written.
+   *
+   * @param {string} layer
+   * @param {Map<string, ExtensionGuardSetInit>} data
+   */
+  set(layer, data) {
+    for (let init of data.values()) {
+      new ExtensionGuardSet(init);
+    }
+    this.layers.set(layer, data);
+
+    let defaults = new Map();
+    for (let [name, inits] of this.layers) {
+      defaults.set(name, inits.get("*") ?? null);
+    }
+    Services.ppmm.sharedData.set("extensions/guards", defaults);
+    for (let policy of WebExtensionPolicy.getActiveExtensions()) {
+      if (Services.ppmm.sharedData.has(`extension/${policy.id}/`)) {
+        policy.extension.setSharedData("", policy.extension.serialize());
+      }
+    }
+    Services.ppmm.sharedData.flush();
+  },
+};
+GuardSets.init();
 
 // Constants exported for testing purpose.
 export {

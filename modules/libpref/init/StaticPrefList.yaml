@@ -8173,6 +8173,13 @@
     mirror: always
 #endif
 
+# Whether to always use the avar v2 polyfill even if the platform rasterizer
+# supports it.
+- name: gfx.font_rendering.avar2.force_polyfill
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
 - name: gfx.font_rendering.opentype_svg.enabled
   type: RelaxedAtomicBool
   value: true
@@ -8644,6 +8651,23 @@
 - name: gfx.webrender.svg-shapes.blend
   type: RelaxedAtomicBool
   value: true
+  mirror: always
+
+# Filled SVG shapes that are not drawn as WebRender rects or rounded rects,
+# such as <path> and <polygon>, without a stroke or markers, are drawn with a
+# WebRender path clip when the fill is a solid color and the shape is only
+# scaled and translated. WebRender fills such paths directly in the
+# destination. Requires gfx.webrender.paths (or gfx.webrender.paths.swgl).
+- name: gfx.webrender.svg-path-solid
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
+# Same as gfx.webrender.svg-path-solid, for the other cases: gradient fills
+# and shapes under a rotation or a skew. They are drawn through a mask.
+- name: gfx.webrender.svg-path
+  type: RelaxedAtomicBool
+  value: false
   mirror: always
 
 # SVG <text> with a plain opaque fill and no stroke is drawn with WebRender
@@ -17710,7 +17734,7 @@
 # network's unencrypted resolver.
 - name: network.trr.ddr.enabled
   type: RelaxedAtomicBool
-  value: false
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
 
 # When true, a resolver discovered via RFC 9462 DDR is set as the
@@ -19907,7 +19931,7 @@
 # processing is enabled.
 - name: security.qwacs.enabled
   type: bool
-  value: @IS_NOT_ANDROID@
+  value: true
   mirror: always
 
 # Whether or not to enable the test trust anchor list when verifying QWACs.

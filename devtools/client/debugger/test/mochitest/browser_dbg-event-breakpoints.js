@@ -9,7 +9,8 @@ add_task(async function () {
 
   const dbg = await initDebugger(
     "doc-event-breakpoints.html",
-    "event-breakpoints.js"
+    "event-breakpoints.js",
+    "event-breakpoints-in-head.js"
   );
   await selectSource(dbg, "event-breakpoints.js");
   await waitForSelectedSource(dbg, "event-breakpoints.js");
@@ -289,6 +290,32 @@ add_task(async function () {
   await onReload;
   await waitForEventBreakpointChecked(dbg, "Load", "event.load.unload");
   await toggleEventBreakpoint(dbg, "Load", "event.load.unload");
+
+  info(`Check that breakpoint can be set on "pagereveal" event`);
+  await toggleEventBreakpoint(dbg, "Load", "event.load.pagereveal");
+  onReload = reload(dbg);
+  await waitForPaused(dbg);
+  const eventBreakpointsInHeadSource = findSource(
+    dbg,
+    "event-breakpoints-in-head.js"
+  );
+  await assertPausedAtSourceAndLine(dbg, eventBreakpointsInHeadSource.id, 7);
+  await resume(dbg);
+  await onReload;
+  await waitForEventBreakpointChecked(dbg, "Load", "event.load.pagereveal");
+  await toggleEventBreakpoint(dbg, "Load", "event.load.pagereveal");
+
+  info(`Check that breakpoint can be set on "pageswap" event`);
+  await toggleEventBreakpoint(dbg, "Load", "event.load.pageswap");
+  // To trigger the view transition (and thus the pageswap), we need to navigate
+  // to a different URL, not just reload (See Bug 2100397).
+  const onNavigated = navigateTo(`${EXAMPLE_URL}doc-event-breakpoints.html?vt`);
+  await waitForPaused(dbg);
+  await assertPausedAtSourceAndLine(dbg, eventBreakpointsInHeadSource.id, 12);
+  await resume(dbg);
+  await onNavigated;
+  await waitForEventBreakpointChecked(dbg, "Load", "event.load.pageswap");
+  await toggleEventBreakpoint(dbg, "Load", "event.load.pageswap");
 });
 
 // Cover CmdOrCtrl+click on event breakpoints

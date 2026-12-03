@@ -1,5 +1,8 @@
 [DEFAULT]
 head = "head.js"
+prefs = [
+  "network.trr.ddr.enabled=false",
+]
 run-if = [
   "os != 'android'", # browser-chrome tests don't work on android
 ]
@@ -7,6 +10,8 @@ run-if = [
 ["browser_cleanFlow.js"]
 
 ["browser_ddr.js"]
+
+["browser_defaultAfterManual.js"]
 
 ["browser_dirtyEnable.js"]
 

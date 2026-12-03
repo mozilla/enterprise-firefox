@@ -11,14 +11,28 @@ $tags:
   - "Core :: Machine Learning"
 
 firefox.ai.runtime:
-  session_start:
+  engine_creation:
     type: event
     description: >
-      Marks the beginning of an ML inference session or workflow.
+      One attempt to create an inference engine, recorded when it ends.
     bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092194
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_reviews:
+      - https://phabricator.services.mozilla.com/D238583
       - https://phabricator.services.mozilla.com/D270909
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092194
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_sensitivity:
       - interaction
     notification_emails:
@@ -28,359 +42,200 @@ firefox.ai.runtime:
       flow_id: &flow_id
         type: string
         description: >
-          Unique identifier for this ML workflow session. Used to correlate all
-          events within this session across components.
-      feature_id:
-        type: string
-        description: >
-          The feature initiating this session
-      interaction:
-        type: string
-        description: >
-          The interaction type that initiated this session
-
-  session_end:
-    type: event
-    description: >
-      Marks the end of an ML inference session or workflow.
-      This event is recorded when the session completes successfully or is terminated.
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D270909
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    extra_keys:
-      flow_id: *flow_id
-      feature_id:
-        type: string
-        description: >
-          The feature associated with this session.
-      duration:
-        type: quantity
-        description: >
-          Total session duration in milliseconds.
-      status:
-        type: string
-        description: >
-          Session completion status
-
-  engine_creation_success_flow:
-    type: event
-    description: >
-      Records a successful engine creation within a tracked flow
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D270909
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    extra_keys:
-      flow_id: *flow_id
+          Identifies the events of one user-level operation across components.
+          On engine_run, it is the flowId passed to the run, defaulting to the
+          flow the engine was created with.
       host_process: &host_process
         description: >
           The process serving the engine: "inference" for the content
           inference process, "hwinference" for the HWInference utility
           process.
         type: string
-      engineId:
+      engine_id:
+        type: string
+        description: The id of the engine.
+      model_id:
         type: string
         description: >
-          The Engine Id of the created inference engine
-      duration:
-        type: quantity
+          The model the engine loaded. When its creator named none, Remote
+          Settings or the task's default picks it. A failed attempt records the
+          model its creator asked for.
+      backend:
+        type: string
         description: >
-          Engine creation time in milliseconds
+          The backend the engine runs on, e.g. onnx, onnx-native, llama.cpp,
+          openai.
+      purpose:
+        type: string
+        description: >
+          The purpose option of the engine, defaulting to its feature id.
       device_kind: &device_kind
         type: string
         description: >
           Kind of the device that loaded the model: cpu, gpu or npu. Only
           llama.cpp in the HWInference process reports it; null for every other
           engine.
-
-  engine_creation_success:
-    type: labeled_timing_distribution
-    time_unit: millisecond
-    description: >
-      An inference engine was created
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D238583
-      - https://phabricator.services.mozilla.com/D243790
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    labels: &engine_labels
-      - autofill-ml
-      - pdfjs
-      - ml-suggest-intent
-      - ml-suggest-ner
-      - about-inference
-      - webextension
-      - link-preview
-      - default-engine
-      - smart-tab-embedding-engine
-      - smart-tab-topic-engine
-      - smart-intent
-      - smart-openai
-      - title-generation-engine
-      - smart-openai-memories-generation
-      - smart-openai-memories-usage
-      - about-inference-memories
-
-  engine_creation_failure:
-    type: event
-    description: >
-      An inference engine has failed to create
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D238583
-      - https://phabricator.services.mozilla.com/D270909
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    extra_keys:
-      flow_id: *flow_id
-      host_process: *host_process
-      modelId:
+      duration:
+        type: quantity
+        description: >
+          How long the attempt took, in milliseconds, including any model
+          download.
+      outcome:
         type: string
-        description: model id
-      featureId:
-        description: feature id
-        type: string
-      taskName:
-        description: taskName id
-        type: string
-      engineId:
-        description: engine id
-        type: string
+        description: >
+          How the attempt ended: success, error or aborted. aborted: the caller
+          aborted the attempt, or the engine was terminated during it.
       error:
-        description: error class
         type: string
-
-  run_inference_failure:
-    type: event
-    description: >
-      An inference run has failed
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D238583
-      - https://phabricator.services.mozilla.com/D270909
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    extra_keys:
-      flow_id: *flow_id
-      host_process: *host_process
-      modelId:
+        description: >
+          The name of the error the attempt threw, e.g. TypeError. Set when
+          outcome is error.
+      failed_step:
         type: string
-        description: model id
-      featureId:
-        description: feature id
-        type: string
-      engineId:
-        description: Engine id
-        type: string
-      error:
-        description: error class or message
-        type: string
-
-  run_inference_success_flow:
-    type: event
-    description: >
-      Records a successful inference run within a tracked flow
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1997016
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D270909
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    extra_keys:
-      flow_id: *flow_id
-      host_process: *host_process
-      tokenizing_time:
-        type: quantity
         description: >
-          Time taken for tokenization (preprocessing) in milliseconds
-      inference_time:
-        type: quantity
-        description: >
-          Time taken for inference in milliseconds
-      decoding_time:
-        type: quantity
-        description: >
-          Time taken for decoding in milliseconds
-      input_tokens:
-        type: quantity
-        description: >
-          Number of tokens in the input prompt
-      output_tokens:
-        type: quantity
-        description: >
-          Number of tokens generated
-      time_to_first_token:
-        type: quantity
-        description: >
-          Time to first token in milliseconds (null if not applicable)
-      tokens_per_second:
-        type: quantity
-        description: >
-          Inference throughput in tokens per second (rounded integer)
-      time_per_output_token:
-        type: quantity
-        description: >
-          Average latency per output token in milliseconds (rounded integer)
-
-  run_inference_success:
-    type: labeled_timing_distribution
-    time_unit: millisecond
-    description: >
-      An inference engine was created
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
-    data_reviews:
-      - https://phabricator.services.mozilla.com/D238583
-      - https://phabricator.services.mozilla.com/D243790
-    data_sensitivity:
-      - interaction
-    notification_emails:
-      - firefox-ai-and-ml@mozilla.com
-    expires: never
-    labels: *engine_labels
+          The step a failed attempt was at: model-download, model-cache (storing
+          or reading back a model file), runtime-load or model-load. For a
+          model file, the last request to settle decides. Set when outcome is
+          error and the attempt reached one of these steps.
 
   model_download:
     type: event
     description: >
-      A model is downloaded
+      One download of the files of a model, recorded once its engine reports it
+      complete and every file fetched from the network has arrived or failed.
+      Files read from the cache are left out. A download cut short by a crash or
+      by quitting Firefox is lost.
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1891685
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2015825
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097023
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_reviews:
       - https://phabricator.services.mozilla.com/D238583
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097023
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_sensitivity:
       - interaction
     notification_emails:
       - firefox-ai-and-ml@mozilla.com
     expires: never
     extra_keys:
-      modelDownloadId:
-        description: used to identify models files downloaded together in the pipeline
+      engine_id:
         type: string
-      featureId:
-        description: feature id
+        description: The id of the engine the model is downloaded for.
+      purpose:
         type: string
-      engineId:
-        type: string
-        description: model id
-      modelId:
-        type: string
-        description: model id
-      step:
         description: >
-          One of start_download, start_file_download,
-          end_file_download_success, end_file_download_failed,
-          end_download_success, end_download_failed.
+          The purpose option of the engine the model is downloaded for,
+          defaulting to its feature id.
+      model_id:
         type: string
-      duration:
+        description: The model whose files are downloaded.
+      model_revision:
+        type: string
+        description: The revision of the model.
+      outcome:
+        type: string
         description: >
-          Milliseconds elapsed to reach the step from its start. For
-          end_file_download_* this is the time to download a single file; for
-          end_download_* this is the total time to download the whole model.
-        type: quantity
-      when:
-        description: when the event was recorded
-        type: quantity
-      modelRevision:
-        description: model revision
-        type: string
+          How the download ended: success, error or aborted. error: a file
+          failed. aborted: the caller aborted a file and no file failed.
       error:
-        description: error class
         type: string
+        description: >
+          The name of the error the last failed file threw, e.g. TypeError. Set
+          when outcome is error.
+      duration:
+        type: quantity
+        description: >
+          Milliseconds from the start of the first file to the end of the last
+          one.
+      files:
+        type: quantity
+        description: How many files were downloaded.
+      bytes:
+        type: quantity
+        description: The total size of the downloaded files, in bytes.
+      failed_files:
+        type: quantity
+        description: How many files failed to download.
 
   model_deletion:
     type: event
     description: >
-      A model is deleted
+      The files of a model are deleted from the model hub's storage.
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1966301
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
     data_reviews:
       - https://phabricator.services.mozilla.com/D249218
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
     data_sensitivity:
       - interaction
     notification_emails:
       - firefox-ai-and-ml@mozilla.com
     expires: never
     extra_keys:
-      deletedBy:
+      deleted_by:
         type: string
-        description: the name of the feature that deleted the model
-      modelId:
+        description: >
+          The engine id or the Firefox component that deleted the model, e.g.
+          denylist, webextensions-uninstall.
+      model_id:
         type: string
-        description: model id
-      modelRevision:
-        description: model revision
+        description: The model whose files are deleted.
+      model_revision:
         type: string
-      error:
-        description: error class
-        type: string
+        description: The revision of the model.
 
   engine_run:
     type: event
     description: >
-      The performance and memory characteristics of a single run of the inference engine.
+      One run of an inference engine, recorded when it ends: its purpose,
+      outcome, performance and memory use.
     extra_keys:
       flow_id: *flow_id
       host_process: *host_process
       cpu_milliseconds:
-        description: The combined milliseconds of every cpu core that was running.
+        description: >
+          CPU time in milliseconds the engine's process used during the run,
+          across all its threads. Runs that overlap in one process each count
+          the shared time. Set only for a run that returned a response.
         type: quantity
       wall_milliseconds:
         description: The amount of wall time the run request took.
         type: quantity
-      cores:
-        description: The number of cores on the machine.
-        type: quantity
-      cpu_utilization:
-        description: The percentage of the user's CPU used.
-        type: quantity
       memory_bytes:
-        description: The number of RSS bytes for the inference process.
-        type: quantity
-      feature_id:
         description: >
-          A unique id to describe the feature. e.g. pdfjs-alt-text, suggest-NER,
-          link-preview.
+          An estimate of the private physical memory of the engine's process
+          after the run, in bytes. Set only for a run that returned a response.
+        type: quantity
+      purpose:
+        description: >
+          The product feature the run is for, e.g. link-preview. A feature with
+          several kinds of runs adds the kind after a colon, e.g.
+          memories:index-store. Defaults to the purpose option of the engine,
+          then to its feature id.
         type: string
+      outcome:
+        description: >
+          How the run ended: success, error, aborted or limited. aborted: the
+          caller aborted the run. limited: a service refused it with HTTP 429.
+        type: string
+      error:
+        description: >
+          The name of the error the run threw, e.g. TypeError, or
+          InferenceProcessCrash when the engine's process died. Set when outcome
+          is error.
+        type: string
+      http_status:
+        description: >
+          The HTTP status of the error response a service refused the run with,
+          e.g. 401, 429, 500. Set only for a run that got one.
+        type: quantity
       engine_id:
         type: string
         description: >
@@ -389,8 +244,8 @@ firefox.ai.runtime:
       model_id:
         type: string
         description: >
-          The identifier for what model is being used by the engine,
-          e.g. Xenova/all-MiniLM-L6-v2
+          The model the engine loaded, e.g. Xenova/all-MiniLM-L6-v2. When its
+          creator named none, Remote Settings or the task's default picks it.
       backend:
         type: string
         description: The backend that is being used, e.g. onnx, onnx-native, llama.cpp
@@ -400,11 +255,16 @@ firefox.ai.runtime:
           Version identifier of the backend library. Populated per-backend when
           the running library exposes a version; null otherwise.
       device_kind: *device_kind
-      token_count:
-        description: The number of tokens generated for text generation tasks.
+      input_tokens:
+        description: The number of tokens in the input, when the backend reports it.
         type: quantity
-      character_count:
-        description: The number of characters generated for text generation tasks.
+      cached_input_tokens:
+        description: >
+          How many of the input tokens a completions endpoint read from its
+          prompt cache, when it reports it.
+        type: quantity
+      output_tokens:
+        description: The number of tokens generated, for text generation tasks.
         type: quantity
       time_to_first_chunk:
         description: >
@@ -419,6 +279,12 @@ firefox.ai.runtime:
           (non-prompt) chunks for a streamed text generation run. Null when
           fewer than two generated chunks were produced.
         type: quantity
+      finish_reason:
+        description: >
+          Why a generation stopped, as its backend reports it, e.g. stop,
+          length, tool_calls or eos. Null when the run threw, or when its stream
+          was cut off before the backend gave a reason.
+        type: string
       system_memory_mb:
         description: The total physical system memory in MB.
         type: quantity
@@ -430,12 +296,22 @@ firefox.ai.runtime:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2047026
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097023
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092194
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1992779
       - https://phabricator.services.mozilla.com/D270909
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2016214
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2046983
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2058478
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097021
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2063339
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2097023
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092194
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2092192
     data_sensitivity:
       - interaction
     notification_emails:

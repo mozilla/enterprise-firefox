@@ -136,6 +136,73 @@ add_task(async function testTabCpuPrecisionAndIdleThreshold() {
   BrowserTestUtils.removeTab(tab);
 });
 
+add_task(async function testSharedProcessSharesAreMarkedEstimated() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["dom.ipc.processCount.webIsolated", 1]],
+  });
+  let sharedTabs = [
+    await setupTabWithOriginAndTitle("https://example.org", "Shared one"),
+    await setupTabWithOriginAndTitle("https://example.org", "Shared two"),
+  ];
+  let aloneTab = await setupTabWithOriginAndTitle(
+    "https://example.com",
+    "Alone"
+  );
+  let { tabAboutProcesses, doc } = await openTabView();
+
+  async function memoryCell(title) {
+    let cell = findTabRow(doc, title).querySelector(".memory");
+    await doc.l10n.translateElements([cell]);
+    return cell;
+  }
+
+  for (let title of ["Shared one", "Shared two"]) {
+    let cell = await memoryCell(title);
+    Assert.ok(cell.textContent.startsWith("~"), `${title} is marked`);
+    Assert.ok(cell.title, `${title} explains the estimate`);
+    Assert.ok(
+      cell.getAttribute("aria-label").startsWith("Estimated"),
+      `${title} is named as estimated`
+    );
+  }
+  let cell = await memoryCell("Alone");
+  Assert.ok(
+    !cell.textContent.includes("~"),
+    "A tab alone in its process isn't"
+  );
+  Assert.ok(!cell.title, "...and has no estimate tooltip");
+  Assert.ok(!cell.hasAttribute("aria-label"), "...or estimated name");
+
+  async function isMarked(summaryCell) {
+    await doc.l10n.translateElements([summaryCell]);
+    return summaryCell.textContent.startsWith("~");
+  }
+  let header = findSiteHeaderRow(doc, "example.org");
+  Assert.ok(
+    !(await isMarked(header.children[2])),
+    "A site holding every tab of its process sums to a measurement"
+  );
+  let bulkMemoryCell = doc.querySelector("#process-tfoot > tr.bulk-summary-row")
+    .children[2];
+  clickRow(header.caret);
+  clickCheckbox(doc, "Shared one");
+  Assert.ok(
+    await isMarked(bulkMemoryCell),
+    "One of two sharing tabs is a share"
+  );
+  clickCheckbox(doc, "Shared two");
+  Assert.ok(
+    !(await isMarked(bulkMemoryCell)),
+    "Both of them are the whole process"
+  );
+
+  BrowserTestUtils.removeTab(tabAboutProcesses);
+  for (let tab of [...sharedTabs, aloneTab]) {
+    BrowserTestUtils.removeTab(tab);
+  }
+  await SpecialPowers.popPrefEnv();
+});
+
 add_task(async function testAboutBlankTabIsIncluded() {
   // Regression test: the tab list used to silently drop about:blank tabs,
   // even though a genuinely open about:blank tab (e.g. a freshly opened
@@ -149,6 +216,165 @@ add_task(async function testAboutBlankTabIsIncluded() {
   Assert.ok(
     rows.some(row => row.tabData.tab == tab),
     "The about:blank tab has its own row"
+  );
+
+  BrowserTestUtils.removeTab(tabAboutProcesses);
+  BrowserTestUtils.removeTab(tab);
+});
+
+add_task(async function testActiveTabMarkerFollowsTabSelect() {
+  let tabOne = await setupTabWithOriginAndTitle(
+    "https://example.org",
+    "Active tab marker 1"
+  );
+  let tabSibling = await setupTabWithOriginAndTitle(
+    "https://example.org",
+    "Active tab marker sibling"
+  );
+  let win = await BrowserTestUtils.openNewBrowserWindow();
+  let otherWindowTab = await setupTabWithOriginAndTitle(
+    "https://example.net",
+    "Active tab marker other window",
+    win
+  );
+  win.gBrowser.selectedTab = otherWindowTab;
+  await SimpleTest.promiseFocus(window);
+  let firstTab = gBrowser.tabs[0];
+  gBrowser.selectedTab = firstTab;
+
+  let doc = await openSidebarTabView();
+  // TabSelect alone must move the marker.
+  pauseTabViewPolling(doc);
+  let takeRerenders = countRerenders(doc);
+  let header = findSiteHeaderRow(doc, "example.org");
+  let rowOne = findTabRow(doc, "Active tab marker 1");
+  let otherRow = findTabRow(doc, "Active tab marker other window");
+
+  gBrowser.selectedTab = tabOne;
+  Assert.ok(
+    rowOne.hasAttribute("active-tab"),
+    "This window's selected tab carries the active-tab marker"
+  );
+  Assert.equal(rowOne.getAttribute("aria-current"), "true");
+  Assert.ok(
+    header.hasAttribute("active-tab"),
+    "...and so does its collapsed group's header"
+  );
+  Assert.equal(header.getAttribute("aria-current"), "true");
+  Assert.ok(
+    !otherRow.hasAttribute("active-tab"),
+    "Another window's selected tab doesn't"
+  );
+
+  gBrowser.selectedTab = firstTab;
+  Assert.ok(
+    !rowOne.hasAttribute("active-tab") &&
+      !rowOne.hasAttribute("aria-current") &&
+      !header.hasAttribute("active-tab") &&
+      !header.hasAttribute("aria-current"),
+    "The marker moves off the tab that's no longer selected"
+  );
+
+  clickRow(header.caret);
+  gBrowser.selectedTab = tabOne;
+  Assert.ok(
+    rowOne.hasAttribute("active-tab") && !header.hasAttribute("active-tab"),
+    "An expanded group's header leaves the marker to the tab"
+  );
+  Assert.ok(!header.hasAttribute("aria-current"));
+  Assert.equal(
+    takeRerenders(),
+    0,
+    "Switching between loaded tabs doesn't re-render the view"
+  );
+
+  SidebarController.hide();
+  BrowserTestUtils.removeTab(tabOne);
+  BrowserTestUtils.removeTab(tabSibling);
+  await BrowserTestUtils.closeWindow(win);
+});
+
+add_task(async function testTabSelectSkipsHiddenView() {
+  let tab = await setupTabWithOriginAndTitle(
+    "https://example.org",
+    "Hidden view tab"
+  );
+  let { tabAboutProcesses, doc } = await openTabView();
+  let poll = pauseTabViewPolling(doc);
+  gBrowser.discardBrowser(tab);
+  await poll();
+  let takeRerenders = countRerenders(doc);
+
+  let hidden = BrowserTestUtils.waitForEvent(doc, "visibilitychange");
+  gBrowser.selectedTab = gBrowser.tabs[0];
+  await hidden;
+  takeRerenders();
+  gBrowser.selectedTab = tab;
+  Assert.equal(
+    takeRerenders(),
+    0,
+    "Selecting an unloaded tab doesn't re-render a hidden view"
+  );
+
+  BrowserTestUtils.removeTab(tabAboutProcesses);
+  BrowserTestUtils.removeTab(tab);
+});
+
+add_task(async function testSelectingUnloadedTabRefreshesItsRow() {
+  let tab = await setupTabWithOriginAndTitle(
+    "https://example.org",
+    "Select unloaded"
+  );
+  gBrowser.selectedTab = gBrowser.tabs[0];
+  let doc = await openSidebarTabView();
+  let poll = pauseTabViewPolling(doc);
+  let row = findTabRow(doc, "Select unloaded");
+
+  gBrowser.discardBrowser(tab);
+  await poll();
+  Assert.ok(row.classList.contains("killed"), "The unloaded row is dimmed");
+
+  gBrowser.selectedTab = tab;
+  Assert.ok(
+    !row.classList.contains("killed") &&
+      row.unloadButton.classList.contains("unload-icon"),
+    "Selecting the tab undims its row and offers unload, before any poll"
+  );
+
+  SidebarController.hide();
+  gBrowser.selectedTab = gBrowser.tabs[0];
+  BrowserTestUtils.removeTab(tab);
+});
+
+add_task(async function testFaviconUpdatesWithoutPoll() {
+  let tab = await setupTabWithOriginAndTitle("https://example.org", "Busy tab");
+  let { tabAboutProcesses, doc } = await openTabView();
+  // TabAttrModified alone must update the icon.
+  pauseTabViewPolling(doc);
+  let nameCell = findTabRow(doc, "Busy tab").querySelector(".name");
+
+  tab.removeAttribute("image");
+  tab.setAttribute("busy", "true");
+  gBrowser._tabAttrModified(tab, ["busy", "image"]);
+  Assert.equal(
+    nameCell.style.backgroundImage,
+    "",
+    "A tab loading without an icon shows none"
+  );
+
+  tab.setAttribute("image", "chrome://global/skin/icons/link.svg");
+  gBrowser._tabAttrModified(tab, ["image"]);
+  Assert.ok(
+    nameCell.style.backgroundImage.includes("link.svg"),
+    "...shows its icon as soon as it arrives, even while still loading"
+  );
+
+  tab.removeAttribute("image");
+  tab.removeAttribute("busy");
+  gBrowser._tabAttrModified(tab, ["busy", "image"]);
+  Assert.ok(
+    nameCell.style.backgroundImage.includes("defaultFavicon.svg"),
+    "...and the globe once it finishes without one"
   );
 
   BrowserTestUtils.removeTab(tabAboutProcesses);
@@ -198,7 +424,7 @@ add_task(async function testCpuIsMeasuringBeforeSecondSample() {
     "...and so is any total including it"
   );
   let cell = doc.createElement("td");
-  win.fillTabCpuCell(cell, null);
+  win.fillTabCpuCell(cell, { slopeCpuOfTotal: null });
   Assert.equal(cell.textContent, "…", "Unknown CPU shows as measuring");
 
   await Services.fog.testFlushAllChildren();
@@ -298,6 +524,12 @@ add_task(async function testFaviconAndColumnSort() {
   Assert.ok(
     zebraRow.querySelector(".name").style.backgroundImage.includes("link.svg"),
     "The tab's favicon is rendered as the name cell's background image"
+  );
+  Assert.ok(
+    findTabRow(doc, "Apple tab")
+      .querySelector(".name")
+      .style.backgroundImage.includes("defaultFavicon.svg"),
+    "A tab with no favicon falls back to the globe"
   );
 
   info("Clicking the Name column header to sort ascending (alphabetical)");
@@ -521,28 +753,43 @@ add_task(async function testUnloadButtonAndKeyboardActivation() {
   BrowserTestUtils.removeTab(tabTwo);
 });
 
-add_task(async function testUnloadButtonDoesNotLeaveIneligibleTabBusy() {
-  let tab = BrowserTestUtils.addTab(gBrowser, "about:robots", {
-    forceNotRemote: true,
-  });
-  await BrowserTestUtils.browserLoaded(tab.linkedBrowser, true, "about:robots");
+add_task(async function testNoUnloadButtonForParentProcessTabs() {
+  let tabs = [];
+  for (let i = 0; i < 2; i++) {
+    let tab = BrowserTestUtils.addTab(gBrowser, "about:robots", {
+      forceNotRemote: true,
+    });
+    await BrowserTestUtils.browserLoaded(
+      tab.linkedBrowser,
+      true,
+      "about:robots"
+    );
+    tabs.push(tab);
+  }
 
   let { tabAboutProcesses, doc } = await openTabView();
-  let row = findTabRow(doc, tab.label);
-  Assert.ok(!!row, "Found the non-remote tab in the tab view");
-
-  row.querySelector(".unload-icon").click();
-  await TestUtils.waitForCondition(
-    () => !row.classList.contains("killing") && !row.hasAttribute("aria-busy"),
-    "A tab that cannot be unloaded is not left in a fake busy state"
-  );
+  let header = findSiteHeaderRow(doc, "about:robots");
+  Assert.ok(!!header, "The two non-remote tabs share a site header");
   Assert.ok(
-    !tab.hasAttribute("discarded"),
-    "The ineligible tab remains loaded"
+    header.querySelector(".action-icon").hidden,
+    "A site whose tabs can't be unloaded offers no unload button"
+  );
+  for (let row of childRowsOf(header)) {
+    Assert.ok(
+      row.querySelector(".action-icon").hidden,
+      "A tab that can't be unloaded offers no unload button"
+    );
+  }
+  clickRow(header.checkbox);
+  Assert.ok(
+    doc.getElementById("bulk-unload-button").hidden,
+    "Bulk Unload isn't offered when no selected tab can be unloaded"
   );
 
   BrowserTestUtils.removeTab(tabAboutProcesses);
-  BrowserTestUtils.removeTab(tab);
+  for (let tab of tabs) {
+    BrowserTestUtils.removeTab(tab);
+  }
 });
 
 add_task(async function testPrivateWindowTabsExcludedFromNonPrivateView() {

@@ -6,6 +6,8 @@ const { setEnterpriseGuards } = ChromeUtils.importESModule(
 
 const { newURI } = Services.io;
 
+const FXA_PREF = "extensions.guards.fxa";
+
 function makePolicy({ id, uuid, allowedOrigins = [] }) {
   return new WebExtensionPolicy({
     id,
@@ -15,6 +17,24 @@ function makePolicy({ id, uuid, allowedOrigins = [] }) {
     allowedOrigins: new MatchPatternSet(allowedOrigins),
   });
 }
+
+async function startExtension(id, mozillaAddons = false) {
+  let extension = ExtensionTestUtils.loadExtension({
+    isPrivileged: mozillaAddons,
+    manifest: {
+      browser_specific_settings: { gecko: { id } },
+      permissions: ["<all_urls>", ...(mozillaAddons ? ["mozillaAddons"] : [])],
+    },
+  });
+  await extension.startup();
+  return [extension, WebExtensionPolicy.getByID(id)];
+}
+
+add_setup(() => {
+  // The guardSets shapes asserted below are those of the enterprise layer.
+  Services.prefs.setStringPref(FXA_PREF, "");
+  registerCleanupFunction(() => Services.prefs.clearUserPref(FXA_PREF));
+});
 
 const server = createHttpServer({ hosts: ["guard.example.com"] });
 server.registerPathHandler("/ok", (req, res) => {
@@ -111,18 +131,8 @@ add_task(async function test_global_guard_applied_to_active_policy() {
 });
 
 add_task(async function test_per_extension_overrides_global() {
-  let policyX = makePolicy({
-    id: "ext-x@test",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000003",
-    allowedOrigins: ["<all_urls>"],
-  });
-  let policyY = makePolicy({
-    id: "ext-y@test",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000004",
-    allowedOrigins: ["<all_urls>"],
-  });
-  policyX.active = true;
-  policyY.active = true;
+  let [extX, policyX] = await startExtension("ext-x@test");
+  let [extY, policyY] = await startExtension("ext-y@test");
 
   setEnterpriseGuards({
     "*": {
@@ -175,24 +185,14 @@ add_task(async function test_per_extension_overrides_global() {
     "ext-y: canAccessURI returns true for URL not denied by global guard"
   );
 
-  policyX.active = false;
-  policyY.active = false;
+  await extX.unload();
+  await extY.unload();
   setEnterpriseGuards({});
 });
 
 add_task(async function test_per_extension_only_no_fallback() {
-  let policyA = makePolicy({
-    id: "ext-a@test",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000005",
-    allowedOrigins: ["https://*.example.com/*"],
-  });
-  let policyB = makePolicy({
-    id: "ext-b@test",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000006",
-    allowedOrigins: ["https://*.example.com/*"],
-  });
-  policyA.active = true;
-  policyB.active = true;
+  let [extA, policyA] = await startExtension("ext-a@test");
+  let [extB, policyB] = await startExtension("ext-b@test");
 
   setEnterpriseGuards({
     "ext-a@test": {
@@ -212,8 +212,8 @@ add_task(async function test_per_extension_only_no_fallback() {
     "ext-b: canAccessURI returns true with no guard applied"
   );
 
-  policyA.active = false;
-  policyB.active = false;
+  await extA.unload();
+  await extB.unload();
   setEnterpriseGuards({});
 });
 
@@ -329,18 +329,8 @@ add_task(async function test_clear_guards() {
 });
 
 add_task(async function test_replace_guards_at_runtime() {
-  let policyA = makePolicy({
-    id: "ext-a@replace",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000021",
-    allowedOrigins: ["<all_urls>"],
-  });
-  let policyB = makePolicy({
-    id: "ext-b@replace",
-    uuid: "aaaaaaaa-0000-0000-0000-000000000025",
-    allowedOrigins: ["<all_urls>"],
-  });
-  policyA.active = true;
-  policyB.active = true;
+  let [extA, policyA] = await startExtension("ext-a@replace");
+  let [extB, policyB] = await startExtension("ext-b@replace");
 
   // Initial: global guard + per-extension guard for policyA only.
   setEnterpriseGuards({
@@ -411,8 +401,8 @@ add_task(async function test_replace_guards_at_runtime() {
     "policyB: new global guard blocks second.example"
   );
 
-  policyA.active = false;
-  policyB.active = false;
+  await extA.unload();
+  await extB.unload();
   setEnterpriseGuards({});
 });
 
@@ -443,8 +433,8 @@ add_task(async function test_malformed_pattern_does_not_propagate() {
     "policy access unaffected by failed guard"
   );
   equal(
-    0,
-    Services.ppmm.sharedData.get("extensions/guards").size,
+    null,
+    Services.ppmm.sharedData.get("extensions/guards").get("enterprise"),
     "sharedData not populated with malformed guard"
   );
 
@@ -540,3 +530,86 @@ add_task(
     setEnterpriseGuards({});
   }
 );
+
+add_task(async function test_mozilla_fxa_guard() {
+  const uri = newURI("https://guard.example.com/");
+  let [normalExt, normal] = await startExtension("fxa-normal@test");
+  let [mozillaAddonsExt, mozillaAddons] = await startExtension(
+    "fxa-mozillaAddons@test",
+    true
+  );
+
+  deepEqual(normal.guardSets, [], "no fxa guard while the pref is empty");
+
+  Services.prefs.setStringPref(FXA_PREF, "guard.example.com");
+  strictEqual(normal.checkGuarded(uri), "mozilla-fxa", "listed host guarded");
+  ok(!normal.canAccessURI(uri), "listed host not accessible");
+  strictEqual(
+    normal.checkGuarded(newURI("https://other.example.com/")),
+    null,
+    "unlisted host not guarded"
+  );
+  strictEqual(
+    mozillaAddons.checkGuarded(uri),
+    null,
+    "extension with mozillaAddons exempt"
+  );
+
+  setEnterpriseGuards({
+    "*": {
+      runtime_blocked_hosts: ["https://guard.example.com/*"],
+      runtime_allowed_hosts: [],
+    },
+  });
+  strictEqual(
+    normal.checkGuarded(uri),
+    "enterprise-global",
+    "enterprise guard reported before the fxa one"
+  );
+
+  setEnterpriseGuards({
+    "*": {
+      runtime_blocked_hosts: ["https://other.example.com/*"],
+      runtime_allowed_hosts: [],
+    },
+  });
+  strictEqual(mozillaAddons.checkGuarded(uri), null, "fxa still exempt");
+  strictEqual(
+    mozillaAddons.checkGuarded(newURI("https://other.example.com/")),
+    "enterprise-global",
+    "enterprise guard still applies"
+  );
+  setEnterpriseGuards({});
+
+  Services.prefs.setStringPref(
+    FXA_PREF,
+    " other.example.com , guard.example.com "
+  );
+  strictEqual(normal.checkGuarded(uri), "mozilla-fxa", "last host trimmed");
+  strictEqual(
+    normal.checkGuarded(newURI("https://other.example.com/")),
+    "mozilla-fxa",
+    "first host trimmed"
+  );
+
+  for (let value of ["", " ", ","]) {
+    Services.prefs.setStringPref(FXA_PREF, value);
+    deepEqual(
+      normal.guardSets,
+      [],
+      `no fxa guard for ${JSON.stringify(value)}`
+    );
+  }
+
+  await normalExt.unload();
+  await mozillaAddonsExt.unload();
+});
+
+add_task(async function test_fxa_default_hosts() {
+  Services.prefs.clearUserPref(FXA_PREF);
+  const uri = newURI("https://accounts.firefox.com/");
+  let [extension, policy] = await startExtension("fxa-default@test");
+  ok(!WebExtensionPolicy.isRestrictedURI(uri), "not a restricted domain");
+  strictEqual(policy.checkGuarded(uri), "mozilla-fxa", "guarded by default");
+  await extension.unload();
+});

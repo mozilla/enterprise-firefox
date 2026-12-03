@@ -22,6 +22,7 @@
 #include "Http2StreamTunnel.h"
 #include "Http2WebTransportSession.h"
 #include "LoadContextInfo.h"
+#include "NSSErrorsService.h"
 #include "mozilla/CheckedInt.h"
 #include "mozilla/EndianUtils.h"
 #include "mozilla/Preferences.h"
@@ -271,6 +272,11 @@ void Http2Session::ShutdownStream(Http2StreamBase* aStream, nsresult aReason) {
     CloseStream(aStream, NS_ERROR_NET_RESET);  // can be restarted
   } else if (aStream->RecvdData()) {
     CloseStream(aStream, NS_ERROR_NET_PARTIAL_TRANSFER);
+  } else if (aReason ==
+             psm::GetXPCOMFromNSSError(SSL_ERROR_RENEGOTIATION_NOT_ALLOWED)) {
+    // RFC 9113 Section 9.2.1: renegotiation is a connection error, not a
+    // retryable one.
+    CloseStream(aStream, aReason);
   } else if (mGoAwayReason == INADEQUATE_SECURITY) {
     CloseStream(aStream, NS_ERROR_NET_INADEQUATE_SECURITY);
   } else if (!mCleanShutdown && (mGoAwayReason != NO_HTTP_ERROR)) {
@@ -651,14 +657,18 @@ void Http2Session::SwapTransaction(nsAHttpTransaction* aOld,
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
   MOZ_ASSERT(aOld && aNew);
   RefPtr<Http2StreamBase> stream = mStreamTransactionHash.Get(aOld);
+  // The new transaction already points at this session, so without the swap
+  // it would wait for a stream that never feeds it.
   if (!stream) {
     LOG3(("Http2Session::SwapTransaction %p aOld=%p not in hash", this, aOld));
+    MOZ_DIAGNOSTIC_ASSERT(false, "SwapTransaction: no stream for aOld");
     return;
   }
   Http2Stream* http2Stream = stream->GetHttp2Stream();
   if (!http2Stream) {
     LOG3(("Http2Session::SwapTransaction %p aOld=%p not a plain Http2Stream",
           this, aOld));
+    MOZ_DIAGNOSTIC_ASSERT(false, "SwapTransaction: not a plain Http2Stream");
     return;
   }
   LOG3(("Http2Session::SwapTransaction %p aOld=%p -> aNew=%p stream=%p", this,
@@ -3627,7 +3637,9 @@ void Http2Session::Close(nsresult aReason) {
     goAwayReason = mGoAwayReason;
   } else if (NS_SUCCEEDED(aReason)) {
     goAwayReason = NO_HTTP_ERROR;
-  } else if (aReason == NS_ERROR_NET_HTTP2_SENT_GOAWAY) {
+  } else if (aReason == NS_ERROR_NET_HTTP2_SENT_GOAWAY ||
+             aReason == psm::GetXPCOMFromNSSError(
+                            SSL_ERROR_RENEGOTIATION_NOT_ALLOWED)) {
     goAwayReason = PROTOCOL_ERROR;
   } else if (mCleanShutdown) {
     goAwayReason = NO_HTTP_ERROR;

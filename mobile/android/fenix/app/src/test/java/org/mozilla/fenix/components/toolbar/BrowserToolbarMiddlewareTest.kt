@@ -271,6 +271,7 @@ class BrowserToolbarMiddlewareTest {
         settings.isTabStripEnabled = false
         settings.enableHomepageAsNewTab = false
         settings.enableHomepageTrendingRecentSearch = false
+        settings.isMenuCustomizationScreenEnabled = false
     }
 
     @Test
@@ -3585,6 +3586,20 @@ class BrowserToolbarMiddlewareTest {
         }
 
     @Test
+    fun `GIVEN a tab groups notification WHEN the menu button is configured THEN it is highlighted`() =
+        runTest(testDispatcher) {
+            val appStore =
+                AppStore(
+                    initialState = AppState(supportedMenuNotifications = setOf(SupportedMenuNotifications.TabGroups))
+                )
+            val middleware = buildMiddleware(appStore = appStore)
+            val toolbarStore = buildStore(middleware)
+
+            val menuButton = toolbarStore.state.displayState.browserActionsEnd[2] as ActionButtonRes
+            assertEquals(expectedMenuButton(true), menuButton)
+        }
+
+    @Test
     fun `GIVEN the default browser notification is set for the menu WHEN the menu button is being configured THEN it is not highlighted`() =
         runTest(testDispatcher) {
             val appStore =
@@ -3651,7 +3666,7 @@ class BrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN the user hid the extensions item WHEN an extension update notification is added THEN the menu button is not highlighted`() =
         runTest(testDispatcher) {
-            settings.isToolsMenuCustomizationEnabled = true
+            settings.isMenuCustomizationScreenEnabled = true
             val sectionsInfoFlow =
                 MutableStateFlow<Map<String, CustomizedSectionInfo>?>(
                     mapOf(
@@ -3681,7 +3696,7 @@ class BrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN the extensions item is hidden and has an update pending WHEN the user shows it again THEN the menu button is highlighted`() =
         runTest(testDispatcher) {
-            settings.isToolsMenuCustomizationEnabled = true
+            settings.isMenuCustomizationScreenEnabled = true
             val sectionsInfoFlow =
                 MutableStateFlow<Map<String, CustomizedSectionInfo>?>(
                     mapOf(
@@ -3725,9 +3740,8 @@ class BrowserToolbarMiddlewareTest {
         }
 
     @Test
-    fun `GIVEN the tools menu customization is off WHEN an item with a notification was hidden THEN the menu button is highlighted`() =
+    fun `GIVEN menu customization is off WHEN an item with a notification was hidden THEN the menu button is highlighted`() =
         runTest(testDispatcher) {
-            settings.isToolsMenuCustomizationEnabled = false
             val sectionsInfo =
                 mapOf(
                     TOOLS_GROUP_ID to
@@ -3810,10 +3824,9 @@ class BrowserToolbarMiddlewareTest {
         }
 
     @Test
-    fun `GIVEN tools customization is on and an extension update notification WHEN the menu customization is read before the tools items THEN the menu button is highlighted only after both are read`() =
+    fun `GIVEN menu customization is on and an extension update notification WHEN the menu sections are read before the tools items THEN the menu button is highlighted only after both are read`() =
         runTest(testDispatcher) {
             settings.isMenuCustomizationScreenEnabled = true
-            settings.isToolsMenuCustomizationEnabled = true
             val appStore =
                 AppStore(
                     initialState =

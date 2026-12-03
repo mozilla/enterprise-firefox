@@ -23,7 +23,6 @@ declare namespace BrowserWindow {
   var gInitialPages: string[];
   var gMultiProcessBrowser: boolean;
   var gURLBar: import("chrome://browser/content/urlbar/UrlbarInput.mjs").UrlbarInput;
-  var FullZoom: import("moz-src:///browser/components/tabbrowser/FullZoom.sys.mjs").FullZoom;
   var delayedStartupPromise: Promise<void>;
   var RTL_UI: boolean;
 
@@ -81,7 +80,7 @@ declare namespace BrowserWindow {
     import("moz-src:///browser/components/sidebar/SidebarState.sys.mjs").SidebarStateProps;
 
   var SidebarController: {
-    readonly _positionStart: boolean;
+    readonly positionStart: boolean;
     getUIState(): SidebarStateProps;
     markSessionRestoreStateReceived(): void;
     updateUIState(state?: SidebarStateProps): Promise<void>;

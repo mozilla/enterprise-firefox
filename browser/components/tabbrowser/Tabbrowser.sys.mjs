@@ -110,6 +110,9 @@ const DIRECTION_FORWARD = 1;
 const DIRECTION_BACKWARD = -1;
 const TAB_LABEL_MAX_LENGTH = 256;
 
+/** @type {WeakSet<MozBrowser>} */
+const browsersInitiatedFromNonWebControlled = new WeakSet();
+
 /**
  * Updates the User Context UI indicators if the browser is in a non-default context
  */
@@ -392,6 +395,12 @@ export class Tabbrowser {
   /** @type {WeakMap<MozTabbrowserTab, string>} */
   static #fullLabels = new WeakMap();
 
+  /** @type {WeakMap<MozBrowser, string>} */
+  static #urlbarOverrideValuesAtBeforeTabSwitch = new WeakMap();
+
+  /** @type {WeakMap<MozBrowser, nsIURI>} */
+  static #lazyBrowserURIs = new WeakMap();
+
   /** @type {WeakMap<MozTabbrowserTab, MozTabbrowserTab>} */
   static #successors = new WeakMap();
 
@@ -540,6 +549,11 @@ export class Tabbrowser {
   /** @type {MozTabSplitViewWrapper} */
   #activeSplitView = null;
 
+  /**
+   * The split view shown in the content area, or null if none is.
+   *
+   * @type {MozTabSplitViewWrapper|null}
+   */
   get activeSplitView() {
     return this.#activeSplitView;
   }
@@ -566,18 +580,40 @@ export class Tabbrowser {
    */
   #tabSelectTimestamps = [];
 
+  /**
+   * All tabs in this window, in tab strip order. Includes hidden tabs, tabs in
+   * collapsed groups, closing tabs and the Firefox View tab.
+   *
+   * @type {MozTabbrowserTab[]}
+   */
   get tabs() {
     return this.tabContainer.allTabs;
   }
 
+  /**
+   * The tab groups in this window, in tab strip order.
+   *
+   * @type {MozTabbrowserTabGroup[]}
+   */
   get tabGroups() {
     return this.tabContainer.allGroups;
   }
 
+  /**
+   * The split views in this window, in tab strip order, including split views
+   * inside tab groups.
+   *
+   * @type {MozTabSplitViewWrapper[]}
+   */
   get splitViews() {
     return this.tabContainer.allSplitViews;
   }
 
+  /**
+   * The tabs in collapsed tab groups, excluding hidden and closing tabs.
+   *
+   * @type {MozTabbrowserTab[]}
+   */
   get tabsInCollapsedTabGroups() {
     return this.tabGroups
       .filter(tabGroup => tabGroup.collapsed)
@@ -648,6 +684,11 @@ export class Tabbrowser {
     return this.tabContainer.visibleTabs;
   }
 
+  /**
+   * The number of pinned tabs in `tabs`, which lists pinned tabs first.
+   *
+   * @type {number}
+   */
   get pinnedTabCount() {
     for (var i = 0; i < this.tabs.length; i++) {
       if (!this.tabs[i].pinned) {
@@ -1330,7 +1371,7 @@ export class Tabbrowser {
     let findBar = this.document.createXULElement("findbar");
     let browser = this.getBrowserForTab(aTab);
 
-    browser.parentNode.insertAdjacentElement("afterend", findBar);
+    browser.parentElement.insertAdjacentElement("afterend", findBar);
 
     await new Promise(r => this.documentGlobal.requestAnimationFrame(r));
     Tabbrowser.#pendingFindBars.delete(aTab);
@@ -1461,10 +1502,25 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Returns the browser of the tab at a given index in `tabs`.
+   *
+   * @param {number} aIndex
+   * @returns {MozBrowser|undefined}
+   *   The browser, or undefined if no tab has that index.
+   */
   getBrowserAtIndex(aIndex) {
     return this.browsers[aIndex];
   }
 
+  /**
+   * Returns the browser in this window with the given outer window ID.
+   *
+   * @param {number} aID
+   *   The outer window ID of the browser's top-level content window.
+   * @returns {MozBrowser|null}
+   *   The browser, or null if no tab's browser has that ID.
+   */
   getBrowserForOuterWindowID(aID) {
     for (let b of this.browsers) {
       if (b.outerWindowID == aID) {
@@ -1475,6 +1531,14 @@ export class Tabbrowser {
     return null;
   }
 
+  /**
+   * Returns the tab that a browser belongs to.
+   *
+   * @param {MozBrowser} aBrowser
+   * @returns {MozTabbrowserTab|undefined}
+   *   The tab, or undefined if `aBrowser` isn't the browser of a tab in this
+   *   window.
+   */
   getTabForBrowser(aBrowser) {
     return this.#tabForBrowser.get(aBrowser);
   }
@@ -2264,8 +2328,10 @@ export class Tabbrowser {
       this.documentGlobal.gURLBar.focused;
 
     if (this.#asyncTabSwitching) {
-      newBrowser._urlbarOverrideValueAtBeforeTabSwitch =
-        newBrowser.urlbarOverrideValue;
+      Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.set(
+        newBrowser,
+        newBrowser.urlbarOverrideValue
+      );
     }
 
     if (this.isFindBarInitialized(oldTab)) {
@@ -2316,9 +2382,7 @@ export class Tabbrowser {
     if (this.documentGlobal.gURLBar.getBrowserState(newBrowser).urlbarFocused) {
       let selectURL = () => {
         if (this.#asyncTabSwitching) {
-          // Set _awaitingSetURI flag to suppress popup notification
-          // explicitly while tab switching asynchronously.
-          newBrowser._awaitingSetURI = true;
+          newBrowser.awaitingSetURI = true;
 
           // The onLocationChange event called in updateCurrentBrowser() will
           // be captured in browser.js, then it calls gURLBar.setURI(). In case
@@ -2330,15 +2394,19 @@ export class Tabbrowser {
           this.documentGlobal.gURLBar.inputField.addEventListener(
             "SetURI",
             () => {
-              delete newBrowser._awaitingSetURI;
+              newBrowser.awaitingSetURI = false;
 
               // If the user happened to type into the URL bar for this browser
               // by the time we got here, focusing will cause the text to be
               // selected which could cause them to overwrite what they've
               // already typed in.
               let urlbarOverrideValueAtBeforeTabSwitch =
-                newBrowser._urlbarOverrideValueAtBeforeTabSwitch;
-              delete newBrowser._urlbarOverrideValueAtBeforeTabSwitch;
+                Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.get(
+                  newBrowser
+                );
+              Tabbrowser.#urlbarOverrideValuesAtBeforeTabSwitch.delete(
+                newBrowser
+              );
               if (
                 newBrowser.urlbarOverrideValue &&
                 newBrowser.urlbarOverrideValue !=
@@ -2857,7 +2925,7 @@ export class Tabbrowser {
         loadFlags |= LOAD_FLAGS_FROM_EXTERNAL;
       }
       if (newWindowLoad) {
-        browser.initiatedFromNonWebControlled = true;
+        browsersInitiatedFromNonWebControlled.add(browser);
       }
       try {
         browser.fixupAndLoadURIString(aURIs[0], {
@@ -3279,12 +3347,15 @@ export class Tabbrowser {
         case "currentURI":
           getter = () => {
             // Avoid recreating the same nsIURI object over and over again...
-            if (browser._cachedCurrentURI) {
-              return browser._cachedCurrentURI;
+            let uri = Tabbrowser.#lazyBrowserURIs.get(browser);
+            if (uri) {
+              return uri;
             }
             let url =
               lazy.SessionStore.getLazyTabValue(aTab, "url") || "about:blank";
-            return (browser._cachedCurrentURI = Services.io.newURI(url));
+            uri = Services.io.newURI(url);
+            Tabbrowser.#lazyBrowserURIs.set(browser, uri);
+            return uri;
           };
           break;
         case "loadStartedSinceUrlbarOverride":
@@ -3391,7 +3462,7 @@ export class Tabbrowser {
     let { uriIsAboutBlank, usingPreloadedContent } =
       Tabbrowser.#browserParams.get(aTab);
     Tabbrowser.#browserParams.delete(aTab);
-    delete browser._cachedCurrentURI;
+    Tabbrowser.#lazyBrowserURIs.delete(browser);
 
     let panel = this.getPanel(browser);
     let uniqueId = Tabbrowser.#generateUniquePanelID();
@@ -4680,6 +4751,14 @@ export class Tabbrowser {
     return groups;
   }
 
+  /**
+   * Finds an open tab group by ID in this window or in another window with the
+   * same privateness.
+   *
+   * @param {string} id
+   * @returns {MozTabbrowserTabGroup|null}
+   *   The tab group, or null if no open tab group has that ID.
+   */
   getTabGroupById(id) {
     for (const win of lazy.BrowserWindowTracker.getOrderedWindows({
       private: lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal),
@@ -7577,7 +7656,7 @@ export class Tabbrowser {
       // are triggered amidst the tab/browser restoration process
       // (TabHide, TabPinned, TabUnpinned, "muted" attribute changes, etc.).
       aOurTab.initializing = true;
-      delete ourBrowser._cachedCurrentURI;
+      Tabbrowser.#lazyBrowserURIs.delete(ourBrowser);
       lazy.SessionStore.setTabState(
         aOurTab,
         lazy.SessionStore.getTabState(aOtherTab)
@@ -7707,10 +7786,12 @@ export class Tabbrowser {
       aOtherBrowser.docShellIsActive = this.shouldActivateDocShell(ourBrowser);
     }
 
-    let ourBrowserContainer =
-      ourBrowser.ownerDocument.getElementById("browser");
-    let otherBrowserContainer =
-      aOtherBrowser.ownerDocument.getElementById("browser");
+    let ourBrowserContainer = /** @type {XULElement} */ (
+      ourBrowser.ownerDocument.getElementById("browser")
+    );
+    let otherBrowserContainer = /** @type {XULElement} */ (
+      aOtherBrowser.ownerDocument.getElementById("browser")
+    );
     let ourBrowserContainerWasHidden = ourBrowserContainer.hidden;
     let otherBrowserContainerWasHidden = otherBrowserContainer.hidden;
 
@@ -7849,6 +7930,13 @@ export class Tabbrowser {
     );
   }
 
+  /**
+   * Returns the browser of a tab, i.e. its `linkedBrowser`.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @returns {MozBrowser|null}
+   *   The browser, or null once the tab has been removed.
+   */
   getBrowserForTab(aTab) {
     return aTab.linkedBrowser;
   }
@@ -8268,6 +8356,7 @@ export class Tabbrowser {
     this.#handleTabMove(
       element,
       () => {
+        /** @type {MozTabbrowserTab | MozTabbrowserTabGroup | MozTabSplitViewWrapper | undefined} */
         let neighbor = this.tabs[tabIndex];
         if (forceUngrouped && neighbor?.group) {
           neighbor = neighbor.group;
@@ -9725,6 +9814,15 @@ export class Tabbrowser {
     return false;
   }
 
+  /**
+   * Returns the IDs of the processes that run a tab's content.
+   *
+   * @param {MozTabbrowserTab} tab
+   * @returns {number[]}
+   *   The PID of the tab's content process followed by, with Fission, the PIDs
+   *   of other processes running its subframes. Empty if the tab's browser
+   *   isn't remote or hasn't been inserted, e.g. for a lazy tab.
+   */
   getTabPids(tab) {
     if (!tab?.linkedBrowser) {
       return [];
@@ -10266,7 +10364,7 @@ export class Tabbrowser {
       }
 
       if (!tab.hasAttribute("activemedia-blocked")) {
-        tab.setAttribute("activemedia-blocked", true);
+        tab.toggleAttribute("activemedia-blocked", true);
         this._tabAttrModified(tab, ["activemedia-blocked"]);
       }
     });
@@ -10736,7 +10834,7 @@ class TabProgressListener {
           // non-web-controlled blank page.
           if (
             this._browser.browsingContext.sessionHistory?.count === 0 &&
-            (this._browser.initiatedFromNonWebControlled ||
+            (browsersInitiatedFromNonWebControlled.has(this._browser) ||
               lazy.BrowserUIUtils.checkEmptyPageOrigin(
                 this._browser,
                 originalLocation
@@ -10758,7 +10856,7 @@ class TabProgressListener {
           }
         }
         delete this._browser.initialPageLoadedFromUserAction;
-        delete this._browser.initiatedFromNonWebControlled;
+        browsersInitiatedFromNonWebControlled.delete(this._browser);
         // If the browser is loading it must not be crashed anymore
         this._tab.removeAttribute("crashed");
       }

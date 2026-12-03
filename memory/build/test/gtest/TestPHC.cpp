@@ -24,12 +24,8 @@ bool PHCInfoEq(phc::AddrInfo& aInfo, phc::AddrInfo::Kind aKind, void* aBaseAddr,
 }
 
 bool JeInfoEq(jemalloc_ptr_info_t& aInfo, PtrInfoTag aTag, void* aAddr,
-              size_t aSize, arena_id_t arenaId) {
-  return aInfo.tag == aTag && aInfo.addr == aAddr && aInfo.size == aSize
-#ifdef MOZ_DEBUG
-         && aInfo.arenaId == arenaId
-#endif
-      ;
+              size_t aSize) {
+  return aInfo.tag == aTag && aInfo.addr == aAddr && aInfo.size == aSize;
 }
 
 uint8_t* GetPHCAllocation(size_t aSize, size_t aAlignment = 1) {
@@ -51,6 +47,39 @@ static const size_t kPageSize = 16384;
 static const size_t kPageSize = 4096;
 #endif
 
+static void TestPHCAllocationTestPos(size_t n1, size_t n2) {
+  void* p = (uint8_t*)GetPHCAllocation(n1);
+  if (!p) {
+    MOZ_CRASH("failed to get a PHC allocation");
+  }
+
+  ASSERT_EQ((reinterpret_cast<uintptr_t>(p) & (kPageSize - 1)), kPageSize - n2);
+  ASSERT_EQ(moz_malloc_usable_size(p), n2);
+
+  free(p);
+}
+
+static void TestPHCAllocationTestAlign(size_t a1, size_t a2) {
+  void* p = (uint8_t*)GetPHCAllocation(8, a1);
+  ASSERT_EQ((reinterpret_cast<uintptr_t>(p) & (kPageSize - 1)), kPageSize - a2);
+  ASSERT_EQ(moz_malloc_usable_size(p), a2);
+  free(p);
+
+#if defined(XP_DARWIN) && defined(__aarch64__)
+  // On 16KB page systems, jemalloc may use the 4KB size class for 8KB-aligned
+  // allocations (usable 4096), while PHC must place them at offset 8192 in
+  // the page (usable 8192). The mismatch is unavoidable, so skip jemalloc
+  // check.
+  if (a1 == kPageSize / 2) {
+    return;
+  }
+#endif
+
+  p = (uint8_t*)moz_xmemalign(a1, 8);
+  ASSERT_EQ(moz_malloc_usable_size(p), a2);
+  free(p);
+}
+
 TEST(PHC, TestPHCAllocations)
 {
   mozilla::phc::SetPHCState(phc::PHCState::Enabled);
@@ -58,62 +87,21 @@ TEST(PHC, TestPHCAllocations)
   // First, check that allocations of various sizes all get put at the end of
   // their page as expected. Also, check their sizes are as expected.
 
-#define ASSERT_POS(n1, n2)                                      \
-  p = (uint8_t*)moz_xrealloc(p, (n1));                          \
-  ASSERT_EQ((reinterpret_cast<uintptr_t>(p) & (kPageSize - 1)), \
-            kPageSize - (n2));                                  \
-  ASSERT_EQ(moz_malloc_usable_size(p), (n2));
-
-  uint8_t* p = GetPHCAllocation(1);
-  if (!p) {
-    MOZ_CRASH("failed to get a PHC allocation");
-  }
-
   // The smallest possible allocation is 16 bytes.
-  ASSERT_POS(8U, 16U);
+  TestPHCAllocationTestPos(8, 16);
   for (unsigned i = 16; i <= kPageSize; i *= 2) {
-    ASSERT_POS(i, i);
+    TestPHCAllocationTestPos(i, i);
   }
-
-  free(p);
-
-#undef ASSERT_POS
 
   // Second, do similar checking with allocations of various alignments. Also
   // check that their sizes (which are different to allocations with normal
   // alignment) are the same as the sizes of equivalent non-PHC allocations.
 
-#define ASSERT_ALIGN(a1, a2)                                    \
-  p = (uint8_t*)GetPHCAllocation(8, (a1));                      \
-  ASSERT_EQ((reinterpret_cast<uintptr_t>(p) & (kPageSize - 1)), \
-            kPageSize - (a2));                                  \
-  ASSERT_EQ(moz_malloc_usable_size(p), (a2));                   \
-  free(p);                                                      \
-  p = (uint8_t*)moz_xmemalign((a1), 8);                         \
-  ASSERT_EQ(moz_malloc_usable_size(p), (a2));                   \
-  free(p);
-
   // The smallest possible allocation is 16 bytes.
-  ASSERT_ALIGN(8U, 16U);
+  TestPHCAllocationTestAlign(8, 16);
   for (unsigned i = 16; i <= kPageSize; i *= 2) {
-#if defined(XP_DARWIN) && defined(__aarch64__)
-    // On 16KB page systems, jemalloc may use the 4KB size class for 8KB-aligned
-    // allocations (usable 4096), while PHC must place them at offset 8192 in
-    // the page (usable 8192). The mismatch is unavoidable, so skip jemalloc
-    // check.
-    if (i == kPageSize / 2) {
-      p = (uint8_t*)GetPHCAllocation(8, i);
-      ASSERT_EQ((reinterpret_cast<uintptr_t>(p) & (kPageSize - 1)),
-                (size_t)(kPageSize - i));
-      ASSERT_EQ(moz_malloc_usable_size(p), (size_t)i);
-      free(p);
-      continue;
-    }
-#endif
-    ASSERT_ALIGN(i, i);
+    TestPHCAllocationTestAlign(i, i);
   }
-
-#undef ASSERT_ALIGN
 }
 
 static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
@@ -126,7 +114,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
                         true, false));
   ASSERT_EQ(moz_malloc_usable_size(aPtr), aSize);
   jemalloc_ptr_info(aPtr, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagLiveAlloc, aPtr, aSize, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagLiveAlloc, aPtr, aSize));
 
   // Test an in-use PHC allocation: last byte within it.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr + aSize - 1, &phcInfo));
@@ -134,7 +122,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
                         true, false));
   ASSERT_EQ(moz_malloc_usable_size(aPtr + aSize - 1), aSize);
   jemalloc_ptr_info(aPtr + aSize - 1, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagLiveAlloc, aPtr, aSize, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagLiveAlloc, aPtr, aSize));
 
   // Test an in-use PHC allocation: last byte before it.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr - 1, &phcInfo));
@@ -142,7 +130,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
                         true, false));
   ASSERT_EQ(moz_malloc_usable_size(aPtr - 1), 0ul);
   jemalloc_ptr_info(aPtr - 1, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test an in-use PHC allocation: first byte on its allocation page.
   ASSERT_TRUE(
@@ -150,14 +138,14 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::InUsePage, aPtr, aSize,
                         true, false));
   jemalloc_ptr_info(aPtr + aSize - kPageSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test an in-use PHC allocation: first byte in the following guard page.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr + aSize, &phcInfo));
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, false));
   jemalloc_ptr_info(aPtr + aSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test an in-use PHC allocation: last byte in the lower half of the
   // following guard page.
@@ -166,7 +154,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, false));
   jemalloc_ptr_info(aPtr + aSize + (kPageSize / 2 - 1), &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test an in-use PHC allocation: last byte in the preceding guard page.
   ASSERT_TRUE(
@@ -174,7 +162,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, false));
   jemalloc_ptr_info(aPtr + aSize - 1 - kPageSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test an in-use PHC allocation: first byte in the upper half of the
   // preceding guard page.
@@ -184,7 +172,7 @@ static void TestInUseAllocation(uint8_t* aPtr, size_t aSize) {
                         true, false));
   jemalloc_ptr_info(aPtr + aSize - 1 - kPageSize - (kPageSize / 2 - 1),
                     &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 }
 
 static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
@@ -196,21 +184,21 @@ static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::FreedPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagFreedAlloc, aPtr, aSize, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagFreedAlloc, aPtr, aSize));
 
   // Test a freed PHC allocation: last byte within it.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr + aSize - 1, &phcInfo));
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::FreedPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr + aSize - 1, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagFreedAlloc, aPtr, aSize, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagFreedAlloc, aPtr, aSize));
 
   // Test a freed PHC allocation: last byte before it.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr - 1, &phcInfo));
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::FreedPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr - 1, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test a freed PHC allocation: first byte on its allocation page.
   ASSERT_TRUE(
@@ -218,14 +206,14 @@ static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::FreedPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr + aSize - kPageSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test a freed PHC allocation: first byte in the following guard page.
   ASSERT_TRUE(mozilla::phc::IsPHCAllocation(aPtr + aSize, &phcInfo));
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr + aSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test a freed PHC allocation: last byte in the lower half of the following
   // guard page.
@@ -234,7 +222,7 @@ static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr + aSize + (kPageSize / 2 - 1), &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test a freed PHC allocation: last byte in the preceding guard page.
   ASSERT_TRUE(
@@ -242,7 +230,7 @@ static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
   ASSERT_TRUE(PHCInfoEq(phcInfo, phc::AddrInfo::Kind::GuardPage, aPtr, aSize,
                         true, true));
   jemalloc_ptr_info(aPtr + aSize - 1 - kPageSize, &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 
   // Test a freed PHC allocation: first byte in the upper half of the preceding
   // guard page.
@@ -252,7 +240,7 @@ static void TestFreedAllocation(uint8_t* aPtr, size_t aSize) {
                         true, true));
   jemalloc_ptr_info(aPtr + aSize - 1 - kPageSize - (kPageSize / 2 - 1),
                     &jeInfo);
-  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0, 0));
+  ASSERT_TRUE(JeInfoEq(jeInfo, TagUnknown, nullptr, 0));
 }
 
 TEST(PHC, TestPHCInfo)
@@ -305,14 +293,10 @@ TEST(PHC, TestPHCDisablingThread)
 
   // Test realloc() on a PHC allocation while PHC is disabled on the thread.
   uint8_t* p2 = (uint8_t*)realloc(p, 128);
-  // The small realloc is fulfilled within the same page, but it does move.
-  ASSERT_TRUE(p2 == p - 96);
-  ASSERT_TRUE(mozilla::phc::IsPHCAllocation(p2, nullptr));
-  uint8_t* p3 = (uint8_t*)realloc(p2, 2 * kPageSize);
-  // The big realloc is not in-place, and the result is not a PHC allocation.
-  ASSERT_TRUE(p3 != p2);
-  ASSERT_FALSE(mozilla::phc::IsPHCAllocation(p3, nullptr));
-  free(p3);
+  // The realloc always moves into the jemalloc heap.
+  ASSERT_TRUE(p2 != p);
+  ASSERT_FALSE(mozilla::phc::IsPHCAllocation(p2, nullptr));
+  free(p2);
 
   // Test free() on a PHC allocation while PHC is disabled on the thread.
   free(q);

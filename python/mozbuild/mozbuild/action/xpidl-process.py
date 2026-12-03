@@ -49,6 +49,7 @@ def process(
     # Write out dependencies for Python modules we import. If this list isn't
     # up to date, we will not re-process XPIDL files if the processor changes.
     rule.add_dependencies(s for s in iter_modules_in_path(topsrcdir))
+    rule.add_dependencies([bindings_conf])
 
     for path in idl_files:
         basename = os.path.basename(path)
@@ -102,7 +103,7 @@ def process(
 
 
 def main(argv):
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(fromfile_prefix_chars="@")
     parser.add_argument(
         "--depsdir", help="Directory in which to write dependency files."
     )

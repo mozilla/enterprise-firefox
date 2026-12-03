@@ -98,8 +98,8 @@ function getEmbeddingsGenerator() {
   return _embeddingsGenerator;
 }
 
-async function embedTexts(texts) {
-  const result = await getEmbeddingsGenerator().embedMany(texts);
+async function embedTexts(texts, options) {
+  const result = await getEmbeddingsGenerator().embedMany(texts, options);
   return result.output || result;
 }
 
@@ -160,13 +160,6 @@ export const SEARCH_QUERY_APIKEY_PREF =
 // The two paths return different shapes and so need different tool configs.
 export const SEARCH_THE_WEB_FAST_PREF = "browser.smartwindow.searchTheWebFast";
 
-// When true, search_the_web asks Exa's /answers service for a written answer
-// and its citations in a single call. Takes precedence over
-// SEARCH_THE_WEB_FAST_PREF, which only selects between the other two paths, but
-// is ignored on a custom endpoint — see selectSearchTheWebPath.
-export const SEARCH_THE_WEB_ANSWERS_PREF =
-  "browser.smartwindow.searchTheWebAnswers";
-
 /**
  * The paths search_the_web can take. Each returns a different shape, so the
  * tool config offered to the model has to match the one that will run.
@@ -174,29 +167,18 @@ export const SEARCH_THE_WEB_ANSWERS_PREF =
  * @enum {string}
  */
 export const SEARCH_THE_WEB_PATH = Object.freeze({
-  ANSWERS: "answers",
   FAST: "fast",
   GROUNDED: "grounded",
 });
 
 /**
  * Which path search_the_web takes for the current profile. The single source of
- * truth for the precedence: SearchWorkflow dispatches on it and Chat picks the
+ * truth for the selection: SearchWorkflow dispatches on it and Chat picks the
  * matching tool config from it, so the two cannot drift apart.
  *
- * The answers path is only available on Mozilla MLPA endpoint - custom endpoints
- * must use search_the_web_fast or grounded
- *
- * @param {ChatConversation} conversation
  * @returns {SEARCH_THE_WEB_PATH}
  */
-export function selectSearchTheWebPath(conversation) {
-  if (
-    Services.prefs.getBoolPref(SEARCH_THE_WEB_ANSWERS_PREF, false) &&
-    conversation.engine?.isDefaultEndpoint
-  ) {
-    return SEARCH_THE_WEB_PATH.ANSWERS;
-  }
+export function selectSearchTheWebPath() {
   return Services.prefs.getBoolPref(SEARCH_THE_WEB_FAST_PREF, true)
     ? SEARCH_THE_WEB_PATH.FAST
     : SEARCH_THE_WEB_PATH.GROUNDED;
@@ -297,34 +279,6 @@ const SEARCH_THE_WEB_TOOL_CONFIG = {
   },
 };
 
-export const SEARCH_THE_WEB_ANSWERS_DESCRIPTION =
-  "Answer a question using the web. Searches and reads web content in the " +
-  "background and returns an answer together with the URLs it cites. Use this " +
-  "whenever the user asks an informational question that needs fresh or " +
-  "external knowledge. Pass a clear, self-contained query; you may rewrite the " +
-  "user's phrasing (for example resolve 'near me' to a place).";
-
-// Answers-path variant. No `context` parameter: only the query is sent to the
-// /answers service.
-export const SEARCH_THE_WEB_TOOL_CONFIG_ANSWERS = {
-  type: "function",
-  function: {
-    name: SEARCH_THE_WEB,
-    description: SEARCH_THE_WEB_ANSWERS_DESCRIPTION,
-    parameters: {
-      type: "object",
-      properties: {
-        query: {
-          type: "string",
-          description:
-            "The self-contained question or query to answer from the web.",
-        },
-      },
-      required: ["query"],
-    },
-  },
-};
-
 // Fast-path variant. No `context` parameter: the fast path has no sub-agent
 // prompt to feed it.
 export const SEARCH_THE_WEB_TOOL_CONFIG_FAST = {
@@ -350,13 +304,10 @@ export const SEARCH_THE_WEB_TOOL_CONFIG_FAST = {
  * The search_the_web config for the path that will run, or null for the
  * grounded path, whose config is the one already in `toolsConfig`.
  *
- * @param {ChatConversation} conversation
  * @returns {object|null}
  */
-export function searchTheWebToolConfig(conversation) {
-  switch (selectSearchTheWebPath(conversation)) {
-    case SEARCH_THE_WEB_PATH.ANSWERS:
-      return SEARCH_THE_WEB_TOOL_CONFIG_ANSWERS;
+export function searchTheWebToolConfig() {
+  switch (selectSearchTheWebPath()) {
     case SEARCH_THE_WEB_PATH.FAST:
       return SEARCH_THE_WEB_TOOL_CONFIG_FAST;
     default:
@@ -768,7 +719,9 @@ export async function getOpenTabs({ topic = "" } = {}, conversation) {
         SmartTabGroupingManager.preprocessText(t.title || "")
       );
       const [topicEmbedding, ...titleEmbeddings] =
-        await _embeddingFunctions.embedTexts([topic, ...titles]);
+        await _embeddingFunctions.embedTexts([topic, ...titles], {
+          purpose: "tool-open-tabs:index-and-query",
+        });
 
       const topicTokens = new Set(tokenizer.tokenize(topic));
 
@@ -862,6 +815,16 @@ export async function searchBrowsingHistory(toolParams, conversation) {
   });
 
   conversation.addSeenUrls(result.results.map(({ url }) => url));
+  // An about: URL in a tool result gets no URL token on its own, and a model
+  // that sees a bare about:smartpage URL can make up a token for it, which
+  // leaves the link in its reply empty. Register the token, as createAITab
+  // does, so the model gets a token it can echo.
+  const smartPagePrefix = lazy.AITab.buildViewerURL("");
+  for (const { url } of result.results) {
+    if (url.startsWith(smartPagePrefix)) {
+      conversation.convertUrlToToken(url);
+    }
+  }
   // Set history result on convsersation so it can be
   // sent to the content page.
   conversation.addHistoryResults(
@@ -1844,6 +1807,21 @@ export async function createAITab(
   const deniedNote = result.deniedUrls?.length
     ? " Access to some URLs was blocked."
     : "";
+
+  // If the thumbnail isn't cached, capture can make an anonymous,
+  // externally visible request even when both privateData and
+  // untrustedInput are set. The model chooses whether to include an image.
+  // Capture requires an exact match to an HTTP(S) og:image URL Firefox
+  // already recorded for one of this AITab's sources, so the model cannot
+  // rewrite the request URL.
+  if (!signal?.aborted) {
+    lazy.AITab.capturePageThumbnails(
+      result.surface,
+      result.metadata.context.urlsUsed
+    ).catch(error =>
+      lazy.console.warn("[Tool] Could not prepare Smart Page thumbnails", error)
+    );
+  }
 
   // slug addresses the page in its URL and is shared by every version, and
   // is what modify_slug takes to revise this page on a later turn. Lets a
