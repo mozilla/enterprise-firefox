@@ -79,6 +79,10 @@ pub enum FeltMessage {
     UpdateReady,
     Shutdown,
     CheckForUpdates,
+    /// The console policy response (JSON) fetched by the Felt UI process, so
+    /// the browser does not need to reach the console before local policies
+    /// such as Proxy or SecurityDevices are applied. Sent ahead of `StartupReady`.
+    StartupPolicies(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,4 +91,4 @@ pub enum FocusHint {
     Timestamp(u32),
 }
 
-pub const FELT_IPC_VERSION: u32 = 16;
+pub const FELT_IPC_VERSION: u32 = 17;

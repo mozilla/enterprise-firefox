@@ -767,6 +767,11 @@ export class FeltProcessParent extends JSProcessActorParent {
         await this._applyFirefoxConfigs();
 
         Services.felt.sendCookies(ssoCollectedCookies);
+        // Without this the browser fetches the policies itself at startup.
+        const startupPolicies = this._startupPolicies.response;
+        if (startupPolicies) {
+          Services.felt.sendStartupPolicies(JSON.stringify(startupPolicies));
+        }
         Services.felt.sendReady();
         this.firefoxReady = true;
 
