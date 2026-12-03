@@ -995,6 +995,9 @@ Push Focus, Klar and Fenix to the Android app stores: AABs to Google Play,
 Focus and Fenix APKs to the Samsung Galaxy Store, Fenix APKs to the Huawei
 AppGallery, and the Fenix universal APK to the vivo App Store.
 
+During release promotion's push phase at level 3, Samsung, Huawei and vivo
+submissions are scheduled for `release_eta`; without an ETA, they only upload.
+
 ## android-l10n
 
 Update android string resources from android-l10n repo.
@@ -1014,6 +1017,10 @@ Run baseline profile generation for Android on Firebase TestLab.
 ## dte-test
 
 Send payload for DTE testing Github Actions.
+
+## dte-ui-test
+
+Run DTE Pytest Selenium suite for UI.
 
 ## update-test
 
@@ -1041,7 +1048,9 @@ Repackage customized versions of releases for enterprises.
 
 ## enterprise-repack-mac-notarization
 
-Mac notarization of customized versions of releases for enterprises.
+Mac notarization of customized versions of releases for enterprises. Only the
+.app is notarized; the shipped .pkg comes from
+enterprise-repack-repackage-pkg-notarization.
 
 ## enterprise-repack-mac-signing
 
@@ -1050,3 +1059,11 @@ Mac signature of customized versions of releases for enterprises.
 ## enterprise-repack-repackage-signing
 
 Signature of MAR update file after customer-specific repackaging.
+
+## enterprise-repack-repackage-pkg-signing
+
+Signature of the macOS .pkg installers built by enterprise-repack-repackage.
+
+## enterprise-repack-repackage-pkg-notarization
+
+Mac notarization of the signed macOS .pkg installers of the enterprise repacks.

@@ -560,13 +560,15 @@ def make_job_description(config, jobs):
 
             symbol = f"{family}({variant})"
 
-            # Mimic central behavior and show {BMS/BMN}-Ent() jobs with REPACK_ID
-            if ("repackage-mac" in job["label"] and "build-mac" in dep_job.label) or (
-                "repack-mac" in job["label"]
+            # The generic (non repack) macOS repackage shows as plain Rpk, like
+            # central does. BMS-Ent/BMN-Ent are kept for the signing and
+            # notarization of the repacks' .pkg.
+            if (
+                "repackage-mac" in job["label"]
+                and "build-mac" in dep_job.label
+                and not repack_config
             ):
-                bms_bmn = "BMS-Ent" if "signing" in dep_job.label else "BMN-Ent"
-                if not repack_config:
-                    symbol = bms_bmn
+                symbol = family
 
             if "build-signing-win" in dep_job.label:
                 symbol = "Bs"

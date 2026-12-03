@@ -7,6 +7,11 @@ run-if = [
   "os != 'android'", # FOG isn't responsible for attribution/distribution on Android.
 ]
 
+["test_DefaultApplicationId.js"]
+run-if = [
+  "os != 'android'", # Android inits its own FOG with its own application id.
+]
+
 ["test_FOGIPCLimit.js"]
 
 ["test_FOGInit.js"]
@@ -69,6 +74,23 @@ skip-if = [
 
 ["test_PingReset.js"]
 run-if = ["os != 'android'"] # Android does not reload JOG on reset.
+
+["test_PrefsBackup.js"]
+# Android does not provide prefs-based backup to the SDK.
+# Enterprise builds lock datareporting.healthreport.uploadEnabled on.
+run-if = ["os != 'android' && !enterprise"]
+
+["test_PrefsBackup_enforce.js"]
+# Android does not provide prefs-based backup to the SDK.
+# Nimbus setup requires the messaging-system logger, which isn't available on TB.
+# Enterprise builds lock datareporting.healthreport.uploadEnabled on.
+run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
+
+["test_PrefsBackup_unenforce.js"]
+# Android does not provide prefs-based backup to the SDK.
+# Nimbus setup requires the messaging-system logger, which isn't available on TB.
+# Enterprise builds lock datareporting.healthreport.uploadEnabled on.
+run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 
 ["test_ProfilerMarkers.js"]
 head = "head.js head_ProfilerMarkers.js"
