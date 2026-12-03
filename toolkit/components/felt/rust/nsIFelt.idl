@@ -123,6 +123,21 @@ interface nsIFelt : nsISupports {
   [must_use]
   void openURL(in ACString url, in long disposition);
 
+  /**
+   * Send the console policy response (JSON) to the spawned Firefox so its
+   * policy engine does not fetch it at startup. Must be sent before
+   * sendReady(). Felt UI only.
+   */
+  [must_use]
+  void sendStartupPolicies(in ACString json);
+
+  /**
+   * Take the policy response sent with sendStartupPolicies(). Returns an
+   * empty string if none was received or it was already taken.
+   */
+  [must_use]
+  ACString takeStartupPolicies();
+
   [must_use]
   ACString getConsoleUrl();
 
