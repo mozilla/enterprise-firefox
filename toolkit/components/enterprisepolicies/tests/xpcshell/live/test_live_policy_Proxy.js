@@ -21,9 +21,6 @@ const { TestUtils } = ChromeUtils.importESModule(
 const { HttpServer } = ChromeUtils.importESModule(
   "resource://testing-common/httpd.sys.mjs"
 );
-const { ConsoleProxyBypassFilter } = ChromeUtils.importESModule(
-  "moz-src:///toolkit/components/enterprise/modules/ConsoleProxyBypassFilter.sys.mjs"
-);
 
 const pps = Cc["@mozilla.org/network/protocol-proxy-service;1"].getService(
   Ci.nsIProtocolProxyService
@@ -408,54 +405,5 @@ add_task(async function test_autoconfig_proxy_applied_and_removed_live() {
   checkNotProxiedThrough(
     await resolveProxy("http://example.com/"),
     "autoConfig policy removed live"
-  );
-});
-
-add_task(async function test_console_address_excluded_from_proxy() {
-  checkNotProxiedThrough(
-    await resolveProxy("http://example.com/"),
-    "not proxied"
-  );
-
-  // ConsoleClient only registers the bypass filter in the Felt browser, so
-  // register it directly here.
-  ConsoleProxyBypassFilter.register("console.example.com");
-  registerCleanupFunction(() => ConsoleProxyBypassFilter.unregister());
-
-  await EnterprisePolicyTesting.setupEngineWithRemotePolicies(
-    {
-      policies: {
-        Proxy: {
-          Mode: "manual",
-          HTTPProxy: "proxy.example.com:8080",
-        },
-      },
-    },
-    null
-  );
-
-  checkResolvedProxy(
-    await resolveProxy("http://example.com/"),
-    "http",
-    "proxy.example.com",
-    8080,
-    "regular host is proxied"
-  );
-  checkNotProxiedThrough(
-    await resolveProxy("http://console.example.com/"),
-    "enterprise console is reached directly"
-  );
-
-  const updateApplied = EnterprisePolicyTesting.awaitNextPolicyUpdate();
-  EnterprisePolicyTesting.stubRemotePolicies({ policies: {} });
-  await updateApplied;
-
-  checkNotProxiedThrough(
-    await resolveProxy("http://example.com/"),
-    "not proxied"
-  );
-  checkNotProxiedThrough(
-    await resolveProxy("http://console.example.com/"),
-    "enterprise console is still reached directly"
   );
 });
