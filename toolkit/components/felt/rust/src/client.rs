@@ -588,6 +588,12 @@ impl FeltClientThread {
                                     utils::deliver_primary_secret(hex);
                                     trace!("FeltClientThread::felt_client::ipc_loop(): PrimarySecret delivered to storage");
                                 }
+                                Ok(FeltMessage::StartupPolicies(json)) => {
+                                    trace!("FeltClientThread::felt_client::ipc_loop(): StartupPolicies({} bytes)", json.len());
+                                    if let Ok(mut policies) = utils::STARTUP_POLICIES.lock() {
+                                        *policies = Some(json);
+                                    }
+                                },
                                 Ok(FeltMessage::Shutdown) => {
                                     trace!("FeltClientThread::felt_client::ipc_loop(): Shutdown");
                                     utils::notify_observers("felt-firefox-shutdown".to_string());

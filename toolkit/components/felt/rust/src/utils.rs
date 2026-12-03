@@ -6,7 +6,7 @@ use nserror::{nsresult, NS_ERROR_NOT_AVAILABLE, NS_OK};
 use nsstring::{nsACString, nsCString};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::{ffi::CString, future::Future};
 use xpcom::interfaces::{nsICookie, nsICookieManager, nsIObserverService, nsIPrefBranch};
 use xpcom::RefPtr;
@@ -78,6 +78,9 @@ pub static TOKEN_EXPIRY_SKEW: i64 = 5 * 60;
 pub static TOKENS: LazyLock<Arc<RwLock<Tokens>>> =
     LazyLock::new(|| Arc::new(RwLock::new(Default::default())));
 pub static CONSOLE_URL: OnceLock<Arc<String>> = OnceLock::new();
+/// Console policy response handed over by the Felt UI process; taken once by
+/// the policy engine at startup.
+pub static STARTUP_POLICIES: Mutex<Option<String>> = Mutex::new(None);
 
 pub static BROWSER_PID: AtomicU32 = AtomicU32::new(0);
 
