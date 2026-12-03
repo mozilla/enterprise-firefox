@@ -9,7 +9,7 @@
 
 const policiesSvc = Services.policies;
 const policiesObs = policiesSvc.QueryInterface(Ci.nsIObserver);
-const CONSOLE_POLICIES = { SecurityLogging: { Download: { Enabled: true } } };
+const CONSOLE_POLICIES = { BlockAboutConfig: true };
 
 function startAsFeltBrowser(startupPoliciesJson) {
   const realFelt = Services.felt;
