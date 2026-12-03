@@ -1071,6 +1071,16 @@ nsresult nsHttpTransaction::WriteSegments(nsAHttpSegmentWriter* writer,
     return NS_SUCCEEDED(mStatus) ? NS_BASE_STREAM_CLOSED : mStatus;
   }
 
+  // A restart detaches the transaction from its connection without marking it
+  // done. A stream that still feeds it must drop it, as for a forced restart,
+  // instead of parsing a response with no connection (bug 2095682).
+  if (!mConnection) {
+    LOG(("nsHttpTransaction::WriteSegments %p has no connection", this));
+    MOZ_DIAGNOSTIC_ASSERT(
+        false, "WriteSegments on a transaction without a connection");
+    return NS_BINDING_RETARGETED;
+  }
+
   if (ShouldThrottle()) {
     if (mThrottlingReadAllowance == THROTTLE_NO_LIMIT) {  // no limit set
       // V1: ThrottlingReadLimit() returns 0
@@ -1983,6 +1993,13 @@ void nsHttpTransaction::Close(nsresult reason) {
   mStatus = reason;
   mTransactionDone = true;  // forcibly flag the transaction as complete
   mClosed = true;
+
+  glean::http::transaction_retry_count
+      .EnumGet(NS_SUCCEEDED(reason)
+                   ? glean::http::TransactionRetryCountLabel::eSuccess
+                   : glean::http::TransactionRetryCountLabel::eFailure)
+      .AccumulateSingleSample(mRestartCount);
+
   if (mResolver) {
     mResolver->Close();
     mResolver = nullptr;
@@ -2093,7 +2110,7 @@ nsresult nsHttpTransaction::Restart() {
   }
 
   // limit the number of restart attempts - bug 92224
-  if (++mRestartCount >= gHttpHandler->MaxRequestAttempts()) {
+  if (mRestartCount + 1 >= gHttpHandler->MaxRequestAttempts()) {
     LOG(("reached max request attempts, failing transaction @%p\n", this));
     return NS_ERROR_NET_RESET;
   }
@@ -2212,6 +2229,7 @@ nsresult nsHttpTransaction::Restart() {
 
   nsresult rv = gHttpHandler->InitiateTransaction(this, mPriority);
   if (NS_SUCCEEDED(rv)) {
+    ++mRestartCount;
     return rv;
   }
 
@@ -2441,11 +2459,15 @@ nsresult nsHttpTransaction::ParseLineSegment(char* segment, uint32_t len) {
       LOG(("ignoring 1xx response except 101 and 103\n"));
       mHaveStatusLine = false;
       mHttpResponseMatched = false;
-      mConnection->SetLastTransactionExpectedNoContent(true);
+      // Close() can still parse buffered headers after a restart detached the
+      // connection (bug 2095682).
+      if (mConnection) {
+        mConnection->SetLastTransactionExpectedNoContent(true);
+      }
       mResponseHead->Reset();
       return NS_OK;
     }
-    if (!mConnection->IsProxyConnectInProgress()) {
+    if (!mConnection || !mConnection->IsProxyConnectInProgress()) {
       MutexAutoLock lock(mLock);
       mEarlyHintObserver = nullptr;
     }

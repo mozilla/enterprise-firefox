@@ -856,8 +856,9 @@ public class GeckoAppShell {
   }
 
   // Returns the IP addresses of the DNS servers configured on the active
-  // network. Used for RFC 9462 DDR verification.
-  @WrapForJNI(calledFrom = "gecko", exceptionMode = "nsresult")
+  // network. Used for RFC 9462 DDR verification. Called from DNS resolver
+  // threads, so it must not be restricted to the Gecko thread.
+  @WrapForJNI(calledFrom = "any", exceptionMode = "nsresult")
   private static String[] getDNSServers() {
     ensureConnectivityManager();
     final Network net = sConnectivityManager.getActiveNetwork();
@@ -1505,6 +1506,8 @@ public class GeckoAppShell {
     return getApplicationContext().getPackageResourcePath();
   }
 
+  // Logs in release builds on purpose, to help read users' logs.
+  @SuppressLint("LogConditional")
   @WrapForJNI(calledFrom = "any")
   public static void setCommunicationAudioModeOn(final boolean on) {
     final AudioManager am =

@@ -300,12 +300,8 @@ pref("media.videocontrols.keyboard-tab-to-all-controls", true);
   pref("media.navigator.permission.disabled", false);
   pref("media.navigator.streams.fake", false);
   pref("media.peerconnection.default_iceservers", "[]");
-  #ifdef NIGHTLY_BUILD
-    pref("media.peerconnection.allow_old_setParameters", false);
-    pref("media.peerconnection.allow_old_setParameters.allowlist", "*.google.com");
-  #else
-    pref("media.peerconnection.allow_old_setParameters", true);
-  #endif
+  pref("media.peerconnection.allow_old_setParameters", false);
+  pref("media.peerconnection.allow_old_setParameters.allowlist", "*.google.com");
   pref("media.peerconnection.ice.loopback", false); // Set only for testing in offline environments.
   pref("media.peerconnection.ice.tcp", true);
   pref("media.peerconnection.ice.tcp_so_sock_count", 0); // Disable SO gathering
@@ -896,8 +892,11 @@ pref("javascript.options.discardSystemSource", false);
 pref("javascript.options.mem.max", -1);
 
 // JSGC_MIN_NURSERY_BYTES / JSGC_MAX_NURSERY_BYTES
+// Separate limits are used for the main runtime and for worker runtimes.
 pref("javascript.options.mem.nursery.min_kb", 256);
 pref("javascript.options.mem.nursery.max_kb", 65536);
+pref("javascript.options.mem.worker.nursery.min_kb", 256);
+pref("javascript.options.mem.worker.nursery.max_kb", 65536);
 
 // JSGC_MODE
 pref("javascript.options.mem.gc_per_zone", true);
@@ -1818,7 +1817,7 @@ pref("middlemouse.scrollbarPosition", false);
 //      "delta_multiplier_y" pref affects the scroll speed.
 // 5: Zoom in or out (pinch zoom).
 pref("mousewheel.default.action", 1);
-pref("mousewheel.with_alt.action", 2);
+pref("mousewheel.with_alt.action", 1);
 pref("mousewheel.with_control.action", 3);
 // Command key on Mac, Windows log key on Windows and Linux
 pref("mousewheel.with_meta.action", 1);
@@ -3136,7 +3135,9 @@ pref("extensions.webextensions.keepStorageOnUninstall", false);
 pref("extensions.webextensions.keepUuidOnUninstall", false);
 // Redirect basedomain used by identity api
 pref("extensions.webextensions.identity.redirectDomain", "extensions.allizom.org");
-pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com");
+pref("extensions.webextensions.restrictedDomains", "accounts-static.cdn.mozilla.net,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com");
+// FxA sign-in host, guarded so approved password managers can work there.
+pref("extensions.guards.fxa", "accounts.firefox.com");
 
 // Whether the add-on manager loads generated widgets.
 #ifdef NIGHTLY_BUILD
@@ -3961,6 +3962,9 @@ pref("services.common.log.logger.tokenserverclient", "Debug");
   pref("remote.experimental.dynamicstart.banner.enabled", true);
   pref("remote.experimental.dynamicstart.connectionbanner.enabled", true);
 
+  // Restrict dynamically started WebDriver sessions to a single container.
+  pref("remote.experimental.dynamicstart.containerisolation.enabled", true);
+
   // Defines the verbosity of the internal logger.
   //
   // Available levels are, in descending order of severity, "Trace", "Debug",
@@ -4258,8 +4262,8 @@ pref("extensions.formautofill.creditCards.ignoreAutocompleteOff", true);
 // "on"/"off" values as the other supported prefs above. Nothing about the CVV
 // (cc-csc) field is offered while this is "off", including the setting that
 // lets the user turn capture on or off.
-// Given that Android also relies on this flag to determine cvv enablement, 
-// do not flip this value for all platforms and instead use platform specific 
+// Given that Android also relies on this flag to determine cvv enablement,
+// do not flip this value for all platforms and instead use platform specific
 // checks to enable and disable this in a controlled per platform capacity.
 pref("extensions.formautofill.creditCards.cvv.supported", "off");
 // The user's own choice, exposed as a setting once the feature is supported.

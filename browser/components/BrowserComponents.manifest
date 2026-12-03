@@ -113,7 +113,7 @@ category browser-window-delayed-startup chrome://browser/content/browser-fullScr
 category browser-window-delayed-startup moz-src:///browser/modules/DataNotificationInfoBar.sys.mjs DataNotificationInfoBar.init
 #endif
 #ifndef MOZILLA_OFFICIAL
-category browser-window-delayed-startup chrome://browser/content/browser-development-helpers.js DevelopmentHelpers.init
+category browser-window-delayed-startup moz-src:///browser/modules/DevelopmentHelpers.sys.mjs DevelopmentHelpers.init
 #endif
 category browser-window-delayed-startup chrome://browser/content/browser-addons.js gExtensionsNotifications.init
 category browser-window-delayed-startup chrome://browser/content/browser-captivePortal.js CaptivePortalWatcher.delayedStartup
@@ -130,7 +130,7 @@ category browser-window-sessionstore-initialized chrome://browser/content/browse
 category browser-window-idle-tasks chrome://browser/content/browser.js#gReduceMotionManager gReduceMotionManager.init
 category browser-window-idle-tasks chrome://browser/content/browser.js#Win7Features Win7Features.onOpenWindow
 category browser-window-idle-tasks chrome://browser/content/browser-sync.js gSync.init
-category browser-window-idle-tasks chrome://browser/content/browser-thumbnails.js gBrowserThumbnails.init
+category browser-window-idle-tasks moz-src:///browser/modules/BrowserThumbnails.sys.mjs BrowserThumbnails.init
 category browser-window-idle-tasks chrome://browser/content/browser-gestureSupport.js#gGestureSupport gGestureSupport.init
 category browser-window-idle-tasks chrome://browser/content/browser-gestureSupport.js#gHistorySwipeAnimation gHistorySwipeAnimation.init
 category browser-window-idle-tasks moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs NewTabPagePreloading.maybeCreatePreloadedBrowser
@@ -182,7 +182,7 @@ category browser-window-unload-delayed-startup moz-src:///browser/components/tab
 category browser-window-unload-delayed-startup chrome://browser/content/browser.js BrowserOffline.uninit
 category browser-window-unload-delayed-startup chrome://browser/content/customizableui/panelUI.js PanelUI.uninit
 category browser-window-unload-delayed-startup chrome://browser/content/browser.js#Win7Features Win7Features.onCloseWindow
-category browser-window-unload-delayed-startup chrome://browser/content/browser-thumbnails.js gBrowserThumbnails.uninit
+category browser-window-unload-delayed-startup moz-src:///browser/modules/BrowserThumbnails.sys.mjs BrowserThumbnails.uninit
 
 # The category below is specific to Tabbrowser destruction. For consumers that need to uninitialize during
 # window unload, use 'browser-window-unload' instead.
@@ -229,6 +229,9 @@ category browser-idle-startup moz-src:///browser/components/search/SERPCategoriz
 category browser-idle-startup moz-src:///toolkit/components/contentrelevancy/ContentRelevancyManager.sys.mjs ContentRelevancyManager.init
 category browser-idle-startup resource://gre/modules/AppServicesTracing.sys.mjs RustLogForwarder.init
 category browser-idle-startup moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs ContextualIdentityService.load
+#ifdef XP_WIN
+category browser-idle-startup resource:///modules/BrowserUsageTelemetry.sys.mjs BrowserUsageTelemetry.initNewProfileInstallationTelemetry
+#endif
 category browser-idle-startup resource:///modules/asrouter/ASRouterTargeting.sys.mjs WebPushTargeting.init
 category browser-idle-startup resource://autofill/FormAutofillParent.sys.mjs FormAutofillStatus.loadStorageOnIdle
 #ifdef MOZ_UPDATER

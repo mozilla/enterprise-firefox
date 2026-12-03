@@ -12,6 +12,7 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 /**
  * @typedef {import("chrome://global/content/ml/EngineProcess.sys.mjs").PipelineOptions} PipelineOptions
  * @typedef {import("chrome://global/content/ml/Utils.sys.mjs").ProgressAndStatusCallbackParams} ProgressAndStatusCallbackParams
+ * @typedef {import("chrome://global/content/ml/MLTelemetry.sys.mjs").FailedStep} FailedStep
  * @typedef {(data: ProgressAndStatusCallbackParams) => void} NotificationsCallback
  * @typedef {{ name: string, when: number }} RunTimestamp
  */
@@ -41,7 +42,6 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
  * @property {TextGenerationSampler[]} [samplers]
  * @property {number[]} [stopTokens]
  * @property {boolean} [stopOnEndOfGenerationTokens]
- * @property {string} [featureId] Overrides the engine's feature ID for run telemetry.
  */
 
 /**
@@ -56,7 +56,6 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
  * @property {string} [token]
  * @property {string} [chatId]
  * @property {object} [streamOptions]
- * @property {string} [featureId] Overrides the engine's feature ID for run telemetry.
  */
 
 /**
@@ -72,6 +71,8 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
 const lazy = XPCOMUtils.declareLazy({
   LLAMA_CPP_VERSION:
+    "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
+  InferenceProcessCrash:
     "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
   MLEngineParent:
     "moz-src:///toolkit/components/ml/actors/MLEngineParent.sys.mjs",
@@ -300,28 +301,22 @@ class StreamStats {
   firstChunkAt = 0;
   lastChunkAt = 0;
   chunkCount = 0;
-  characterCount = 0;
   streaming = false;
 
   constructor() {
     this.beforeRun = ChromeUtils.now();
   }
 
-  /** @param {string} text */
-  onChunk(text) {
+  onChunk() {
     this.lastChunkAt = ChromeUtils.now();
     if (!this.firstChunkAt) {
       this.firstChunkAt = this.lastChunkAt;
     }
     this.chunkCount += 1;
-    this.characterCount += text.length;
   }
 
-  /** @param {EngineRunResult} result */
-  metrics(result) {
+  metrics() {
     return {
-      tokenCount: result.metrics.outputTokens,
-      characterCount: this.characterCount,
       timeToFirstChunk: this.firstChunkAt
         ? this.firstChunkAt - this.beforeRun
         : null,
@@ -364,6 +359,8 @@ export class TextGenerationEngine {
   /** @type {RunTimestamp[]} */
   #initTimestamps = [];
   #inFlight = false;
+  /** @type {FailedStep | null} */
+  #failedStep = null;
 
   /** @param {PipelineOptions} pipelineOptions */
   static shouldRoute(pipelineOptions) {
@@ -391,18 +388,24 @@ export class TextGenerationEngine {
     const { engineId } = engine;
     try {
       await engine.#initialize(abortSignal);
-      engine.telemetry.recordEngineCreationSuccessFlow({
+      engine.telemetry.recordEngineCreation({
         engineId,
+        modelId: pipelineOptions.modelId,
+        backend: pipelineOptions.backend,
+        purpose: lazy.MLTelemetry.enginePurpose(pipelineOptions),
         duration: ChromeUtils.now() - start,
         deviceKind: engine.#deviceKind,
       });
     } catch (error) {
-      engine.telemetry.recordEngineCreationFailure({
-        modelId: pipelineOptions.modelId,
-        featureId: pipelineOptions.featureId,
-        taskName: pipelineOptions.taskName,
+      engine.telemetry.recordEngineCreation({
         engineId,
+        modelId: pipelineOptions.modelId,
+        backend: pipelineOptions.backend,
+        purpose: lazy.MLTelemetry.enginePurpose(pipelineOptions),
+        duration: ChromeUtils.now() - start,
         error,
+        aborted: !!abortSignal?.aborted,
+        failedStep: engine.#failedStep,
       });
       throw error;
     }
@@ -454,18 +457,27 @@ export class TextGenerationEngine {
         featureId: options.featureId ?? options.engineId,
         sessionId,
       });
+    } catch (error) {
+      this.#failedStep = lazy.MLTelemetry.failedStep(error);
+      throw error;
     } finally {
       await hub.notifyModelDownloadComplete({
         engineId: options.engineId,
         model: options.modelId,
         revision: options.modelRevision,
         featureId: options.featureId ?? options.engineId,
+        purpose: options.purpose,
         sessionId,
       });
     }
 
     const createOptions = toCreateOptions(options);
-    this.#generator = await TextGenerator.create(modelBlob, createOptions);
+    try {
+      this.#generator = await TextGenerator.create(modelBlob, createOptions);
+    } catch (error) {
+      this.#failedStep = "model-load";
+      throw error;
+    }
     this.#deviceKind = this.#generator.deviceKind;
     this.pipelineOptions.backend = "llama.cpp";
     this.#initTimestamps.push({
@@ -519,22 +531,46 @@ export class TextGenerationEngine {
 
   /**
    * @param {StreamStats} stats
-   * @param {EngineRunResult} result
-   * @param {string} [featureId]
+   * @param {{ purpose: string | null, flowId?: string | symbol }} who - The
+   *   purpose and flow of the run.
+   * @param {object} [ending]
+   * @param {EngineRunResult | null} [ending.result] - What the run returned.
+   * @param {unknown} [ending.error] - What the run threw.
+   * @param {boolean} [ending.aborted] - Whether the caller aborted the run.
    */
-  #recordRun(stats, result, featureId) {
-    this.telemetry.recordRunInferenceSuccessFlow(this.engineId, result.metrics);
+  #recordRun(
+    stats,
+    who,
+    { result = null, error = null, aborted = false } = {}
+  ) {
+    aborted ||=
+      result?.finishReason === "cancelled" ||
+      (error !== null && this.engineStatus === "closed");
+    // The generator rejects with an AbortError when its process dies.
+    if (!aborted && /** @type {any} */ (error)?.name === "AbortError") {
+      error = new lazy.InferenceProcessCrash(
+        /** @type {Error} */ (error).message
+      );
+    }
+    const streamed = stats.streaming && result ? stats.metrics() : null;
     this.telemetry.recordEngineRun({
-      feature_id: featureId,
       beforeRun: stats.beforeRun,
-      resourcesBefore: result.resourcesBefore,
-      resourcesAfter: result.resourcesAfter,
+      resourcesBefore: result?.resourcesBefore,
+      resourcesAfter: result?.resourcesAfter,
       engineId: this.engineId,
       modelId: this.pipelineOptions.modelId,
       backend: this.pipelineOptions.backend,
       backendSourceRevision: lazy.LLAMA_CPP_VERSION,
       deviceKind: this.#deviceKind,
-      ...(stats.streaming ? stats.metrics(result) : {}),
+      inputTokens: result?.metrics.inputTokens,
+      outputTokens: result?.metrics.outputTokens,
+      finishReason: result?.finishReason,
+      timeToFirstChunk: streamed ? streamed.timeToFirstChunk : null,
+      averageChunkTime: streamed ? streamed.averageChunkTime : null,
+      purpose: who.purpose,
+      flowId: who.flowId,
+      error,
+      aborted,
     });
   }
 
@@ -542,18 +578,24 @@ export class TextGenerationEngine {
    * @param {LlamaRunRequest | ChatCompletionRequest} request
    * @param {object} [options]
    * @param {AbortSignal} [options.signal] - Cancels the generation and rejects with its reason.
+   * @param {string} [options.purpose] - The purpose of the run.
+   * @param {string | symbol} [options.flowId] - The flow of the run.
+   *   MLTelemetry.NO_FLOW records none.
    */
-  async run(request, { signal } = {}) {
+  async run(request, { signal, purpose, flowId } = {}) {
     signal?.throwIfAborted();
+    lazy.MLTelemetry.checkRunFlowId(flowId);
+    purpose ??= lazy.MLTelemetry.enginePurpose(this.pipelineOptions);
+    const who = { purpose, flowId };
     const stats = new StreamStats();
     const cancel = () => this.cancel();
     signal?.addEventListener("abort", cancel, { once: true });
     let result;
     try {
       result = await this.#execute(request);
-      this.#recordRun(stats, result, request.featureId);
+      this.#recordRun(stats, who, { result, aborted: !!signal?.aborted });
     } catch (error) {
-      this.telemetry.recordRunInferenceFailure(error);
+      this.#recordRun(stats, who, { error, aborted: !!signal?.aborted });
       throw error;
     } finally {
       signal?.removeEventListener("abort", cancel);
@@ -562,8 +604,17 @@ export class TextGenerationEngine {
     return result;
   }
 
-  /** @param {LlamaRunRequest | ChatCompletionRequest} request */
-  async *runWithGenerator(request) {
+  /**
+   * @param {LlamaRunRequest | ChatCompletionRequest} request
+   * @param {object} [options]
+   * @param {string} [options.purpose] - The purpose of the run.
+   * @param {string | symbol} [options.flowId] - The flow of the run.
+   *   MLTelemetry.NO_FLOW records none.
+   */
+  async *runWithGenerator(request, { purpose, flowId } = {}) {
+    lazy.MLTelemetry.checkRunFlowId(flowId);
+    purpose ??= lazy.MLTelemetry.enginePurpose(this.pipelineOptions);
+    const who = { purpose, flowId };
     const stats = new StreamStats();
     stats.streaming = true;
     const queue = new ChunkQueue();
@@ -572,7 +623,7 @@ export class TextGenerationEngine {
     let settled = false;
     try {
       completion = this.#execute(request, text => {
-        stats.onChunk(text);
+        stats.onChunk();
         queue.push(text);
       });
       // Keeps the rejection handled; the await below rethrows it.
@@ -585,24 +636,21 @@ export class TextGenerationEngine {
       }
 
       const result = await completion;
+      this.#recordRun(stats, who, { result });
+      settled = true;
       // Link Preview keys its final flush on an empty terminal chunk.
       yield { text: "", tokens: [], isPrompt: false };
-
-      this.#recordRun(stats, result, request.featureId);
-      settled = true;
       return result;
     } catch (error) {
       settled = true;
-      this.telemetry.recordRunInferenceFailure(error);
+      this.#recordRun(stats, who, { error });
       throw error;
     } finally {
       // Breaking out of a `for await` loop returns this generator mid-decode.
       if (!settled) {
         this.cancel();
         const result = await completion?.catch(() => null);
-        if (result) {
-          this.#recordRun(stats, result, request.featureId);
-        }
+        this.#recordRun(stats, who, { result, aborted: true });
       }
     }
   }

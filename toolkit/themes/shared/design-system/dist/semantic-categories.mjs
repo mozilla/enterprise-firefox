@@ -2081,6 +2081,17 @@ export const tokensTable = {
     },
     { value: "-6px", name: "--tab-preview-motion-translate-x" },
     { value: "-6px", name: "--tab-preview-motion-translate-y" },
+    {
+      value: "var(--motion-easing-standard)",
+      name: "--confirmation-hint-motion-easing",
+    },
+    { value: "130ms", name: "--confirmation-hint-motion-duration-enter" },
+    { value: "3000ms", name: "--confirmation-hint-motion-duration-visible" },
+    { value: "600ms", name: "--confirmation-hint-motion-delay" },
+    {
+      value: "220ms",
+      name: "--confirmation-hint-motion-checkmark-draw-duration",
+    },
   ],
   size: [
     { value: "40px", name: "--size-image-xsmall" },
@@ -2945,6 +2956,7 @@ export const tokensTable = {
       value: {
         light: "var(--color-violet-80)",
         dark: "var(--color-violet-0)",
+        forcedColors: "CanvasText",
         default: "light-dark(var(--color-violet-80), var(--color-violet-0))",
       },
       name: "--promo-message-text-color-vibrant",
@@ -5405,6 +5417,7 @@ export const variableLookupTable = {
   "promo-message-text-color-vibrant": {
     light: "var(--color-violet-80)",
     dark: "var(--color-violet-0)",
+    forcedColors: "CanvasText",
     default: "light-dark(var(--color-violet-80), var(--color-violet-0))",
   },
   "promo-padding": "var(--space-medium)",
@@ -5527,6 +5540,11 @@ export const variableLookupTable = {
   "panel-list-box-shadow": { default: "var(--popup-box-shadow)" },
   "panel-list-padding-block": { default: "var(--panel-padding-block)" },
   "panel-list-text-color": "var(--text-color)",
+  "confirmation-hint-motion-easing": "var(--motion-easing-standard)",
+  "confirmation-hint-motion-duration-enter": "130ms",
+  "confirmation-hint-motion-duration-visible": "3000ms",
+  "confirmation-hint-motion-delay": "600ms",
+  "confirmation-hint-motion-checkmark-draw-duration": "220ms",
   "tab-attention-dot-color": "var(--color-accent-attention)",
   "tab-background-color": {
     default: "transparent",

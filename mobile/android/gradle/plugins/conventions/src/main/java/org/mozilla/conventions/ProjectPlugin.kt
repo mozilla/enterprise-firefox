@@ -94,7 +94,7 @@ class ProjectPlugin : Plugin<Project> {
         configureGleanVersionResolution(project)
         configureKtfmt(project, mozilla)
         configureDetekt(project, mozilla)
-        configureAndroidLint(project, mozilla)
+        configureAndroidLint(project)
         configureRoomImplementationCheck(project)
         configureUnitTests(project)
         configurePackagingResourcesExcludes(project)
@@ -598,28 +598,12 @@ class ProjectPlugin : Plugin<Project> {
         }
     }
 
-    private fun configureAndroidLint(project: Project, mozilla: ProjectExtension) {
+    private fun configureAndroidLint(project: Project) {
         val action = Action<AppliedPlugin> {
             val android = project.extensions.getByType<CommonExtension>()
             with(android.lint) {
                 warningsAsErrors = true
                 abortOnError = false
-                if (mozilla.androidComponentsProject.get()) {
-                    disable += listOf(
-                        "MissingTranslation",
-                        "ExtraTranslation",
-                        "MissingDefaultResource",
-                        // We do not want to enforce this as a generic rule for all languages (see #6117, #6056, #6118)
-                        "TypographyEllipsis",
-                        // https://github.com/mozilla-mobile/android-components/issues/10641
-                        "UnspecifiedImmutableFlag",
-                        // https://bugzilla.mozilla.org/show_bug.cgi?id=1795427
-                        "UnusedResources",
-                        // "We do not impose rules on locales"
-                        // https://github.com/mozilla-mobile/android-components/pull/11069
-                        "TypographyDashes",
-                    )
-                }
             }
         }
         project.pluginManager.withPlugin("com.android.library", action)
@@ -650,12 +634,24 @@ class ProjectPlugin : Plugin<Project> {
     private fun configureUnitTests(project: Project) {
         val automation = project.providers.environmentVariable("MOZ_AUTOMATION").isPresent
         val fetches = project.providers.environmentVariable("MOZ_FETCHES_DIR")
+        val mockitoAgent = project.configurations.register("mockitoAgent") {
+            isCanBeConsumed = false
+            isTransitive = false
+            dependencies.addLater(project.provider {
+                val libs = project.extensions.getByType(VersionCatalogsExtension::class.java).named("libs")
+                project.dependencies.create(libs.findLibrary("mockito").get().get())
+            })
+        }
+        val agentJar = project.files(mockitoAgent)
         project.tasks.withType(Test::class.java).configureEach {
-            // Loads the test classpath's Mockito as an agent at JVM startup instead of letting it
-            // self-attach at runtime, which JDK 21+ warns about and a future JDK will refuse.
+            // Loads Mockito as an agent at JVM startup instead of letting it self-attach at runtime,
+            // which JDK 21+ warns about and a future JDK will refuse. The agent jar comes from its own
+            // configuration because AGP also puts a resource-only copy of every jar on unit test
+            // classpaths, which cannot be loaded as an agent.
             val testClasspath = project.files(Callable { classpath })
             jvmArgumentProviders.add(CommandLineArgumentProvider {
-                testClasspath.filter { it.name.startsWith("mockito-core-") }.map { "-javaagent:${it.absolutePath}" }
+                if (testClasspath.none { it.name.startsWith("mockito-core-") }) emptyList()
+                else agentJar.map { "-javaagent:${it.absolutePath}" }
             })
         }
         project.pluginManager.withPlugin("com.android.base") {

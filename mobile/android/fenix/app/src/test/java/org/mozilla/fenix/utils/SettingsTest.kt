@@ -39,6 +39,7 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.components.toolbar.ToolbarPosition
 import org.mozilla.fenix.nimbus.AutomotiveSensitiveData
+import org.mozilla.fenix.nimbus.CustomizableMenu
 import org.mozilla.fenix.nimbus.DefaultBrowserPrompt
 import org.mozilla.fenix.nimbus.FakeNimbusEventStore
 import org.mozilla.fenix.nimbus.FxNimbus
@@ -1663,9 +1664,26 @@ class SettingsTest {
 
     @Test
     fun `WHEN reading menu customization preferences THEN default values are returned`() {
-        assertFalse(settings.isMenuCustomizationScreenEnabled)
         assertTrue(settings.shouldShowCustomizeMenuBanner)
         assertEquals(0, settings.customizeMenuBannerViewCount)
+    }
+
+    @Test
+    fun `GIVEN Nimbus enables menu customization WHEN the user never changed it THEN menu customization is enabled`() {
+        FxNimbus.features.customizableMenu.withCachedValue(CustomizableMenu(enabled = true))
+
+        assertTrue(settings.isMenuCustomizationScreenEnabled)
+
+        FxNimbus.features.customizableMenu.withCachedValue(null)
+    }
+
+    @Test
+    fun `GIVEN Nimbus disables menu customization WHEN the user never changed it THEN menu customization is disabled`() {
+        FxNimbus.features.customizableMenu.withCachedValue(CustomizableMenu(enabled = false))
+
+        assertFalse(settings.isMenuCustomizationScreenEnabled)
+
+        FxNimbus.features.customizableMenu.withCachedValue(null)
     }
 
     @Test
@@ -1680,20 +1698,20 @@ class SettingsTest {
     }
 
     @Test
-    fun `GIVEN no value has been set WHEN reading openLinksInYoutube THEN it defaults to never`() {
+    fun `GIVEN no value has been set WHEN reading openLinksInVideoSharing THEN it defaults to never`() {
         assertEquals(
-            testContext.getString(R.string.pref_key_open_links_in_youtube_never),
-            settings.openLinksInYoutube,
+            testContext.getString(R.string.pref_key_open_links_in_video_sharing_never),
+            settings.openLinksInVideoSharing,
         )
     }
 
     @Test
-    fun `GIVEN openLinksInYoutube is written WHEN reading it back THEN the stored value is returned`() {
-        val never = testContext.getString(R.string.pref_key_open_links_in_youtube_never)
+    fun `GIVEN openLinksInVideoSharing is written WHEN reading it back THEN the stored value is returned`() {
+        val never = testContext.getString(R.string.pref_key_open_links_in_video_sharing_never)
 
-        settings.openLinksInYoutube = never
+        settings.openLinksInVideoSharing = never
 
-        assertEquals(never, settings.openLinksInYoutube)
+        assertEquals(never, settings.openLinksInVideoSharing)
     }
 
     @Test

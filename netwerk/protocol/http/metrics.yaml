@@ -2248,6 +2248,27 @@ http:
       - kershaw@mozilla.com
     expires: never
 
+  transaction_retry_count:
+    type: labeled_custom_distribution
+    description: >
+      Number of times an HTTP transaction was retried before it finished,
+      labeled by the final outcome.
+    range_min: 0
+    range_max: 10
+    bucket_count: 11
+    histogram_type: linear
+    unit: retries
+    labels:
+      - success
+      - failure
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2099172
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2099172
+    notification_emails:
+      - necko@mozilla.com
+    expires: never
+
   transaction_wait_time_http:
     type: timing_distribution
     description: >
@@ -2301,28 +2322,6 @@ http:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1654309
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1749881
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2037081
-    data_reviews:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1296288
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1654309
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1749881
-    notification_emails:
-      - necko@mozilla.com
-      - vgosu@mozilla.com
-    expires: never
-
-  tls_early_data_accepted:
-    type: labeled_counter
-    description: >
-      TLS early data was used and it was accepted (true) or rejected (false) by
-      the remote host.
-    labels:
-      - "false"
-      - "true"
-    bugs:
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1296288
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1654309
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=1749881
-      - https://bugzilla.mozilla.org/show_bug.cgi?id=2062940
     data_reviews:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1296288
       - https://bugzilla.mozilla.org/show_bug.cgi?id=1654309

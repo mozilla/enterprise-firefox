@@ -155,6 +155,18 @@ async function llama_crash() {
       sawCrash = true;
       info(`failed with error ${err.message}`);
 
+      const crashed = engineRunEvents().at(-1);
+      Assert.equal(
+        crashed.outcome,
+        "error",
+        "A run its process died under failed"
+      );
+      Assert.equal(
+        crashed.error,
+        "InferenceProcessCrash",
+        "The failure is recorded as a process crash"
+      );
+
       let [subject, data] = await contentShutdown;
 
       info(`ipc:content-shutdown: data=${data} subject=${subject}`);
@@ -494,8 +506,7 @@ add_task(
   }
 );
 
-// An abandoned run is still recorded as run_inference_success_flow, so
-// engine_run has to report it too.
+// An abandoned run is recorded once the engine settles it.
 add_task(
   async function test_ml_smoke_test_llama_abandoned_records_engine_run() {
     await runOnBothInferenceProcesses(async () => {
@@ -523,13 +534,6 @@ add_task(
         }
 
         await waitForCondition(
-          () =>
-            Glean.firefoxAiRuntime.runInferenceSuccessFlow.testGetValue()
-              ?.length,
-          "Waiting for the abandoned run to complete in the child."
-        );
-
-        await waitForCondition(
           () => Glean.firefoxAiRuntime.engineRun.testGetValue()?.length,
           "Waiting for engine_run to be recorded for the abandoned run."
         );
@@ -539,6 +543,11 @@ add_task(
           engineRun.extra.backend,
           "llama.cpp",
           "The recorded run reports the backend that generated it"
+        );
+        Assert.equal(
+          engineRun.extra.outcome,
+          "aborted",
+          "A run its consumer abandoned is recorded as aborted"
         );
       } finally {
         await EngineProcess.destroyMLEngine();

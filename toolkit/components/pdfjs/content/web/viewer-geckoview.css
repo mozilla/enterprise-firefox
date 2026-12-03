@@ -670,13 +670,23 @@
     transform-origin: 0% 0%;
     user-select: text;
   }
+  &.debugFonts {
+    mix-blend-mode: difference;
+  }
+
   &.debugFonts :is(span, br) {
-    color: red;
+    color: cyan;
   }
 
   &.textLayerFonts {
     font-kerning: normal;
     font-variant-ligatures: none;
+  }
+
+  [data-vertical] {
+    writing-mode: vertical-rl;
+    text-orientation: sideways;
+    cursor: vertical-text;
   }
 
   > :not(.markedContent),

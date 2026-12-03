@@ -1638,12 +1638,6 @@
   num_temps: 2
   mir_op: true
 
-- name: BigIntPtrBitNot
-  result_type: WordSized
-  operands:
-    input: WordSized
-  mir_op: true
-
 - name: Concat
   doc: |
     Adds two string, returning a string.
@@ -2146,11 +2140,6 @@
     value: WordSized
   mir_op: StoreElement
   extra_name: true
-
-- name: StoreHoleValueElement
-  operands:
-    elements: WordSized
-    index: WordSized
 
 - name: StoreElementHoleV
   doc: |
@@ -3579,12 +3568,6 @@
     input: BoxedValue
   num_temps: 3
   mir_op: AssertRange
-
-- name: AssertClass
-  operands:
-    input: WordSized
-  num_temps: 1
-  mir_op: true
 
 - name: GuardValue
   operands:

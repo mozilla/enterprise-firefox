@@ -620,7 +620,15 @@
   gen_boilerplate: false
 
 - name: AssertClass
-  gen_boilerplate: false
+  operands:
+    object: Object
+  arguments:
+    clasp: const JSClass*
+  type_policy: none
+  alias_set: none
+  guard: true
+  generate_lir: true
+  lir_temps: 1
 
 - name: AssertShape
   operands:
@@ -1387,7 +1395,17 @@
   gen_boilerplate: false
 
 - name: BigIntPtrBitNot
-  gen_boilerplate: false
+  operands:
+    input: IntPtr
+  type_policy: none
+  result_type: IntPtr
+  movable: true
+  folds_to: custom
+  congruent_to: if_operands_equal
+  alias_set: none
+  can_recover: true
+  clone: true
+  generate_lir: true
 
 - name: Int32ToStringWithBase
   operands:
@@ -2365,7 +2383,19 @@
   gen_boilerplate: false
 
 - name: StoreHoleValueElement
-  gen_boilerplate: false
+  doc: |
+    Stores MagicValue(JS_ELEMENTS_HOLE) and marks the elements as non-packed.
+  operands:
+    elements: Elements
+    index: Int32
+  type_policy: none
+  result_type: None
+  alias_set:
+    store:
+      - Element
+      - ObjectFields
+  clone: true
+  generate_lir: true
 
 - name: StoreElementHole
   gen_boilerplate: false

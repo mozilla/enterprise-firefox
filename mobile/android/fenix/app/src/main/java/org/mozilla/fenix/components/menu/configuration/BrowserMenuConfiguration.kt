@@ -284,10 +284,9 @@ object BrowserMenuConfiguration {
             MenuSectionConfiguration(
                 id = PAGE_CONTROLS_GROUP_ID,
                 presentationMode = Grid,
-                items = listOf(Back, Forward, Bookmark, Share, Refresh),
+                items = listOf(Back, Forward, Share, Refresh),
                 isSticky = true,
                 name = R.string.browser_menu_section_page_controls,
-                showTitles = false,
             )
         val rest =
             listOf(
@@ -306,6 +305,7 @@ object BrowserMenuConfiguration {
                     presentationMode = Row,
                     items =
                         listOf(
+                            Bookmark,
                             FindInPage,
                             DesktopSite,
                             Extensions,
@@ -401,8 +401,8 @@ object BrowserMenuConfiguration {
                 is SupportedMenuNotifications.OpenInApp -> OpenInApp
                 is SupportedMenuNotifications.Summarize -> SummarizePage
                 is SupportedMenuNotifications.ExtensionUpdate -> Extensions
-                is SupportedMenuNotifications.NotDefaultBrowser,
-                is SupportedMenuNotifications.TabGroups -> null
+                is SupportedMenuNotifications.TabGroups -> TabGroup
+                is SupportedMenuNotifications.NotDefaultBrowser -> null
             }
 
     private fun MenuSectionConfiguration.containsItem(targetItem: FenixMenuItem): Boolean = items.any { item ->

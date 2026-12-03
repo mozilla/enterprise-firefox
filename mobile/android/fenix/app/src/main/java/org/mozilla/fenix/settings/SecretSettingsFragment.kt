@@ -426,9 +426,9 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_open_links_in_youtube_feature_enabled).apply {
+        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_open_links_in_video_sharing_feature_enabled).apply {
             isVisible = Config.channel.isDebug
-            isChecked = settings.openLinksInYoutubeFeatureEnabled
+            isChecked = settings.openLinksInVideoSharingFeatureEnabled
             onPreferenceChangeListener = SharedPreferenceUpdater()
         }
 
@@ -629,18 +629,10 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
                         if (enabled) {
                             context.components.menuCustomizationRepository.warmUp()
                         }
-                        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_tools_menu_customization)
-                            .apply { isVisible = enabled }
 
                         return super.onPreferenceChange(preference, newValue)
                     }
                 }
-        }
-
-        requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_tools_menu_customization).apply {
-            isVisible = Config.channel.isNightlyOrDebug && context.components.settings.isMenuCustomizationScreenEnabled
-            isChecked = context.components.settings.isToolsMenuCustomizationEnabled
-            onPreferenceChangeListener = SharedPreferenceUpdater()
         }
     }
 

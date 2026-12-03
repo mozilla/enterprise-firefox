@@ -1020,7 +1020,7 @@ class BrowserToolbarMiddleware(
         val customizationFlow =
             menuCustomizationRepository.customizedMenuInfoFlow(settings.isMenuCustomizationScreenEnabled)
         val sectionsCustomizationFlow =
-            menuCustomizationRepository.customizedSectionsInfoFlow(settings.isToolsMenuCustomizationEnabled)
+            menuCustomizationRepository.customizedSectionsInfoFlow(settings.isMenuCustomizationScreenEnabled)
         scope.launch {
             combine(
                     appStore.flow().map { it.supportedMenuNotifications }.distinctUntilChanged(),
@@ -1340,9 +1340,9 @@ class BrowserToolbarMiddleware(
                     contentDescription = R.string.browser_menu_back,
                     state =
                         if (browserStore.state.canGoBackInHistoryOrToStories()) {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         } else {
-                            ActionButton.State.DISABLED
+                            DISABLED
                         },
                     onClick = NavigateBackClicked(source),
                     onLongClick = NavigateBackLongClicked(source),
@@ -1354,9 +1354,9 @@ class BrowserToolbarMiddleware(
                     contentDescription = R.string.browser_menu_forward,
                     state =
                         if (browserStore.state.selectedTab?.content?.canGoForward == true) {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         } else {
-                            ActionButton.State.DISABLED
+                            DISABLED
                         },
                     onClick = NavigateForwardClicked,
                     onLongClick = NavigateForwardLongClicked,
@@ -1385,14 +1385,13 @@ class BrowserToolbarMiddleware(
                     contentDescription = R.string.content_description_menu,
                     highlighted =
                         menuCustomizationRepository.isMenuHighlightCustomizationRead(
-                            settings.isMenuCustomizationScreenEnabled,
-                            settings.isToolsMenuCustomizationEnabled,
+                            settings.isMenuCustomizationScreenEnabled
                         ) &&
                             BrowserMenuConfiguration.hasNotificationToShow(
                                 appStore.state.supportedMenuNotifications,
                                 menuCustomizationRepository?.customizedMenuInfo?.value,
                                 menuCustomizationRepository.customizedSectionsInfoIfEnabled(
-                                    settings.isToolsMenuCustomizationEnabled
+                                    settings.isMenuCustomizationScreenEnabled
                                 ),
                             ),
                     onClick = MenuClicked(source),
@@ -1428,7 +1427,7 @@ class BrowserToolbarMiddleware(
                         if (browserScreenStore.state.readerModeStatus.isActive) {
                             ActionButton.State.ACTIVE
                         } else {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         },
                     onClick = ReaderModeClicked(browserScreenStore.state.readerModeStatus.isActive),
                 )
@@ -1460,7 +1459,7 @@ class BrowserToolbarMiddleware(
                         if (browserScreenStore.state.pageTranslationStatus.isTranslated) {
                             ActionButton.State.ACTIVE
                         } else {
-                            ActionButton.State.DEFAULT
+                            DEFAULT
                         },
                     onClick = TranslateClicked(source),
                 )

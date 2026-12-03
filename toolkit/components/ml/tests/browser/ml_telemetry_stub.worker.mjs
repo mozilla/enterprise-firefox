@@ -35,7 +35,16 @@ _lazyForTestMocking.getBackend = async function (
     rootUrl: modelHubRootUrl,
   });
 
+  if (engineId === "given-up") {
+    // Stands in for a backend that does not load without its model.
+    await mlEngineWorker.getModelFile({ url });
+  }
+
   await mlEngineWorker.getModelFile({ url }).catch(() => {});
+
+  if (engineId === "fails-to-load") {
+    throw new Error("The backend does not start with the model it fetched");
+  }
 
   // Download Another file using engineId as revision
   const url2 = lazy.createFileUrl({
@@ -46,6 +55,11 @@ _lazyForTestMocking.getBackend = async function (
     rootUrl: modelHubRootUrl,
   });
   await mlEngineWorker.getModelFile({ url: url2 }).catch(() => {});
+
+  if (engineId === "slow-init") {
+    // Stands in for a backend that takes a while to load what it downloaded.
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
 
   return {
     run: () => {},

@@ -5548,6 +5548,10 @@ nsresult WorkerPrivate::RunCurrentSyncLoop() {
   loopInfo->mHasRun = true;
 #endif
 
+  // Direct tasks queued by the task that spun this sync loop must not run
+  // inside it; they run once that task finishes instead.
+  thread->PushDirectTaskQueue(WorkerThreadFriendKey());
+
   {
     while (!loopInfo->mCompleted) {
       bool normalRunnablesPending = false;
@@ -5627,6 +5631,8 @@ nsresult WorkerPrivate::RunCurrentSyncLoop() {
       }
     }
   }
+
+  thread->PopDirectTaskQueue(WorkerThreadFriendKey());
 
   // Make sure that the stack didn't change underneath us.
   MOZ_ASSERT(mSyncLoopStack[currentLoopIndex].get() == loopInfo);
@@ -6712,7 +6718,10 @@ WorkerGlobalScope* WorkerPrivate::GetOrCreateGlobalScope(JSContext* aCx) {
   }
 
   JS::Rooted<JSObject*> global(aCx);
-  NS_ENSURE_TRUE(data->mScope->WrapGlobalObject(aCx, &global), nullptr);
+  if (NS_WARN_IF(!data->mScope->WrapGlobalObject(aCx, &global))) {
+    data->mScope = nullptr;
+    return nullptr;
+  }
 
   JSAutoRealm ar(aCx, global);
 
@@ -6746,7 +6755,10 @@ WorkerDebuggerGlobalScope* WorkerPrivate::CreateDebuggerGlobalScope(
       new WorkerDebuggerGlobalScope(this, std::move(clientSource));
 
   JS::Rooted<JSObject*> global(aCx);
-  NS_ENSURE_TRUE(data->mDebuggerScope->WrapGlobalObject(aCx, &global), nullptr);
+  if (NS_WARN_IF(!data->mDebuggerScope->WrapGlobalObject(aCx, &global))) {
+    data->mDebuggerScope = nullptr;
+    return nullptr;
+  }
 
   JSAutoRealm ar(aCx, global);
 

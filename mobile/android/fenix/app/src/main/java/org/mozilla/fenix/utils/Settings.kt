@@ -2136,30 +2136,30 @@ class Settings(
                 },
         )
 
-    var openLinksInYoutube by
+    var openLinksInVideoSharing by
         stringPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_open_links_in_youtube),
-            default = appContext.getString(R.string.pref_key_open_links_in_youtube_never),
+            key = appContext.getPreferenceKey(R.string.pref_key_open_links_in_video_sharing),
+            default = appContext.getString(R.string.pref_key_open_links_in_video_sharing_never),
         )
 
-    /** Check to see if we should open a YouTube link in the YouTube app */
-    fun shouldOpenYoutubeInApp(): Boolean {
-        return when (openLinksInYoutube) {
-            appContext.getString(R.string.pref_key_open_links_in_youtube_always) -> true
-            appContext.getString(R.string.pref_key_open_links_in_youtube_ask) -> true
+    /** Check to see if we should open a video sharing site link in its app */
+    fun shouldOpenVideoSharingInApp(): Boolean {
+        return when (openLinksInVideoSharing) {
+            appContext.getString(R.string.pref_key_open_links_in_video_sharing_always) -> true
+            appContext.getString(R.string.pref_key_open_links_in_video_sharing_ask) -> true
             else -> false
         }
     }
 
-    /** Check to see if we need to prompt the user before opening a YouTube link in the YouTube app */
-    fun shouldPromptOpenYoutubeInApp(): Boolean {
-        return openLinksInYoutube == appContext.getString(R.string.pref_key_open_links_in_youtube_ask)
+    /** Check to see if we need to prompt the user before opening a video sharing site link in its app */
+    fun shouldPromptOpenVideoSharingInApp(): Boolean {
+        return openLinksInVideoSharing == appContext.getString(R.string.pref_key_open_links_in_video_sharing_ask)
     }
 
-    /** Whether the in-development open links in YouTube app preference is revealed via secret settings. */
-    var openLinksInYoutubeFeatureEnabled by
+    /** Whether the in-development open links in video sharing sites preference is revealed via secret settings. */
+    var openLinksInVideoSharingFeatureEnabled by
         booleanPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_open_links_in_youtube_feature_enabled),
+            key = appContext.getPreferenceKey(R.string.pref_key_open_links_in_video_sharing_feature_enabled),
             default = false,
         )
 
@@ -3511,18 +3511,11 @@ class Settings(
             default = { FxNimbus.features.addressbarFocusMode.value().enabled },
         )
 
-    /** Whether entering the browser menu customization screen is allowed. */
+    /** Whether customizing the sections of the browser menu and their items is allowed. */
     var isMenuCustomizationScreenEnabled by
         booleanPreference(
             key = appContext.getPreferenceKey(R.string.pref_key_enable_menu_customization_screen),
-            default = { false },
-        )
-
-    /** Whether customizing the items of the browser menu Tools section is allowed. */
-    var isToolsMenuCustomizationEnabled by
-        booleanPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_enable_tools_menu_customization),
-            default = { false },
+            default = { FxNimbus.features.customizableMenu.value().enabled },
         )
 
     /** Indicates whether the app should automatically clean up downloaded files. */

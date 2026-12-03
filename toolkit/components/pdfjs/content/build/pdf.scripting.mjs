@@ -20,8 +20,8 @@
  */
 
 /**
- * pdfjsVersion = 7.0.278
- * pdfjsBuild = 857d643f4
+ * pdfjsVersion = 7.0.306
+ * pdfjsBuild = 99b87c5d5
  */
 /******/ (() => { // webpackBootstrap
 /******/ 	"use strict";

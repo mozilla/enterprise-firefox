@@ -14,6 +14,7 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
 const lazy = XPCOMUtils.declareLazy({
   BasePromiseWorker: "resource://gre/modules/PromiseWorker.sys.mjs",
+  MLTelemetry: "chrome://global/content/ml/MLTelemetry.sys.mjs",
   setTimeout: "resource://gre/modules/Timer.sys.mjs",
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
   PipelineOptions: "chrome://global/content/ml/EngineProcess.sys.mjs",
@@ -158,6 +159,7 @@ export class MLEngineChild extends JSProcessActorChild {
             type: "EnginePort:EngineReady",
             error: null,
             resolvedBackend: currentEngineDispatcher.pipelineOptions?.backend,
+            resolvedModelId: currentEngineDispatcher.pipelineOptions?.modelId,
           });
           return;
         }
@@ -189,11 +191,13 @@ export class MLEngineChild extends JSProcessActorChild {
         // The parent's requested backend may resolve to a more specific
         // one, e.g. "best-onnx" will resolve to "onnx" or "onnx-native".
         resolvedBackend: dispatcher.pipelineOptions?.backend,
+        resolvedModelId: dispatcher.pipelineOptions?.modelId,
       });
     } catch (error) {
       port.postMessage({
         type: "EnginePort:EngineReady",
         error,
+        failedStep: lazy.MLTelemetry.failedStep(error),
       });
     }
   }
@@ -477,22 +481,32 @@ class EngineDispatcher {
       const opts = /** @type {PipelineOptions} */ (this.pipelineOptions);
       let wasm = null;
       if (lazy.WASM_BACKENDS.includes(opts.backend || lazy.BACKENDS.onnx)) {
-        wasm = await this.mlEngineChild.getWasmArrayBuffer(opts.backend);
+        try {
+          wasm = await this.mlEngineChild.getWasmArrayBuffer(opts.backend);
+        } catch (error) {
+          lazy.MLTelemetry.setFailedStep(error, "runtime-load");
+          throw error;
+        }
       }
-      return InferenceEngine.create({
-        workerUrl: workerConfig.url,
-        workerOptions: workerConfig.options,
-        wasm,
-        pipelineOptions: opts,
-        notificationsCallback,
-        getModelFileFn: this.mlEngineChild.getModelFile.bind(
-          this.mlEngineChild
-        ),
-        notifyModelDownloadCompleteFn:
-          this.mlEngineChild.notifyModelDownloadComplete.bind(
+      try {
+        return await InferenceEngine.create({
+          workerUrl: workerConfig.url,
+          workerOptions: workerConfig.options,
+          wasm,
+          pipelineOptions: opts,
+          notificationsCallback,
+          getModelFileFn: this.mlEngineChild.getModelFile.bind(
             this.mlEngineChild
           ),
-      });
+          notifyModelDownloadCompleteFn:
+            this.mlEngineChild.notifyModelDownloadComplete.bind(
+              this.mlEngineChild
+            ),
+        });
+      } catch (error) {
+        lazy.MLTelemetry.setFailedStep(error, "model-load");
+        throw error;
+      }
     };
 
     const triedNativeForBestOnnx =
@@ -710,6 +724,7 @@ class EngineDispatcher {
               error: null,
               resourcesBefore,
               resourcesAfter,
+              resolvedModelId: this.pipelineOptions?.modelId,
             });
           } catch (error) {
             port.postMessage({
@@ -718,6 +733,7 @@ class EngineDispatcher {
               response: null,
               error,
               errorDetails: getErrorDetails(error),
+              resolvedModelId: this.pipelineOptions?.modelId,
             });
           } finally {
             this.#runningRequests.delete(requestId);
@@ -791,7 +807,6 @@ class EngineDispatcher {
  * @param {function(object):Promise<[Blob, object]>} config.getModelFileFn - A function that actually retrieves the model and headers.
  * @param {string | null | undefined} config.featureId - The feature id
  * @param {string} config.sessionId - Shared across the same session.
- * @param {object} config.telemetryData - Additional telemetry data.
  * @returns {Promise<BasePromiseWorker.Meta>} A promise that resolves to a Meta object containing the URL, response headers,
  * and the model file as a blob.
  */
@@ -804,7 +819,6 @@ async function getModelFile({
   modelHubUrlTemplate,
   featureId,
   sessionId,
-  telemetryData,
 }) {
   const [blob, headers] = await getModelFileFn({
     engineId: engineId || lazy.DEFAULT_ENGINE_ID,
@@ -814,7 +828,6 @@ async function getModelFile({
     urlTemplate: modelHubUrlTemplate || lazy.MODEL_HUB_URL_TEMPLATE,
     featureId,
     sessionId,
-    telemetryData,
   });
   return new lazy.BasePromiseWorker.Meta([url, headers, blob], {});
 }
@@ -869,23 +882,16 @@ class InferenceEngine {
           modelHubUrlTemplate: pipelineOptions.modelHubUrlTemplate,
           featureId: pipelineOptions.featureId,
           sessionId,
-          // We have model, revision that are parsed for the url.
-          // However, we want to save in telemetry the ones that are configured
-          // for the pipeline. This allows consistent reporting regarding of how
-          // the backend constructs the url.
-          telemetryData: {
-            modelId: pipelineOptions.modelId,
-            modelRevision: pipelineOptions.modelRevision,
-          },
         }),
       onInferenceProgress: notificationsCallback ?? (() => {}),
       notifyModelDownloadComplete: async (sessionId = "") =>
         notifyModelDownloadCompleteFn({
           sessionId,
           featureId: pipelineOptions.featureId,
+          purpose: pipelineOptions.purpose,
           engineId: pipelineOptions.engineId,
-          modelId: pipelineOptions.modelId,
-          modelRevision: pipelineOptions.modelRevision,
+          model: pipelineOptions.modelId,
+          revision: pipelineOptions.modelRevision,
         }),
     };
 

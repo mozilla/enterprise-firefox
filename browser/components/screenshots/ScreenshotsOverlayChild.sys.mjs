@@ -302,14 +302,21 @@ export class ScreenshotsOverlay {
 
     this.windowDimensions.reset();
 
-    this.#content = this.document.insertAnonymousContent();
-    this.#content.root.appendChild(this.fragment);
+    const content = this.document.insertAnonymousContent();
+    this.#content = content;
+    content.root.appendChild(this.fragment);
 
     this.initializeElements();
     this.screenshotsContainer.dir = Services.locale.isAppLocaleRTL
       ? "rtl"
       : "ltr";
     await this.updateWindowDimensions();
+    // The overlay may have been torn down, or initialized again with new
+    // content, while waiting for a frame.
+    if (this.#content !== content) {
+      this.document.removeAnonymousContent(content);
+      return;
+    }
 
     this.#setState(STATES.CROSSHAIRS);
 
@@ -374,6 +381,7 @@ export class ScreenshotsOverlay {
         // If the current window isn't the one the content was inserted into, this
         // will fail, but that's fine.
       }
+      this.#content = null;
     }
     this.#initialized = false;
     this.#setState("");
@@ -2054,6 +2062,12 @@ export class ScreenshotsOverlay {
    */
   scrollWindow(x, y) {
     this.window.scrollBy(x, y);
+    // updateWindowDimensions waits for a frame, and the next pointer or key
+    // event must not scroll again from the old scroll position before then.
+    this.windowDimensions.dimensions = {
+      scrollX: this.window.scrollX,
+      scrollY: this.window.scrollY,
+    };
     this.updateScreenshotsOverlayDimensions("scroll");
   }
 

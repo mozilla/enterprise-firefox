@@ -42,13 +42,11 @@ import org.mozilla.fenix.helpers.TestAssetHelper.getGenericAsset
 import org.mozilla.fenix.helpers.TestHelper
 import org.mozilla.fenix.helpers.TestHelper.clickSnackbarButton
 import org.mozilla.fenix.helpers.TestHelper.exitMenu
-import org.mozilla.fenix.helpers.TestHelper.longTapSelectItem
 import org.mozilla.fenix.helpers.TestHelper.verifySnackBarText
 import org.mozilla.fenix.helpers.TestHelper.waitForAppWindowToBeUpdated
 import org.mozilla.fenix.helpers.TestHelper.waitUntilSnackbarGone
 import org.mozilla.fenix.helpers.perf.DetectMemoryLeaksRule
 import org.mozilla.fenix.ui.robots.clickContextMenuItem
-import org.mozilla.fenix.ui.robots.clickPageObject
 import org.mozilla.fenix.ui.robots.homeScreen
 import org.mozilla.fenix.ui.robots.longClickPageObject
 import org.mozilla.fenix.ui.robots.multipleSelectionToolbar
@@ -417,38 +415,9 @@ class SearchTest {
                 )
             }
             .openRecentlyVisitedSearchGroupHistoryList(queryString) {
-                verifyTestPageUrl(firstPageUrl)
-                verifyTestPageUrl(secondPageUrl)
-                verifyTestPageUrl(originPageUrl)
-            }
-    }
-
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/1591782
-    @Ignore("Failing due to known bug, see https://bugzilla.mozilla.org/show_bug.cgi?id=1807294")
-    @Test
-    fun searchGroupIsGeneratedWhenNavigatingInTheSameTabTest() {
-        // setting our custom mockWebServer search URL
-        val searchEngineName = "TestSearchEngine"
-        setCustomSearchEngine(searchMockServerRule.server, searchEngineName)
-
-        // Performs a search and opens 2 dummy search results links to create a search group
-        homeScreen(composeTestRule) {}
-            .openSearch {}
-            .submitQuery(queryString) {
-                clickPageObject(composeTestRule, MatcherHelper.itemContainingText("Link 1"))
-                waitForPageToLoad()
-                Espresso.pressBack()
-                clickPageObject(composeTestRule, MatcherHelper.itemContainingText("Link 2"))
-                waitForPageToLoad()
-            }
-            .openTabDrawer(composeTestRule) {}
-            .openThreeDotMenu {}
-            .closeAllTabs {
-                verifyRecentlyVisitedSearchGroupDisplayed(
-                    shouldBeDisplayed = true,
-                    searchTerm = queryString,
-                    groupSize = 3,
-                )
+                verifySearchGroupItemUrl(firstPageUrl)
+                verifySearchGroupItemUrl(secondPageUrl)
+                verifySearchGroupItemUrl(originPageUrl)
             }
     }
 
@@ -538,8 +507,8 @@ class SearchTest {
                 )
             }
             .openRecentlyVisitedSearchGroupHistoryList(queryString) {
-                clickDeleteHistoryButton(firstPageUrl.toString())
-                longTapSelectItem(secondPageUrl)
+                clickDeleteSearchGroupItemButton(firstPageUrl)
+                longTapSelectSearchGroupItem(secondPageUrl)
                 multipleSelectionToolbar(composeTestRule) {
                     openActionBarOverflowOrOptionsMenu(composeTestRule.activity)
                     clickMultiSelectionDelete()
@@ -648,8 +617,8 @@ class SearchTest {
             }
             .goToHomescreen {}
             .openRecentlyVisitedSearchGroupHistoryList(queryString) {
-                longTapSelectItem(firstPageUrl)
-                longTapSelectItem(secondPageUrl)
+                longTapSelectSearchGroupItem(firstPageUrl)
+                longTapSelectSearchGroupItem(secondPageUrl)
                 openActionBarOverflowOrOptionsMenu(composeTestRule.activity)
             }
         multipleSelectionToolbar(composeTestRule) {}
@@ -659,8 +628,8 @@ class SearchTest {
             .openThreeDotMenu {}
             .closeAllTabs {}
             .openRecentlyVisitedSearchGroupHistoryList(queryString) {
-                longTapSelectItem(firstPageUrl)
-                longTapSelectItem(secondPageUrl)
+                longTapSelectSearchGroupItem(firstPageUrl)
+                longTapSelectSearchGroupItem(secondPageUrl)
                 openActionBarOverflowOrOptionsMenu(composeTestRule.activity)
                 multipleSelectionToolbar(composeTestRule) {}
                     .clickOpenPrivateTab {
@@ -702,7 +671,7 @@ class SearchTest {
                 )
             }
             .openRecentlyVisitedSearchGroupHistoryList(queryString) {
-                TestHelper.longTapSelectItem(firstPageUrl)
+                longTapSelectSearchGroupItem(firstPageUrl)
             }
 
         multipleSelectionToolbar(composeTestRule) {

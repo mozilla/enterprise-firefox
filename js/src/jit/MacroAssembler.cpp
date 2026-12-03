@@ -6374,6 +6374,8 @@ FaultingCodeRange MacroAssembler::wasmTrap(
   // the pool's header at the resume address.
   mozilla::Maybe<AutoForbidPoolsAndNops> afp;
   if (wasm::TrapMightResume(trap)) {
+    // Treat the handling of a resumable trap as a call.
+    syncStackPtr();
     afp.emplace(this, /* max number of instructions in scope = */ 2);
   }
 #endif
@@ -10072,7 +10074,7 @@ void MacroAssembler::iteratorClose(Register obj, Register temp1, Register temp2,
 
   // Clear objectBeingIterated.
   Address iterObjAddr(temp1, NativeIterator::offsetOfObjectBeingIterated());
-  guardedCallPreBarrierAnyZone(iterObjAddr, MIRType::Object, temp2);
+  guardedCallPreBarrier(iterObjAddr, MIRType::Object);
   storePtr(ImmPtr(nullptr), iterObjAddr);
 
   // Reset property cursor.
