@@ -355,11 +355,16 @@ export class Felt {
         const errorClassByType = {
           primarySecret: "felt-error-primary-secret",
           sdrTokenUnlockFailed: "felt-error-sdr-token-unlock-failed",
+          invalidLoginSource: "felt-error-invalid-login-source",
         };
         const errorClass =
           errorClassByType[message.data?.errorType] ??
           "felt-browser-error-launch-failure";
-        this.showWindow(errorClass);
+        if (this._win) {
+          this.updateWindowError(errorClass);
+        } else {
+          this.showWindow(errorClass);
+        }
         break;
       }
 
@@ -506,6 +511,11 @@ export class Felt {
     // The window will send notifyObservers() itself. This is required
     // to make sure things are starting properly, including registration
     // of browsers with Marionette
+  }
+
+  updateWindowError(errorMessage) {
+    // This will force a reload of the page, but this is likely fine?
+    this._win.location.search = `?error=${encodeURIComponent(errorMessage)}`;
   }
 
   #handleShutdown() {

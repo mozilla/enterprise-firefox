@@ -19,10 +19,6 @@ ChromeUtils.defineLazyGetter(lazy, "log", () => {
 export class FeltWindowChild extends JSWindowActorChild {
   #tokensSent = false;
 
-  actorCreated() {
-    this.processActor = ChromeUtils.domProcessChild.getActor("FeltProcess");
-  }
-
   handleEvent(event) {
     if (event.type !== "DOMContentLoaded") {
       return;
@@ -58,10 +54,7 @@ export class FeltWindowChild extends JSWindowActorChild {
         "FeltWindowChild: Sending one-time token to start Firefox"
       );
       this.#tokensSent = true;
-      this.processActor.sendAsyncMessage(
-        "FeltChild:StartFirefox",
-        consoleTokenData
-      );
+      this.sendAsyncMessage("FeltChild:StartFirefox", consoleTokenData);
       return true;
     }
     return false;

@@ -145,8 +145,9 @@ export const FeltLocking = {
 
         // Tokens are committed; from here a failure is a launch failure, not
         // a reason to fall back to SSO, so let it propagate to the caller.
+        // FeltProcess only exists in the parent process.
         const parentActor =
-          browser.browsingContext.currentWindowGlobal.domProcess.getActor(
+          browser.browsingContext.embedderWindowGlobal.domProcess.getActor(
             "FeltProcess"
           );
         await parentActor.receiveMessage({
