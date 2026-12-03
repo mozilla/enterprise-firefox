@@ -14,8 +14,6 @@ const XHR_TIMEOUT_MS = 60000;
 const SSO_LOGIN_VERSION = "v2";
 
 ChromeUtils.defineESModuleGetters(lazy, {
-  ConsoleProxyBypassFilter:
-    "moz-src:///toolkit/components/enterprise/modules/ConsoleProxyBypassFilter.sys.mjs",
   EnterpriseCommon:
     "moz-src:///toolkit/components/enterprise/modules/EnterpriseCommon.sys.mjs",
   createEnterpriseLogger:
@@ -779,11 +777,6 @@ export const ConsoleClient = {
 
       // Seed the crash reporter with any token already available at startup.
       this._syncCrashReporterAuthToken();
-
-      this.consoleBaseURI.then(
-        ({ hostname }) => lazy.ConsoleProxyBypassFilter.register(hostname),
-        e => lazy.log.error("Failed to register console proxy bypass:", e)
-      );
     }
     return this;
   },
@@ -813,7 +806,6 @@ export const ConsoleClient = {
           "felt-firefox-access-token-refreshed"
         );
         Services.obs.removeObserver(this, "felt-firefox-shutdown");
-        lazy.ConsoleProxyBypassFilter.unregister();
         this._refreshPromise = null;
         this._refreshResolve = null;
         break;
@@ -834,13 +826,6 @@ export const ConsoleClient = {
       case "nsPref:changed": {
         // Console pref was changed, make sure new callers gets a new promise
         this._consoleUriReadyPromise = null;
-        if (Services.felt.isFeltBrowser()) {
-          this.consoleBaseURI.then(
-            ({ hostname }) => lazy.ConsoleProxyBypassFilter.register(hostname),
-            e =>
-              lazy.log.error("Failed to re-register console proxy bypass:", e)
-          );
-        }
         break;
       }
     }
