@@ -3,12 +3,16 @@
  * You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 :root {
-  --badge-border-color: rgba(21, 20, 26, 0.4);
+  @media not (forced-colors) {
+    --badge-border-color: rgba(21, 20, 26, 0.4);
+  }
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --badge-border-color: rgba(251, 251, 254, 0.4);
+    @media not (forced-colors) {
+      --badge-border-color: rgba(251, 251, 254, 0.4);
+    }
   }
 }
 
