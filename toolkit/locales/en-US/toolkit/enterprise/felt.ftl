@@ -70,7 +70,7 @@ felt-error-sdr-token-unlock-failed =
     .message = Your secure profile could not be unlocked. Please try again, or contact your administrator if the problem persists.
 felt-error-invalid-login-source =
     .heading = { -brand-short-name } cannot start
-    .message = Connection to console was unsuccessful due to incorrect sender. Please contact your administrator.
+    .message = Connection to the console was refused because it originated from an incorrect page. Please contact your administrator.
 
 ## Logout messages
 
