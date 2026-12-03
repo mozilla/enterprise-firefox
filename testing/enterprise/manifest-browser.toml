@@ -19,8 +19,6 @@ disabled = "Bug 1996558: scaffolding for the browsing-child encryption-mismatch 
 
 ["test_felt_browser_compulsory_restart.py"]
 
-["test_felt_browser_console_proxy_bypass.py"]
-
 ["test_felt_browser_crash_abort_restart.py"]
 
 ["test_felt_browser_crash_restart.py"]
