@@ -89,7 +89,7 @@ run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 ["test_PrefsBackup_unenforce.js"]
 # Android does not provide prefs-based backup to the SDK.
 # Nimbus setup requires the messaging-system logger, which isn't available on TB.
-run-if = ["os != 'android' && appname != 'thunderbird'"]
+run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 
 ["test_ProfilerMarkers.js"]
 head = "head.js head_ProfilerMarkers.js"
