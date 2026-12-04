@@ -363,6 +363,27 @@ impl FeltXPCOM {
             .to_result()
     }
 
+    xpcom_method!(send_startup_policies => SendStartupPolicies(json: *const nsACString));
+    fn send_startup_policies(&self, json: &nsACString) -> Result<(), nserror::nsresult> {
+        if !self.is_felt_ui {
+            error!("FeltXPCOM::SendStartupPolicies: called outside the Felt UI");
+            return Err(NS_ERROR_UNEXPECTED);
+        }
+        trace!("FeltXPCOM::SendStartupPolicies");
+        self.send(FeltMessage::StartupPolicies(json.to_string()))
+            .to_result()
+    }
+
+    xpcom_method!(take_startup_policies => TakeStartupPolicies() -> nsACString);
+    fn take_startup_policies(&self) -> Result<nsCString, nserror::nsresult> {
+        let mut policies = utils::STARTUP_POLICIES
+            .lock()
+            .map_err(|_| NS_ERROR_FAILURE)?;
+        Ok(nsCString::from(
+            policies.take().unwrap_or_default().as_str(),
+        ))
+    }
+
     xpcom_method!(get_console_url => GetConsoleUrl() -> nsACString);
     fn get_console_url(&self) -> Result<nsCString, nserror::nsresult> {
         CONSOLE_URL

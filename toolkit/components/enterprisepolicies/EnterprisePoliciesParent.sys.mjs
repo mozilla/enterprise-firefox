@@ -319,8 +319,12 @@ EnterprisePoliciesManager.prototype = {
       lazy.log.debug("Remote policies supported, fetching startup policies.");
       remoteProvider = RemotePoliciesProvider.getInstance();
       try {
-        // Ingest the startup policies.
-        this.spinResolve(remoteProvider.ingestPolicies());
+        // Ingest the startup policies, preferring the set Felt already fetched.
+        this.spinResolve(
+          remoteProvider.ingestPolicies(
+            remoteProvider.takeFeltStartupPolicies()
+          )
+        );
       } catch (e) {
         lazy.log.error(
           `Failed to fetch remote policies on startup: ${describeConsoleRequestError(e)}`,
@@ -1581,6 +1585,7 @@ class RemotePoliciesProvider extends PoliciesProvider {
     this._updateInProgress = false;
     this._lastPoliciesHash = null;
     this._lastPollError = null;
+    this._skipInitialPoll = false;
     this._pollingFrequency = Services.prefs.getIntPref(
       this.POLLING_FREQUENCY_PREF,
       this.POLLING_FREQUENCY_FALLBACK
@@ -1696,7 +1701,12 @@ class RemotePoliciesProvider extends PoliciesProvider {
     lazy.log.debug(
       `Starting live policy polling every ${this._pollingFrequency}ms.`
     );
-    this._performPolling();
+    // The startup set from Felt is fresh, and polling right away would run
+    // before startup policies such as SecurityDevices have been applied.
+    if (!this._skipInitialPoll) {
+      this._performPolling();
+    }
+    this._skipInitialPoll = false;
     this._poller = lazy.setInterval(
       this._performPolling.bind(this),
       this._pollingFrequency
@@ -1704,13 +1714,39 @@ class RemotePoliciesProvider extends PoliciesProvider {
   }
 
   /**
+   * Take the console policy response the Felt UI fetched before launching
+   * this browser, if any.
+   *
+   * @returns {object|null} the parsed response, or null to fetch it instead
+   */
+  takeFeltStartupPolicies() {
+    if (!Services.felt.isFeltBrowser()) {
+      return null;
+    }
+    const json = Services.felt.takeStartupPolicies();
+    if (!json) {
+      return null;
+    }
+    try {
+      const res = JSON.parse(json);
+      this._skipInitialPoll = true;
+      return res;
+    } catch (e) {
+      lazy.log.error(`Failed to parse the policies passed by Felt: ${e}`);
+      return null;
+    }
+  }
+
+  /**
    * Fetch the remote policies and store them.
    *
+   * @param {object|null} [response] an already fetched console response to
+   *   use instead of fetching
    * @returns {Promise<boolean>} whether the policies or the failure state
    *   changed, i.e. whether the engine should re-evaluate
    */
-  async ingestPolicies() {
-    const res = await lazy.ConsoleClient.getRemotePolicies();
+  async ingestPolicies(response = null) {
+    const res = response ?? (await lazy.ConsoleClient.getRemotePolicies());
     if (!res?.policies) {
       this._reportPollFailure(
         `The console response has no policies field: ${JSON.stringify(res)}.`

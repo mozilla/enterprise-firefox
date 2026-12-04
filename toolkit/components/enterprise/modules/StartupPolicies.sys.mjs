@@ -32,9 +32,15 @@ const STARTUP_POLICY_ENV_VARS = {
  */
 export class StartupPolicies {
   #policies;
+  #response;
 
-  constructor(policies = {}) {
+  /**
+   * @param {object} [policies] the startup policies the console enabled
+   * @param {object|null} [response] the full console policy response
+   */
+  constructor(policies = {}, response = null) {
     this.#policies = policies;
+    this.#response = response;
   }
 
   /**
@@ -47,8 +53,12 @@ export class StartupPolicies {
    */
   static async fetch() {
     let policies = {};
+    let response = null;
     try {
       const res = await lazy.ConsoleClient.getRemotePolicies();
+      if (res?.policies) {
+        response = res;
+      }
       for (const name of Object.keys(STARTUP_POLICY_ENV_VARS)) {
         if (res?.policies?.[name] === true) {
           policies[name] = true;
@@ -57,7 +67,17 @@ export class StartupPolicies {
     } catch (e) {
       lazy.log.error(`Failed to fetch the startup policies: ${e}`);
     }
-    return new StartupPolicies(policies);
+    return new StartupPolicies(policies, response);
+  }
+
+  /**
+   * The full console policy response, handed to the browser so it need not
+   * fetch it again at startup.
+   *
+   * @returns {object|null} null if the fetch failed
+   */
+  get response() {
+    return this.#response;
   }
 
   /**

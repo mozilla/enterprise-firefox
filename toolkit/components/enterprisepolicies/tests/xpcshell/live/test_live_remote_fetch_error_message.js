@@ -84,6 +84,7 @@ function withFakeFelt(fn) {
     configurable: true,
     value: {
       isFeltBrowser: () => true,
+      takeStartupPolicies: () => "",
       performSignout() {
         signedOut = true;
       },
