@@ -594,6 +594,10 @@ function macosActivateApplication() {
 function setupBackButton() {
   const backButton = document.getElementById("felt-back-button");
   backButton.addEventListener("click", async () => {
+    if (lazy.CaptivePortal.isPortalBrowserShown) {
+      lazy.CaptivePortal.closePortalBrowser();
+      return;
+    }
     resetToLoginPage();
     await clearSsoSessionData();
     document.getElementById("browser").fixupAndLoadURIString("about:blank", {
