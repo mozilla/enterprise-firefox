@@ -12,10 +12,10 @@
   min-width: 727px;
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   min-height: 744px;
-  --felt-update-spinner-fill: var(--color-accent-primary);
+  --felt-spinner-fill: var(--color-accent-primary);
 
   @media (forced-colors) {
-    --felt-update-spinner-fill: var(--icon-color);
+    --felt-spinner-fill: var(--icon-color);
   }
 }
 
@@ -76,7 +76,8 @@ body {
 }
 
 .felt-login__email-pane,
-.felt-updates-pane {
+.felt-updates-pane,
+.felt-signing-out-pane {
   display: flex;
   flex-direction: column;
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
@@ -98,7 +99,8 @@ body {
 }
 
 .felt-form,
-.felt-updates__infos {
+.felt-updates__infos,
+.felt-signing-out__content {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -136,7 +138,8 @@ body {
 }
 
 .felt-updates-checking,
-.felt-updates-application-msg {
+.felt-updates-application-msg,
+.felt-signing-out__progress {
   width: 100%;
   color: var(--text-color, #15141a);
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
@@ -146,21 +149,35 @@ body {
   line-height: normal;
 }
 
-.felt-updates-checking {
+.felt-updates-checking,
+.felt-signing-out__progress {
   display: flex;
   gap: var(--space-small);
 }
 
-.felt-updates-spinner {
+.felt-login:not(.felt-login--signing-out) .felt-signing-out-pane,
+.felt-login--signing-out .felt-login__email-pane {
+  display: none !important;
+}
+
+.felt-signing-out__details {
+  color: var(--text-color-deemphasized);
+  margin: 0;
+}
+
+.felt-spinner {
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   height: 24px;
   /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
   width: 24px;
-  animation: spinner 1s linear infinite;
   content: url("chrome://felt/content/assets/enterprise-update-spinner.svg");
   -moz-context-properties: fill;
-  fill: var(--felt-update-spinner-fill);
+  fill: var(--felt-spinner-fill);
   flex-shrink: 0;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: spinner 1s linear infinite;
+  }
 }
 
 @keyframes spinner {
@@ -198,7 +215,8 @@ body {
   color: var(--button-text-color-primary);
 }
 
-.felt-form__elements {
+.felt-form__elements,
+.felt-signing-out__elements {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
