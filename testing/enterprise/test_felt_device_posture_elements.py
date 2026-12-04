@@ -230,7 +230,9 @@ class FeltDevicePostureElements(FeltTests):
         def refreshed(_):
             nonlocal polls
             if polls % 10 == 0:
-                self._child_driver.execute_script("Services.felt.refreshTokens();")
+                # The browser ignores a reply it has no pending request for;
+                # this test only cares that FELT performs the refresh.
+                self._child_driver.execute_script("Services.felt.refreshTokens(false);")
             polls += 1
             value = self._child_driver.execute_script(
                 "return Services.prefs.getStringPref("
