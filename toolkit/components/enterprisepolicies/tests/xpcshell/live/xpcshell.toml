@@ -3,6 +3,8 @@ firefox-appdir = "browser"
 head = "head.js"
 run-if = ["enterprise"]
 
+["test_felt_startup_policies.js"]
+
 ["test_live_policy_Proxy.js"]
 
 ["test_live_policy_SecurityLogging.js"]
