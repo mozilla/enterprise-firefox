@@ -58,8 +58,23 @@ class BrowserShutdownLock(FeltKeyStoreStub, FeltTests):
             )
         )
 
-    def _assert_close_dialog_content(self, expected_message, expected_reauth):
+    def _assert_close_dialog_content(
+        self, expected_message, expected_reauth, expected_accept
+    ):
         self._wait_for_close_dialog()
+        # Fluent sets the accept label asynchronously, after the dialog loads.
+        self._child_wait.until(
+            lambda _: self._child_driver.execute_script(
+                """
+                return document.getElementById('window-modal-dialog')
+                    .querySelector('.dialogFrame').contentDocument
+                    .getElementById('enterpriseCloseDialog')
+                    .getButton('accept').label === arguments[0];
+                """,
+                script_args=[expected_accept],
+            ),
+            message=f"Accept button label never became {expected_accept!r}",
+        )
         content = self._child_driver.execute_script(
             """
             const doc = document.getElementById('window-modal-dialog')
@@ -152,6 +167,7 @@ class BrowserShutdownLock(FeltKeyStoreStub, FeltTests):
         self._assert_close_dialog_content(
             expected_message="Your session will be locked.",
             expected_reauth="You can resume your session after authenticating on this device.",
+            expected_accept="Close and lock",
         )
         self._accept_close_dialog()
         self._settle_after_child_exit(browser_pid)
@@ -166,6 +182,7 @@ class BrowserShutdownLock(FeltKeyStoreStub, FeltTests):
         self._assert_close_dialog_content(
             expected_message="You’re about to sign out of Firefox Enterprise and end your session.",
             expected_reauth="To use Firefox Enterprise again, you’ll need to reauthenticate through your organization’s SSO provider.",
+            expected_accept="Close and sign out",
         )
         self._accept_close_dialog()
         self._settle_after_child_exit(browser_pid)

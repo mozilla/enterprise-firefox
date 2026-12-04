@@ -20,7 +20,7 @@ function onLoad() {
   }
 
   const dialog = document.getElementById("enterpriseCloseDialog");
-  dialog.getButton("accept").label = gArgs.acceptLabel;
+  document.l10n.setAttributes(dialog.getButton("accept"), gArgs.acceptL10nId);
 
   if (gArgs.checkboxes.length) {
     createCheckboxes(gArgs.checkboxes);
