@@ -53,8 +53,8 @@ def main(args=sys.argv[1:]):
 
     LOG.info(f"received command line arguments: {args}")
 
-    # if a test name specified on command line, and it exists, just run that one
-    # otherwise run all available raptor tests that are found for this browser
+    # run the test named on the command line, or all tests in the test manifest
+    # with that name
     raptor_test_list = get_raptor_test_list(args, mozinfo.os)
     raptor_test_names = [raptor_test["name"] for raptor_test in raptor_test_list]
 
@@ -147,7 +147,7 @@ def main(args=sys.argv[1:]):
 
     if not success:
         # if we have results but one test page timed out (i.e. one tp6 test page didn't load
-        # but others did) we still dumped PERFHERDER_DATA for the successfull pages but we
+        # but others did) we still dumped PERFHERDER_DATA for the successful pages but we
         # want the overall test job to marked as a failure
         pages_that_timed_out = raptor.get_page_timeout_list()
         if pages_that_timed_out:

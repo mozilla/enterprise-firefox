@@ -422,8 +422,13 @@ ai-tab-table-rating = { $value } / { $max }
 
 # Group header for the agent task commands (for example, /watch).
 smartbar-command-tasks-header = Tasks
-# The /watch command creates a task that watches a page for changes.
-smartbar-command-watch-label = /watch
+# Comma separated list of keywords that start the watch command, which creates
+# a task that watches a page for changes. The user types a keyword after "/",
+# for example "/watch". Each keyword must be a single word with no spaces and
+# no leading "/". The first keyword is shown in the command palette. The
+# English keyword "watch" always works in addition to these, and it's fine to
+# include it, for example in English locales.
+smartbar-command-watch-keywords = watch
 smartbar-command-watch-description = Get notified when pages change
 # Footer note shown at the bottom of the command palette, hinting that more
 # task command types will be added later.
@@ -628,6 +633,9 @@ smartwindow-digest-toast-error-create =
 smartwindow-digest-toast-error-edit =
     .heading = Couldn’t save changes
     .message = Something went wrong. Try again.
+
+# Confirmation shown below the toolbar after the user saves changes to a digest.
+confirmation-hint-digest-updated = Digest updated
 
 ## Smart Window digest form
 ## Used to create a digest, or edit an existing one. A digest is a summary

@@ -47,7 +47,7 @@ class PerftestOutput(metaclass=ABCMeta):
         self, results, supporting_data, subtest_alert_on, app, extra_summary_methods=[]
     ):
         """
-        - results : list of RaptorTestResult instances
+        - results : list of result dicts built by the results handler
         """
         self.app = app
         self.results = results
@@ -525,7 +525,7 @@ class PerftestOutput(metaclass=ABCMeta):
             if unit in ["KB", "mAh", "mWh"]:
                 return sum(_filter(vals))
 
-            raise NotImplementedError(f"Unit {unit} not suported")
+            raise NotImplementedError(f"Unit {unit} not supported")
 
         if len(vals) > 1:
             # pylint: disable=W1633
@@ -536,7 +536,7 @@ class PerftestOutput(metaclass=ABCMeta):
 
     def parseUnknown(self, test):
         # Attempt to flatten whatever we've been given
-        # Dictionary keys will be joined by dashes, arrays represent
+        # Dictionary keys will be joined by "/", arrays represent
         # represent "iterations"
         _subtests = {}
 
@@ -977,7 +977,7 @@ class PerftestOutput(metaclass=ABCMeta):
         # of the test has multiple values per index/subtest
 
         # this is the format we receive the results in from the benchmark
-        # i.e. this is ONE pagecycle of speedometer:
+        # i.e. this is ONE pagecycle of webaudio:
 
         # {u'name': u'raptor-webaudio-firefox', u'type': u'benchmark', u'measurements':
         # {u'webaudio': [[u'[{"name":"Empty testcase","duration":26,"buffer":{}},{"name"
@@ -1110,7 +1110,7 @@ class PerftestOutput(metaclass=ABCMeta):
         # u'window-getprop-performance-getter': 6.1, u'worker-getprop-performance-getter': 6.1,
         # u'test': 5.8, u'total': 30}
 
-        # the 'total' is provided for us from the benchmark; the overall score will be the mean of
+        # the 'total' is provided for us from the benchmark; the overall score will be the median of
         # the totals from all pagecycles; but keep all the subtest values for the logs/json
 
         _subtests = {}
@@ -1378,7 +1378,7 @@ class RaptorOutput(PerftestOutput):
                         filtered_values = new_subtest["replicates"]
 
                     # for pageload tests that measure TTFI: TTFI is not guaranteed to be available
-                    # everytime; the raptor measure.js webext will substitute a '-1' value in the
+                    # every time; the raptor measure.js webext will substitute a '-1' value in the
                     # cases where TTFI is not available, which is acceptable; however we don't want
                     # to include those '-1' TTFI values in our final results calculations
                     if measurement_name == "ttfi":
@@ -1542,7 +1542,7 @@ class RaptorOutput(PerftestOutput):
             if suite_name not in combined_suites:
                 # first browser cycle so just take entire entry to start with
                 combined_suites[suite_name] = next_suite["details"]
-                LOG.info("created new combined result with intial cycle replicates")
+                LOG.info("created new combined result with initial cycle replicates")
                 # remove the 'cold', 'browser_cycle', and 'expected_browser_cycles' info
                 # as we don't want that showing up in perfherder data output
                 del combined_suites[suite_name]["cold"]
@@ -1666,9 +1666,9 @@ class BrowsertimeOutput(PerftestOutput):
         Now we must process this further and prepare the result for output suitable for perfherder
         ingestion.
 
-        Note: For the overall subtest values/results (i.e. for each measurement type) we will use
-        the Browsertime-provided statistics, instead of calcuating our own geomeans from the
-        replicates.
+        Note: The overall subtest values/results (i.e. for each measurement type) are computed
+        from the replicates (geomean by default); the Browsertime-provided statistics are not
+        used.
         """
 
         def _filter_data(data, method, subtest_name):

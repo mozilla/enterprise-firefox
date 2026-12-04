@@ -144,7 +144,7 @@ MozAppLaunchContext* moz_app_launch_context_new(const char* activation_token) {
 
 class nsFlatpakHandlerApp : public nsIHandlerApp {
  public:
-  NS_DECL_ISUPPORTS
+  NS_DECL_THREADSAFE_ISUPPORTS
   NS_DECL_NSIHANDLERAPP
   nsFlatpakHandlerApp() = default;
 
@@ -186,6 +186,7 @@ nsFlatpakHandlerApp::Equals(nsIHandlerApp* /*aHandlerApp*/, bool* /*_retval*/) {
 NS_IMETHODIMP
 nsFlatpakHandlerApp::LaunchWithURI(
     nsIURI* aUri, mozilla::dom::BrowsingContext* /*aBrowsingContext*/) {
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
   nsCString spec;
   aUri->GetSpec(spec);
   GUniquePtr<GError> error;
@@ -321,7 +322,7 @@ nsGIOHandlerApp::GetMozIconURL(nsACString& _retval) {
 
 class nsGIOMimeApp final : public nsIGIOMimeApp {
  public:
-  NS_DECL_ISUPPORTS
+  NS_DECL_THREADSAFE_ISUPPORTS
   NS_DECL_NSIHANDLERAPP
   NS_DECL_NSIGIOMIMEAPP
 
@@ -523,6 +524,7 @@ static NS_IMETHODIMP LaunchWithURIImpl(RefPtr<GAppInfo> aInfo, nsIURI* aUri,
 NS_IMETHODIMP
 nsGIOMimeApp::LaunchWithURI(
     nsIURI* aUri, mozilla::dom::BrowsingContext* /*aBrowsingContext*/) {
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
   auto promise = mozilla::widget::RequestWaylandFocusPromise();
   if (!promise) {
     return LaunchWithURIImpl(mApp, aUri);
@@ -940,6 +942,7 @@ static nsresult ShowURIImpl(nsIURI* aURI, const char* aXDGToken = nullptr) {
 }
 
 nsresult nsGIOService::ShowURI(nsIURI* aURI) {
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
   auto promise = mozilla::widget::RequestWaylandFocusPromise();
   if (!promise) {
     LOG("nsGIOService::ShowURI() failed to get focus promise, fallback to "
@@ -1007,6 +1010,7 @@ static nsresult LaunchPath(const nsACString& aPath) {
 }
 
 nsresult nsGIOService::LaunchFile(const nsACString& aPath) {
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
   return LaunchPath(aPath);
 }
 
@@ -1172,6 +1176,7 @@ static void RevealFileViaDBusPortal(nsIFile* aFile) {
 #endif
 
 nsresult nsGIOService::RevealFile(nsIFile* aFile) {
+  MOZ_DIAGNOSTIC_ASSERT(NS_IsMainThread());
 #ifdef MOZ_ENABLE_DBUS
   if (ShouldUsePortal(widget::PortalKind::OpenUri)) {
     RevealFileViaDBusPortal(aFile);

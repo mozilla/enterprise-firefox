@@ -237,6 +237,13 @@ class SVGTextFrame final : public SVGDisplayContainerFrame {
       layers::RenderRootStateManager* aManager,
       nsDisplayListBuilder* aDisplayListBuilder, DisplaySVGText* aItem,
       bool aDryRun);
+  /**
+   * The CreateWebRenderCommands checks that do not paint the text. When they
+   * pass and aUsesColorFonts is false, CreateWebRenderCommands succeeds. Glyphs
+   * from color fonts can still make it fail.
+   */
+  WebRenderCommandsResult CheckWebRenderSupport(
+      const layers::StackingContextHelper& aSc, bool* aUsesColorFonts);
   nsIFrame* GetFrameForPoint(const gfxPoint& aPoint) override;
   void ReflowSVG() override;
   SVGBBox GetBBoxContribution(const Matrix& aToBBoxUserspace,
@@ -669,13 +676,15 @@ class DisplaySVGText final : public DisplaySVGItem {
     return GetBounds(aBuilder, &snap);
   }
 
-  // Whether the text can be drawn with WebRender primitives (a dry run of
-  // CreateWebRenderCommands).
+  // Whether the text can be drawn with WebRender primitives. Text that uses
+  // color fonts needs a dry run of CreateWebRenderCommands to answer exactly,
+  // which is skipped when aAllowFalsePositive is set.
   bool ShouldBeActive(mozilla::wr::DisplayListBuilder& aBuilder,
                       mozilla::wr::IpcResourceUpdateQueue& aResources,
                       const mozilla::layers::StackingContextHelper& aSc,
                       mozilla::layers::RenderRootStateManager* aManager,
-                      nsDisplayListBuilder* aDisplayListBuilder);
+                      nsDisplayListBuilder* aDisplayListBuilder,
+                      bool aAllowFalsePositive);
 
   WebRenderCommandsResult CreateWebRenderCommands(
       mozilla::wr::DisplayListBuilder& aBuilder,

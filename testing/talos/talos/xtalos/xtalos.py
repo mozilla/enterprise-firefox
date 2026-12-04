@@ -51,7 +51,7 @@ class XtalosOptions(argparse.ArgumentParser):
             "-e",
             "--etl_filename",
             dest="etl_filename",
-            help="Name of the .etl file to work with. Defaults to 'output.etl'",
+            help="Name of the .etl file to work with. Defaults to 'test.etl'",
         )
         defaults["etl_filename"] = "test.etl"
 
@@ -69,7 +69,7 @@ class XtalosOptions(argparse.ArgumentParser):
             "-o",
             "--output-file",
             dest="outputFile",
-            help="Filename to write all output to, default is stdout",
+            help="Filename to write all output to, defaults to 'etl_output.csv'",
         )
         defaults["outputFile"] = "etl_output.csv"
 
@@ -146,7 +146,7 @@ class XtalosOptions(argparse.ArgumentParser):
         self.add_argument(
             "--error-filename",
             dest="error_filename",
-            help="Filename to store the failures detected while runnning the test",
+            help="Filename to store the failures detected while running the test",
         )
         defaults["error_filename"] = None
 

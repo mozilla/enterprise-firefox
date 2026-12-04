@@ -5275,7 +5275,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.naga-types]]
@@ -5294,7 +5294,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.net2]]
@@ -8432,7 +8432,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-core-deps-apple]]
@@ -8492,7 +8492,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-core-deps-windows-linux-android]]
@@ -8685,7 +8685,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-naga-bridge]]
@@ -8715,7 +8715,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-types]]
@@ -8848,7 +8848,7 @@ who = [
     "Jim Blandy <jimb@red-bean.com>",
 ]
 criteria = "safe-to-deploy"
-delta = "30.0.0 -> 30.0.0@git:9450c94c1ff2c734f7c73db604ad87501eee1803"
+delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.whatsys]]

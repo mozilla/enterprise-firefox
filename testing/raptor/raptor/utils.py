@@ -62,20 +62,21 @@ def flatten(data, parent_dir, sep="/"):
             ...
         }
 
-    to a "flattened" dictionary like this that has no nested entries:
+    to a "flattened" dictionary like this that has no nested entries
+    (keys are joined by `sep`, "/" by default):
         {
-            "dict1-dict2-key1": value1,
-            "dict1-dict2-key2": value2,
+            "dict1/dict2/key1": [value1],
+            "dict1/dict2/key2": [value2],
             ...
-            "dict3-key3": value3,
-            "dict3-key4": value4,
+            "dict3/key3": [value3],
+            "dict3/key4": [value4],
             ...
         }
 
     :param Iterable data : json data.
     :param tuple parent_dir: json fields.
 
-    :return dict: {subtest: value}
+    :return dict: {subtest: [values]}
     """
     result = {}
 
@@ -170,7 +171,7 @@ def write_yml_file(yml_file, yml_data):
         with open(yml_file, "w") as outfile:
             yaml.dump(yml_data, outfile, default_flow_style=False)
     except Exception as e:
-        LOG.critical(f"failed to write yaml file, exeption: {e}")
+        LOG.critical(f"failed to write yaml file, exception: {e}")
 
 
 def bool_from_str(boolean_string):
