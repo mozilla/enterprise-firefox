@@ -120,11 +120,9 @@ async function plInit() {
 
   try {
     /*
-     * Desktop firefox:
-     * non-chrome talos runs - tp-cmdline will create and load pageloader
-     * into the main window of the app which displays and tests content.
-     * chrome talos runs - tp-cmdline does the same however pageloader
-     * creates a new chromed browser window below for content.
+     * pageloader/api.js opens this window and closes the default browser
+     * window. Content always loads in the browser window opened below;
+     * talos.tpchrome only controls whether that window shows toolbars.
      */
 
     var manifestURI = Services.prefs.getCharPref("talos.tpmanifest", null);
@@ -629,7 +627,7 @@ function plRecordTime(time) {
     // when doing base vs ref type of test, add pre 'base' or 'ref' to reported page name;
     // this is necessary so that if multiple subtests use same reference page, results for
     // each ref page run will be kept separate for each base vs ref run, and not grouped
-    // into just one set of results values for everytime that reference page was loaded
+    // into just one set of results values for every time that reference page was loaded
     if (baseVsRef) {
       recordedName = pages[pageIndex].pre + pageUrls[pageIndex];
     } else {

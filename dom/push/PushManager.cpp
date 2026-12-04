@@ -87,7 +87,7 @@ nsresult GetPermissionState(nsIPrincipal* aPrincipal, PermissionState& aState) {
   return NS_OK;
 }
 
-class GetSubscriptionResultRunnable final : public WorkerThreadRunnable {
+class GetSubscriptionResultRunnable final : public MainThreadWorkerRunnable {
  public:
   GetSubscriptionResultRunnable(WorkerPrivate* aWorkerPrivate,
                                 RefPtr<PromiseWorkerProxy>&& aProxy,
@@ -97,7 +97,7 @@ class GetSubscriptionResultRunnable final : public WorkerThreadRunnable {
                                 nsTArray<uint8_t>&& aRawP256dhKey,
                                 nsTArray<uint8_t>&& aAuthSecret,
                                 nsTArray<uint8_t>&& aAppServerKey)
-      : WorkerThreadRunnable("GetSubscriptionResultRunnable"),
+      : MainThreadWorkerRunnable("GetSubscriptionResultRunnable"),
         mProxy(std::move(aProxy)),
         mStatus(aStatus),
         mEndpoint(aEndpoint),
@@ -294,16 +294,14 @@ class GetSubscriptionRunnable final : public Runnable {
   nsTArray<uint8_t> mAppServerKey;
 };
 
-class PermissionResultRunnable final : public WorkerThreadRunnable {
+class PermissionResultRunnable final : public MainThreadWorkerRunnable {
  public:
   PermissionResultRunnable(PromiseWorkerProxy* aProxy, nsresult aStatus,
                            PermissionState aState)
-      : WorkerThreadRunnable("PermissionResultRunnable"),
+      : MainThreadWorkerRunnable("PermissionResultRunnable"),
         mProxy(aProxy),
         mStatus(aStatus),
-        mState(aState) {
-    AssertIsOnMainThread();
-  }
+        mState(aState) {}
 
   bool WorkerRun(JSContext* aCx, WorkerPrivate* aWorkerPrivate) override {
     MOZ_ASSERT(aWorkerPrivate);

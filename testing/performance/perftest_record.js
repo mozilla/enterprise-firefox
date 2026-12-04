@@ -108,11 +108,11 @@ async function get_logins(context) {
 }
 
 /**
- * This function returns the type of login to do.
+ * This function returns the login function to use.
  *
- * This function returns "single-form" when we find a single form. If we only
- * find a single input field, we assume that there is one page per input
- * and return "multi-page". Otherwise, we return null.
+ * It returns multi_page_login if there is no password input whose tabIndex
+ * is 0 or unset, single_page_login if there is exactly one, single_form_login
+ * if there are several and the page has a form. Otherwise, we return null.
  */
 async function get_login_type(context, commands) {
   /*
@@ -151,8 +151,9 @@ async function get_login_type(context, commands) {
 /**
  * This function sets up the login for a single form.
  *
- * The username field is defined as the field which immediately precedes
- * the password field. We have to do this in two steps because we need
+ * The username field is the first input whose type is neither hidden nor
+ * password, within the selector prefix if one is given. We have to do this
+ * in two steps because we need
  * to make sure that the event we emit from the change has the `isTrusted`
  * field set to `true`. Otherwise, some websites will ignore the input and
  * the form submission.
@@ -253,7 +254,7 @@ async function setup_login(login_info, context, commands) {
  * This function performs the login.
  *
  * It does this by either clicking on a button with a type
- * of "sumbit", or running a final_button function that was
+ * of "submit", or running a final_button function that was
  * obtained from the setup_login function. Some pages also ask
  * questions about setting up 2FA or other information. Generally,
  * these contain the "skip" text.
@@ -301,7 +302,7 @@ async function login(context, commands, final_button) {
  * This is a necessary step for getting the login values from the Taskcluster
  * secrets, which are hashed by the base URL.
  *
- * The first entry is the protocal, third is the top-level domain (or host)
+ * The first entry is the protocol, third is the top-level domain (or host)
  */
 function get_base_URL(fullUrl) {
   let pathAsArray = fullUrl.split("/");
@@ -559,5 +560,5 @@ module.exports = {
       websites provided in *_sites.json and for each one opens a browser and 
       records all the associated HTTP traffic`,
   usage:
-    "mach perftest --proxy --hooks testing/raptor/recorder/hooks.py testing/raptor/recorder/perftest_record.js",
+    "mach perftest --proxy --hooks testing/performance/hooks_recording.py testing/performance/perftest_record.js",
 };

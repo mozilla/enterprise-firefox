@@ -11189,7 +11189,7 @@
 # https://drafts.csswg.org/css-anchor-position-1/#determining
 - name: layout.css.anchor-positioning.follows-transforms.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 
@@ -20026,6 +20026,14 @@
 - name: security.tls.enable_mlkem1024
   type: RelaxedAtomicBool
   value: false
+  mirror: always
+  rust: true
+
+# Whether to send a P-384 key share, in place of a P-256 key share, in TLS and
+# HTTP/3 client hellos.
+- name: security.tls.client_hello.send_p384_keyshare
+  type: RelaxedAtomicBool
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
   rust: true
 

@@ -19,7 +19,7 @@ try:
 except ModuleNotFoundError:
     LOG = stdout
 
-# directory of this file for use with interpolatePath()
+# directory of this file for use with interpolate()
 here = os.path.dirname(os.path.realpath(__file__))
 
 
@@ -68,7 +68,7 @@ def interpolate(template, **kwargs):
 
 
 def findall(string, token):
-    """find all occurences in a string"""
+    """find all occurrences in a string"""
     return [m.start() for m in re.finditer(re.escape(token), string)]
 
 

@@ -297,7 +297,7 @@ class Perftest(metaclass=ABCMeta):
         # Late import so python-test doesn't import it
         import asyncio
 
-        # The following import patchs an issue with invalid
+        # The following import patches an issue with invalid
         # content-type, see bug 1655869
         from condprof import patch  # noqa
         from condprof.runner import Runner
@@ -538,7 +538,7 @@ class Perftest(metaclass=ABCMeta):
     def run_test_setup(self, test):
         LOG.info(f"starting test: {test['name']}")
 
-        # if 'alert_on' was provided in the test INI, add to our config for results/output
+        # if 'alert_on' was provided in the test manifest, add to our config for results/output
         self.config["subtest_alert_on"] = test.get("alert_on")
 
         if test.get("playback") is not None and self.playback is None:

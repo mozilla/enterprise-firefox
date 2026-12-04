@@ -395,6 +395,9 @@ export class Tabbrowser {
   /** @type {WeakMap<MozTabbrowserTab, string>} */
   static #fullLabels = new WeakMap();
 
+  /** @type {WeakMap<MozBrowser, MozNotificationBox>} */
+  static #notificationBoxes = new WeakMap();
+
   /** @type {WeakMap<MozBrowser, string>} */
   static #urlbarOverrideValuesAtBeforeTabSwitch = new WeakMap();
 
@@ -1042,6 +1045,21 @@ export class Tabbrowser {
     return this.selectedBrowser.reload();
   }
 
+  /**
+   * Reloads the selected tab and any other multiselected tabs.
+   *
+   * A tab that needs a different process for its URL gets a new browser,
+   * which loads the URL with `reloadFlags` and keeps the tab's temporary
+   * permissions.
+   *
+   * Any other tab reloads its current browser, adding
+   * `LOAD_FLAGS_USER_ACTIVATION` to `reloadFlags` when the reload comes from a
+   * click or key press in the window moments earlier, and clears the tab's
+   * temporarily blocked permissions.
+   *
+   * @param {number} reloadFlags
+   *   `nsIWebNavigation` `LOAD_FLAGS_*` values.
+   */
   reloadWithFlags(reloadFlags) {
     const unchangedRemoteness = [];
 
@@ -1086,8 +1104,14 @@ export class Tabbrowser {
       // Also reset DOS mitigations for the basic auth prompt on reload.
       delete tab.linkedBrowser.authPromptAbuseCounter;
     }
-    this.documentGlobal.gIdentityHandler.hidePopup();
-    this.documentGlobal.gPermissionPanel.hidePopup();
+
+    // When remoteness changes, the new browser starts out at about:blank, so
+    // gIdentityHandler.updateIdentity sees a location change and closes these
+    // panels.
+    if (unchangedRemoteness.includes(this.selectedTab)) {
+      this.documentGlobal.gIdentityHandler.hidePopup();
+      this.documentGlobal.gPermissionPanel.hidePopup();
+    }
 
     if (this.document.hasValidTransientUserGestureActivation) {
       reloadFlags |= Ci.nsIWebNavigation.LOAD_FLAGS_USER_ACTIVATION;
@@ -1391,6 +1415,15 @@ export class Tabbrowser {
     return findBar;
   }
 
+  /**
+   * Moves the window's status panel, the overlay that shows a hovered link's
+   * URL, next to a browser. There is one per window, which sits next to the
+   * selected browser, except in split view, where it moves to the panel the
+   * mouse is over and back to the selected browser when the mouse leaves.
+   *
+   * @param {MozBrowser} [browser]
+   *   Defaults to the selected browser.
+   */
   appendStatusPanel(browser = this.selectedBrowser) {
     browser.insertAdjacentElement(
       "afterend",
@@ -1543,15 +1576,45 @@ export class Tabbrowser {
     return this.#tabForBrowser.get(aBrowser);
   }
 
+  /**
+   * Returns the panel that holds a browser, the `<tabpanels>` child that a
+   * tab's `linkedPanel` names by its id.
+   *
+   * @param {MozBrowser} [aBrowser]
+   *   Defaults to the selected browser.
+   * @returns {XULElement}
+   */
   getPanel(aBrowser) {
-    return this.getBrowserContainer(aBrowser).parentNode;
+    return /** @type {XULElement} */ (
+      this.getBrowserContainer(aBrowser).parentNode
+    );
   }
 
+  /**
+   * Returns the `.browserContainer` element that wraps a browser's stack
+   * inside its panel. Split view puts a panel's notification box here.
+   *
+   * @param {MozBrowser} [aBrowser]
+   *   Defaults to the selected browser.
+   * @returns {XULElement}
+   */
   getBrowserContainer(aBrowser) {
-    return (aBrowser || this.selectedBrowser).parentNode.parentNode;
+    return /** @type {XULElement} */ (
+      (aBrowser || this.selectedBrowser).parentNode.parentNode
+    );
   }
 
   #tabNotificationDeck = null;
+  /**
+   * Returns the deck that shows the selected tab's notification box above
+   * the content area, creating it on first use. This deck doesn't handle
+   * split view: a notification box of a tab in the active split view goes
+   * into that tab's `getBrowserContainer` instead, so that each panel shows
+   * its own, and moves between there and this deck as the split view
+   * activates and deactivates.
+   *
+   * @returns {MozNamedDeck}
+   */
   getTabNotificationDeck() {
     if (!this.#tabNotificationDeck) {
       let template = this.document.getElementById(
@@ -1566,20 +1629,33 @@ export class Tabbrowser {
   }
 
   #nextNotificationBoxId = 0;
+  /**
+   * Returns the box that holds a tab's notification bars, creating it on
+   * first use. Use `readNotificationBox` to check for notifications without
+   * creating one.
+   *
+   * @param {MozBrowser} [aBrowser]
+   *   Defaults to the selected browser.
+   * @returns {MozNotificationBox}
+   */
   getNotificationBox(aBrowser) {
     let browser = aBrowser || this.selectedBrowser;
-    if (!browser._notificationBox) {
-      browser._notificationBox =
-        new this.documentGlobal.MozElements.NotificationBox(element => {
+    let notificationBox = Tabbrowser.#notificationBoxes.get(browser);
+    if (!notificationBox) {
+      notificationBox = new this.documentGlobal.MozElements.NotificationBox(
+        element => {
           element.setAttribute("notificationside", "top");
           element.setAttribute(
             "name",
             `tab-notification-box-${this.#nextNotificationBoxId++}`
           );
           this.#insertNotificationBox(browser, element);
-        }, lazy.notificationEnableDelay);
+        },
+        lazy.notificationEnableDelay
+      );
+      Tabbrowser.#notificationBoxes.set(browser, notificationBox);
     }
-    return browser._notificationBox;
+    return notificationBox;
   }
 
   /**
@@ -1617,9 +1693,17 @@ export class Tabbrowser {
     return this.#activeSplitView && tab?.splitview === this.#activeSplitView;
   }
 
+  /**
+   * Returns a tab's notification box if `getNotificationBox` has created
+   * one, or null.
+   *
+   * @param {MozBrowser} [aBrowser]
+   *   Defaults to the selected browser.
+   * @returns {MozNotificationBox|null}
+   */
   readNotificationBox(aBrowser) {
     let browser = aBrowser || this.selectedBrowser;
-    return browser._notificationBox || null;
+    return Tabbrowser.#notificationBoxes.get(browser) || null;
   }
 
   #updateVisibleNotificationBox(aBrowser) {
@@ -7842,10 +7926,19 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Reloads the selected tabs with `reloadTabs`.
+   */
   reloadMultiSelectedTabs() {
     this.reloadTabs(this.selectedTabs);
   }
 
+  /**
+   * Reloads each tab's browser, carrying on past a tab that fails to reload.
+   * Unlike `reloadTab`, this keeps temporary permissions.
+   *
+   * @param {MozTabbrowserTab[]} tabs
+   */
   reloadTabs(tabs) {
     for (let tab of tabs) {
       try {
@@ -7856,6 +7949,12 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Reloads a tab as a user reload: it clears the tab's temporary block
+   * permissions and closes the identity and permission panels.
+   *
+   * @param {MozTabbrowserTab} aTab
+   */
   reloadTab(aTab) {
     let browser = this.getBrowserForTab(aTab);
     // Reset temporary permissions on the current tab. This is done here
@@ -9157,6 +9256,10 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Removes every tab from the multiselection, leaving only the selected tab
+   * selected. Does nothing while `lockClearMultiSelectionOnce` holds.
+   */
   clearMultiSelectedTabs() {
     if (this.#clearMultiSelectionLocked) {
       if (this.#clearMultiSelectionLockedOnce) {
@@ -9176,6 +9279,9 @@ export class Tabbrowser {
     this.#lastMultiSelectedTabRef = null;
   }
 
+  /**
+   * Multiselects every visible tab.
+   */
   selectAllTabs() {
     let visibleTabs = this.visibleTabs;
     this.addRangeToMultiSelectedTabs(
@@ -9184,6 +9290,12 @@ export class Tabbrowser {
     );
   }
 
+  /**
+   * Whether every visible tab is selected, which is also true when there is
+   * only one.
+   *
+   * @returns {boolean}
+   */
   allTabsSelected() {
     return (
       this.visibleTabs.length == 1 ||
@@ -9191,11 +9303,21 @@ export class Tabbrowser {
     );
   }
 
+  /**
+   * Keeps the multiselection through the next `clearMultiSelectedTabs` call,
+   * e.g. the one a tab switch makes, so that selecting a tab that is already
+   * multiselected keeps the others selected. That call releases the lock, and
+   * so does `unlockClearMultiSelection`.
+   */
   lockClearMultiSelectionOnce() {
     this.#clearMultiSelectionLockedOnce = true;
     this.#clearMultiSelectionLocked = true;
   }
 
+  /**
+   * Releases a lock that `lockClearMultiSelectionOnce` took, if no
+   * `clearMultiSelectedTabs` call has released it yet.
+   */
   unlockClearMultiSelection() {
     this.#clearMultiSelectionLockedOnce = false;
     this.#clearMultiSelectionLocked = false;
@@ -9264,6 +9386,14 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * The selected tab and the visible multiselected tabs, in tab strip order.
+   * It's never empty; without multiselection, it holds the selected tab.
+   * Setting it selects the first of the given tabs and multiselects the rest,
+   * replacing the current multiselection.
+   *
+   * @returns {MozTabbrowserTab[]}
+   */
   get selectedTabs() {
     let { selectedTab } = this;
     let tabs = ChromeUtils.nondeterministicGetWeakSetKeys(
@@ -9295,12 +9425,26 @@ export class Tabbrowser {
     return Array.from(selectedElements.values());
   }
 
+  /**
+   * The number of visible multiselected tabs. This is 0, not 1, when only one
+   * tab is selected.
+   *
+   * @returns {number}
+   */
   get multiSelectedTabsCount() {
     return ChromeUtils.nondeterministicGetWeakSetKeys(
       this.#multiSelectedTabsSet
     ).filter(Tabbrowser.#mayTabBeMultiselected).length;
   }
 
+  /**
+   * The anchor that a Shift+click selects a range from: the tab last added
+   * to the multiselection with Ctrl+click (Cmd+click on macOS). Once that tab
+   * leaves the multiselection or the tab strip, the selected tab takes its
+   * place.
+   *
+   * @returns {MozTabbrowserTab}
+   */
   get lastMultiSelectedTab() {
     let tab = this.#lastMultiSelectedTabRef
       ? this.#lastMultiSelectedTabRef.get()
@@ -9362,7 +9506,20 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Toggles muting on each selected tab that is in the same muted state as
+   * `aTab`, so that the whole selection ends up in the state `aTab` toggles
+   * to.
+   *
+   * @param {MozTabbrowserTab} aTab
+   *   One of `selectedTabs`, usually the tab the user acted on.
+   * @throws {Error}
+   *   If `aTab` is neither selected nor multiselected.
+   */
   toggleMuteAudioOnMultiSelectedTabs(aTab) {
+    if (!aTab.selected && !aTab.multiselected) {
+      throw new Error("aTab must be selected or multiselected");
+    }
     let tabMuted = aTab.linkedBrowser.audioMuted;
     let tabsToToggle = this.selectedTabs.filter(
       tab => tab.linkedBrowser.audioMuted == tabMuted
@@ -9372,6 +9529,10 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Plays the media that each selected tab holds back from playing,
+   * equivalent to pressing each tab's audio button.
+   */
   resumeDelayedMediaOnMultiSelectedTabs() {
     for (let tab of this.selectedTabs) {
       tab.resumeDelayedMedia();
