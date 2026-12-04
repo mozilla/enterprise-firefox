@@ -27,6 +27,8 @@ from taskgraph.util.yaml import load_yaml
 from gecko_taskgraph import GECKO, TEST_CONFIGS
 from gecko_taskgraph.optimize.perf_batching import PERF_CADENCE_STRATEGIES
 from gecko_taskgraph.util.attributes import (
+    ENTERPRISE_PRODUCTS,
+    ENTERPRISE_PROMOTION_PROJECTS,
     match_run_on_hg_branches,
     match_run_on_projects,
     match_run_on_repo_type,
@@ -1745,6 +1747,15 @@ def _filter_by_release_project(parameters, graph_config):
     if project_by_release is None:
         raise Exception(f"Unsupported trust domain '{trust_domain}'.")
     target_project = project_by_release.get(parameters["release_type"])
+    # Each enterprise product releases from its own project: Thunderbird
+    # Enterprise (the comm decision, also on the `enterprise` trust domain)
+    # from enterprise-thunderbird. Simulate the one of the current project,
+    # try included; anything else, like the upstream test parameters, stays on
+    # enterprise-firefox.
+    if trust_domain == "enterprise" and target_project:
+        project = parameters["project"].removesuffix("-try")
+        if project in ENTERPRISE_PROMOTION_PROJECTS:
+            target_project = project
     if target_project is None:
         raise Exception("Unknown or unspecified release type in simulation run.")
 
@@ -1767,11 +1778,21 @@ def target_tasks_staging_release(full_task_graph, parameters, graph_config):
     Select all builds that are part of releases.
     """
     filter_for_target_project = _filter_by_release_project(parameters, graph_config)
+    on_enterprise = parameters["project"] in ENTERPRISE_PROMOTION_PROJECTS
+
+    def filter_for_enterprise_product(task):
+        # Enterprise projects are in `PROJECT_RELEASE_BRANCHES`, so upstream
+        # shippable builds (`run-on-projects: [release]`) match too. Only keep
+        # the enterprise products there.
+        if not on_enterprise:
+            return True
+        return task.attributes.get("shipping_product") in ENTERPRISE_PRODUCTS
 
     return [
         l
         for l, t in full_task_graph.tasks.items()
         if t.attributes.get("shipping_product")
+        and filter_for_enterprise_product(t)
         and filter_out_android_on_esr(parameters, t)
         and filter_for_target_project(t)
         and t.attributes.get("shipping_phase") == "build"
