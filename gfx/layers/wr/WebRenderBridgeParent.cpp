@@ -1084,12 +1084,17 @@ bool WebRenderBridgeParent::PushExternalImageForTexture(
       return false;
     }
 
+    auto it = mTextureHosts.find(wr::AsUint64(aKey));
+    if ((it != mTextureHosts.end()) != aIsUpdate) {
+      gfxCriticalNote << "PushExternalImageForTexture: "
+                      << (aIsUpdate ? "update of unknown" : "re-add of known")
+                      << " image key: " << wr::AsUint64(aKey);
+      return false;
+    }
+
     Range<wr::ImageKey> keys(&aKey, 1);
     wrTexture->PushResourceUpdates(aResources, op, keys,
                                    wrTexture->GetExternalImageKey());
-    auto it = mTextureHosts.find(wr::AsUint64(aKey));
-    MOZ_ASSERT((it == mTextureHosts.end() && !aIsUpdate) ||
-               (it != mTextureHosts.end() && aIsUpdate));
     if (it != mTextureHosts.end()) {
       // Release Texture if it exists.
       ReleaseTextureOfImage(aKey);
@@ -1743,7 +1748,9 @@ bool WebRenderBridgeParent::ProcessEmptyTransactionUpdates(
     RollbackWrEpoch();
   }
 
-  if (!txn.IsEmpty()) {
+  // Async image ops queued for this transaction must be sent with it, rather
+  // than being picked up by a later one.
+  if (!txn.IsEmpty() || mLateInit->mApi->HasPendingAsyncImageWork()) {
     mLateInit->mApi->SendTransaction(txn);
   }
 
