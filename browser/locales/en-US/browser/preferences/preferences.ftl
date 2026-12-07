@@ -1297,6 +1297,17 @@ prefs-syncing-button-2 =
     .label = Syncing…
     .title = Sync now
 
+# Shown in enterprise builds, where the organization holds the Sync key.
+sync-managed-notice =
+    .heading = Your organization manages Sync on this device
+    .message = Your synced data is encrypted, but your organization can access it. Passwords and payment methods only sync if you turn them on.
+
+# Same as sync-managed-notice, for when policy has locked passwords and payment
+# methods off.
+sync-managed-notice-locked =
+    .heading = Your organization manages Sync on this device
+    .message = Your synced data is encrypted, but your organization can access it.
+
 ## The list of things currently syncing.
 
 sync-syncing-across-devices-heading-2 = Data synced across devices
