@@ -17,15 +17,17 @@ export class ContentAnalysisWasmChild extends JSProcessActorChild {
   // The null-principal sandbox that hosts the compiled module, created lazily
   // and reused across requests.
   #sandbox = null;
-  // Version of the module currently compiled in the sandbox, so we only recompile
-  // when the parent switches to a different version.
+  // ID (SHA-256 digest) of the module currently compiled in the sandbox, and
+  // the version it reports, so we only recompile when the parent switches to
+  // a different module.
+  #loadedId = null;
   #loadedVersion = null;
 
   #ensureSandbox() {
     if (!this.#sandbox) {
       const principal = Services.scriptSecurityManager.createNullPrincipal({});
       const sandbox = Cu.Sandbox(principal, {
-        wantGlobalProperties: ["TextEncoder"],
+        wantGlobalProperties: ["TextEncoder", "TextDecoder"],
         sandboxName: "content-analysis-wasm",
       });
       Services.scriptloader.loadSubScript(SANDBOX_SCRIPT, sandbox);
@@ -48,10 +50,9 @@ export class ContentAnalysisWasmChild extends JSProcessActorChild {
   receiveMessage(message) {
     switch (message.name) {
       case "NeedsModule":
-        return this.#loadedVersion !== message.data.version;
+        return this.#loadedId !== message.data.id;
       case "LoadModule":
-        this.#loadModule(message.data);
-        return undefined;
+        return this.#loadModule(message.data);
       case "Analyze": {
         // Registered now rather than when its turn comes, so that it can be
         // canceled while it is queued.
@@ -74,13 +75,26 @@ export class ContentAnalysisWasmChild extends JSProcessActorChild {
     return undefined;
   }
 
-  // Recompile only when the module changed.
-  #loadModule({ version, moduleBytes }) {
-    if (this.#loadedVersion !== version) {
-      const sandbox = this.#ensureSandbox();
-      sandbox.loadModule(Cu.cloneInto(moduleBytes, sandbox));
-      this.#loadedVersion = version;
+  // Compile the module, unless it is already loaded. Returns { version } with
+  // the version it reports (or null), or { loadError } if the module itself is
+  // unusable, e.g. it doesn't compile or has another ABI, as opposed to an
+  // error loading it.
+  #loadModule({ id, moduleBytes }) {
+    if (this.#loadedId === id) {
+      return { version: this.#loadedVersion };
     }
+    const sandbox = this.#ensureSandbox();
+    const clonedBytes = Cu.cloneInto(moduleBytes, sandbox);
+    this.#loadedId = null;
+    let version;
+    try {
+      version = sandbox.loadModule(clonedBytes);
+    } catch (e) {
+      return { loadError: String(e) };
+    }
+    this.#loadedId = id;
+    this.#loadedVersion = version;
+    return { version };
   }
 
   async #analyze(analysis, { request, content, rules }) {

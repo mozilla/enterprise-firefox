@@ -628,19 +628,20 @@ interface nsIContentAnalysisWasmRunner : nsISupports {
   void cancel(in ACString aUserActionId);
 
   /**
-   * Ensures the module has been fetched from the console, fetching it only
-   * once for the runner's lifetime, so it's safe to call redundantly. Called eagerly
-   * by WasmModuleBackend::EnsureReady() so the fetch isn't on the critical
-   * path of the first real request.
+   * Ensures a module is available, loading it from the on-disk cache or
+   * fetching it from the console only once for the runner's lifetime, so it's
+   * safe to call redundantly. Called eagerly by WasmModuleBackend::EnsureReady()
+   * so that this isn't on the critical path of the first real request.
    *
-   * @return A Promise that resolves once the module is cached, or rejects if
-   *         the fetch failed (a later call will retry).
+   * @return A Promise that resolves once a module is available, or rejects if
+   *         none could be loaded (a later call will retry).
    */
   Promise ensureModuleReady();
 
   /**
-   * The version of the module currently cached in memory, as published by the
-   * console's wasm-version endpoint. Empty if no module has been fetched yet.
+   * The version of the module currently in use, as reported by the module
+   * itself, or "0.0.0" if it doesn't report one. Empty if no module has been
+   * loaded yet.
    */
   readonly attribute AString cachedModuleVersion;
 };
