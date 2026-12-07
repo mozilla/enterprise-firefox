@@ -589,6 +589,69 @@ add_task(async function test_button_follows_live_policy_updates() {
   });
 });
 
+add_task(async function test_open_panel_follows_live_policy_updates() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        {
+          Match: ["*.example.com"],
+          Policies: { DisableJit: true, HttpsOnly: true },
+        },
+      ],
+    },
+  });
+
+  await BrowserTestUtils.withNewTab(LOCKED_URL, async () => {
+    let { tempPanel, detailsView } = await openDetailsSubview();
+    let count = tempPanel.querySelector("#lockdown-mode-details-count");
+    Assert.deepEqual(getListedPolicies(detailsView), [
+      "HttpsOnly",
+      "DisableJit",
+    ]);
+    Assert.equal(count.textContent, "2", "Both protections are counted");
+
+    await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+      policies: {
+        SitePolicies: [
+          { Match: ["*.example.com"], Policies: { DisableJit: true } },
+        ],
+      },
+    });
+    notifyPolicyUpdatesApplied();
+
+    Assert.equal(tempPanel.state, "open", "The panel should stay open");
+    Assert.deepEqual(
+      getListedPolicies(detailsView),
+      ["DisableJit"],
+      "The open list should drop HTTPS-Only once the policy removes it"
+    );
+    Assert.equal(count.textContent, "1", "The count should follow the update");
+    await closePanel(tempPanel);
+  });
+});
+
+add_task(async function test_open_panel_closes_when_nothing_applies() {
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { HttpsOnly: true } },
+      ],
+    },
+  });
+
+  await BrowserTestUtils.withNewTab(LOCKED_URL, async () => {
+    let tempPanel = await openMainView();
+    let panelHidden = BrowserTestUtils.waitForEvent(tempPanel, "popuphidden");
+    await EnterprisePolicyTesting.setupPolicyEngineWithJson({ policies: {} });
+    notifyPolicyUpdatesApplied();
+    await panelHidden;
+    Assert.ok(
+      getLockdownUrlbarButton().hidden,
+      "The button and panel should go away once no protection applies"
+    );
+  });
+});
+
 add_task(async function test_bfcache_restore_keeps_load_time_protections() {
   await EnterprisePolicyTesting.setupPolicyEngineWithJson({
     policies: {

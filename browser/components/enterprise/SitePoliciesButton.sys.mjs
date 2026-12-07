@@ -136,7 +136,7 @@ export class SitePoliciesButton {
     window.gBrowser.addTabsProgressListener(this.#tabsProgressListener);
     window.gBrowser.tabContainer.addEventListener("TabSelect", this);
 
-    this.#onPolicyUpdates = () => this.#update();
+    this.#onPolicyUpdates = () => this.#onPolicyUpdatesApplied();
     Services.obs.addObserver(this.#onPolicyUpdates, POLICY_UPDATES_TOPIC);
   }
 
@@ -284,11 +284,42 @@ export class SitePoliciesButton {
   }
 
   /**
+   * Refreshes the button, and the panel if it is open, after a live policy
+   * update. Only HTTPS-Only can change for a page that is already loaded.
+   */
+  #onPolicyUpdatesApplied() {
+    this.#update();
+    const panel = this.#mainView.closest("panel");
+    if (panel?.state != "open") {
+      return;
+    }
+    if (this.#button.hidden) {
+      this.#window.PanelMultiView.hidePopup(panel);
+      return;
+    }
+    this.#updateDetailsCount();
+    if (this.#detailsView.closest("panel") == panel) {
+      this.#renderDetails();
+    }
+  }
+
+  /**
    * Fills the details panel with the protections applied to the current page.
    *
    * @param {CustomEvent} event - The ViewShowing event for the details panel.
    */
   #populateDetails(event) {
+    const list = this.#renderDetails();
+    // Wait for translation so the panel measures the final height.
+    event.detail.addBlocker(this.#document.l10n.translateFragment(list));
+  }
+
+  /**
+   * Builds the list of protections applied to the current page.
+   *
+   * @returns {Element} The list element.
+   */
+  #renderDetails() {
     const document = this.#document;
     const items = this.#getAppliedProtections().map(({ policy, l10nId }) => {
       const item = document.createElement("div");
@@ -304,8 +335,7 @@ export class SitePoliciesButton {
     });
     const list = this.#detailsView.querySelector(`#${DETAILS_LIST_ID}`);
     list.replaceChildren(...items);
-    // Wait for translation so the panel measures the final height.
-    event.detail.addBlocker(document.l10n.translateFragment(list));
+    return list;
   }
 
   /**
