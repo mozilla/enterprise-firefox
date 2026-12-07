@@ -454,11 +454,11 @@ export const ConsoleClient = {
    *
    * @param {string} path - Console API to request
    * @param {"GET"|"POST"} method - Console API method to use
-   * @param {{ _didRefresh?: boolean, jsonBody?: object }} [options]
+   * @param {{ jsonBody?: object }} [options]
    * @throws {Error}
    * @returns {Promise<any>} Parsed JSON response body.
    */
-  async _fetch(path, method, { _didRefresh = false, jsonBody = null } = {}) {
+  async _fetch(path, method, { jsonBody = null } = {}) {
     if (method !== "GET" && method !== "POST") {
       throw new TypeError(
         `Invalid method: ${method}. Expected "GET" or "POST".`
@@ -466,15 +466,12 @@ export const ConsoleClient = {
     }
 
     const headers = new Headers({});
-    const accessToken = await this.getAccessToken();
-    headers.set("Authorization", `Bearer ${accessToken}`);
     headers.set("Accept", "application/json");
     if (jsonBody !== null) {
       headers.set("Content-Type", "application/json");
     }
 
-    const url = await this.constructURI(path);
-    const res = await this._xhrFetch(url, {
+    const res = await this._authenticatedFetch(path, {
       method,
       headers,
       body: jsonBody === null ? undefined : JSON.stringify(jsonBody),
@@ -482,11 +479,6 @@ export const ConsoleClient = {
 
     if (res.ok) {
       return await res.json();
-    }
-
-    if ((res.status === 403 || res.status === 401) && !_didRefresh) {
-      await this._refreshSession();
-      return this._fetch(path, method, { _didRefresh: true, jsonBody });
     }
 
     const text = await res.text().catch(() => "");
@@ -499,19 +491,11 @@ export const ConsoleClient = {
    * If we get a 401 or 403 refresh and retry once.
    *
    * @param {string} path - Console API to request
-   * @param {{ _didRefresh?: boolean }} [options]
    * @throws {Error}
    * @returns {Promise<ArrayBuffer>}
    */
-  async _fetchBinary(path, { _didRefresh = false } = {}) {
-    const headers = new Headers({});
-    const accessToken = await this.getAccessToken();
-    headers.set("Authorization", `Bearer ${accessToken}`);
-
-    const url = await this.constructURI(path);
-    const res = await this._xhrFetch(url, {
-      method: "GET",
-      headers,
+  async _fetchBinary(path) {
+    const res = await this._authenticatedFetch(path, {
       responseType: "arraybuffer",
     });
 
@@ -519,12 +503,33 @@ export const ConsoleClient = {
       return res.arrayBuffer();
     }
 
+    throw new Error(`Fetch GET ${path} failed (${res.status})`);
+  },
+
+  /**
+   * Ensures that we have a valid session and performs an authenticated
+   * _xhrFetch against a registered console endpoint. If we get a 401 or 403
+   * refresh and retry once.
+   *
+   * @param {string} path - Console API to request
+   * @param {object} [options] - _xhrFetch options, plus:
+   * @param {boolean} [options._didRefresh]
+   * @returns {Promise<object>} The _xhrFetch response, whatever its status.
+   */
+  async _authenticatedFetch(path, { _didRefresh = false, ...options } = {}) {
+    const headers = new Headers(options.headers ?? {});
+    const accessToken = await this.getAccessToken();
+    headers.set("Authorization", `Bearer ${accessToken}`);
+
+    const url = await this.constructURI(path);
+    const res = await this._xhrFetch(url, { ...options, headers });
+
     if ((res.status === 403 || res.status === 401) && !_didRefresh) {
       await this._refreshSession();
-      return this._fetchBinary(path, { _didRefresh: true });
+      return this._authenticatedFetch(path, { ...options, _didRefresh: true });
     }
 
-    throw new Error(`Fetch GET ${path} failed (${res.status})`);
+    return res;
   },
 
   /**
