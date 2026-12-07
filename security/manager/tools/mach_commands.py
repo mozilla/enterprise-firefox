@@ -126,6 +126,7 @@ def find_all_specifications(command_context):
         "netwerk/test/unit",
         "security/manager/ssl",
         "services/settings/test/unit/test_remote_settings_signatures",
+        "testing/enterprise/client_auth",
         "testing/xpcshell/moz-http2",
         "toolkit/mozapps/extensions/test/xpcshell/data/productaddons",
     ]
