@@ -209,6 +209,14 @@ support-files = ["policy_watermark.html", "policy_watermark.sjs"]
 # Only run in MOZ_ENTERPRISE builds
 run-if = ["enterprise"]
 
+["browser_policy_watermark_pip.js"]
+support-files = [
+  "policy_watermark_pip.html",
+  "policy_watermark_pip.mp4",
+]
+# Only run in MOZ_ENTERPRISE builds
+run-if = ["enterprise"]
+
 ["browser_policy_websitefilter.js"]
 
 ["browser_policy_websitefilter_telemetry.js"]

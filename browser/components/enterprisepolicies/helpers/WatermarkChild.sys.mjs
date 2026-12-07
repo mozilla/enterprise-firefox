@@ -310,10 +310,10 @@ export class WatermarkPolicyChild extends JSWindowActorChild {
   /**
    * Whether the current document should be watermarked given `config`. Normal
    * documents always qualify: the actor is only constructed for them because a
-   * configured site pattern already matched the document URI. Reader Mode
-   * (about:reader) and View Source (view-source:) wrap another URL, so the
-   * actor is also constructed for those; they qualify only when the wrapped
-   * URL matches the configured patterns.
+   * configured site pattern already matched the document URI. Picture-in-Picture
+   * (about:blank), Reader Mode (about:reader) and View Source (view-source:)
+   * wrap another URL, so the actor is also constructed for those; they qualify
+   * only when the wrapped URL matches the configured patterns.
    *
    * @param {WatermarkConfig} config
    * @returns {boolean}
@@ -329,6 +329,21 @@ export class WatermarkPolicyChild extends JSWindowActorChild {
       url = documentURI.substring("view-source:".length);
     } else if (documentURI.startsWith("about:reader")) {
       url = lazy.ReaderMode.getOriginalUrl(documentURI);
+    } else if (documentURI == "about:blank") {
+      let video = this.manager
+        .getExistingActor("PictureInPicture")
+        ?.getWeakVideo();
+      if (!video) {
+        return false;
+      }
+      try {
+        url = video.documentGlobal.top.document.documentURI;
+      } catch (e) {
+        return true;
+      }
+      if (url.startsWith("about:reader")) {
+        url = lazy.ReaderMode.getOriginalUrl(url);
+      }
     } else {
       return true;
     }
