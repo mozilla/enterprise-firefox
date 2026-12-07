@@ -18,7 +18,6 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/aiwindow/ui/modules/ChatStore.sys.mjs",
   openAIEngine:
     "moz-src:///browser/components/aiwindow/models/openAIEngine.sys.mjs",
-  setTimeout: "resource://gre/modules/Timer.sys.mjs",
   console: () =>
     console.createInstance({
       logModule: "LLMTelemetry",
@@ -55,10 +54,6 @@ const UNKNOWN = "unknown";
 const RS_TELEMETRY_PROMPTS_COLLECTION = "ai-window-telemetry-prompts";
 const RS_TELEMETRY_TRIGGERS_COLLECTION = "ai-window-telemetry-triggers";
 
-// Pause before every prompt, including each conversation's first, so requests
-// stay under the 20 rpm rate limit (at most 15 rpm) regardless of latency.
-const PROMPT_PAUSE_MS = 4000;
-
 // ============================================================
 // Trigger
 // ============================================================
@@ -68,7 +63,7 @@ const PROMPT_PAUSE_MS = 4000;
  *
  * A trigger is evaluated against the conversation after each agent response.
  * If it fires and passes the sampling check, the trigger is included in the
- * set passed to runTelemetry.
+ * set passed to buildTelemetryJobs.
  */
 export class Trigger {
   /**
@@ -106,7 +101,8 @@ export class TelemetryPromptEngine {
   /**
    * Builds a telemetryPromptEngine for the given RS record.
    *
-   * @param {object} promptRecord
+   * @param {object} promptRecord - RS record, or a job's judge config with
+   *   its model, purpose, service_type and output_schema
    * @returns {Promise<TelemetryPromptEngine>}
    */
   static async build(promptRecord) {
@@ -168,32 +164,59 @@ export class TelemetryPromptEngine {
   }
 
   /**
-   * Runs the evaluation prompt against the conversation.
+   * Sends already-rendered judge messages and verifies the response.
    *
-   * @param {object} conversation
-   * @returns {Promise<object>} Raw LLM response
+   * @param {object[]} messages - Chat completions messages for the judge model
+   * @returns {Promise<object>} Verified attribute mapping
    */
-  async run(conversation) {
+  async run(messages) {
     const token = await lazy.AuthProvider.getToken();
-    // The LLM-as-judge model needs the raw URLs, not the chat URL tokens.
-    const messages = conversation.getMessagesInChatCompletionsFormat({
-      applyUrlTokens: false,
-    });
-
-    const prompt = renderPrompt(this.#promptRecord.prompt, {
-      chatConversation: JSON.stringify(messages),
-      fields: JSON.stringify(Object.keys(this.#promptRecord.output_schema)),
-    });
-
     const result = await this.#engineInstance.run({
       token,
-      args: [{ role: "user", content: prompt }],
+      args: messages,
     });
 
     lazy.console.debug("Returning: ", result);
     return this.verifyResult(result);
   }
 }
+
+/**
+ * Chat adaptor: renders a judge prompt record against a chat conversation and
+ * collects the chat-specific Glean fields.
+ *
+ * @param {object} promptRecord - RS telemetry prompt record
+ * @param {ChatConversation} conversation
+ * @returns {{messages: object[], gleanMetadata: object}}
+ */
+export function chatTelemetryAdaptor(promptRecord, conversation) {
+  // The LLM-as-judge model needs the raw URLs, not the chat URL tokens.
+  const messages = conversation.getMessagesInChatCompletionsFormat({
+    applyUrlTokens: false,
+  });
+
+  const prompt = renderPrompt(promptRecord.prompt, {
+    chatConversation: JSON.stringify(messages),
+    fields: JSON.stringify(Object.keys(promptRecord.output_schema)),
+  });
+
+  return {
+    messages: [{ role: "user", content: prompt }],
+    gleanMetadata: {
+      chat_id: conversation.id,
+      turn_number: conversation.currentTurnIndex(),
+      chat_version: conversation.systemPromptVersion,
+      uniform_sampling_probability:
+        conversation._telemetryUniformProbability ?? 0,
+    },
+  };
+}
+
+/**
+ * Adaptors by input type. Each turns a prompt record and the input data into
+ * judge messages and the type-specific Glean fields.
+ */
+const TELEMETRY_ADAPTORS = new Map([["chat", chatTelemetryAdaptor]]);
 
 // ============================================================
 // TelemetryEngine
@@ -255,10 +278,6 @@ export class TelemetryEngine {
 
   _getRandom() {
     return Math.random();
-  }
-
-  _pause(ms) {
-    return new Promise(resolve => lazy.setTimeout(resolve, ms));
   }
 
   async getTriggers(conversation) {
@@ -347,14 +366,29 @@ export class TelemetryEngine {
   }
 
   /**
-   * Runs LLM-based evaluations for all telemetry prompts passed by name.
+   * Builds a judge job for each named telemetry prompt by rendering it
+   * against the input data. Only the "chat" type is supported so far.
    *
-   * @param {string[]} promptNames
-   * @param {object} conversation
-   * @returns {Promise<Array<{feature: string, result: object}>>}
+   * @param {object} data - Input to judge, e.g. a ChatConversation
+   * @param {object} options
+   * @param {string} options.type - Kind of input, e.g. "chat"
+   * @param {string} options.event - What caused the run, e.g. "endOfConversation"
+   * @param {string[]} options.telemetryNames - Prompts to run
+   * @param {object} options.samplingProbabilities - Sampling probability by telemetry name
+   * @param {string[]} options.triggers - Names of the triggers that selected the prompts
+   * @param {string} options.model - Model that produced the judged output
+   * @returns {Promise<Array<{messages: object[], judge: object, gleanMetadata: object}>>}
    */
-  async runTelemetryByName(promptNames, conversation) {
-    if (!promptNames.length) {
+  async buildTelemetryJobs(
+    data,
+    { type, event, telemetryNames, samplingProbabilities, triggers, model }
+  ) {
+    const adaptor = TELEMETRY_ADAPTORS.get(type);
+    if (!adaptor) {
+      lazy.console.warn(`Telemetry: unsupported type ${type}`);
+      return [];
+    }
+    if (!telemetryNames.length) {
       return [];
     }
 
@@ -362,54 +396,48 @@ export class TelemetryEngine {
       RS_TELEMETRY_PROMPTS_COLLECTION
     );
 
-    const nameSet = new Set(promptNames);
-    const promptsToRun = allRecords
-      .filter(record => nameSet.has(record.telemetry_name))
-      .filter(record =>
-        checkMajorVersion(
+    const nameSet = new Set(telemetryNames);
+    const jobs = [];
+    for (const record of allRecords) {
+      if (
+        !nameSet.has(record.telemetry_name) ||
+        !checkMajorVersion(
           record.version,
           TELEMETRY_MAJOR_VERSIONS[record.telemetry_name]
         )
-      );
-
-    return this._runPrompts(promptsToRun, conversation);
-  }
-
-  /**
-   * Runs each prompt record once, without retries, pausing before each one.
-   * A 429 is rethrown so the caller can stop sending requests; other errors
-   * are logged and skipped.
-   *
-   * @param {object[]} promptsToRun
-   * @param {object} conversation
-   * @returns {Promise<object[]>}
-   */
-  async _runPrompts(promptsToRun, conversation) {
-    const results = [];
-    for (const record of promptsToRun) {
-      await this._pause(PROMPT_PAUSE_MS);
+      ) {
+        continue;
+      }
       try {
-        const engine = await TelemetryPromptEngine.build(record);
-        const result = await engine.run(conversation);
-        results.push({
-          telemetry_name: record.telemetry_name,
-          result,
-          telemetry_version: record.version,
-          judge_model: record.model ?? "",
+        const { messages, gleanMetadata } = adaptor(record, data);
+        jobs.push({
+          messages,
+          judge: {
+            model: record.model,
+            purpose: record.purpose,
+            service_type: record.service_type,
+            output_schema: record.output_schema,
+          },
+          gleanMetadata: {
+            ...gleanMetadata,
+            model,
+            judge_model: record.model ?? "",
+            telemetry_name: record.telemetry_name,
+            telemetry_version: record.version,
+            record_type: event,
+            triggers,
+            trigger_sampling_probability:
+              samplingProbabilities[record.telemetry_name] ?? 0,
+          },
         });
       } catch (error) {
-        if (lazy.openAIEngine.is429Error(error)) {
-          throw error;
-        }
         lazy.console.error(
-          `Telemetry: evaluation failed for ${record.telemetry_name}:`,
+          `Telemetry: formatting failed for ${record.telemetry_name}:`,
           error
         );
       }
     }
-
-    lazy.console.debug("Returning!", results);
-    return results;
+    return jobs;
   }
 }
 
@@ -437,36 +465,26 @@ export function normalizeMetadata(metadata = {}) {
   };
 }
 
-export function submitTelemetryResult(
-  telemetryResults,
-  conversation,
-  modelId,
-  metadata
-) {
+export function submitTelemetryResult(telemetryResults) {
   for (const resultObject of telemetryResults ?? []) {
-    const normalized_metadata = normalizeMetadata({
-      ...metadata,
-      trigger_sampling_probability: resultObject?.samplingProbability ?? 0.0,
-    });
+    const { gleanMetadata } = resultObject;
+    const normalized_metadata = normalizeMetadata(gleanMetadata);
+    const triggers = gleanMetadata.triggers ?? [];
 
     const result = resultObject?.result ?? {};
     for (const [attributeName, attributeValue] of Object.entries(result)) {
       Glean.smartWindow.llmajBasedTelemetry.record({
         ...normalized_metadata,
-        chat_id: conversation.id,
-        model: modelId,
-        judge_model: resultObject?.judge_model ?? "",
-        turn_number: conversation.currentTurnIndex(),
-        telemetry_name: resultObject?.telemetry_name ?? "",
+        chat_id: gleanMetadata.chat_id,
+        model: gleanMetadata.model,
+        judge_model: gleanMetadata.judge_model ?? "",
+        turn_number: gleanMetadata.turn_number,
+        telemetry_name: gleanMetadata.telemetry_name ?? "",
         attribute_name: attributeName,
         attribute_value: String(attributeValue ?? UNKNOWN),
-        uniform_sampled: (metadata.triggers ?? []).includes(
-          UNIFORM_SAMPLING_NAME
-        ),
-        trigger_sampled: (metadata.triggers ?? []).some(
-          t => t !== UNIFORM_SAMPLING_NAME
-        ),
-        telemetry_version: resultObject?.telemetry_version ?? "",
+        uniform_sampled: triggers.includes(UNIFORM_SAMPLING_NAME),
+        trigger_sampled: triggers.some(t => t !== UNIFORM_SAMPLING_NAME),
+        telemetry_version: gleanMetadata.telemetry_version ?? "",
       });
     }
   }

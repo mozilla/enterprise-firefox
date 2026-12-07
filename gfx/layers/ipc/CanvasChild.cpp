@@ -157,7 +157,7 @@ class SourceSurfaceCanvasRecording final : public gfx::SourceSurface {
 
   already_AddRefed<gfx::DataSourceSurface> GetDataSurface() final {
     MutexAutoLock lock(mDataSurfaceLock);
-    EnsureDataSurfaceOnMainThread(lock);
+    PrepareDataSurfaceForAccess(lock);
     return do_AddRef(mDataSourceSurface);
   }
 
@@ -167,7 +167,7 @@ class SourceSurfaceCanvasRecording final : public gfx::SourceSurface {
 
     if (aInvalidate) {
       MutexAutoLock lock(mDataSurfaceLock);
-      InvalidateDataSurface(lock);
+      CopyDataSurfaceIfNeeded(lock);
     }
   }
 
@@ -213,7 +213,7 @@ class SourceSurfaceCanvasRecording final : public gfx::SourceSurface {
   }
 
  private:
-  void InvalidateDataSurface(const MutexAutoLock& aProofOfLock)
+  void CopyDataSurfaceIfNeeded(const MutexAutoLock& aProofOfLock)
       MOZ_REQUIRES(mDataSurfaceLock) {
     // The data is about to be invalidated and must be copied before it is
     // modified.
@@ -224,20 +224,20 @@ class SourceSurfaceCanvasRecording final : public gfx::SourceSurface {
     }
   }
 
-  void EnsureDataSurfaceOnMainThread(const MutexAutoLock& aProofOfLock)
+  void PrepareDataSurfaceForAccess(const MutexAutoLock& aProofOfLock)
       MOZ_REQUIRES(mDataSurfaceLock) {
-    if (NS_IsMainThread()) {
-      // The data can only be retrieved on the main thread.
-      if (!mDataSourceSurface) {
-        mDataSourceSurface = mCanvasChild->GetDataSurface(
-            mTextureOwnerId, mRecordedSurface, mDetached, mMayInvalidate);
-      }
-    } else {
+    if (!NS_IsMainThread()) {
       // If data is going to be accessed on another thread, then copy the data
       // if necessary before access. This avoids the main thread accidentally
       // trying to invalidate the data surface while the other thread is still
       // accessing it.
-      InvalidateDataSurface(aProofOfLock);
+      CopyDataSurfaceIfNeeded(aProofOfLock);
+      return;
+    }
+    // The data can only be retrieved on the main thread.
+    if (!mDataSourceSurface) {
+      mDataSourceSurface = mCanvasChild->GetDataSurface(
+          mTextureOwnerId, mRecordedSurface, mDetached, mMayInvalidate);
     }
   }
 
@@ -290,7 +290,7 @@ class CanvasDataShmemHolder {
 
     RefPtr<dom::StrongWorkerRef> workerRef = dom::StrongWorkerRef::Create(
         aWorkerRef->Private(), "CanvasChild::DataShmemHolder",
-        [this]() { DestroyWorker(); });
+        [this]() { OnWorkerShutdown(); });
     if (NS_WARN_IF(!workerRef)) {
       return false;
     }
@@ -301,45 +301,19 @@ class CanvasDataShmemHolder {
   }
 
   void Destroy() {
-    class DestroyRunnable final : public dom::WorkerThreadRunnable {
-     public:
-      explicit DestroyRunnable(CanvasDataShmemHolder* aShmemHolder)
-          : dom::WorkerThreadRunnable("CanvasDataShmemHolder::Destroy"),
-            mShmemHolder(aShmemHolder) {}
-
-      bool WorkerRun(JSContext* aCx,
-                     dom::WorkerPrivate* aWorkerPrivate) override {
-        mShmemHolder->Destroy();
-        return true;
-      }
-
-      void PostRun(JSContext* aCx, dom::WorkerPrivate* aWorkerPrivate,
-                   bool aRunResult) override {}
-
-      bool PreDispatch(dom::WorkerPrivate* aWorkerPrivate) override {
-        return true;
-      }
-
-      void PostDispatch(dom::WorkerPrivate* aWorkerPrivate,
-                        bool aDispatchResult) override {}
-
-     private:
-      CanvasDataShmemHolder* mShmemHolder;
-    };
-
-    mMutex.Lock();
+    ReleasableMutexAutoLock lock(mMutex);
 
     if (mCanvasChild) {
       if (mWorkerRef) {
         if (!mWorkerRef->Private()->IsOnCurrentThread()) {
           auto task = MakeRefPtr<DestroyRunnable>(this);
           dom::WorkerPrivate* worker = mWorkerRef->Private();
-          mMutex.Unlock();
+          lock.Unlock();
           task->Dispatch(worker);
           return;
         }
       } else if (!NS_IsMainThread()) {
-        mMutex.Unlock();
+        lock.Unlock();
         NS_DispatchToMainThread(NS_NewRunnableFunction(
             "CanvasDataShmemHolder::Destroy", [this]() { Destroy(); }));
         return;
@@ -350,17 +324,43 @@ class CanvasDataShmemHolder {
       mWorkerRef = nullptr;
     }
 
-    mMutex.Unlock();
+    lock.Unlock();
     delete this;
   }
 
-  void DestroyWorker() {
+  void OnWorkerShutdown() {
     MutexAutoLock lock(mMutex);
     mCanvasChild = nullptr;
     mWorkerRef = nullptr;
   }
 
  private:
+  class DestroyRunnable final : public dom::WorkerThreadRunnable {
+   public:
+    explicit DestroyRunnable(CanvasDataShmemHolder* aShmemHolder)
+        : dom::WorkerThreadRunnable("CanvasDataShmemHolder::Destroy"),
+          mShmemHolder(aShmemHolder) {}
+
+    bool WorkerRun(JSContext* aCx,
+                   dom::WorkerPrivate* aWorkerPrivate) override {
+      mShmemHolder->Destroy();
+      return true;
+    }
+
+    void PostRun(JSContext* aCx, dom::WorkerPrivate* aWorkerPrivate,
+                 bool aRunResult) override {}
+
+    bool PreDispatch(dom::WorkerPrivate* aWorkerPrivate) override {
+      return true;
+    }
+
+    void PostDispatch(dom::WorkerPrivate* aWorkerPrivate,
+                      bool aDispatchResult) override {}
+
+   private:
+    CanvasDataShmemHolder* mShmemHolder;
+  };
+
   Mutex mMutex;
   std::shared_ptr<ipc::ReadOnlySharedMemoryMapping> mShmem;
   RefPtr<CanvasChild> mCanvasChild MOZ_GUARDED_BY(mMutex);
@@ -443,7 +443,7 @@ bool CanvasChild::EnsureRecorder(gfx::IntSize aSize, gfx::SurfaceFormat aFormat,
     return false;
   }
 
-  EnsureDataSurfaceShmem(aSize, aFormat);
+  EnsureDataSurfaceShmem(SizeOfDataSurfaceShmem(aSize, aFormat));
 
   return true;
 }
@@ -471,15 +471,13 @@ void CanvasChild::Destroy() {
   mWorkerRef = nullptr;
 }
 
-bool CanvasChild::EnsureBeginTransaction() {
+void CanvasChild::EnsureBeginTransaction() {
   NS_ASSERT_OWNINGTHREAD(CanvasChild);
 
   if (!mIsInTransaction) {
     RecordEvent(RecordedCanvasBeginTransaction());
     mIsInTransaction = true;
   }
-
-  return true;
 }
 
 void CanvasChild::EndTransaction() {
@@ -512,8 +510,7 @@ void CanvasChild::EndTransaction() {
   // flush our external surface/image references, to ensure they actually get
   // freed on a timely basis.
   if (mRecorder) {
-    mRecorder->ClearProcessedExternalSurfaces();
-    mRecorder->ClearProcessedExternalImages();
+    mRecorder->ClearProcessedExternalResources();
   }
 
   ++mTransactionsSinceGetDataSurface;
@@ -573,19 +570,11 @@ already_AddRefed<gfx::DrawTargetRecording> CanvasChild::CreateDrawTarget(
 
 size_t CanvasChild::SizeOfDataSurfaceShmem(gfx::IntSize aSize,
                                            gfx::SurfaceFormat aFormat) {
-  if (!mRecorder) {
-    return 0;
-  }
   Maybe<uint32_t> sizeRequired =
       ImageDataSerializer::ComputeRGBBufferSize(aSize, aFormat);
   return sizeRequired.isSome()
              ? ipc::shared_memory::PageAlignedSize(size_t(sizeRequired.value()))
              : 0;
-}
-
-bool CanvasChild::ShouldGrowDataSurfaceShmem(size_t aSizeRequired) {
-  return aSizeRequired > 0 && (!mDataSurfaceShmemAvailable ||
-                               mDataSurfaceShmem->Size() < aSizeRequired);
 }
 
 bool CanvasChild::EnsureDataSurfaceShmem(size_t aSizeRequired) {
@@ -595,60 +584,56 @@ bool CanvasChild::EnsureDataSurfaceShmem(size_t aSizeRequired) {
     return false;
   }
 
-  if (ShouldGrowDataSurfaceShmem(aSizeRequired)) {
-    if (!mRecorder || mRecorder->HasFailed()) {
-      return false;
-    }
-
-    auto shmemHandle = ipc::shared_memory::Create(aSizeRequired);
-    if (!shmemHandle) {
-      return false;
-    }
-
-    auto roMapping = shmemHandle.AsReadOnly().Map();
-    if (!roMapping) {
-      return false;
-    }
-
-    // The translator only accepts the new buffer while paused, so we must not
-    // send it unless the pause was actually recorded.
-    RecordEvent(RecordedPauseTranslation());
-    if (mRecorder->HasFailed()) {
-      return false;
-    }
-
-    auto id = ++mNextDataSurfaceShmemId;
-    if (!id) {
-      // If ids overflow, ensure that zero is reserved.
-      id = ++mNextDataSurfaceShmemId;
-    }
-    if (!SendSetDataSurfaceBuffer(id, std::move(shmemHandle))) {
-      return false;
-    }
-
-    mDataSurfaceShmem = std::make_shared<ipc::ReadOnlySharedMemoryMapping>(
-        std::move(roMapping));
-    mDataSurfaceShmemAvailable = true;
+  if ((!mDataSurfaceShmemAvailable ||
+       mDataSurfaceShmem->Size() < aSizeRequired) &&
+      !AllocateAndSendDataSurfaceShmem(aSizeRequired)) {
+    return false;
   }
 
   MOZ_RELEASE_ASSERT(mDataSurfaceShmemAvailable);
   return true;
 }
 
-bool CanvasChild::EnsureDataSurfaceShmem(gfx::IntSize aSize,
-                                         gfx::SurfaceFormat aFormat) {
-  size_t sizeRequired = SizeOfDataSurfaceShmem(aSize, aFormat);
-  if (!sizeRequired) {
+bool CanvasChild::AllocateAndSendDataSurfaceShmem(size_t aSizeRequired) {
+  if (!mRecorder || mRecorder->HasFailed()) {
     return false;
   }
 
-  return EnsureDataSurfaceShmem(sizeRequired);
+  auto shmemHandle = ipc::shared_memory::Create(aSizeRequired);
+  if (!shmemHandle) {
+    return false;
+  }
+
+  auto roMapping = shmemHandle.AsReadOnly().Map();
+  if (!roMapping) {
+    return false;
+  }
+
+  // The translator only accepts the new buffer while paused, so we must not
+  // send it unless the pause was actually recorded.
+  RecordEvent(RecordedPauseTranslation());
+  if (mRecorder->HasFailed()) {
+    return false;
+  }
+
+  auto id = ++mNextDataSurfaceShmemId;
+  if (!id) {
+    // If ids overflow, ensure that zero is reserved.
+    id = ++mNextDataSurfaceShmemId;
+  }
+  if (!SendSetDataSurfaceBuffer(id, std::move(shmemHandle))) {
+    return false;
+  }
+
+  mDataSurfaceShmem =
+      std::make_shared<ipc::ReadOnlySharedMemoryMapping>(std::move(roMapping));
+  mDataSurfaceShmemAvailable = true;
+  return true;
 }
 
 void CanvasChild::RecordEvent(const gfx::RecordedEvent& aEvent) {
   NS_ASSERT_OWNINGTHREAD(CanvasChild);
 
-  // We drop mRecorder in ActorDestroy to break the reference cycle.
   if (!mRecorder) {
     return;
   }
@@ -665,6 +650,7 @@ already_AddRefed<gfx::DataSourceSurface> CanvasChild::GetDataSurface(
     const RemoteTextureOwnerId aTextureOwnerId,
     const gfx::SourceSurface* aSurface, bool aDetached, bool& aMayInvalidate) {
   NS_ASSERT_OWNINGTHREAD(CanvasChild);
+  MOZ_ASSERT(mRecorder);
   MOZ_RELEASE_ASSERT(aSurface);
 
   // mTransactionsSinceGetDataSurface is used to determine if we want to prepare
@@ -675,9 +661,7 @@ already_AddRefed<gfx::DataSourceSurface> CanvasChild::GetDataSurface(
     mTransactionsSinceGetDataSurface = 0;
   }
 
-  if (!EnsureBeginTransaction()) {
-    return nullptr;
-  }
+  EnsureBeginTransaction();
 
   gfx::IntSize ssSize = aSurface->GetSize();
   gfx::SurfaceFormat ssFormat = aSurface->GetFormat();
@@ -699,27 +683,9 @@ already_AddRefed<gfx::DataSourceSurface> CanvasChild::GetDataSurface(
     auto it = mTextureInfo.find(aTextureOwnerId);
     if (it != mTextureInfo.end() && it->second.mSnapshotShmem &&
         !NS_WARN_IF(sizeRequired > it->second.mSnapshotShmem->Size())) {
-      const auto* shmemPtr = it->second.mSnapshotShmem->DataAs<uint8_t>();
-      MOZ_RELEASE_ASSERT(shmemPtr);
-      mRecorder->RecordEvent(RecordedPrepareShmem(aTextureOwnerId));
-      auto checkpoint = CreateCheckpoint();
-      if (NS_WARN_IF(!mRecorder->WaitForCheckpoint(checkpoint))) {
-        return nullptr;
-      }
-      auto* closure =
-          new CanvasDataShmemHolder(it->second.mSnapshotShmem, this);
-      if (NS_WARN_IF(!closure->Init(mWorkerRef))) {
-        delete closure;
-        return nullptr;
-      }
-      // We can cast away the const of `shmemPtr` to match the call because the
-      // DataSourceSurface will not be written to.
-      RefPtr<gfx::DataSourceSurface> dataSurface =
-          gfx::Factory::CreateWrappingDataSourceSurface(
-              const_cast<uint8_t*>(shmemPtr), stride.value(), ssSize, ssFormat,
-              ReleaseDataShmemHolder, closure);
-      aMayInvalidate = true;
-      return dataSurface.forget();
+      return ReadFromSnapshotShmem(aTextureOwnerId, it->second.mSnapshotShmem,
+                                   stride.value(), ssSize, ssFormat,
+                                   aMayInvalidate);
     }
   }
 
@@ -730,28 +696,61 @@ already_AddRefed<gfx::DataSourceSurface> CanvasChild::GetDataSurface(
   }
 
   RecordEvent(RecordedGetDataForSurface(mNextDataSurfaceShmemId, aSurface));
-  auto checkpoint = CreateCheckpoint();
-  if (NS_WARN_IF(!mRecorder->WaitForCheckpoint(checkpoint))) {
+  if (!WaitForTranslation()) {
     return nullptr;
   }
 
-  auto* closure = new CanvasDataShmemHolder(mDataSurfaceShmem, this);
+  RefPtr<gfx::DataSourceSurface> dataSurface =
+      WrapShmem(mDataSurfaceShmem, stride.value(), ssSize, ssFormat);
+  if (!dataSurface) {
+    return nullptr;
+  }
+
+  mDataSurfaceShmemAvailable = false;
+  aMayInvalidate = false;
+  return dataSurface.forget();
+}
+
+bool CanvasChild::WaitForTranslation() {
+  auto checkpoint = CreateCheckpoint();
+  if (NS_WARN_IF(!mRecorder->WaitForCheckpoint(checkpoint))) {
+    return false;
+  }
+  return true;
+}
+
+already_AddRefed<gfx::DataSourceSurface> CanvasChild::WrapShmem(
+    const std::shared_ptr<ipc::ReadOnlySharedMemoryMapping>& aShmem,
+    int32_t aStride, const gfx::IntSize& aSize, gfx::SurfaceFormat aFormat) {
+  const auto* data = aShmem->DataAs<uint8_t>();
+  MOZ_RELEASE_ASSERT(data);
+
+  auto* closure = new CanvasDataShmemHolder(aShmem, this);
   if (NS_WARN_IF(!closure->Init(mWorkerRef))) {
     delete closure;
     return nullptr;
   }
 
-  mDataSurfaceShmemAvailable = false;
-
-  const auto* data = mDataSurfaceShmem->DataAs<uint8_t>();
-
   // We can cast away the const of `data` to match the call because the
   // DataSourceSurface will not be written to.
+  return gfx::Factory::CreateWrappingDataSourceSurface(
+      const_cast<uint8_t*>(data), aStride, aSize, aFormat,
+      ReleaseDataShmemHolder, closure);
+}
+
+already_AddRefed<gfx::DataSourceSurface> CanvasChild::ReadFromSnapshotShmem(
+    RemoteTextureOwnerId aTextureOwnerId,
+    const std::shared_ptr<ipc::ReadOnlySharedMemoryMapping>& aSnapshotShmem,
+    int32_t aStride, const gfx::IntSize& aSize, gfx::SurfaceFormat aFormat,
+    bool& aMayInvalidate) {
+  mRecorder->RecordEvent(RecordedPrepareShmem(aTextureOwnerId));
+  if (!WaitForTranslation()) {
+    return nullptr;
+  }
+
   RefPtr<gfx::DataSourceSurface> dataSurface =
-      gfx::Factory::CreateWrappingDataSourceSurface(
-          const_cast<uint8_t*>(data), stride.value(), ssSize, ssFormat,
-          ReleaseDataShmemHolder, closure);
-  aMayInvalidate = false;
+      WrapShmem(aSnapshotShmem, aStride, aSize, aFormat);
+  aMayInvalidate = true;
   return dataSurface.forget();
 }
 
@@ -823,18 +822,19 @@ ipc::IPCResult CanvasChild::RecvSnapshotShmem(
     ipc::ReadOnlySharedMemoryHandle&& aShmemHandle,
     SnapshotShmemResolver&& aResolve) {
   auto it = mTextureInfo.find(aTextureOwnerId);
-  if (it != mTextureInfo.end()) {
-    auto shmem = aShmemHandle.Map();
-    if (NS_WARN_IF(!shmem)) {
-      shmem = nullptr;
-    } else {
-      it->second.mSnapshotShmem =
-          std::make_shared<ipc::ReadOnlySharedMemoryMapping>(std::move(shmem));
-    }
-    aResolve(true);
-  } else {
+  if (it == mTextureInfo.end()) {
     aResolve(false);
+    return IPC_OK();
   }
+
+  auto shmem = aShmemHandle.Map();
+  if (shmem) {
+    it->second.mSnapshotShmem =
+        std::make_shared<ipc::ReadOnlySharedMemoryMapping>(std::move(shmem));
+  } else {
+    NS_WARNING("Failed to map the snapshot shmem");
+  }
+  aResolve(true);
   return IPC_OK();
 }
 
@@ -846,7 +846,7 @@ ipc::IPCResult CanvasChild::RecvNotifyTextureDestruction(
     return IPC_OK();
   }
 
-  mTextureInfo.erase(aTextureOwnerId);
+  mTextureInfo.erase(it);
   return IPC_OK();
 }
 

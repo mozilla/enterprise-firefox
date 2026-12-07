@@ -736,10 +736,18 @@ void CodeGenerator::visitExtendInt32ToInt64(LExtendInt32ToInt64* ins) {
   const LAllocation* input = ins->input();
   Register output = ToRegister(ins->output());
 
-  if (ins->mir()->isUnsigned()) {
-    masm.move32To64ZeroExtend(ToRegister(input), Register64(output));
+  if (input->isMemory()) {
+    if (ins->mir()->isUnsigned()) {
+      masm.load32ZeroExtendToPtr(ToAddress(input), output);
+    } else {
+      masm.load32SignExtendToPtr(ToAddress(input), output);
+    }
   } else {
-    masm.SignExtendWord(output, ToRegister(input));
+    if (ins->mir()->isUnsigned()) {
+      masm.move32To64ZeroExtend(ToRegister(input), Register64(output));
+    } else {
+      masm.SignExtendWord(output, ToRegister(input));
+    }
   }
 }
 
@@ -759,18 +767,32 @@ void CodeGenerator::visitWrapInt64ToInt32(LWrapInt64ToInt32* ins) {
 }
 
 void CodeGenerator::visitSignExtendInt64(LSignExtendInt64* ins) {
-  Register64 input = ToRegister64(ins->input());
+  LInt64Allocation input = ins->input();
   Register64 output = ToOutRegister64(ins);
-  switch (ins->mir()->mode()) {
-    case MSignExtendInt64::Byte:
-      masm.move8SignExtend(input.reg, output.reg);
-      break;
-    case MSignExtendInt64::Half:
-      masm.move16SignExtend(input.reg, output.reg);
-      break;
-    case MSignExtendInt64::Word:
-      masm.move32To64SignExtend(input.reg, output);
-      break;
+  if (input.value().isMemory()) {
+    switch (ins->mir()->mode()) {
+      case MSignExtendInt64::Byte:
+        masm.load8SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+      case MSignExtendInt64::Half:
+        masm.load16SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+      case MSignExtendInt64::Word:
+        masm.load32SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+    }
+  } else {
+    switch (ins->mir()->mode()) {
+      case MSignExtendInt64::Byte:
+        masm.move8SignExtend(ToRegister64(input).reg, output.reg);
+        break;
+      case MSignExtendInt64::Half:
+        masm.move16SignExtend(ToRegister64(input).reg, output.reg);
+        break;
+      case MSignExtendInt64::Word:
+        masm.move32To64SignExtend(ToRegister64(input).reg, output);
+        break;
+    }
   }
 }
 

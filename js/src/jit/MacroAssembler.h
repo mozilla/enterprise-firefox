@@ -1087,7 +1087,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // ===============================================================
   // Load instructions
 
+  inline void load8SignExtendToPtr(const Address& src, Register dest)
+      DEFINED_ON(arm64, mips64, loong64, riscv64);
+
+  inline void load16SignExtendToPtr(const Address& src, Register dest)
+      DEFINED_ON(arm64, mips64, loong64, riscv64);
+
   inline void load32SignExtendToPtr(const Address& src, Register dest) PER_ARCH;
+
+  inline void load32ZeroExtendToPtr(const Address& src, Register dest) PER_ARCH;
 
   inline void loadAbiReturnAddress(Register dest) PER_SHARED_ARCH;
 
@@ -5368,6 +5376,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
                     Label* notSameDigit);
 
   void loadJSContext(Register dest);
+
+  // The address of the JSContext field at |offset|: relative to ContextReg
+  // where the platform has one, absolute elsewhere.
+#ifdef JS_USE_CONTEXT_REGISTER
+  using ContextFieldAddress = Address;
+#else
+  using ContextFieldAddress = AbsoluteAddress;
+#endif
+  ContextFieldAddress contextField(size_t offset);
 
   void loadGlobalObjectData(Register dest);
 

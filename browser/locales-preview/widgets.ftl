@@ -17,7 +17,7 @@ sidebar-menu-custom-widgets-label =
 # homepage or sidebar.
 preferences-ai-controls-custom-widgets-group =
     .label = Custom widgets
-    .description = Create widgets to add to your homepage or sidebar. We don’t store your prompts, widgets, or widget data.
+    .description = Create widgets to add to your homepage or sidebar. For your privacy, Mozilla can’t access your widgets.
 
 # Label of the dropdown in the AI controls section of Settings that makes
 # custom widgets available, enabled or blocked.
@@ -99,7 +99,7 @@ widget-composer-disclaimer = Widgets are built with AI. Check that yours works a
 
 ## Tip shown once, above the text field for describing a widget, the first
 ## time someone types in it. It can be dismissed. The heading is followed by a
-## bulleted list (the first two messages) and a closing line.
+## bulleted list of the three messages below.
 
 widget-composer-tip =
     .heading = More details make better widgets
@@ -149,7 +149,7 @@ experimental-features-group-custom-widgets =
 # Custom widgets are widgets that people create by describing them to AI.
 experimental-features-custom-widgets =
     .label = Custom widgets
-experimental-features-custom-widgets-description = Build your own widgets for { -firefox-home-brand-name } or your sidebar just by describing what you want. For example, a habit tracker, word count tool, or dad joke generator. Each widget stays on your device. We don’t store your prompts, widgets, or widget data, and we don’t use your data to train AI.<br/><a data-l10n-name="learn-more">Learn more</a><br/><a data-l10n-name="connect">Share feedback</a>
+experimental-features-custom-widgets-description = Build widgets for your homepage or sidebar by simply describing what you want, like a habit tracker or word counter. For your privacy, Mozilla can’t access your widgets.<br/><a data-l10n-name="learn-more">Learn more</a><br/><a data-l10n-name="connect">Share feedback</a>
 
 # Labels the placeholder of a widget being made.
 widget-placeholder-building =
@@ -217,6 +217,18 @@ widget-generation-error-unsupported =
 widget-generation-error-policy =
     .heading = We can’t help with this request
     .message = Try asking something else.
+
+## Operating system notification shown when a custom widget is ready or can’t be
+## created while the Custom Widgets sidebar is closed. Clicking the notification
+## opens the sidebar. Script reads .title and .body and shows them as the title
+## and text of the notification. Keep .title short, as some systems cut it off.
+
+custom-widgets-notification-created =
+    .title = Your widget is ready
+    .body = Open Custom Widgets to see it.
+custom-widgets-notification-failed =
+    .title = Your widget couldn’t be created
+    .body = Open Custom Widgets to try again.
 
 ## Prompt shown in Widget Studio when nobody is signed in.
 

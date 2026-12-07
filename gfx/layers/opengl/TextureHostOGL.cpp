@@ -431,7 +431,9 @@ SurfaceTextureHost::SurfaceTextureHost(
   // Continuous update makes no sense with single buffer mode
   MOZ_ASSERT(!mSurfTex->IsSingleBuffer() || !mContinuousUpdate);
 
-  mSurfTex->IncrementUse();
+  if (!mSurfTex->IncrementUse()) {
+    mSurfTex = nullptr;
+  }
 }
 
 SurfaceTextureHost::~SurfaceTextureHost() {
@@ -969,9 +971,8 @@ already_AddRefed<gfx::SourceSurface> GetAndroidImageReaderSurfaceForCanvas(
   if (!gfx::Factory::AllowedSurfaceSize(sd.size())) {
     return nullptr;
   }
-  auto map = GpuProcessAndroidImageReaderMap::Get();
   RefPtr<AndroidImageReader> reader =
-      map ? map->GetImageReader(sd.imageReaderId()) : nullptr;
+      GpuProcessAndroidImageReaderMap::LookupImageReader(sd.imageReaderId());
   RefPtr<AndroidImageWrapper> image =
       reader ? reader->AcquireImageForCanvas(sd.frameId()) : nullptr;
   if (!image || !gfx::Factory::AllowedSurfaceSize(image->mSize)) {
@@ -999,10 +1000,11 @@ AndroidImageReaderImageTextureHost::AndroidImageReaderImageTextureHost(
     TextureFlags aFlags, const AndroidImageReaderImageDescriptor& aDescriptor)
     : TextureHost(TextureHostType::AndroidSurfaceTexture, aFlags),
       mDescriptor(aDescriptor),
-      mImageReaderId(aDescriptor.imageReaderId()),
       mFrameId(aDescriptor.frameId()),
       mSize(aDescriptor.size()),
-      mFormat(aDescriptor.format()) {}
+      mFormat(aDescriptor.format()),
+      mImageReader(GpuProcessAndroidImageReaderMap::LookupImageReader(
+          aDescriptor.imageReaderId())) {}
 
 AndroidImageReaderImageTextureHost::~AndroidImageReaderImageTextureHost() {}
 
@@ -1017,8 +1019,8 @@ void AndroidImageReaderImageTextureHost::CreateRenderTexture(
   MOZ_ASSERT(mExternalImageId.isSome());
 
   RefPtr<wr::RenderTextureHost> texture =
-      new wr::RenderAndroidImageReaderImageTextureHost(mImageReaderId, mFrameId,
-                                                       mSize, mFormat);
+      new wr::RenderAndroidImageReaderImageTextureHost(mFrameId, mSize, mFormat,
+                                                       mImageReader);
   wr::RenderThread::Get()->RegisterExternalImage(aExternalImageId,
                                                  texture.forget());
 }

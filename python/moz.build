@@ -26,12 +26,14 @@ with Files("mozbuild/**"):
 
 with Files("mozlint/**"):
     BUG_COMPONENT = ("Developer Infrastructure", "Linting and Formatting: Python")
+    SCHEDULES.exclusive = []
 
 with Files("mozversioncontrol/**"):
     BUG_COMPONENT = ("Firefox Build System", "General")
 
 with Files("l10n/**"):
     BUG_COMPONENT = ("Firefox Build System", "General")
+    SCHEDULES.exclusive = []
 
 with Files("mozrelease/**"):
     BUG_COMPONENT = ("Release Engineering", "General")
@@ -41,6 +43,7 @@ with Files("mach_commands.py"):
 
 with Files("mozperftest/**"):
     BUG_COMPONENT = ("Testing", "mozperftest")
+    SCHEDULES.exclusive = []
 
 with Files("sites/**"):
     BUG_COMPONENT = ("Firefox Build System", "Mach Core")
@@ -60,9 +63,6 @@ with Files("**.py"):
 SPHINX_TREES["/mach"] = "mach/docs"
 SPHINX_TREES["/python"] = "docs"
 SPHINX_TREES["/mozbuild/vendor"] = "mozbuild/mozbuild/vendor/docs"
-
-with Files("mach/docs/**"):
-    SCHEDULES.exclusive = ["docs"]
 
 PYTHON_UNITTEST_MANIFESTS += [
     "mach/mach/test/python.toml",

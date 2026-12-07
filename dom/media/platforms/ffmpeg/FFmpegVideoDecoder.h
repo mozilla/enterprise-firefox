@@ -129,6 +129,7 @@ class FFmpegVideoDecoder<LIBAV_VER>
 #ifdef MOZ_WIDGET_ANDROID
   Maybe<MediaDataDecoder::PropertyValue> GetDecodeProperty(
       MediaDataDecoder::PropertyName aName) const override;
+  bool SupportDecoderRecycling() const override;
 #endif
   void SetSeekThreshold(const media::TimeUnit& aTime) override;
 
@@ -166,11 +167,14 @@ class FFmpegVideoDecoder<LIBAV_VER>
   // Creates the image for mFrame with the current decoding backend.
   MediaResult CreateImageForFrame(int64_t aOffset, int64_t aPts,
                                   int64_t aDuration, int64_t aTimecode,
+                                  const gfx::IntSize& aDisplay,
                                   MediaDataDecoder::DecodedData& aResults);
 #endif
   // Returns true if mFrame should not be output, such as when it ends before
-  // mSeekTarget.
-  bool MaybeDropFrame(int64_t aPts, int64_t aDuration);
+  // mSeekTarget. A dropped frame is reported as NullData in aResults, so that
+  // the caller still sees one output for it.
+  bool MaybeDropFrame(int64_t aOffset, int64_t aPts, int64_t aDuration,
+                      MediaDataDecoder::DecodedData& aResults);
 
   // Only accessed on the task queue.
   Maybe<media::TimeUnit> mSeekTarget;
@@ -261,18 +265,29 @@ class FFmpegVideoDecoder<LIBAV_VER>
   MediaResult InitMediaCodecDecoder();
   MediaResult CreateImageMediaCodec(int64_t aOffset, int64_t aPts,
                                     int64_t aTimecode, int64_t aDuration,
+                                    const gfx::IntSize& aDisplay,
                                     MediaDataDecoder::DecodedData& aResults);
+  struct MediaCodecFrame {
+    AVFrame* mFrame;
+    // For ImageReader output, the buffer timestamp that carries the frame ID.
+    Maybe<int64_t> mRenderTimestamp;
+  };
+  // Returns false if the frame has no codec buffer or a release failed.
+  bool ReleaseMediaCodecBuffers(const MediaCodecFrame& aEntry, bool aRender);
   bool ReleaseFrameMediaCodec(void* aKey, bool aRender);
   void ReleaseFramesMediaCodec();
   void ReleaseSurfaceMediaCodec();
   int32_t mTextureAlignment;
   AVBufferRef* mMediaCodecDeviceContext = nullptr;
+  // True if MediaCodec was configured for adaptive playback, so it can change
+  // resolution without being recreated. Only written during initialization.
+  bool mMediaCodecAdaptivePlayback = false;
   // Only used for the SurfaceTexture case
   java::GeckoSurface::GlobalRef mSurfaceTextureSurface;
   // Only used for the ImageReader case
   java::sdk::Surface::GlobalRef mImageReaderSurface;
   AndroidSurfaceTextureHandle mSurfaceHandle{};
-  SimpleMap<void*, AVFrame*, ThreadSafePolicy> mFrameMap;
+  SimpleMap<void*, MediaCodecFrame, ThreadSafePolicy> mFrameMap;
   // Codec-side client shared by local GPU and remote RDD decoding.
   RefPtr<layers::AndroidImageReaderClient> mAndroidImageReaderClient;
 #endif
@@ -362,7 +377,8 @@ class FFmpegVideoDecoder<LIBAV_VER>
         : mDuration(aSample->mDuration.ToMicroseconds())
 #  ifdef MOZ_WIDGET_ANDROID
           ,
-          mTimecode(aSample->mTimecode.ToMicroseconds())
+          mTimecode(aSample->mTimecode.ToMicroseconds()),
+          mDisplay(GetDisplay(aSample))
 #  endif
     {
     }
@@ -370,6 +386,18 @@ class FFmpegVideoDecoder<LIBAV_VER>
     int64_t mDuration;
 #  ifdef MOZ_WIDGET_ANDROID
     int64_t mTimecode;
+    // The display size from the sample's track info, which changes when a
+    // recycled decoder is given a new resolution.
+    Maybe<gfx::IntSize> mDisplay;
+
+    static Maybe<gfx::IntSize> GetDisplay(const MediaRawData* aSample) {
+      if (aSample->mTrackInfo) {
+        if (const VideoInfo* info = aSample->mTrackInfo->GetAsVideoInfo()) {
+          return Some(info->mDisplay);
+        }
+      }
+      return Nothing();
+    }
 #  endif
   };
 

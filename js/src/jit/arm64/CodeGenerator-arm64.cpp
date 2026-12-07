@@ -2623,18 +2623,32 @@ void CodeGenerator::visitWasmSelectI64(LWasmSelectI64* lir) {
 }
 
 void CodeGenerator::visitSignExtendInt64(LSignExtendInt64* ins) {
-  Register64 input = ToRegister64(ins->input());
+  LInt64Allocation input = ins->input();
   Register64 output = ToOutRegister64(ins);
-  switch (ins->mir()->mode()) {
-    case MSignExtendInt64::Byte:
-      masm.move8To64SignExtend(input.reg, output);
-      break;
-    case MSignExtendInt64::Half:
-      masm.move16To64SignExtend(input.reg, output);
-      break;
-    case MSignExtendInt64::Word:
-      masm.move32To64SignExtend(input.reg, output);
-      break;
+  if (input.value().isMemory()) {
+    switch (ins->mir()->mode()) {
+      case MSignExtendInt64::Byte:
+        masm.load8SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+      case MSignExtendInt64::Half:
+        masm.load16SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+      case MSignExtendInt64::Word:
+        masm.load32SignExtendToPtr(ToAddress(input), output.reg);
+        break;
+    }
+  } else {
+    switch (ins->mir()->mode()) {
+      case MSignExtendInt64::Byte:
+        masm.move8To64SignExtend(ToRegister64(input).reg, output);
+        break;
+      case MSignExtendInt64::Half:
+        masm.move16To64SignExtend(ToRegister64(input).reg, output);
+        break;
+      case MSignExtendInt64::Word:
+        masm.move32To64SignExtend(ToRegister64(input).reg, output);
+        break;
+    }
   }
 }
 
@@ -2664,13 +2678,21 @@ void CodeGenerator::visitWrapInt64ToInt32(LWrapInt64ToInt32* lir) {
 }
 
 void CodeGenerator::visitExtendInt32ToInt64(LExtendInt32ToInt64* lir) {
-  Register input = ToRegister(lir->input());
+  const LAllocation* input = lir->input();
   Register64 output = ToOutRegister64(lir);
 
-  if (lir->mir()->isUnsigned()) {
-    masm.move32To64ZeroExtend(input, output);
+  if (input->isMemory()) {
+    if (lir->mir()->isUnsigned()) {
+      masm.load32ZeroExtendToPtr(ToAddress(input), output.reg);
+    } else {
+      masm.load32SignExtendToPtr(ToAddress(input), output.reg);
+    }
   } else {
-    masm.move32To64SignExtend(input, output);
+    if (lir->mir()->isUnsigned()) {
+      masm.move32To64ZeroExtend(ToRegister(input), output);
+    } else {
+      masm.move32To64SignExtend(ToRegister(input), output);
+    }
   }
 }
 

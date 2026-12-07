@@ -1352,12 +1352,14 @@ speculation_rules:
       before the PrefetchMatchWaiter resolved. Recorded once per waiter.
 
       matched: an ongoing prefetch completed and matched the navigation URL.
-      timed_out: dom.speculation_rules.wait_timeout_ms fired first.
+      timed_out: the wait timeout fired first, either
+      dom.speculation_rules.wait_timeout_immediate_ms or
+      dom.speculation_rules.wait_timeout_non_immediate_ms.
       prefetch_unusable: every ongoing record became unable to satisfy the
       navigation, a non-2xx final status for instance, so the waiter gave up
       without using the full timeout.
 
-      Used to tune dom.speculation_rules.wait_timeout_ms (bug 2080290).
+      Used to tune those timeouts (bug 2080290).
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2080290
     data_reviews:
@@ -1367,3 +1369,35 @@ speculation_rules:
     notification_emails:
       - acreskey@mozilla.com
     expires: never
+
+  prefetch_limited:
+    type: labeled_counter
+    labels:
+      - immediate_budget_full
+      - non_immediate_evicted
+      - inflight_queued
+      - total_bytes_exceeded
+    description: >
+      Speculation Rules prefetch records affected by a per-document prefetch
+      limit, counted once per record and limit. A record can be counted under
+      more than one label, for instance when it is queued and later rejected.
+
+      immediate_budget_full: an immediate record was not fetched, because the
+      document already had as many immediate prefetches, in flight or
+      completed and not expired, as allowed.
+      non_immediate_evicted: a completed non-immediate record was discarded to
+      make room for a newer one.
+      inflight_queued: a record had to wait, because the document already had
+      as many prefetches in flight as allowed.
+      total_bytes_exceeded: a record was not fetched, or its fetch was
+      cancelled, because the document's prefetches had received as much data
+      as allowed.
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2093286
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2093286
+    notification_emails:
+      - smayya@mozilla.com
+      - sning@mozilla.com
+      - acreskey@mozilla.com
+    expires: 188

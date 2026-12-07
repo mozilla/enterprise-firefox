@@ -1973,6 +1973,32 @@ bool BytecodeEmitter::emitNumberOp(double dval) {
   return emitDouble(dval);
 }
 
+// Appends the string literal of each non-default case in `cases` to
+// `caseValues`, in source order. Leaves `caseValues` empty if any case isn't a
+// string literal.
+static bool AnalyzeSwitchForStringCases(
+    FrontendContext* fc, ListNode* cases,
+    Vector<TaggedParserAtomIndex, 32, SystemAllocPolicy>* caseValues) {
+  for (ParseNode* item : cases->contents()) {
+    CaseClause* caseClause = &item->as<CaseClause>();
+    if (caseClause->isDefault()) {
+      continue;
+    }
+
+    ParseNode* caseValue = caseClause->caseExpression();
+    if (!caseValue->isKind(ParseNodeKind::StringExpr)) {
+      caseValues->clear();
+      return true;
+    }
+
+    if (!caseValues->append(caseValue->as<NameNode>().atom())) {
+      js::ReportOutOfMemory(fc);
+      return false;
+    }
+  }
+  return true;
+}
+
 /*
  * Using MOZ_NEVER_INLINE in here is a workaround for llvm.org/pr14047.
  * LLVM is deciding to inline this function which uses a lot of stack space
@@ -2059,8 +2085,26 @@ MOZ_NEVER_INLINE bool BytecodeEmitter::emitSwitch(SwitchStatement* switchStmt) {
   }
 
   bool isTableSwitch = tableGen.isValid();
+  bool isStringCond = false;
+  if (!isTableSwitch) {
+    Vector<TaggedParserAtomIndex, 32, SystemAllocPolicy> caseValues;
+    if (!AnalyzeSwitchForStringCases(fc, cases, &caseValues)) {
+      return false;
+    }
+    if (!caseValues.empty() &&
+        !se.canEmitStringCond(
+            mozilla::Span(caseValues.begin(), caseValues.end()),
+            &isStringCond)) {
+      return false;
+    }
+  }
+
   if (isTableSwitch) {
     if (!se.emitTable(tableGen)) {
+      return false;
+    }
+  } else if (isStringCond) {
+    if (!se.emitStringCond()) {
       return false;
     }
   } else {
@@ -5230,31 +5274,23 @@ bool BytecodeEmitter::emitIf(TernaryNode* ifNode) {
   }
 
 if_again:
-  ParseNode* testNode = ifNode->kid1();
-  auto conditionKind = IfEmitter::ConditionKind::Positive;
-  if (testNode->isKind(ParseNodeKind::NotExpr)) {
-    testNode = testNode->as<UnaryNode>().kid();
-    conditionKind = IfEmitter::ConditionKind::Negative;
-  }
-
   if (!markStepBreakpoint()) {
     return false;
   }
 
   // Emit code for the condition before pushing stmtInfo.
-  // NOTE: NotExpr of testNode may be unwrapped, and in that case the negation
-  //       is handled by conditionKind.
-  if (!emitTree(testNode)) {
+  if (!emitTreeForCondition(ifNode->kid1(), JSOp::JumpIfFalse,
+                            ifThenElse.condFalseJumps())) {
     return false;
   }
 
   ParseNode* elseNode = ifNode->kid3();
   if (elseNode) {
-    if (!ifThenElse.emitThenElse(conditionKind)) {
+    if (!ifThenElse.emitThenElse(IfEmitter::ConditionKind::Emitted)) {
       return false;
     }
   } else {
-    if (!ifThenElse.emitThen(conditionKind)) {
+    if (!ifThenElse.emitThen(IfEmitter::ConditionKind::Emitted)) {
       return false;
     }
   }
@@ -5831,7 +5867,7 @@ bool BytecodeEmitter::emitSpread(SelfHostedIter selfHostedIter) {
       return false;
     }
 
-    if (!loopInfo.emitLoopEnd(this, JSOp::Goto, TryNoteKind::ForOf)) {
+    if (!loopInfo.emitLoopEnd(this, TryNoteKind::ForOf)) {
       //            [stack] NEXT ITER ARR I
       return false;
     }
@@ -6206,8 +6242,8 @@ bool BytecodeEmitter::emitCStyleFor(
     if (!markStepBreakpoint()) {
       return false;
     }
-    if (!emitTree(cond)) {
-      //            [stack] VAL
+    if (!emitTreeForCondition(cond, JSOp::JumpIfFalse, cfor.condFalseJumps())) {
+      //            [stack]
       return false;
     }
   }
@@ -6358,7 +6394,8 @@ bool BytecodeEmitter::emitDo(BinaryNode* doNode) {
   if (!markStepBreakpoint()) {
     return false;
   }
-  if (!emitTree(condNode)) {
+  if (!emitTreeForCondition(condNode, JSOp::JumpIfFalse,
+                            doWhile.condFalseJumps())) {
     return false;
   }
 
@@ -6386,7 +6423,7 @@ bool BytecodeEmitter::emitWhile(BinaryNode* whileNode) {
   if (!markStepBreakpoint()) {
     return false;
   }
-  if (!emitTree(condNode)) {
+  if (!emitTreeForCondition(condNode, JSOp::JumpIfFalse, wh.condFalseJumps())) {
     return false;
   }
 
@@ -7346,7 +7383,7 @@ bool BytecodeEmitter::emitYieldStar(ParseNode* iter) {
     //              [stack] NEXT ITER RVAL RESUMEKIND
     return false;
   }
-  if (!loopInfo.emitLoopEnd(this, JSOp::Goto, TryNoteKind::Loop)) {
+  if (!loopInfo.emitLoopEnd(this, TryNoteKind::Loop)) {
     //              [stack] NEXT ITER RVAL RESUMEKIND
     return false;
   }
@@ -9377,6 +9414,79 @@ bool BytecodeEmitter::emitOptionalPrivateExpression(
   return true;
 }
 
+bool BytecodeEmitter::emitTreeForCondition(ParseNode* cond, JSOp jumpOp,
+                                           JumpList* jumps) {
+  MOZ_ASSERT(jumpOp == JSOp::JumpIfFalse || jumpOp == JSOp::JumpIfTrue);
+
+  while (true) {
+    // Emit `!x` as `x` with an inverted |jumpOp|.
+    if (cond->isKind(ParseNodeKind::NotExpr)) {
+      cond = cond->as<UnaryNode>().kid();
+      jumpOp =
+          jumpOp == JSOp::JumpIfFalse ? JSOp::JumpIfTrue : JSOp::JumpIfFalse;
+      continue;
+    }
+    // Emit `x, y` as `x` for its side effects followed by `y` as the condition.
+    // This is a common pattern in minified code.
+    if (cond->isKind(ParseNodeKind::CommaExpr)) {
+      ListNode* operands = &cond->as<ListNode>();
+      if (!emitSequenceExprUnusedOperands(operands)) {
+        return false;
+      }
+      cond = operands->last();
+      if (!updateSourceCoordNotes(cond->pn_pos.begin)) {
+        return false;
+      }
+      continue;
+    }
+    break;
+  }
+
+  if (cond->isKind(ParseNodeKind::AndExpr) ||
+      cond->isKind(ParseNodeKind::OrExpr)) {
+    AutoCheckRecursionLimit recursion(fc);
+    if (!recursion.check(fc)) {
+      return false;
+    }
+
+    // Operands before the last one need a short-circuit jump. There are two
+    // cases:
+    // * If |jumpOp| matches the operator (JumpIfFalse for &&, JumpIfTrue for
+    //   ||), they jump directly to |jumps|. For example, for `if (x && y)` a
+    //   falsy |x| jumps to the else-branch.
+    // * Otherwise, they jump to the code after this condition, skipping the
+    //   remaining operands. For example, for `if (x || y)` a truthy |x| skips
+    //   |y| and enters the then-branch.
+    JumpList afterCondition;
+    JSOp shortCircuitOp = cond->isKind(ParseNodeKind::AndExpr)
+                              ? JSOp::JumpIfFalse
+                              : JSOp::JumpIfTrue;
+    JumpList* shortCircuitJumps =
+        shortCircuitOp == jumpOp ? jumps : &afterCondition;
+    TDZCheckCache tdzCache(this);
+    ListNode* operands = &cond->as<ListNode>();
+    for (ParseNode* operand : operands->contentsTo(operands->last())) {
+      if (!emitTreeForCondition(operand, shortCircuitOp, shortCircuitJumps)) {
+        return false;
+      }
+    }
+    if (!emitTreeForCondition(operands->last(), jumpOp, jumps)) {
+      return false;
+    }
+    return emitJumpTargetAndPatch(afterCondition);
+  }
+
+  if (!emitTree(cond)) {
+    //              [stack] VAL
+    return false;
+  }
+  if (!emitJump(jumpOp, jumps)) {
+    //              [stack]
+    return false;
+  }
+  return true;
+}
+
 bool BytecodeEmitter::emitShortCircuit(ListNode* node, ValueUsage valueUsage) {
   MOZ_ASSERT(node->isKind(ParseNodeKind::OrExpr) ||
              node->isKind(ParseNodeKind::CoalesceExpr) ||
@@ -9437,7 +9547,7 @@ bool BytecodeEmitter::emitShortCircuit(ListNode* node, ValueUsage valueUsage) {
   return true;
 }
 
-bool BytecodeEmitter::emitSequenceExpr(ListNode* node, ValueUsage valueUsage) {
+bool BytecodeEmitter::emitSequenceExprUnusedOperands(ListNode* node) {
   for (ParseNode* child : node->contentsTo(node->last())) {
     if (!updateSourceCoordNotes(child->pn_pos.begin)) {
       return false;
@@ -9449,7 +9559,13 @@ bool BytecodeEmitter::emitSequenceExpr(ListNode* node, ValueUsage valueUsage) {
       return false;
     }
   }
+  return true;
+}
 
+bool BytecodeEmitter::emitSequenceExpr(ListNode* node, ValueUsage valueUsage) {
+  if (!emitSequenceExprUnusedOperands(node)) {
+    return false;
+  }
   ParseNode* child = node->last();
   if (!updateSourceCoordNotes(child->pn_pos.begin)) {
     return false;
@@ -9505,20 +9621,12 @@ bool BytecodeEmitter::emitConditionalExpression(
     return false;
   }
 
-  ParseNode* conditionNode = &conditional.condition();
-  auto conditionKind = IfEmitter::ConditionKind::Positive;
-  if (conditionNode->isKind(ParseNodeKind::NotExpr)) {
-    conditionNode = conditionNode->as<UnaryNode>().kid();
-    conditionKind = IfEmitter::ConditionKind::Negative;
-  }
-
-  // NOTE: NotExpr of conditionNode may be unwrapped, and in that case the
-  //       negation is handled by conditionKind.
-  if (!emitTree(conditionNode)) {
+  if (!emitTreeForCondition(&conditional.condition(), JSOp::JumpIfFalse,
+                            cond.condFalseJumps())) {
     return false;
   }
 
-  if (!cond.emitThenElse(conditionKind)) {
+  if (!cond.emitThenElse()) {
     return false;
   }
 

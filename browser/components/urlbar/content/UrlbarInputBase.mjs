@@ -309,6 +309,11 @@ ${
    * @type {UrlbarSapName}
    */
   #sapName;
+  /**
+   * Whether connectedCallback ran past the connectPref check and
+   * disconnectedCallback has not run since.
+   */
+  #connected = false;
   _overrideValue = "";
   _actionOverrideKeyCount = 0;
   _lastValidURLStr = "";
@@ -526,7 +531,7 @@ ${
     // reflect value of keyword.enabled or set the searchbar placeholder.
     this._setPlaceholder(null);
 
-    if (this.sapName != "newtab_searchbar") {
+    if (typeof ChromeUtils != "undefined") {
       if (this.controller.maybeInitEngineStore()) {
         // Engine store is initialized now and placeholder with
         // engine name will be set in connectedCallback.
@@ -539,10 +544,10 @@ ${
         );
       }
     } else {
-      // In newtab, we don't wait before initializing the search service.
-      // We also don't use #deferUpdatePlaceholder in newtab. This causes
-      // flicker but it should be less often because of newtab preloading
-      // and it allows us to never show the magnifying glass placeholder.
+      // In content, we don't wait before initializing the search service and
+      // don't use #deferUpdatePlaceholder. This could cause flicker, but it
+      // should be rare because of newtab preloading and it allows us to never
+      // show the magnifying glass placeholder.
       this.controller.engineStore.init().then(
         () => {
           this.searchModeSwitcher.updateSearchIcon();
@@ -583,7 +588,28 @@ ${
    */
   sapDisconnectedCallback() {}
 
+  /**
+   * The pref controlling whether this element is enabled or null if
+   * it is always enabled.
+   *
+   * @type {?string}
+   */
+  get connectPref() {
+    if (this.getAttribute("sap-name") == "private_newtab_searchbar") {
+      return "aboutprivatebrowsing.featureGate";
+    }
+    return null;
+  }
+
+  #shouldConnect() {
+    return !this.connectPref || UrlbarPrefs.get(this.connectPref);
+  }
+
   connectedCallback() {
+    if (!this.#shouldConnect()) {
+      return;
+    }
+    this.#connected = true;
     if (!this.controller) {
       this.#init();
     }
@@ -663,6 +689,10 @@ ${
   }
 
   disconnectedCallback() {
+    if (!this.#connected) {
+      return;
+    }
+    this.#connected = false;
     this.sapDisconnectedCallback();
 
     this.searchModeSwitcher.disconnect();
@@ -921,6 +951,16 @@ ${
    */
   onPrefChanged(pref) {
     switch (pref) {
+      case this.connectPref: {
+        if (this.isConnected && this.#shouldConnect() != this.#connected) {
+          if (this.#connected) {
+            this.disconnectedCallback();
+          } else {
+            this.connectedCallback();
+          }
+        }
+        break;
+      }
       case "keyword.enabled":
         this.updatePlaceholder();
         break;

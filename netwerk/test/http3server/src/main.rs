@@ -21,6 +21,7 @@ use neqo_transport::{
     RandomConnectionIdGenerator, StreamDataLimit, StreamType,
 };
 use std::env;
+use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::AsyncWriteExt;
@@ -96,6 +97,9 @@ struct Http3TestServer {
     // simulating a stuck ZERORTT session that never transitions to CONNECTED.
     stuck_0rtt_mode: bool,
     stuck_0rtt_activated: bool,
+    // When true, server will stop processing datagrams from `blackhole_addr`.
+    is_blackhole_mode: bool,
+    blackhole_addr: Option<SocketAddr>,
 }
 
 impl ::std::fmt::Display for Http3TestServer {
@@ -122,6 +126,8 @@ impl Http3TestServer {
             datagram_floods: Vec::new(),
             stuck_0rtt_mode: false,
             stuck_0rtt_activated: false,
+            is_blackhole_mode: false,
+            blackhole_addr: None,
         }
     }
 
@@ -295,6 +301,14 @@ impl HttpServer for Http3TestServer {
             return OutputBatch::Callback(Duration::from_millis(100));
         }
 
+        let mut dgrams_peek = dgrams.into_iter().peekable();
+
+        if self.is_blackhole_mode && self.blackhole_addr.is_none() {
+            self.blackhole_addr = dgrams_peek.peek().map(|d| d.source());
+        }
+
+        let dgrams = dgrams_peek.filter(|dgram| Some(dgram.source()) != self.blackhole_addr);
+
         let output = self.server.process_multiple(dgrams, now, max_datagrams);
 
         // If we just processed datagrams with stuck mode enabled, mark it as activated
@@ -422,6 +436,27 @@ impl HttpServer for Http3TestServer {
                                         Header::new(
                                             "content-length",
                                             response_body.len().to_string(),
+                                        ),
+                                    ])
+                                    .unwrap();
+                                self.new_response(stream, response_body, now);
+                            } else if path == b"/SetBlackhole" {
+                                info!("Enabling Blackhole mode for the current connection.");
+                                self.is_blackhole_mode = true;
+                                self.blackhole_addr = None;
+                                let response_body = b"Blackhole mode enabled".to_vec();
+                                stream
+                                    .send_headers(&[
+                                        Header::new(":status", "200"),
+                                        Header::new("cache-control", "no-cache"),
+                                        Header::new("content-type", "text/plain"),
+                                        Header::new(
+                                            "content-length",
+                                            response_body.len().to_string(),
+                                        ),
+                                        Header::new(
+                                            "x-http3-conn-hash",
+                                            connection_hash.to_string(),
                                         ),
                                     ])
                                     .unwrap();
@@ -1303,6 +1338,11 @@ struct Http3ConnectProxyServer {
     // a connection.
     tcp_streams: HashMap<Http3OrWebTransportStream, TcpStream>,
     udp_sockets: HashMap<StreamId, UdpSocket>,
+    // CONNECT-UDP sessions waiting for their delayed accept.
+    pending_udp: Vec<PendingUdp>,
+    // When set, a CONNECT-UDP to this host is accepted only after a delay, so
+    // tests can see a response that arrives after the client gave up on it.
+    slow_connect_udp_host: Option<String>,
     // When set, CONNECT requests without a Proxy-Authorization header get a 407.
     require_auth: bool,
 }
@@ -1319,6 +1359,8 @@ impl Http3ConnectProxyServer {
             server,
             tcp_streams: HashMap::new(),
             udp_sockets: HashMap::new(),
+            pending_udp: Vec::new(),
+            slow_connect_udp_host: env::var("MOZ_HTTP3_PROXY_SLOW_CONNECT_UDP").ok(),
             require_auth: env::var("MOZ_HTTP3_PROXY_REQUIRE_AUTH").is_ok(),
         }
     }
@@ -1460,8 +1502,6 @@ impl HttpServer for Http3ConnectProxyServer {
                     session,
                     headers,
                 }) => {
-                    session.response(&SessionAcceptAction::Accept, now).unwrap();
-
                     let host_hdr = headers.iter().find(|&h| h.name() == ":path").unwrap();
                     let path_str = host_hdr.value_utf8().unwrap();
                     let path_parts: Vec<&str> = path_str.split('/').collect();
@@ -1472,6 +1512,35 @@ impl HttpServer for Http3ConnectProxyServer {
                     }
 
                     let target_host = path_parts[4];
+
+                    // A target this proxy refuses, so tests can see a rejected
+                    // CONNECT-UDP.
+                    if target_host == "refused.example.com" {
+                        session
+                            .response(
+                                &SessionAcceptAction::Reject(
+                                    [Header::new(":status", "403")].to_vec(),
+                                ),
+                                now,
+                            )
+                            .unwrap();
+                        continue;
+                    }
+
+                    if self.slow_connect_udp_host.as_deref() == Some(target_host) {
+                        let target_port = path_parts[5]
+                            .trim_end_matches('/')
+                            .parse::<u16>()
+                            .unwrap();
+                        self.pending_udp.push(PendingUdp {
+                            timer: Box::pin(tokio::time::sleep(Duration::from_millis(1500))),
+                            session,
+                            target_port,
+                        });
+                        continue;
+                    }
+
+                    session.response(&SessionAcceptAction::Accept, now).unwrap();
                     let target_port = match path_parts[5].trim_end_matches('/').parse::<u16>() {
                         Ok(port) => port,
                         Err(_) => {
@@ -1527,6 +1596,8 @@ impl HttpServer for Http3ConnectProxyServer {
                         session, reason
                     );
                     self.udp_sockets.remove(&session.stream_id());
+                    self.pending_udp
+                        .retain(|p| p.session.stream_id() != session.stream_id());
                 }
                 Http3ServerEvent::StateChange { .. } | Http3ServerEvent::PriorityUpdate { .. } => {}
                 Http3ServerEvent::StreamReset { stream, error } => {
@@ -1622,6 +1693,42 @@ impl HttpServer for Http3ConnectProxyServer {
             }
         }
 
+        let mut i = 0;
+        while i < self.pending_udp.len() {
+            if self.pending_udp[i].timer.as_mut().poll(cx).is_ready() {
+                let pending = self.pending_udp.remove(i);
+                // The client may have closed the session while it waited.
+                if pending
+                    .session
+                    .response(&SessionAcceptAction::Accept, Instant::now())
+                    .is_err()
+                {
+                    continue;
+                }
+                let socket = {
+                    let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)
+                        .unwrap();
+                    s.bind(&"0.0.0.0:0".parse::<SocketAddr>().unwrap().into())
+                        .unwrap();
+                    let s: std::net::UdpSocket = s.into();
+                    s.connect(("127.0.0.1", pending.target_port)).unwrap();
+                    s.set_nonblocking(true).unwrap();
+                    s.into()
+                };
+                self.udp_sockets.insert(
+                    pending.session.stream_id(),
+                    UdpSocket {
+                        session: pending.session,
+                        send_buffer: VecDeque::new(),
+                        socket: tokio::net::UdpSocket::from_std(socket).unwrap(),
+                    },
+                );
+                progressed = true;
+            } else {
+                i += 1;
+            }
+        }
+
         for (stream_id, socket) in &mut self.udp_sockets {
             loop {
                 let mut buf = vec![0u8; u16::MAX as usize];
@@ -1697,6 +1804,12 @@ struct TcpStream {
     send_fin: bool,
     received_fin: bool,
     session: Http3OrWebTransportStream,
+}
+
+struct PendingUdp {
+    timer: Pin<Box<tokio::time::Sleep>>,
+    session: ConnectUdpRequest,
+    target_port: u16,
 }
 
 struct UdpSocket {
@@ -1884,10 +1997,10 @@ async fn main() -> Result<(), io::Error> {
 
     spawn_server(
         {
-            let server_config = if env::var("MOZ_HTTP3_MOCHITEST").is_ok() {
-                ("mochitest-cert", 8888)
-            } else {
-                (" HTTP2 Test Cert", -1)
+            // MOZ_HTTP3_MOCHITEST is the port of the mochitest HTTP server to proxy to.
+            let server_config = match env::var("MOZ_HTTP3_MOCHITEST") {
+                Ok(port) => ("mochitest-cert", port.parse::<i32>().unwrap()),
+                _ => (" HTTP2 Test Cert", -1),
             };
             let server = Http3ReverseProxyServer::new(
                 Http3Server::new(

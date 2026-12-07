@@ -59,6 +59,7 @@ AppleVTDecoder::AppleVTDecoder(const VideoInfo& aConfig,
       mTaskQueue(TaskQueue::Create(
           GetMediaThreadPool(MediaThreadType::PLATFORM_DECODER),
           "AppleVTDecoder")),
+      mTaskQueueCapability(mTaskQueue),
       mMaxRefFrames(GetMaxRefFrames(
           aOptions.contains(CreateDecoderParams::Option::LowLatency))),
       mImageContainer(aImageContainer),
@@ -75,6 +76,9 @@ AppleVTDecoder::AppleVTDecoder(const VideoInfo& aConfig,
       ,
       mTrackingId(aTrackingId),
       mIsFlushing(false),
+      mRaslSkipper(mStreamType == StreamType::HEVC
+                       ? std::make_unique<H265RaslSkipper>()
+                       : nullptr),
       mCallbackThreadId(),
       mMonitor("AppleVTDecoder"),
       mPromise(&mMonitor),  // To ensure our PromiseHolder is only ever accessed
@@ -199,6 +203,19 @@ void AppleVTDecoder::ProcessDecode(MediaRawData* aSample) {
     return;
   }
 
+  if (mRaslSkipper && mRaslSkipper->ShouldSkip(aSample)) {
+    LOG("skipping undecodable RASL frame");
+    MonitorAutoLock mon(mMonitor);
+    MaybeResolveBufferedFrames();
+    return;
+  }
+  if (mRaslSkipper && !mRaslSkipper->PrependKeptParameterSets(aSample)) {
+    MonitorAutoLock mon(mMonitor);
+    mPromise.RejectIfExists(MediaResult(NS_ERROR_OUT_OF_MEMORY, __func__),
+                            __func__);
+    return;
+  }
+
   mTrackingId.apply([&](const auto& aId) {
     MediaInfoFlag flag = MediaInfoFlag::None;
     flag |= (aSample->mKeyframe ? MediaInfoFlag::KeyFrame
@@ -267,6 +284,7 @@ void AppleVTDecoder::ProcessDecode(MediaRawData* aSample) {
 
   VTDecodeFrameFlags decodeFlags =
       kVTDecodeFrame_EnableAsynchronousDecompression;
+  AppleFrameRef* frameRef = CreateAppleFrameRef(aSample);
   // During the post-seek skip window, frames whose presentation interval ends
   // before the seek target are decoded only to satisfy reference dependencies
   // and are then dropped (see the matching threshold check in OutputFrame). Ask
@@ -278,12 +296,13 @@ void AppleVTDecoder::ProcessDecode(MediaRawData* aSample) {
     if (mSeekTargetThreshold.isSome() &&
         (aSample->mTime + aSample->mDuration) < mSeekTargetThreshold.ref()) {
       decodeFlags |= kVTDecodeFrame_DoNotOutputFrame;
+      frameRef->is_reference_only = true;
       LOG("seek skip: decoding pts {} for reference only (no output)",
           aSample->mTime.ToMicroseconds());
     }
   }
-  rv = VTDecompressionSessionDecodeFrame(
-      mSession, sample, decodeFlags, CreateAppleFrameRef(aSample), &infoFlags);
+  rv = VTDecompressionSessionDecodeFrame(mSession, sample, decodeFlags,
+                                         frameRef, &infoFlags);
   if (infoFlags & kVTDecodeInfo_FrameDropped) {
     MonitorAutoLock mon(mMonitor);
     // Smile and nod
@@ -333,6 +352,9 @@ RefPtr<MediaDataDecoder::FlushPromise> AppleVTDecoder::ProcessFlush() {
     mReorderQueue.Pop();
   }
   mPerformanceRecorder.Record(std::numeric_limits<int64_t>::max());
+  if (mRaslSkipper) {
+    mRaslSkipper->Reset();
+  }
   mIsFlushing = false;
   return FlushPromise::CreateAndResolve(true, __func__);
 }
@@ -488,6 +510,13 @@ void AppleVTDecoder::OutputFrame(CVPixelBufferRef aImage,
     // Image was dropped by decoder or none return yet.
     // We need more input to continue.
     MonitorAutoLock mon(mMonitor);
+    if (aFrameRef.is_reference_only) {
+      // Still report an output for the input, as for a frame dropped below.
+      RefPtr<MediaData> data =
+          new NullData(aFrameRef.byte_offset, aFrameRef.composition_timestamp,
+                       aFrameRef.duration);
+      mReorderQueue.Push(std::move(data));
+    }
     MaybeResolveBufferedFrames();
     return;
   }

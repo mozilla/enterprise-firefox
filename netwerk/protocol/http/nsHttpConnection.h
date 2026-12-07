@@ -36,6 +36,7 @@ namespace net {
 
 class nsHttpHandler;
 class ASpdySession;
+class TunnelSetupTransaction;
 
 // 1dcc863e-db90-4652-a1fe-13fea0b54e46
 #define NS_HTTPCONNECTION_IID \
@@ -214,6 +215,15 @@ class nsHttpConnection final : public HttpConnectionBase,
   nsresult CreateTunnelStream(nsAHttpTransaction* httpTransaction,
                               HttpConnectionBase** aHttpConnection,
                               bool aIsExtendedCONNECT = false) override;
+  nsresult CreateInnerConnection(
+      TunnelSetupTransaction* aDriver,
+      HttpConnectionBase** aInnerConnection) override;
+
+  // Drop the transaction that drove this connection's setup without closing
+  // it, so a real transaction can be Activate()d in its place. For the
+  // synchronous inner-connection handover, where the driver is still on the
+  // stack; see InnerConnectionAttempt::Succeeded.
+  void DetachSetupTransaction(nsAHttpTransaction* aDriver);
 
   // Replace the transaction this H1 connection is currently driving.
   // Analog of Http2Session::SwapTransaction / Http3Session::SwapTransaction:
@@ -297,7 +307,7 @@ class nsHttpConnection final : public HttpConnectionBase,
   RefPtr<nsHttpHandler> mHttpHandler;  // keep gHttpHandler alive
 
   PRIntervalTime mLastReadTime{0};
-  PRIntervalTime mLastWriteTime{0};
+  TimeStamp mLastWriteTime;
   // max download time before dropping keep-alive status
   PRIntervalTime mMaxHangTime{0};
   PRIntervalTime mIdleTimeout;  // value of keep-alive: timeout=

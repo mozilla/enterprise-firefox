@@ -72,6 +72,10 @@
                 data-l10n-id="text-action-spell-undo-add-to-dictionary"
                  />
       <menuseparator id="spell-suggestions-separator"/>
+#ifdef XP_MACOSX
+      <menuitem id="context-look-up"/>
+      <menuseparator id="context-sep-look-up"/>
+#endif
       <menuitem id="context-openlinkincurrent"
                 class="context-menu-open-link"
                 data-l10n-id="main-context-menu-open-link-2"
@@ -388,6 +392,8 @@
       <menuitem id="context-searchselect-private"/>
       <menuitem id="context-translate-selection"
                 data-l10n-id="main-context-menu-translate-selection"/>
+      <menuitem id="context-translate-page"
+                data-l10n-id="main-context-menu-translate-page"/>
       <menuitem id="context-turn-on-highlight-menu"
                 data-l10n-id="main-context-menu-turn-on-actions-menu"
                 hidden="true"/>

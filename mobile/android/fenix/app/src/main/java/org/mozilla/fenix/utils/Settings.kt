@@ -1155,13 +1155,6 @@ class Settings(
         }
     }
 
-    /** Indicates if the user has enabled the inactive tabs feature. */
-    var inactiveTabsAreEnabled by
-        booleanPreference(
-            appContext.getPreferenceKey(R.string.pref_key_inactive_tabs),
-            default = true,
-        )
-
     /** Indicates if the user has completed successfully first translation. */
     var showFirstTimeTranslation: Boolean by
         booleanPreference(
@@ -2791,13 +2784,6 @@ class Settings(
             default = true,
         )
 
-    /** Indicates if the Homepage Wrexham Widget is enabled. */
-    var enableHomepageWrexhamWidget by
-        booleanPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_enable_homepage_wrexham_widget),
-            default = { FxNimbus.features.homepageWrexhamWidget.value().enabled },
-        )
-
     /** Indicates if the Homepage Wrexham Widget should be visible on the homepage. */
     var showHomepageWrexhamWidget by
         booleanPreference(
@@ -3414,13 +3400,6 @@ class Settings(
         booleanPreference(
             key = appContext.getPreferenceKey(R.string.pref_key_tab_manager_opening_animation),
             default = { DefaultTabManagementFeatureHelper.openingAnimationEnabled },
-        )
-
-    /** Whether the Tab Groups feature is enabled. */
-    var tabGroupsEnabled by
-        booleanPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_tab_groups),
-            default = true,
         )
 
     /** Whether drag and drop is enabled for the Tab Groups feature. */

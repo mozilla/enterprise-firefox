@@ -32,6 +32,8 @@ import androidx.annotation.IdRes
 import androidx.annotation.VisibleForTesting
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.core.os.BundleCompat
@@ -404,6 +406,7 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
             // auth flow intent should be before HomeDeepLinkIntentProcessor because
             // the HomeDeepLinkIntentProcessor consumes/intercepts any built-in deeplink
             FxaAuthFlowIntentProcessor(
+                context = this,
                 accountManager = components.backgroundServices.accountManager,
                 syncConfig = components.backgroundServices.syncConfig,
                 coroutineScope = lifecycleScope,
@@ -587,9 +590,11 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
                         visibility = View.VISIBLE
 
                         setContent {
+                            val tabSettings by components.tabDataCoordinator.tabSettings.collectAsState()
+
                             FenixOverlay(
                                 browserStore = components.core.store,
-                                inactiveTabsEnabled = components.settings.inactiveTabsAreEnabled,
+                                inactiveTabsEnabled = tabSettings?.inactiveTabsEnabled ?: true,
                                 loginsStorage = components.core.passwordsStorage,
                                 tabGroupRepository = components.core.tabGroupRepository,
                                 listenStore = components.listenToPage.store,
@@ -1848,11 +1853,11 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
 
         researchSurfaceDialogFragment.onAccept = {
             processIntent(messaging.getIntentForMessage(nextMessage))
-            components.appStore.dispatch(AppAction.MessagingAction.MessageClicked(nextMessage))
+            components.appStore.dispatch(AppAction.MessagingAction.MessageClicked(nextMessage.id))
         }
 
         researchSurfaceDialogFragment.onDismiss = {
-            components.appStore.dispatch(AppAction.MessagingAction.MessageDismissed(nextMessage))
+            components.appStore.dispatch(AppAction.MessagingAction.MessageDismissed(nextMessage.id))
         }
 
         lifecycleScope.launch(Main) {

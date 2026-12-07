@@ -7,15 +7,19 @@ with Files("**"):
     SCHEDULES.inclusive += ["android-hw-gfx"]
 with Files("wr/**"):
     BUG_COMPONENT = ("Core", "Graphics: WebRender")
-with Files("cairo/**"):
-    BUG_COMPONENT = ("Core", "Graphics: Cairo")
 with Files("skia/**"):
     BUG_COMPONENT = ("Core", "Graphics: Skia")
 with Files("angle/**"):
     BUG_COMPONENT = ("Core", "Graphics: ANGLE")
+with Files(
+    "wr/ci-scripts/**",
+    "wr/examples/**",
+    "wr/wrench/**",
+    "wr/wrshell/**",
+):
+    SCHEDULES.exclusive = []
 
 DIRS += [
-    "cairo",
     "2d",
     "ycbcr",
     "angle",
@@ -35,9 +39,6 @@ DIRS += [
     "skia",
 ]
 
-if CONFIG["MOZ_TREE_PIXMAN"]:
-    DIRS += ["pixman"]
-
 if CONFIG["MOZ_FONTATIONS"]:
     DIRS += [
         "fontations_glue",
@@ -51,9 +52,6 @@ if CONFIG["FUZZING_INTERFACES"]:
 TEST_DIRS += ["tests"]
 
 SPHINX_TREES["/gfx"] = "docs"
-
-with Files("docs/**"):
-    SCHEDULES.exclusive = ["docs"]
 
 LICENSED_UNDER += ["chromium"]
 LICENSED_UNDER["chromium"].paths = [

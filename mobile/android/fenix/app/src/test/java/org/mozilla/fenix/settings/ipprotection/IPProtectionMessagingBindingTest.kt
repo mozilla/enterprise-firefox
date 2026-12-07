@@ -6,7 +6,6 @@
 
 package org.mozilla.fenix.settings.ipprotection
 
-import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,7 +39,6 @@ import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.Evaluate
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.UpdateMessageToShow
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
-import org.mozilla.fenix.nimbus.TestNimbusMessagingController
 
 @RunWith(AndroidJUnit4::class)
 class IPProtectionMessagingBindingTest {
@@ -386,12 +384,9 @@ class IPProtectionMessagingBindingTest {
     private fun createBinding(
         appStore: AppStore,
         ipProtectionStore: IPProtectionStore = IPProtectionStore(),
-        expectedMessages: List<Message> = emptyList(),
-        expectedIntent: Intent = Intent(),
     ): IPProtectionMessagingBinding =
         IPProtectionMessagingBinding(
             appStore = appStore,
-            nimbusController = TestNimbusMessagingController(expectedMessages, expectedIntent),
             iPProtectionStore = ipProtectionStore,
             mainDispatcher = testDispatcher,
         )

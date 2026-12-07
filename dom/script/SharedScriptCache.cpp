@@ -278,6 +278,9 @@ NS_IMPL_ISUPPORTS(SharedScriptCache, nsIMemoryReporter, nsIObserver)
 
 MOZ_DEFINE_MALLOC_SIZE_OF(SharedScriptCacheMallocSizeOf)
 
+StaticMutex SharedScriptCache::sEncodeMutex;
+Atomic<bool, Relaxed> SharedScriptCache::sShuttingDown(false);
+
 SharedScriptCache::SharedScriptCache() = default;
 
 void SharedScriptCache::Init() { RegisterWeakMemoryReporter(this); }
@@ -404,7 +407,14 @@ void SharedScriptCache::InvalidateInProcess() {
 
 /* static */
 void SharedScriptCache::PrepareForLastCC() {
+  MOZ_ASSERT(NS_IsMainThread());
+
+  // Encoders must release all JS state before SpiderMonkey shuts down.
+  sShuttingDown = true;
   if (sSingleton) {
+    sSingleton->ClearDiskCacheTimer();
+    StaticMutexAutoLock lock(sEncodeMutex);
+    sSingleton->mEncodeItems.clear();
     sSingleton->mComplete.Clear();
     sSingleton->mPending.Clear();
     sSingleton->mLoading.Clear();
@@ -467,6 +477,10 @@ bool SharedScriptCache::MaybeScheduleUpdateDiskCache() {
 }
 
 void SharedScriptCache::SetDiskCacheTimer() {
+  if (sShuttingDown) {
+    return;
+  }
+
   if (mDiskCacheTimer) {
     mRetryDiskCacheTimer = true;
     return;
@@ -522,7 +536,7 @@ class ScriptEncodeAndCompressionTask : public mozilla::Task {
 #endif
 
   TaskResult Run() override {
-    SharedScriptCache::Get()->EncodeAndCompress();
+    SharedScriptCache::EncodeAndCompress();
     return TaskResult::Complete;
   }
 };
@@ -540,7 +554,7 @@ class ScriptSaveTask : public mozilla::Task {
 #endif
 
   TaskResult Run() override {
-    SharedScriptCache::Get()->SaveToDiskCache();
+    SharedScriptCache::SaveToDiskCache();
     return TaskResult::Complete;
   }
 };
@@ -551,9 +565,9 @@ void SharedScriptCache::UpdateDiskCache() {
     return;
   }
 
-  mozilla::MutexAutoLock lock(mEncodeMutex);
+  StaticMutexAutoLock lock(sEncodeMutex);
 
-  if (!mEncodeItems.empty()) {
+  if (sShuttingDown || !mEncodeItems.empty()) {
     return;
   }
 
@@ -587,15 +601,19 @@ void SharedScriptCache::UpdateDiskCache() {
   TaskController::Get()->AddTask(saveTask.forget());
 }
 
+/* static */
 void SharedScriptCache::EncodeAndCompress() {
+  StaticMutexAutoLock lock(sEncodeMutex);
+  if (sShuttingDown) {
+    return;
+  }
+
   JS::FrontendContext* fc = JS::NewFrontendContext();
   if (!fc) {
     return;
   }
 
-  mozilla::MutexAutoLock lock(mEncodeMutex);
-
-  for (auto& item : mEncodeItems) {
+  for (auto& item : sSingleton->mEncodeItems) {
     if (!ScriptLoader::EncodeAndCompress(fc, item.mLoadedScript, item.mStencil,
                                          item.mSRI, item.mCompressed)) {
       item.mCompressed.clear();
@@ -605,12 +623,16 @@ void SharedScriptCache::EncodeAndCompress() {
   JS::DestroyFrontendContext(fc);
 }
 
+/* static */
 void SharedScriptCache::SaveToDiskCache() {
   MOZ_ASSERT(NS_IsMainThread());
 
-  mozilla::MutexAutoLock lock(mEncodeMutex);
+  StaticMutexAutoLock lock(sEncodeMutex);
+  if (sShuttingDown) {
+    return;
+  }
 
-  for (const auto& item : mEncodeItems) {
+  for (const auto& item : sSingleton->mEncodeItems) {
     if (item.mCompressed.empty()) {
       item.mLoadedScript->DropDiskCacheReference();
       item.mLoadedScript->DropSRIOrSRIAndSerializedStencil();
@@ -637,7 +659,7 @@ void SharedScriptCache::SaveToDiskCache() {
     TRACE_FOR_TEST(item.mLoadedScript, "diskcache:saved");
   }
 
-  mEncodeItems.clear();
+  sSingleton->mEncodeItems.clear();
 }
 
 void SharedScriptCache::OnEntryInserted() { mEntryInserted++; }

@@ -66,6 +66,7 @@
 #include "nsObjCExceptions.h"
 #include "nsPIDOMWindow.h"
 #include "nsPresContext.h"
+#include "nsServedMenuBarX.h"
 #include "nsStyleConsts.h"
 #include "nsThreadUtils.h"
 #include "nsToolkit.h"
@@ -94,6 +95,7 @@
 #include "mozilla/StaticPrefs_widget.h"
 #include "mozilla/WritingModes.h"
 #include "mozilla/dom/Document.h"
+#include "mozilla/dom/Element.h"
 #include "mozilla/layers/CompositorBridgeChild.h"
 #include "mozilla/widget/Screen.h"
 
@@ -659,9 +661,38 @@ nsresult nsCocoaWindow::SynthesizeNativeTouchpadPan(
       nsIWidget::NativeModifiers::NO_MODIFIERS, 0, aCallback);
 }
 
+bool nsCocoaWindow::IsServedByHiddenWindowMenuBar() {
+  return !mMenuBar && (mServedMenuBar || nsMenuUtilsX::UsesSingleMenuBar());
+}
+
+void nsCocoaWindow::ServeMenuBar(dom::Element* aMenuBarElement) {
+  if (mServedMenuBar) {
+    mServedMenuBar->Disconnect();
+  }
+  mServedMenuBar = MakeRefPtr<nsServedMenuBarX>(aMenuBarElement);
+  mServedMenuBar->Connect();
+  if (mWindow.isMainWindow) {
+    if (RefPtr<nsMenuBarX> menuBar = nsMenuUtilsX::GetHiddenWindowMenuBar()) {
+      menuBar->ShowMenuBarOf(aMenuBarElement);
+    }
+  }
+}
+
+dom::Element* nsCocoaWindow::GetServedMenuBarElement() {
+  return mServedMenuBar ? mServedMenuBar->MenuBarElement() : nullptr;
+}
+
+// The menubar that serves this window: its own, or the hidden window's.
+already_AddRefed<nsMenuBarX> nsCocoaWindow::GetServingMenuBar() {
+  if (!IsServedByHiddenWindowMenuBar()) {
+    return do_AddRef(mMenuBar);
+  }
+  return nsMenuUtilsX::GetHiddenWindowMenuBar();
+}
+
 bool nsCocoaWindow::SendEventToNativeMenuSystem(NSEvent* aEvent) {
   bool handled = false;
-  if (RefPtr<nsMenuBarX> mb = GetMenuBar()) {
+  if (RefPtr<nsMenuBarX> mb = GetServingMenuBar()) {
     // Check if main menu wants to handle the event.
     handled = mb->PerformKeyEquivalent(aEvent);
   }
@@ -768,9 +799,8 @@ static nsMenuItemX* FindMenuItemByElementId(nsMenuX* aMenu,
 
 nsMenuItemX* nsCocoaWindow::FindMenuBarItemByElementId(
     const nsAString& aElementId) {
-  // Not [NSApp mainMenu]: that may belong to a different window, for example
-  // the hidden window's menu bar.
-  RefPtr<nsMenuBarX> menuBar = GetMenuBar();
+  // Not [NSApp mainMenu]: that may be the menu bar of a different window.
+  RefPtr<nsMenuBarX> menuBar = GetServingMenuBar();
   if (!menuBar) {
     return nullptr;
   }
@@ -852,7 +882,7 @@ nsresult nsCocoaWindow::GetNativeMenuItemTitle(const nsAString& aElementId,
 // Used for testing native menu system structure and event handling.
 nsresult nsCocoaWindow::ForceUpdateNativeMenuAt(const nsAString& indexString) {
   NS_OBJC_BEGIN_TRY_BLOCK_RETURN;
-  if (RefPtr<nsMenuBarX> mb = GetMenuBar()) {
+  if (RefPtr<nsMenuBarX> mb = GetServingMenuBar()) {
     if (indexString.IsEmpty())
       mb->ForceNativeMenuReload();
     else
@@ -5352,6 +5382,10 @@ nsCocoaWindow::~nsCocoaWindow() {
     DestroyNativeWindow();
   }
 
+  if (mServedMenuBar) {
+    mServedMenuBar->Disconnect();
+  }
+
   // Our NativeLayerRoot must be empty before it is destructed.
   if (mNativeLayerRoot) {
     mNativeLayerRoot->SetLayers({});
@@ -5637,24 +5671,6 @@ nsresult nsCocoaWindow::CreateNativeWindow(const NSRect& aRect,
         mWindow.collectionBehavior | NSWindowCollectionBehaviorCanJoinAllSpaces;
   }
 
-  // Let the Picture-in-Picture player float above other applications'
-  // native-fullscreen Spaces (bug 1688932). Two things are load-bearing: the
-  // window must carry NSWindowStyleMaskNonactivatingPanel, which BaseWindow
-  // keeps by overriding +_validateStyleMask:, and it must not carry
-  // FullScreenPrimary (handled below). The window level is irrelevant; the
-  // NSFloatingWindowLevel set above is sufficient.
-  if (mPiPType == PiPType::MediaPiP) {
-    mWindow.styleMask |= NSWindowStyleMaskNonactivatingPanel;
-    // A window is assigned to a Space when it is first ordered in, and only a
-    // FullScreenAuxiliary window may be placed on another application's
-    // fullscreen Space. The titled-window block below sets this too, but the
-    // player is recreated without a titlebar for emulated fullscreen
-    // (HideWindowChrome) and would otherwise land on a regular Space.
-    mWindow.collectionBehavior |=
-        NSWindowCollectionBehaviorFullScreenAuxiliary |
-        NSWindowCollectionBehaviorFullScreenDisallowsTiling;
-  }
-
   // Set an explicit fullscreen collection behavior before any display so
   // that AppKit never needs to consult `_implicitlyAllowsFullScreenPrimary`
   // while rendering. That internal heuristic has been observed to flip its
@@ -5675,17 +5691,17 @@ nsresult nsCocoaWindow::CreateNativeWindow(const NSRect& aRect,
   if ((mWindowType == WindowType::TopLevel ||
        mWindowType == WindowType::Dialog) &&
       (features & NSWindowStyleMaskTitled)) {
-    // A non-activating player must stay Auxiliary: FullScreenPrimary would
-    // stop it from being shown on another application's fullscreen Space.
-    const bool pipOverFullScreen = mPiPType == PiPType::MediaPiP;
     NSWindowCollectionBehavior fsBehavior =
-        ((features & NSWindowStyleMaskResizable) && !pipOverFullScreen)
+        (features & NSWindowStyleMaskResizable)
             ? (NSWindowCollectionBehaviorFullScreenPrimary |
                NSWindowCollectionBehaviorFullScreenAllowsTiling)
             : (NSWindowCollectionBehaviorFullScreenAuxiliary |
                NSWindowCollectionBehaviorFullScreenDisallowsTiling);
     mWindow.collectionBehavior |= fsBehavior;
   }
+
+  // Only reached for a floating window.
+  ApplyFloatsOverFullscreenApplications();
 
   mWindow.contentMinSize = NSMakeSize(60, 60);
 
@@ -5714,6 +5730,16 @@ void nsCocoaWindow::Destroy() {
   mOnDestroyCalled = true;
 
   nsCOMPtr<nsIWidget> kungFuDeathGrip(this);
+
+  if (mServedMenuBar) {
+    // The hidden window's menubar must not keep showing, and holding on to,
+    // this window's menubar.
+    if (RefPtr<nsMenuBarX> menuBar = nsMenuUtilsX::GetHiddenWindowMenuBar()) {
+      menuBar->StopShowingMenuBarOf(mServedMenuBar->MenuBarElement());
+    }
+    mServedMenuBar->Disconnect();
+    mServedMenuBar = nullptr;
+  }
 
   // Deal with the possibility that we're being destroyed while running modal.
   if (mModal) {
@@ -6591,10 +6617,10 @@ void nsCocoaWindow::HideWindowChrome(bool aShouldHide) {
     // Show() orders an always-on-top window front without making it key. If
     // the window we replaced was key, hand key status on so keyboard input
     // keeps reaching it -- e.g. Escape to leave the fullscreen we are
-    // entering. Only the player needs this: Show() makes an ordinary window
-    // key by itself, so restricting it here keeps every other window on the
-    // path it took before.
-    if (wasKey && !mWindow.isKeyWindow && mPiPType == PiPType::MediaPiP) {
+    // entering. Only floating windows such as the player need this: Show()
+    // makes an ordinary window key by itself, so restricting it here keeps
+    // every other window on the path it took before.
+    if (wasKey && !mWindow.isKeyWindow && FloatsOverFullscreenApplications()) {
       [mWindow makeKeyAndOrderFront:nil];
     }
   }
@@ -6752,12 +6778,13 @@ void nsCocoaWindow::CocoaWindowDidEnterFullscreen(bool aFullscreen) {
   DispatchOcclusionEvent();
 
   bool restoreKeyToPlayer = false;
-  // The player only borrows FullScreenPrimary while it is in its own
+  // A window that floats over other applications' fullscreen Spaces, such as
+  // the player, only borrows FullScreenPrimary while it is in its own
   // fullscreen (see DoMakeFullScreen). Now that it is windowed again, give
   // Auxiliary back, so it is composited onto another application's fullscreen
   // Space rather than being hidden behind it. This is also the path taken when
   // AppKit refused the transition, so the borrow cannot outlive a failure.
-  if (!aFullscreen && mPiPType == PiPType::MediaPiP &&
+  if (!aFullscreen && FloatsOverFullscreenApplications() &&
       GetSupportsNativeFullscreen()) {
     SetSupportsNativeFullscreen(false);
     restoreKeyToPlayer = true;
@@ -6881,8 +6908,8 @@ nsresult nsCocoaWindow::DoMakeFullScreen(bool aFullScreen,
   // keeps taking the native path and getting a Space of its own.
   // CocoaWindowDidEnterFullscreen() gives Auxiliary back when it returns to
   // windowed, including when AppKit refuses the transition.
-  if (aFullScreen && aUseSystemTransition && mPiPType == PiPType::MediaPiP &&
-      !GetSupportsNativeFullscreen()) {
+  if (aFullScreen && aUseSystemTransition &&
+      FloatsOverFullscreenApplications() && !GetSupportsNativeFullscreen()) {
     SetSupportsNativeFullscreen(true);
   }
 
@@ -7616,11 +7643,15 @@ void nsCocoaWindow::SetMenuBar(RefPtr<nsMenuBarX>&& aMenuBar) {
 
   // Only paint for active windows, or paint the hidden window menu bar if no
   // other menu bar has been painted yet so that some reasonable menu bar is
-  // displayed when the app starts up.
-  if (mMenuBar && ((!gSomeMenuBarPainted &&
-                    RefPtr<nsMenuBarX>(
-                        nsMenuUtilsX::GetHiddenWindowMenuBar()) == mMenuBar) ||
-                   (mWindow.isMainWindow && !IsMediaPiPWindow()))) {
+  // displayed when the app starts up. When the hidden window's menubar serves
+  // every window it is installed as soon as it exists.
+  bool isHiddenWindowMenuBar =
+      mMenuBar &&
+      RefPtr<nsMenuBarX>(nsMenuUtilsX::GetHiddenWindowMenuBar()) == mMenuBar;
+  if (mMenuBar &&
+      ((!gSomeMenuBarPainted && isHiddenWindowMenuBar) ||
+       (isHiddenWindowMenuBar && nsMenuUtilsX::UsesSingleMenuBar()) ||
+       (mWindow.isMainWindow && !IsMediaPiPWindow()))) {
     // We do an async paint in order to prevent crashes when macOS is actively
     // enumerating the menu items in `NSApp.mainMenu`.
     mMenuBar->PaintAsyncIfNeeded();
@@ -7941,6 +7972,24 @@ void nsCocoaWindow::SetPreventAppSwitching(bool aShouldPreventAppSwitching) {
   mShouldPreventAppSwitching = aShouldPreventAppSwitching;
 }
 
+void nsCocoaWindow::SetFloatsOverFullscreenApplications() {
+  mFloatsOverFullscreenApplications = true;
+  ApplyFloatsOverFullscreenApplications();
+}
+
+void nsCocoaWindow::ApplyFloatsOverFullscreenApplications() {
+  NS_OBJC_BEGIN_TRY_IGNORE_BLOCK;
+
+  if (!mWindow || !mFloatsOverFullscreenApplications) {
+    return;
+  }
+
+  mWindow.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+  SetSupportsNativeFullscreen(false);
+
+  NS_OBJC_END_TRY_IGNORE_BLOCK;
+}
+
 void nsCocoaWindow::SetWindowAnimationType(
     nsIWidget::WindowAnimationType aType) {
   mAnimationType = aType;
@@ -8055,6 +8104,17 @@ already_AddRefed<nsIWidget> nsIWidget::CreateChildWindow() {
   NS_ASSERTION(geckoWidget, "Window delegate not returning a gecko widget!");
 
   RefPtr<nsMenuBarX> geckoMenuBar = geckoWidget->GetMenuBar();
+  if (geckoWidget->IsServedByHiddenWindowMenuBar()) {
+    if (RefPtr<nsMenuBarX> menuBar = nsMenuUtilsX::GetHiddenWindowMenuBar()) {
+      // The hidden window's menubar serves this window and shows its menubar.
+      // It stays installed unless a window with a menubar of its own, a native
+      // dialog or an early fallback menubar replaced it. Paint() does nothing
+      // when it is.
+      menuBar->ShowMenuBarOf(geckoWidget->GetServedMenuBarElement());
+      menuBar->PaintAsyncIfNeeded();
+      return;
+    }
+  }
   if (geckoWidget->IsMediaPiPWindow()) {
     // The Picture-in-Picture player's document has no <menubar>, so its own
     // menu bar is empty. Show the hidden window's, as when no window is main.
@@ -8401,8 +8461,22 @@ LayoutDeviceIntPoint nsCocoaWindow::GetNativeLockedPoint() {
   // [NSApp _isRunningAppModal] will return true if we're running an OS dialog
   // app modally. If one of those is up then we want it to retain its menu bar.
   if ([NSApp _isRunningAppModal]) return;
+  // When the hidden window's menubar serves the windows it stays installed,
+  // and Paint() does nothing while it is. A window with a menubar of its own
+  // still hands the menubar back on resigning main.
   RefPtr<nsMenuBarX> hiddenWindowMenuBar =
       nsMenuUtilsX::GetHiddenWindowMenuBar();
+  if (hiddenWindowMenuBar && nsMenuUtilsX::UsesSingleMenuBar()) {
+    // Another window becoming main shows its menubar instead. Only show the
+    // hidden window's own when none has by then.
+    NS_DispatchToCurrentThread(NS_NewRunnableFunction(
+        "ShowHiddenWindowMenuBarIfNoMainWindow", [hiddenWindowMenuBar] {
+          // An inactive app may report no main window either.
+          if (NSApp.active && !NSApp.mainWindow) {
+            hiddenWindowMenuBar->ShowMenuBarOf(nullptr);
+          }
+        }));
+  }
   if (hiddenWindowMenuBar) {
     bool isTerminating = false;
     nsCOMPtr<nsIAppStartup> appStartup(components::AppStartup::Service());
@@ -8638,7 +8712,9 @@ static NSMutableSet* gSwizzledFrameViewClasses = nil;
 // application's fullscreen Space without activating Firefox: the window server
 // gates that on the bit and on FullScreenAuxiliary, never on the class
 // (bug 1688932). Keep the bit and let AppKit validate the rest of the mask.
-// Only the player ever asks for it, so this is safe for every BaseWindow.
+// Only the player and windows that opted in with
+// SetFloatsOverFullscreenApplications() ever ask for it, so this is safe for
+// every BaseWindow.
 + (NSUInteger)_validateStyleMask:(NSUInteger)aStyleMask {
   if (![NSWindow respondsToSelector:@selector(_validateStyleMask:)]) {
     // A future macOS without this method: AppKit strips the bit again and the

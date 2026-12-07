@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-import { GeckoViewActorChild } from "resource://gre/modules/GeckoViewActorChild.sys.mjs";
 import { GeckoViewUtils } from "resource://gre/modules/GeckoViewUtils.sys.mjs";
+import { PictureInPictureEligibilityChild } from "moz-src:///toolkit/actors/PictureInPictureChild.sys.mjs";
 
 const { debug } = GeckoViewUtils.initLogging(
   "GeckoViewPictureInPictureSource[C]"
@@ -14,7 +14,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   ContentDOMReference: "resource://gre/modules/ContentDOMReference.sys.mjs",
 });
 
-export class GeckoViewPictureInPictureSourceChild extends GeckoViewActorChild {
+export class GeckoViewPictureInPictureSourceChild extends PictureInPictureEligibilityChild {
   receiveMessage(msg) {
     switch (msg.name) {
       case "GeckoView:PictureInPicture:FindVideo":
@@ -23,21 +23,36 @@ export class GeckoViewPictureInPictureSourceChild extends GeckoViewActorChild {
     return null;
   }
 
+  handleEvent(event) {
+    // A page restored from bfcache gets a fresh onPageStart, which hides the
+    // button, so ask the parent to report the video again.
+    if (
+      event.type == "pageshow" &&
+      event.isTrusted &&
+      event.persisted &&
+      !this.browsingContext.parent
+    ) {
+      this.sendAsyncMessage("GeckoView:PictureInPicture:PageShow");
+      return;
+    }
+    super.handleEvent(event);
+  }
+
   /**
-   * The first video this frame is playing, in document order, or otherwise the
-   * first paused one that has played. Null if there is neither.
+   * A playing eligible video of this frame, or otherwise the paused
+   * eligible one that has played. Null if there is neither.
    *
    * @returns {?{videoRef: object, paused: boolean, videoDetails: {videoWidth: number, videoHeight: number}}}
    */
   findVideo() {
-    const doc = this.document;
-    if (!doc) {
-      return null;
-    }
-
-    // A video with no dimensions has no frames to clone yet.
-    const videos = [...doc.querySelectorAll("video")].filter(
-      v => v.videoWidth > 0 && v.videoHeight > 0
+    const videos = ChromeUtils.nondeterministicGetWeakSetKeys(
+      this.urlbarToggleEligiblePipVideos
+    ).filter(
+      v =>
+        v.isConnected &&
+        !v.disablePictureInPicture &&
+        v.videoWidth > 0 &&
+        v.videoHeight > 0
     );
     // Find a playing video, if none found then pick a video that has played before.
     // A video that has only loaded but never played should not be picked.

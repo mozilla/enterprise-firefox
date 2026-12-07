@@ -244,7 +244,6 @@ pref("media.videocontrols.picture-in-picture.enabled", false);
 pref("media.videocontrols.picture-in-picture.display-text-tracks.enabled", true);
 pref("media.videocontrols.picture-in-picture.video-toggle.enabled", false);
 pref("media.videocontrols.picture-in-picture.video-toggle.always-show", false);
-pref("media.videocontrols.picture-in-picture.video-toggle.min-video-secs", 45);
 pref("media.videocontrols.picture-in-picture.video-toggle.position", "right");
 pref("media.videocontrols.picture-in-picture.video-toggle.has-used", false);
 pref("media.videocontrols.picture-in-picture.display-text-tracks.toggle.enabled", true);
@@ -252,6 +251,11 @@ pref("media.videocontrols.picture-in-picture.display-text-tracks.size", "medium"
 pref("media.videocontrols.picture-in-picture.improved-video-controls.enabled", true);
 pref("media.videocontrols.picture-in-picture.respect-disablePictureInPicture", true);
 pref("media.videocontrols.keyboard-tab-to-all-controls", true);
+#if defined(ANDROID)
+  pref("media.videocontrols.picture-in-picture.video-toggle.min-video-secs", 0);
+#else
+  pref("media.videocontrols.picture-in-picture.video-toggle.min-video-secs", 45);
+#endif
 
 #ifdef MOZ_WEBRTC
   pref("media.navigator.video.enabled", true);
@@ -3692,8 +3696,6 @@ pref("browser.ml.modelHubUrlTemplate", "{model}/{revision}");
 pref("browser.ml.modelCacheMaxSize", 4);
 // Model cache timeout in ms
 pref("browser.ml.modelCacheTimeout", 120000);
-// Route llama.cpp inference to the HWInference utility process
-pref("browser.ml.llama.hwInference", true);
 // Minimal Physical RAM required in GiB
 pref("browser.ml.minimumPhysicalMemory", 3);
 // Check for memory before running

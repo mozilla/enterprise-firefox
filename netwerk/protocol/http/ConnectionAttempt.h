@@ -6,6 +6,8 @@
 #define ConnectionAttempt_h_
 
 #include "mozilla/TimeStamp.h"
+#include "nsCOMPtr.h"
+#include "nsITimer.h"
 #include "nsWeakReference.h"
 
 namespace mozilla {
@@ -13,6 +15,7 @@ namespace net {
 
 class ConnectionEntry;
 class DnsAndConnectSocket;
+class HttpConnectionBase;
 class nsAHttpTransaction;
 class nsHttpConnectionInfo;
 class nsHttpTransaction;
@@ -52,6 +55,9 @@ class ConnectionAttempt : public nsSupportsWeakReference {
   virtual void Unclaim();
   virtual void OnTimeout() = 0;
   virtual void PrintDiagnostics(nsCString& log) = 0;
+  // True when this attempt produced aConn, so a sweep of the entry's attempts
+  // can spare it (MakeAllDontReuseExcept).
+  virtual bool OwnsConnection(HttpConnectionBase* aConn) const { return false; }
   virtual DnsAndConnectSocket* ToDnsAndConnectSocket() { return nullptr; }
   virtual uint32_t UnconnectedUDPConnsLength() const;
   // Whether the attempt has finished and released its resources, which can
@@ -69,6 +75,15 @@ class ConnectionAttempt : public nsSupportsWeakReference {
 
  protected:
   virtual ~ConnectionAttempt() = default;
+
+  // The one-shot timer the Happy Eyeballs attempts pace themselves with;
+  // aCallback is the derived class. Cancel it on every terminal path: an armed
+  // timer holds a reference, and letting the timer thread drop the last one
+  // runs the destructor off the socket thread.
+  void SetupAttemptTimer(uint64_t aTimeoutUs, nsITimerCallback* aCallback);
+  void CancelAttemptTimer();
+
+  nsCOMPtr<nsITimer> mTimer;
 
   RefPtr<nsHttpConnectionInfo> mConnInfo;
   RefPtr<nsAHttpTransaction> mTransaction;

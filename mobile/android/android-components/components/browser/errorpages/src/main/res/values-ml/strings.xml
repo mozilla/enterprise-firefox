@@ -9,6 +9,10 @@
 <resources>
   <!-- The button that appears at the bottom of an error page. -->
   <string name="mozac_browser_errorpages_page_refresh">വീണ്ടും ശ്രമിക്കുക</string>
+  <!-- The button on an error page that checks whether an archived copy of the unreachable page exists. -->
+  <string name="mozac_browser_errorpages_archive_check_button">കരുതിവച്ച പതിപ്പു്</string>
+  <!-- A link, shown after the archive service could not be reached, that retries the lookup. -->
+  <string name="mozac_browser_errorpages_archive_retry">വീണ്ടും ശ്രമിക്കുക.</string>
   <!-- The document title and heading of an error page shown when a website cannot be loaded for an unknown reason. -->
   <string name="mozac_browser_errorpages_generic_title">അഭ്യർത്ഥന പൂർത്തിയാക്കാൻ കഴിയില്ല</string>
   <!-- The error message shown when a website cannot be loaded for an unknown reason. -->
@@ -143,4 +147,6 @@
   <string name="mozac_browser_errorpages_httpsonly_message"><![CDATA[മെച്ചപ്പെടുത്തിയ സുരക്ഷയ്ക്കായി താങ്ങൾ HTTPS-മാത്രം രീതി പ്രവർത്തനക്ഷമമാക്കി, <em>%1$s</em>-ന്റെ ഒരു HTTPS പതിപ്പ് ലഭ്യമല്ല.]]></string>
   <!-- Button on error page for websites that do not support HTTPS when HTTPS-Only is turned on. Clicking the button allows the user to nevertheless load the website using HTTP. -->
   <string name="mozac_browser_errorpages_httpsonly_button">HTTP സൈറ്റിലേക്കു് തുടരുക</string>
+  <!-- Button on error page for websites that do not support HTTPS when HTTPS-Only is turned on.  Clicking the button allows the user to go back. -->
+  <string name="mozac_browser_errorpages_httpsonly_back">തിരുച്ചു് (ശുപാൎശിക്കപ്പെട്ടതു്)</string>
 </resources>

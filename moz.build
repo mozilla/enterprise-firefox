@@ -46,7 +46,6 @@ with Files(".watchmanconfig"):
 
 with Files("docs/**"):
     BUG_COMPONENT = ("Developer Infrastructure", "Source Documentation")
-    SCHEDULES.exclusive = ["docs"]
 
 with Files("eslint*"):
     BUG_COMPONENT = ("Developer Infrastructure", "Linting and Formatting: JavaScript")
@@ -228,8 +227,8 @@ with Files("**/browser.toml"):
     SCHEDULES.inclusive += ["test-verify", "test-verify-gpu"]
     SCHEDULES.exclusive = ["mochitest-browser-chrome"]
 
-with Files("**/test*/**browser_*"):
-    SCHEDULES.exclusive = ["mochitest-browser-chrome"]
+with Files("**/test*/**/browser_*"):
+    SCHEDULES.exclusive = ["mochitest"]
 
 with Files("**/chrome.toml"):
     SCHEDULES.inclusive += ["test-verify", "test-verify-gpu"]
@@ -269,6 +268,54 @@ with Files("**/browser/tools/mozscreenshots/**"):
 
 with Files("**/devtools/shared/test-helpers/**"):
     SCHEDULES.inclusive += ["test-verify", "test-verify-gpu"]
+
+with Files("**/*.m", "**/*.mm"):
+    SCHEDULES.exclusive = ["ios", "macosx"]
+
+with Files("**/gtest/**"):
+    SCHEDULES.exclusive = ["gtest"]
+
+with Files(
+    ".agents/**",
+    ".arcconfig",
+    ".claude/**",
+    ".codex/**",
+    ".editorconfig",
+    ".git-blame-ignore-revs",
+    ".github/**",
+    ".gitignore",
+    ".hg-annotate-ignore-revs",
+    ".hgignore",
+    ".hgtags",
+    ".idea/**",
+    ".lando.ini",
+    ".lldbinit",
+    ".mailmap",
+    ".mcp.json",
+    ".trackerignore",
+    ".vscode/**",
+    ".watchmanconfig",
+    ".ycm_extra_conf.py",
+    ".zed/**",
+    "**/AGENTS.md",
+    "**/CLAUDE.md",
+    "mots.yaml",
+    "review-context.toml",
+):
+    SCHEDULES.exclusive = []
+
+with Files(
+    ".prettierignore*",
+    ".prettierrc.js",
+    ".stylelintignore",
+    ".stylelintrc.js",
+    "eslint*.config.mjs",
+    "stylelint*.config.js",
+):
+    SCHEDULES.exclusive = []
+
+with Files("**/docs/**"):
+    SCHEDULES.exclusive = ["docs"]
 
 CONFIGURE_SUBST_FILES += [
     "config/autoconf.mk",

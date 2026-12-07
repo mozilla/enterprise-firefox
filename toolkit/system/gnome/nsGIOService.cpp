@@ -713,6 +713,16 @@ nsGIOService::GetMimeTypeFromExtension(const nsACString& aExtension,
 #define OPENURI_INTERFACE_NAME "org.freedesktop.portal.OpenURI"
 #define SCHEME_SUPPORTED_METHOD "SchemeSupported"
 
+/* static */
+bool nsGIOService::UsesPortalForURISchemes() {
+  // GetAppForURIScheme() only asks the portal with DBus.
+#ifdef MOZ_ENABLE_DBUS
+  return widget::ShouldUsePortal(widget::PortalKind::MimeHandler);
+#else
+  return false;
+#endif
+}
+
 NS_IMETHODIMP
 nsGIOService::GetAppForURIScheme(const nsACString& aURIScheme,
                                  nsIHandlerApp** aApp) {
@@ -727,7 +737,10 @@ nsGIOService::GetAppForURIScheme(const nsACString& aURIScheme,
   // of installed applications on the system. We use SchemeSupported
   // method to check if the URI scheme is supported and then use
   // generic nsFlatpakHandlerApp which forwards launch call to the system.
-  if (widget::ShouldUsePortal(widget::PortalKind::MimeHandler)) {
+  //
+  // Callers rely on this only returning an nsFlatpakHandlerApp, or failing;
+  // see UsesPortalForURISchemes().
+  if (UsesPortalForURISchemes()) {
     LOG("  using portal");
     if (mozilla::net::IsLoopbackHostname(aURIScheme)) {
       LOG("  quit, IsLoopbackHostname");
@@ -739,8 +752,6 @@ nsGIOService::GetAppForURIScheme(const nsACString& aURIScheme,
       return NS_ERROR_FAILURE;
     }
     GUniquePtr<GError> error;
-
-    nsAppShell::DBusConnectionCheck();
     RefPtr<GDBusProxy> proxy = dont_AddRef(g_dbus_proxy_new_for_bus_sync(
         G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, nullptr, OPENURI_BUS_NAME,
         OPENURI_OBJECT_PATH, OPENURI_INTERFACE_NAME,

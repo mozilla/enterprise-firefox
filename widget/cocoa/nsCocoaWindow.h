@@ -24,11 +24,15 @@ class nsCocoaWindow;
 class nsChildView;
 class nsMenuBarX;
 class nsMenuItemX;
+class nsServedMenuBarX;
 @class ChildView;
 
 namespace mozilla {
 enum class NativeKeyBindingsType : uint8_t;
 class VibrancyManager;
+namespace dom {
+class Element;
+}  // namespace dom
 namespace widget {
 class PlatformCompositorWidgetDelegate;
 class TextInputHandler;
@@ -475,6 +479,7 @@ class nsCocoaWindow final : public nsIWidget {
   void SetColorScheme(const mozilla::Maybe<mozilla::ColorScheme>&) override;
   bool GetSupportsNativeFullscreen();
   void SetSupportsNativeFullscreen(bool aShow) override;
+  void SetFloatsOverFullscreenApplications() override;
   void SetPreventAppSwitching(bool aShouldPreventAppSwitching) override;
   void SetWindowAnimationType(WindowAnimationType aType) override;
   void SetHideTitlebarSeparator(bool) override;
@@ -497,10 +502,22 @@ class nsCocoaWindow final : public nsIWidget {
     return mPiPType == mozilla::widget::PiPType::MediaPiP;
   }
 
+  bool FloatsOverFullscreenApplications() const {
+    return mFloatsOverFullscreenApplications;
+  }
+
   NSWindow* GetCocoaWindow() { return [[mWindow retain] autorelease]; }
 
   void SetMenuBar(RefPtr<nsMenuBarX>&& aMenuBar);
   already_AddRefed<nsMenuBarX> GetMenuBar();
+  already_AddRefed<nsMenuBarX> GetServingMenuBar();
+  // Whether the hidden window's menubar serves this window: the window was
+  // created without a menubar of its own because it serves every window, or
+  // has no menubar at all while it does.
+  bool IsServedByHiddenWindowMenuBar();
+  // aMenuBarElement, this window's menubar, is served by the hidden window's.
+  void ServeMenuBar(mozilla::dom::Element* aMenuBarElement);
+  mozilla::dom::Element* GetServedMenuBarElement();
 
   void SetInputContext(const InputContext& aContext,
                        const InputContextAction& aAction) override;
@@ -581,6 +598,7 @@ class nsCocoaWindow final : public nsIWidget {
   WindowDelegate* mDelegate =
       nullptr;  // our delegate for processing window msgs [STRONG]
   RefPtr<nsMenuBarX> mMenuBar;
+  RefPtr<nsServedMenuBarX> mServedMenuBar;
   ChildView* mChildView = nullptr;  // Cocoa content view, [STRONG]
 #ifdef ACCESSIBILITY
   // weak ref to this childview's associated mozAccessible for speed reasons
@@ -703,6 +721,7 @@ class nsCocoaWindow final : public nsIWidget {
   // show (e.g. a window created by detaching a tab from a fullscreen window).
   bool mIsInitialFullscreenSuppressed = false;
   bool mWasShown = false;
+  bool mFloatsOverFullscreenApplications = false;
 
   int32_t mNumModalDescendants = 0;
 
@@ -730,6 +749,8 @@ class nsCocoaWindow final : public nsIWidget {
   // Finds the item in this window's native menu bar that was built from the
   // element with id aElementId. Only used by native menu test hooks.
   nsMenuItemX* FindMenuBarItemByElementId(const nsAString& aElementId);
+
+  void ApplyFloatsOverFullscreenApplications();
 
   // This is class state for tracking which nsCocoaWindow, if any, is in the
   // middle of a native fullscreen transition.
