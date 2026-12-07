@@ -61,10 +61,11 @@ export const SITE_PROTECTIONS = [
   {
     policy: "Container",
     l10nId: "lockdown-mode-protection-container",
+    // Policy containers aren't public, and tabs stay isolated after removal.
     isApplied: page =>
       page.userContextId != 0 &&
-      lazy.ContextualIdentityService.getPolicyIdentities().some(
-        identity => identity.userContextId == page.userContextId
+      !lazy.ContextualIdentityService.getPublicIdentityFromId(
+        page.userContextId
       ),
   },
   {

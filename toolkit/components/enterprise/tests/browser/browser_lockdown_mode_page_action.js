@@ -589,6 +589,75 @@ add_task(async function test_button_follows_live_policy_updates() {
   });
 });
 
+add_task(async function test_container_listed_after_policy_removal() {
+  // Keep containers enabled once the policy is gone, so the tab stays open.
+  await SpecialPowers.pushPrefEnv({
+    set: [["privacy.userContext.enabled", true]],
+  });
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        {
+          Match: ["*.example.com"],
+          Policies: { Container: { id: "lockdown-test" } },
+        },
+      ],
+    },
+  });
+  const userContextId = Services.policies.getContainerForURI(
+    Services.io.newURI(LOCKED_URL)
+  );
+  let tab = BrowserTestUtils.addTab(gBrowser, LOCKED_URL, { userContextId });
+  gBrowser.selectedTab = tab;
+  await BrowserTestUtils.browserLoaded(tab.linkedBrowser);
+
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({ policies: {} });
+  notifyPolicyUpdatesApplied();
+
+  Assert.ok(tab.isConnected, "The tab in the removed container stays open");
+  Assert.ok(
+    !getLockdownUrlbarButton().hidden,
+    "The button stays while the tab is still isolated"
+  );
+  let { tempPanel, detailsView } = await openDetailsSubview();
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["Container"],
+    "The tab is still in its own container after the policy is removed"
+  );
+  await closePanel(tempPanel);
+  BrowserTestUtils.removeTab(tab);
+  await SpecialPowers.popPrefEnv();
+});
+
+add_task(async function test_user_container_is_not_a_protection() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["privacy.userContext.enabled", true]],
+  });
+  await EnterprisePolicyTesting.setupPolicyEngineWithJson({
+    policies: {
+      SitePolicies: [
+        { Match: ["*.example.com"], Policies: { DisableJit: true } },
+      ],
+    },
+  });
+  let tab = BrowserTestUtils.addTab(gBrowser, LOCKED_URL, {
+    userContextId: 1,
+  });
+  gBrowser.selectedTab = tab;
+  await BrowserTestUtils.browserLoaded(tab.linkedBrowser);
+
+  let { tempPanel, detailsView } = await openDetailsSubview();
+  Assert.deepEqual(
+    getListedPolicies(detailsView),
+    ["DisableJit"],
+    "A user-visible container is not listed as a protection"
+  );
+  await closePanel(tempPanel);
+  BrowserTestUtils.removeTab(tab);
+  await SpecialPowers.popPrefEnv();
+});
+
 add_task(async function test_open_panel_follows_live_policy_updates() {
   await EnterprisePolicyTesting.setupPolicyEngineWithJson({
     policies: {
