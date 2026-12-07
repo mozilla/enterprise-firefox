@@ -347,5 +347,28 @@ def test_with_tests_keeps_android_builds_and_lints(monkeypatch, task):
     assert _with_tests(monkeypatch, [task], "3") == [task.label]
 
 
+@pytest.mark.parametrize(
+    "project,simulated",
+    [
+        ("enterprise-firefox", "enterprise-firefox"),
+        ("enterprise-firefox-try", "enterprise-firefox"),
+        # The comm decision runs on the `enterprise` trust domain too, and its
+        # tasks only list enterprise-thunderbird (bug 2096500).
+        ("enterprise-thunderbird", "enterprise-thunderbird"),
+        ("enterprise-thunderbird-try", "enterprise-thunderbird"),
+        # Upstream test parameters keep simulating enterprise-firefox.
+        ("mozilla-central", "enterprise-firefox"),
+    ],
+)
+def test_staging_release_simulates_the_project_of_the_product(project, simulated):
+    keep = target_tasks._filter_by_release_project(
+        {"project": project, "release_type": "release-enterprise", "level": "1"},
+        {"trust-domain": "enterprise"},
+    )
+    for target in ("enterprise-firefox", "enterprise-thunderbird"):
+        task = _task("build", f"build-{target}", run_on_projects=[target])
+        assert keep(task) is (target == simulated)
+
+
 if __name__ == "__main__":
     main()

@@ -34,9 +34,11 @@ def test_release(run_mach, capfd):
         Calculated try_task_config.json:
         {
             "parameters": {
+                "app_version": "97.0",
                 "optimize_target_tasks": true,
                 "release_type": "release",
-                "target_tasks_method": "staging_release_builds"
+                "target_tasks_method": "staging_release_builds",
+                "version": "97.0"
             },
             "version": 2
         }

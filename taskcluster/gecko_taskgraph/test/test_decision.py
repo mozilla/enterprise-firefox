@@ -431,6 +431,69 @@ def test_decision_parameters_enterprise_partner_config(
     assert params["release_enable_enterprise_repack"] == expected
 
 
+@pytest.mark.parametrize(
+    "project,ttc_release_type,expected",
+    (
+        pytest.param(
+            "enterprise-firefox-try",
+            "release",
+            "release-enterprise",
+            id="enterprise_release",
+        ),
+        pytest.param(
+            "enterprise-firefox-try", "beta", "beta-enterprise", id="enterprise_beta"
+        ),
+        pytest.param(
+            "enterprise-firefox-try",
+            "release-enterprise",
+            "release-enterprise",
+            id="enterprise_already_mapped",
+        ),
+        pytest.param(
+            "enterprise-firefox-try",
+            None,
+            "nightly-enterprise",
+            id="enterprise_no_override",
+        ),
+        pytest.param("try", "release", "release", id="upstream_release"),
+    ),
+)
+@patch("gecko_taskgraph.decision.get_note", return_value=None)
+@patch("gecko_taskgraph.decision.get_repository")
+def test_decision_parameters_enterprise_staging_release_type(
+    mock_get_repository, mock_get_note, options, project, ttc_release_type, expected
+):
+    """`mach try release` writes upstream release types, which Enterprise
+    projects map to their own."""
+    mock_repo = MagicMock()
+    mock_repo.NULL_REVISION = "0" * 40
+    mock_repo.get_commit_message.return_value = "commit message"
+    mock_repo.get_changed_files.return_value = []
+    mock_get_repository.return_value = mock_repo
+
+    opts = {
+        **options,
+        "base_repository": "https://github.com/mozilla/enterprise-firefox-try",
+        "head_repository": "https://github.com/mozilla/enterprise-firefox-try",
+        "base_rev": "0" * 40,
+        "project": project,
+        "repository_type": "git",
+        "tasks_for": "github-push",
+        "allow_parameter_override": True,
+    }
+    ttc = None
+    if ttc_release_type:
+        ttc = json.dumps({
+            "version": 2,
+            "parameters": {"release_type": ttc_release_type},
+        })
+
+    with MockedOpen({TTC_FILE: ttc}):
+        params = decision.get_decision_parameters(FAKE_GRAPH_CONFIG, opts)
+
+    assert params["release_type"] == expected
+
+
 @pytest.fixture
 def bundle_env(monkeypatch, tmp_path):
     artifacts = tmp_path / "artifacts"
