@@ -208,6 +208,8 @@ skip-if = ["enterprise"] # UserMessaging is unsupported in enterprise builds
 support-files = [
   "policy_watermark.html",
   "policy_watermark.sjs",
+  "policy_watermark_pip.html",
+  "policy_watermark_pip.mp4",
   "!/toolkit/components/printing/tests/head.js",
 ]
 # Only run in MOZ_ENTERPRISE builds

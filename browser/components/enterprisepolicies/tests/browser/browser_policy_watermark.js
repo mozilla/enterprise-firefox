@@ -10,6 +10,9 @@ Services.scriptloader.loadSubScript(
 const PAGE_URL =
   "http://mochi.test:8888/browser/browser/components/enterprisepolicies/tests/browser/policy_watermark.html";
 
+const PIP_PAGE_URL =
+  "http://mochi.test:8888/browser/browser/components/enterprisepolicies/tests/browser/policy_watermark_pip.html";
+
 const MATCHING_POLICY = {
   policies: {
     Watermark: {
@@ -61,10 +64,6 @@ function hasReceivedConfig(browser) {
   });
 }
 
-// The print watermark is a real DOM node, so it's subject to the page's
-// Content-Security-Policy. It must be drawn as inline SVG (a tiled <pattern>,
-// not a data: URL background image, which strict CSPs like the JSON viewer's
-// block) and be laid out with a non-zero size. Returns whether both hold.
 function isWatermarkRendered(browser) {
   return SpecialPowers.spawn(browser, [], async () => {
     function findWatermark(node) {
@@ -99,10 +98,30 @@ function isWatermarkRendered(browser) {
   });
 }
 
-function dispatchPrintEvent(browser, eventType) {
-  return SpecialPowers.spawn(browser, [eventType], type => {
-    content.dispatchEvent(new content.Event(type));
+function pipBrowser(pipWin) {
+  return pipWin.document.getElementById("browser");
+}
+
+async function openPip(browser) {
+  let domWindowOpened = BrowserTestUtils.domWindowOpenedAndLoaded(null);
+  await SpecialPowers.spawn(browser, [], async () => {
+    let video = content.document.getElementById("video");
+    content.windowUtils.dispatchEventToChromeOnly(
+      video,
+      new content.CustomEvent("MozTogglePictureInPicture", { bubbles: true })
+    );
+    await ContentTaskUtils.waitForCondition(
+      () => video.isCloningElementVisually,
+      "Video is being cloned visually"
+    );
   });
+  return domWindowOpened;
+}
+
+async function closePip(pipWin) {
+  let closed = BrowserTestUtils.domWindowClosed(pipWin);
+  pipWin.close();
+  await closed;
 }
 
 add_task(async function test_watermark_shown_on_matching_page() {
@@ -292,6 +311,54 @@ add_task(async function test_watermark_shown_in_json_viewer() {
         await isWatermarkRendered(browser),
         "Watermark renders as inline SVG despite the JSON viewer's CSP"
       );
+    }
+  );
+
+  await setupPolicyEngineWithJson("");
+});
+
+add_task(async function test_pip_watermark_shown_for_matching_parent() {
+  await setupPolicyEngineWithJson(MATCHING_POLICY);
+
+  await BrowserTestUtils.withNewTab(
+    { gBrowser, url: PIP_PAGE_URL },
+    async browser => {
+      let pipWin = await openPip(browser);
+      await TestUtils.waitForCondition(
+        () => hasReceivedConfig(pipBrowser(pipWin)),
+        "Player actor received its configuration"
+      );
+      await TestUtils.waitForCondition(
+        () => isShowingWatermark(pipBrowser(pipWin)),
+        "Watermark is drawn in the Picture-in-Picture player"
+      );
+      ok(
+        await isWatermarkRendered(pipBrowser(pipWin)),
+        "Watermark renders in the Picture-in-Picture player"
+      );
+      await closePip(pipWin);
+    }
+  );
+
+  await setupPolicyEngineWithJson("");
+});
+
+add_task(async function test_pip_watermark_not_shown_for_non_matching_parent() {
+  await setupPolicyEngineWithJson(NON_MATCHING_POLICY);
+
+  await BrowserTestUtils.withNewTab(
+    { gBrowser, url: PIP_PAGE_URL },
+    async browser => {
+      let pipWin = await openPip(browser);
+      await TestUtils.waitForCondition(
+        () => hasReceivedConfig(pipBrowser(pipWin)),
+        "Player actor received its configuration"
+      );
+      ok(
+        !(await isShowingWatermark(pipBrowser(pipWin))),
+        "Watermark is not drawn for a non-matching parent"
+      );
+      await closePip(pipWin);
     }
   );
 
