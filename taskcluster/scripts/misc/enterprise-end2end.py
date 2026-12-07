@@ -6,12 +6,13 @@
 """Dispatch the enterprise-console end-to-end workflow against the upstream
 Firefox build, wait for it to finish and replay its logs.
 
-The API token is read from $GITHUB_TOKEN, which enterprise-end2end.sh populates
-from the Taskcluster secrets service, and the build task handed to the workflow
-from $UPSTREAM_TASKIDS.
+GitHub calls are authenticated as the enterprise-console-e2e-tests GitHub App,
+whose private key is read from $GITHUB_APP_PRIVATE_KEY, and the build task
+handed to the workflow from $UPSTREAM_TASKIDS.
 """
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -21,14 +22,29 @@ import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+# The image has no JWT library, use the vendored pure-python RSA signer.
+TOPSRCDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+for vendored in ("rsa", "pyasn1"):
+    sys.path.insert(0, os.path.join(TOPSRCDIR, "third_party", "python", vendored))
+
+import rsa  # noqa: E402
+
 GITHUB_API = "https://api.github.com"
 GITHUB_API_VERSION = "2026-03-10"
 
 MIN_VERSION_FILE = "toolkit/components/enterprise/modules/min_version.txt"
 
+# GitHub recommends the Client ID over the App ID as the JWT issuer. This is the
+# Client ID of the enterprise-console-e2e-tests App.
+APP_CLIENT_ID = "Iv23liyejXf9nEwfC9qy"
+# Installation tokens last an hour, but a run can be followed for longer.
+TOKEN_REFRESH_SECONDS = 45 * 60
+
 
 def github_api(url, token, payload=None, raw=False):
     """Perform a GitHub API call, returning (status code, decoded body).
+
+    `token` is a callable returning the bearer token to authenticate with.
 
     With `raw`, the body is returned as bytes instead of being decoded as
     JSON: the log download endpoints redirect to an archive, so the body
@@ -36,7 +52,7 @@ def github_api(url, token, payload=None, raw=False):
     """
     headers = {
         "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {token}",
+        "Authorization": f"Bearer {token()}",
         "X-GitHub-Api-Version": GITHUB_API_VERSION,
     }
 
@@ -61,6 +77,79 @@ def github_api(url, token, payload=None, raw=False):
         return status, json.loads(body)
     except ValueError:
         return status, {"message": body.decode("utf-8", "replace")}
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def app_jwt(private_key):
+    """Return a RS256 JWT authenticating as the GitHub App."""
+    now = int(time.time())
+    header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    claims = b64url(
+        json.dumps({"iat": now - 60, "exp": now + 540, "iss": APP_CLIENT_ID}).encode()
+    )
+    signing_input = header + b"." + claims
+
+    try:
+        key = rsa.PrivateKey.load_pkcs1(private_key.encode())
+    except Exception:
+        # Parse errors can quote the key's bytes or numbers: drop them, and the
+        # chained traceback, so none of it reaches the public task log.
+        raise ValueError("GITHUB_APP_PRIVATE_KEY is not a PKCS#1 RSA key") from None
+
+    signature = rsa.sign(signing_input, key, "SHA-256")
+    return (signing_input + b"." + b64url(signature)).decode()
+
+
+def installation_token(repo_url, repo, private_key):
+    """Mint a GitHub App installation token restricted to `repo`."""
+    jwt = app_jwt(private_key)
+
+    status, installation = github_api(f"{repo_url}/installation", lambda: jwt)
+    if status != 200:
+        raise ValueError(
+            f"github app installation failed: {status}: {installation.get('message')}"
+        )
+
+    status, data = github_api(
+        installation["access_tokens_url"],
+        lambda: jwt,
+        payload={
+            "repositories": [repo],
+            "permissions": {
+                # Dispatch the workflow, poll its run and fetch its logs.
+                "actions": "write",
+                # Resolve the `current` ref from the latest release.
+                "contents": "read",
+            },
+        },
+    )
+    if status != 201:
+        raise ValueError(
+            f"github app access token failed: {status}: {data.get('message')}"
+        )
+
+    print(f"GitHub App token minted, expires {data['expires_at']}")
+    return data["token"]
+
+
+def app_token(repo_url, repo, private_key):
+    """Return a callable handing out an installation token, minting a new one
+    before the current one expires."""
+    current = {"token": None, "minted": 0}
+
+    def token():
+        if (
+            current["token"] is None
+            or time.monotonic() - current["minted"] > TOKEN_REFRESH_SECONDS
+        ):
+            current["token"] = installation_token(repo_url, repo, private_key)
+            current["minted"] = time.monotonic()
+        return current["token"]
+
+    return token
 
 
 def find_workflow(base_url, token, name):
@@ -237,9 +326,9 @@ def main():
     )
     args = parser.parse_args()
 
-    token = os.environ.get("GITHUB_TOKEN")
-    if not token:
-        parser.error("GITHUB_TOKEN is unset, run this through enterprise-end2end.sh")
+    private_key = os.environ.get("GITHUB_APP_PRIVATE_KEY")
+    if not private_key:
+        parser.error("GITHUB_APP_PRIVATE_KEY is unset")
 
     build_task = os.environ.get("UPSTREAM_TASKIDS")
     if not build_task:
@@ -250,6 +339,7 @@ def main():
 
     repo_url = f"{GITHUB_API}/repos/{args.owner}/{args.repo}"
     base_url = f"{repo_url}/actions"
+    token = app_token(repo_url, args.repo, private_key)
     ref = resolve_ref(args.ref, repo_url, token)
     workflow_id = find_workflow(base_url, token, args.workflow)
     run_url = dispatch(
