@@ -27,6 +27,11 @@ task-defaults:
         poll-interval: 30
         # Short enough to still collect the run's logs before max-run-time.
         timeout: 5400
+        # The driver reads the enterprise-console-e2e-tests GitHub App private
+        # key from this secret through the proxy.
+        taskcluster-proxy: true
+        scopes:
+            - secrets:get:project/enterprise/level-{level}/enterprise-console-e2e-tests-app-key
     # This suite has no manifests, but a test task with none is dropped by
     # `filter_tests_without_manifests`, so claim a placeholder one and opt out
     # of the manifest-driven `test` optimization it would otherwise get.
