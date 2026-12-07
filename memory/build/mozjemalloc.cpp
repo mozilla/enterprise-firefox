@@ -751,9 +751,8 @@ inline uint8_t arena_t::FindFreeBitInMask(uint32_t aMask, uint32_t& aRng) {
       aRng = mPRNG->next() % 32;
     }
     uint8_t bitIndex;
-    // RotateRight asserts when provided bad input.
-    aMask = aRng ? RotateRight(aMask, aRng)
-                 : aMask;  // Rotate the mask a random number of slots
+    // Rotate the mask a random number of slots
+    aMask = std::rotr(aMask, aRng);
     bitIndex = static_cast<uint8_t>(std::countr_zero(aMask));
     return (bitIndex + aRng) % 32;
   }
@@ -3699,7 +3698,7 @@ inline void* BaseAllocator::malloc(size_t aSize) {
 }
 
 inline void* BaseAllocator::memalign(size_t aAlignment, size_t aSize) {
-  MOZ_ASSERT(((aAlignment - 1) & aAlignment) == 0);
+  MOZ_ASSERT(std::has_single_bit(aAlignment));
 
   if (!malloc_init()) {
     return nullptr;

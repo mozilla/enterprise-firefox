@@ -2126,10 +2126,11 @@
   mirror: always
 
 # Gates about:smartpage, the viewer for pages Firefox generated on the user's
-# request. Read from C++ on the load and history paths, so it is static.
+# request. Read from C++ on the load and history paths, so it is static. Kill
+# switch only: the markets are set by browser.smartwindow.aitab.supportedRegions.
 - name: browser.smartwindow.aitab.enabled
   type: bool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
 
 # Whether to show an about:blank window as early as possible for quick startup feedback.
@@ -2455,20 +2456,10 @@
     mirror: always
 #endif
 
-# When false, web custom format flavors written by other applications are
-# hidden from the Async Clipboard read paths (Firefox-authored content read
-# back from the in-process clipboard cache is unaffected).
-- name: clipboard.readCustomFormatsFromClipboard.enabled
-  type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
-  mirror: always
-
 # When false, web custom format flavors are only exposed to a reader that is
 # same-origin with the data in the clipboard cache, or to an extension with the
-# clipboardRead permission. Data written by other
-# applications is treated as cross-origin, so reading web custom formats from
-# it also requires clipboard.readCustomFormatsFromClipboard.enabled. Writing
-# web custom formats is unaffected.
+# clipboardRead permission. Data written by other applications is treated as
+# cross-origin. Writing web custom formats is unaffected.
 - name: clipboard.readCrossOriginCustomFormats.enabled
   type: RelaxedAtomicBool
   value: false
@@ -5096,23 +5087,47 @@
   value: true
   mirror: always
 
-# Maximum time (ms) to wait for an in-flight prefetch to complete before
-# falling back to a normal navigation fetch. Used by the
+# Maximum time (ms) a navigation waits for an in-flight prefetch to complete
+# before falling back to a normal navigation fetch, when every in-flight
+# prefetch it could use has "immediate" eagerness. Used by the
 # "wait for a matching prefetch record" algorithm:
 # https://wicg.github.io/nav-speculation/prefetch.html#wait-for-a-matching-prefetch-record
-# Matches Chromium's practical default. Lower in tests to avoid timeouts.
-- name: dom.speculation_rules.wait_timeout_ms
+- name: dom.speculation_rules.wait_timeout_immediate_ms
   type: RelaxedAtomicUint32
   value: 2000
   mirror: always
 
-# Maximum number of prefetch records (ongoing + completed) allowed per
-# document. Enforced in SpeculationRulesManager::StartPrefetch; excess
-# candidates are silently dropped (best-effort per spec). Lower in tests
-# to verify cap behaviour without creating 20 actual fetches.
-- name: dom.speculation_rules.max_records_per_document
+# Same as dom.speculation_rules.wait_timeout_immediate_ms, when at least one of
+# those prefetches has non-immediate eagerness. Such a prefetch starts only
+# shortly before the navigation (on hover or pointerdown), so it is usually
+# still in flight, and refetching would throw away its head start.
+- name: dom.speculation_rules.wait_timeout_non_immediate_ms
   type: RelaxedAtomicUint32
-  value: 20
+  value: 20000
+  mirror: always
+
+# Maximum number of "immediate" eagerness prefetch records per document that
+# are in flight or completed and not yet expired. Enforced in
+# WindowGlobalParent::AdmitPrefetchRecord; further records are canceled
+# without being fetched.
+- name: dom.speculation_rules.max_immediate_prefetches
+  type: RelaxedAtomicUint32
+  value: 50
+  mirror: always
+
+# Same as dom.speculation_rules.max_immediate_prefetches, for "eager",
+# "moderate" and "conservative" records, which share one budget. When it is
+# full, the oldest completed such record is canceled to make room for the new
+# one.
+- name: dom.speculation_rules.max_non_immediate_prefetches
+  type: RelaxedAtomicUint32
+  value: 5
+  mirror: always
+
+# Maximum number of prefetches a document can have in flight at once
+- name: dom.speculation_rules.max_inflight_prefetches_per_document
+  type: RelaxedAtomicUint32
+  value: 3
   mirror: always
 
 # Maximum response body bytes allowed per prefetch record before the fetch
@@ -5122,6 +5137,16 @@
 - name: dom.speculation_rules.max_body_bytes
   type: RelaxedAtomicUint32
   value: 5242880
+  mirror: always
+
+# Maximum response body bytes a document's prefetches can receive in total over
+# the document's lifetime, counting records that were later used, evicted,
+# expired or canceled. The fetch that goes over it is cancelled with
+# NS_ERROR_FILE_TOO_BIG, and no further prefetch is started for the document.
+# Enforced in WindowGlobalParent.
+- name: dom.speculation_rules.max_total_bytes_per_document
+  type: RelaxedAtomicUint32
+  value: 20971520
   mirror: always
 
 # Time-to-live (ms) for a completed prefetch record, measured from the
@@ -8660,7 +8685,7 @@
 # destination. Requires gfx.webrender.paths (or gfx.webrender.paths.swgl).
 - name: gfx.webrender.svg-path-solid
   type: RelaxedAtomicBool
-  value: false
+  value: true
   mirror: always
 
 # Same as gfx.webrender.svg-path-solid, for the other cases: gradient fills
@@ -10125,13 +10150,6 @@
   mirror: always
   set_spidermonkey_pref: startup
 
-  # Experimental support for Error.isError in JavaScript.
-- name: javascript.options.experimental.error_iserror
-  type: bool
-  value: true
-  mirror: always
-  set_spidermonkey_pref: always
-
 # Support for Atomics.waitAsync in JavaScript.
 - name: javascript.options.atomics_wait_async
   type: bool
@@ -11522,7 +11540,7 @@
 # https://drafts.csswg.org/css-grid-3/
 - name: layout.css.display-grid-lanes.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: false
   mirror: always
   rust: true
 
@@ -13112,7 +13130,11 @@
 # for platform implemented codecs in the RDD or GPU process.
 - name: media.use-remote-encoder.video.platform
   type: RelaxedAtomicBool
+#if defined(ANDROID)
+  value: true
+#else
   value: @IS_NIGHTLY_BUILD@
+#endif
   mirror: always
 
 # Specifies whether the PEMFactory can create PEMs for remote video encoding
@@ -13127,7 +13149,7 @@
 #if defined(XP_WIN)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #else
   value: false
 #endif
@@ -13135,8 +13157,10 @@
 
 - name: media.gpu-process-encoder
   type: RelaxedAtomicBool
-#if defined(XP_WIN) || defined(ANDROID)
+#if defined(XP_WIN)
   value: @IS_NIGHTLY_BUILD@
+#elif defined(ANDROID)
+  value: true
 #else
   value: false
 #endif
@@ -13149,7 +13173,7 @@
 #elif defined(XP_WIN)
   value: @IS_NIGHTLY_BUILD@
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #else
   value: false
 #endif
@@ -13178,7 +13202,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13224,7 +13248,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13259,7 +13283,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13280,7 +13304,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13301,7 +13325,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13322,7 +13346,7 @@
 #elif defined(XP_MACOSX)
   value: true
 #elif defined(ANDROID)
-  value: @IS_NIGHTLY_BUILD@
+  value: true
 #elif defined(XP_LINUX)
   value: true
 #elif defined(XP_FREEBSD)
@@ -13375,7 +13399,7 @@
   # Enable the MediaCodec PlatformDecoderModule by default.
 -   name: media.android-media-codec.enabled
     type: RelaxedAtomicBool
-    value: @IS_NOT_NIGHTLY_BUILD@
+    value: false
     mirror: always
 
   # Bug 1771196
@@ -13387,7 +13411,7 @@
 
 -   name: media.android-media-codec.preferred
     type: RelaxedAtomicBool
-    value: @IS_NOT_NIGHTLY_BUILD@
+    value: false
     mirror: always
 #endif  # ANDROID
 
@@ -13430,11 +13454,7 @@
 # Allow using ffmpeg encoder
 -   name: media.ffmpeg.encoder.enabled
     type: RelaxedAtomicBool
-#if !defined(MOZ_WIDGET_ANDROID)
     value: true
-#else
-    value: @IS_NIGHTLY_BUILD@
-#endif
     mirror: always
 
 # A high quantizer value allows the encoder to use higher compression, but
@@ -15804,6 +15824,12 @@
   value: false
   mirror: always
 
+# When true, file: and jar: URLs can't load paths under /proc.
+- name: network.file.block_proc.enabled
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
 # Indicates whether the `fetchpriority` attribute for elements which support it
 # (e.g. `<script>`) is enabled.
 - name: network.fetchpriority.enabled
@@ -16643,6 +16669,7 @@
   type: RelaxedAtomicBool
   value: false
   mirror: always
+  rust: true
 
 # The maximum allowed length for a URL - 1MB default.
 - name: network.standard-url.max-length
@@ -17277,6 +17304,14 @@
   type: RelaxedAtomicBool
   value: true
   mirror: always
+
+# Maximum consecutive PTOs before closing an HTTP/3 connection. Set to zero
+# to disable the black-hole detector.
+- name: network.http.http3.max_pto
+  type: RelaxedAtomicUint32
+  value: 0
+  mirror: always
+  rust: true
 
 # Receive buffer size of QUIC socket
 - name: network.http.http3.recvBufferSize
@@ -17921,6 +17956,15 @@
   value: ""
   mirror: never
 
+
+# When true, chunked response bodies with lines terminated by a bare LF instead
+# of CRLF, or with control characters in chunk extensions, are rejected for
+# http:// requests sent over an HTTP/1.x connection to an HTTP or HTTPS proxy.
+- name: network.http.chunked.require_crlf
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
 - name: network.http.happy_eyeballs_enabled
   type: RelaxedAtomicBool
 #if defined(ANDROID)
@@ -17950,6 +17994,21 @@
 - name: network.http.happy_eyeballs_proxy_enabled
   type: RelaxedAtomicBool
   value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# Use Happy Eyeballs to establish the inner connection through a CONNECT
+# tunnel, instead of creating the tunnel synchronously and letting the real
+# transaction drive the CONNECT.
+- name: network.http.happy_eyeballs_tunnel_enabled
+  type: RelaxedAtomicBool
+  value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# The time to wait before starting the next inner connection attempt through a
+# CONNECT tunnel (ms).
+- name: network.http.happy_eyeballs_inner_connection_attempt_delay
+  type: RelaxedAtomicUint32
+  value: 500
   mirror: always
 
 # The time to wait after receiving the first DNS response before moving on
@@ -18138,6 +18197,15 @@
 
 # Enable HTTP Compression Dictionary support
 - name: network.http.dictionaries.enable
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+# Only store compression dictionaries received over connections whose
+# certificate chain ends in a built-in root (or to loopback hosts).  TLS
+# intercepting middleboxes may strip dcb/dcz from Accept-Encoding or mangle
+# dictionary-compressed responses.
+- name: network.http.dictionaries.require_built_in_root
   type: RelaxedAtomicBool
   value: true
   mirror: always
@@ -18570,12 +18638,6 @@
 - name: print.skpdf.image-encoding-quality
   type: RelaxedAtomicInt32
   value: 101
-  mirror: always
-
-# Whether to print on Windows using Skia's GDI backend rather than cairo.
-- name: print.windows.skia-gdi.enabled
-  type: RelaxedAtomicBool
-  value: true
   mirror: always
 
 # Resolution of the bitmaps used by the Skia GDI print backend for content that
@@ -20350,23 +20412,16 @@
   value: ""
   mirror: never
 
-# Is support for the new getBBox method from SVG 2 enabled?
-# See https://svgwg.org/svg2-draft/single-page.html#types-SVGBoundingBoxOptions
-- name: svg.new-getBBox.enabled
-  type: bool
-  value: true
-  mirror: always
-
-# Whether we use Moz2D Path::GetStrokedBounds to get the stroke bounds.
-- name: svg.Moz2D.strokeBounds.enabled
-  type: bool
-  value: true
-  mirror: always
-
 # Whether SVGImageElement loading is forced to be sync.
 - name: svg.image-element.force-sync-load
   type: bool
   value: true
+  mirror: always
+
+# Whether foreignObject can be used in the parent process
+- name: svg.foreignObject.parent-process.enabled
+  type: bool
+  value: false
   mirror: always
 
 # Tweak which elements are allowed in <svg:use> subtrees, and in which
@@ -20453,7 +20508,7 @@
 
 - name: telemetry.fog.enable_fog_transport
   type: RelaxedAtomicBool
-  value: false
+  value: true
   mirror: always
 
 - name: telemetry.fog.test.decelerate_early_events
@@ -21588,6 +21643,15 @@
   value: true
   mirror: always
 
+# Whether one native menubar, the hidden window's, serves every window that uses
+# the shared browser menubar markup and is installed as NSApp.mainMenu once.
+# Otherwise each window has its own native menubar, installed whenever the
+# window becomes main.
+- name: widget.macos.single-menubar
+  type: bool
+  value: false
+  mirror: always
+
 - name: widget.macos.allow-native-select
   type: bool
   value: true
@@ -21911,8 +21975,9 @@
 #  - 0: never
 #  - 1: always
 #  - 2: auto (for now only true for flatpak, see bug 1516290)
+# Atomic, so that nsIGIOService::GetAppForURIScheme() can read it on any thread.
 - name: widget.use-xdg-desktop-portal.mime-handler
-  type: int32_t
+  type: RelaxedAtomicInt32
   value: 2
   mirror: always
 

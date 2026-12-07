@@ -11,6 +11,7 @@
 #include "js/loader/ScriptFetchOptions.h"    // JS::loader::ScriptFetchOptions
 #include "js/loader/ScriptKind.h"            // JS::loader::ScriptKind
 #include "js/loader/ScriptLoadRequest.h"     // JS::loader::ScriptLoadRequest
+#include "mozilla/Atomics.h"                 // Atomic
 #include "mozilla/CORSMode.h"                // mozilla::CORSMode
 #include "mozilla/Encoding.h"                // mozilla::Encoding
 #include "mozilla/HashTable.h"               // mozilla::HashMap
@@ -18,6 +19,7 @@
 #include "mozilla/Mutex.h"                   // Mutex, GUARDED_BY, MutexAutoLock
 #include "mozilla/RefPtr.h"                  // RefPtr
 #include "mozilla/SharedSubResourceCache.h"  // SharedSubResourceCache, SharedSubResourceCacheLoadingValueBase, SubResourceNetworkMetadataHolder
+#include "mozilla/StaticMutex.h"             // StaticMutex
 #include "mozilla/ThreadSafety.h"            // MOZ_GUARDED_BY
 #include "mozilla/UniquePtr.h"               // mozilla::UniquePtr
 #include "mozilla/WeakPtr.h"                 // SupportsWeakPtr
@@ -245,8 +247,8 @@ class SharedScriptCache final
   bool MaybeScheduleUpdateDiskCache();
   void UpdateDiskCache();
 
-  void EncodeAndCompress();
-  void SaveToDiskCache();
+  static void EncodeAndCompress();
+  static void SaveToDiskCache();
 
   void InvalidateInProcess();
 
@@ -353,8 +355,9 @@ class SharedScriptCache final
   using EverHitMapType = HashMap<uint64_t, uint32_t>;
   UniquePtr<EverHitMapType> mEverHitMap;
 
-  Mutex mEncodeMutex{"SharedScriptCache::mEncodeMutex"};
-  Vector<EncodeItem> mEncodeItems MOZ_GUARDED_BY(mEncodeMutex);
+  static StaticMutex sEncodeMutex;
+  static Atomic<bool, Relaxed> sShuttingDown;
+  Vector<EncodeItem> mEncodeItems MOZ_GUARDED_BY(sEncodeMutex);
 
   nsCOMPtr<nsITimer> mDiskCacheTimer;
 };

@@ -50,7 +50,7 @@ fun TabsSnapshot.toTabStorageUpdate(): TabStorageUpdate {
                 )
             }
 
-            inactiveTabsEnabled && displayTab.inactive -> inactiveTabs.add(displayTab)
+            settings.inactiveTabsEnabled && displayTab.inactive -> inactiveTabs.add(displayTab)
 
             else -> {
                 normalTabCount++
@@ -74,6 +74,7 @@ fun TabsSnapshot.toTabStorageUpdate(): TabStorageUpdate {
         privateTabs = displayPrivateTabs,
         selectedPrivateItemIndex = displayPrivateTabs.indexOfFirst { it.isFocused }.coerceAtLeast(0),
         tabGroups = displayTabGroups,
+        tabGroupsEnabled = settings.tabGroupsEnabled,
     )
 }
 

@@ -6,6 +6,9 @@ with Files("**"):
     BUG_COMPONENT = ("Core", "Widget: Cocoa")
     SCHEDULES.exclusive = ["macosx"]
 
+with Files("**/docs/**"):
+    SCHEDULES.exclusive = ["docs"]
+
 with Files("*TextInput*"):
     BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
 
@@ -67,6 +70,7 @@ UNIFIED_SOURCES += [
     "nsPrintDialogX.mm",
     "nsPrintSettingsServiceX.mm",
     "nsPrintSettingsX.mm",
+    "nsServedMenuBarX.mm",
     "nsSound.mm",
     "nsStandaloneNativeMenu.mm",
     "nsSystemStatusBarCocoa.mm",
@@ -230,6 +234,7 @@ SOURCE_HEADERS += [
     "nsPrintDialogX.h",
     "nsPrintSettingsServiceX.h",
     "nsPrintSettingsX.h",
+    "nsServedMenuBarX.h",
     "nsSound.h",
     "nsStandaloneNativeMenu.h",
     "nsSystemStatusBarCocoa.h",

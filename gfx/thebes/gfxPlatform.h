@@ -25,7 +25,6 @@
 
 class FontData;
 class FontVisibilityProvider;
-class gfxASurface;
 class gfxFont;
 class gfxFontGroup;
 struct gfxFontStyle;
@@ -138,8 +137,6 @@ const uint32_t kMaxLenPrefLangList = 32;
 
 inline const char* GetBackendName(mozilla::gfx::BackendType aBackend) {
   switch (aBackend) {
-    case mozilla::gfx::BackendType::CAIRO:
-      return "cairo";
     case mozilla::gfx::BackendType::SKIA:
       return "skia";
     case mozilla::gfx::BackendType::RECORDING:
@@ -231,24 +228,6 @@ class gfxPlatform : public mozilla::layers::MemoryPressureListener {
 
   static bool IsBackendAccelerated(
       const mozilla::gfx::BackendType aBackendType);
-
-  /**
-   * Create an offscreen surface of the given dimensions
-   * and image format.
-   */
-  virtual already_AddRefed<gfxASurface> CreateOffscreenSurface(
-      const IntSize& aSize, gfxImageFormat aFormat) = 0;
-
-  /**
-   * Beware that this method may return DrawTargets which are not fully
-   * supported on the current platform and might fail silently in subtle ways.
-   * This is a massive potential footgun. You should only use these methods for
-   * canvas drawing really. Use extreme caution if you use them for content
-   * where you are not 100% sure we support the DrawTarget we get back. See
-   * SupportsAzureContentForDrawTarget.
-   */
-  static already_AddRefed<DrawTarget> CreateDrawTargetForSurface(
-      gfxASurface* aSurface, const mozilla::gfx::IntSize& aSize);
 
   already_AddRefed<DrawTarget> CreateOffscreenContentDrawTarget(
       const mozilla::gfx::IntSize& aSize, mozilla::gfx::SurfaceFormat aFormat,
@@ -724,14 +703,6 @@ class gfxPlatform : public mozilla::layers::MemoryPressureListener {
   virtual void SchedulePaintIfDeviceReset() {}
 
   /**
-   * Helper method, creates a draw target for a specific Azure backend.
-   * Used by CreateOffscreenDrawTarget.
-   */
-  already_AddRefed<DrawTarget> CreateDrawTargetForBackend(
-      mozilla::gfx::BackendType aBackend, const mozilla::gfx::IntSize& aSize,
-      mozilla::gfx::SurfaceFormat aFormat);
-
-  /**
    * Wrapper around StaticPrefs::gfx_perf_warnings_enabled().
    * Extracted into a function to avoid including StaticPrefs_gfx.h from this
    * file.
@@ -1037,7 +1008,6 @@ class gfxPlatform : public mozilla::layers::MemoryPressureListener {
   // since the pref has no effect until restart. Reported in about:support.
   nsCString mCMSOutputProfilePrefAtStartup;
 
-  RefPtr<gfxASurface> mScreenReferenceSurface;
   RefPtr<mozilla::layers::MemoryPressureObserver> mMemoryPressureObserver;
 
   // The preferred draw target backend to use for canvas

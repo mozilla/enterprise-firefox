@@ -88,9 +88,8 @@ class CanvasChild final : public PCanvasChild, public SupportsWeakPtr {
   /**
    * Ensures that we have sent a begin transaction event, since the last
    * end transaction.
-   * @returns false on failure to begin transaction
    */
-  bool EnsureBeginTransaction();
+  void EnsureBeginTransaction();
 
   /**
    * Send an end transaction event to indicate the end of events for this frame.
@@ -181,10 +180,26 @@ class CanvasChild final : public PCanvasChild, public SupportsWeakPtr {
 
   ~CanvasChild() final;
 
-  size_t SizeOfDataSurfaceShmem(gfx::IntSize, gfx::SurfaceFormat aFormat);
-  bool ShouldGrowDataSurfaceShmem(size_t aSizeRequired);
+  static size_t SizeOfDataSurfaceShmem(gfx::IntSize,
+                                       gfx::SurfaceFormat aFormat);
   bool EnsureDataSurfaceShmem(size_t aSizeRequired);
-  bool EnsureDataSurfaceShmem(gfx::IntSize aSize, gfx::SurfaceFormat aFormat);
+
+  // Records a pause before sending the writable handle, because the translator
+  // only accepts a new buffer while paused.
+  bool AllocateAndSendDataSurfaceShmem(size_t aSizeRequired);
+
+  already_AddRefed<gfx::DataSourceSurface> ReadFromSnapshotShmem(
+      RemoteTextureOwnerId aTextureOwnerId,
+      const std::shared_ptr<ipc::ReadOnlySharedMemoryMapping>& aSnapshotShmem,
+      int32_t aStride, const gfx::IntSize& aSize, gfx::SurfaceFormat aFormat,
+      bool& aMayInvalidate);
+
+  // Records a checkpoint and waits for the translator to reach it.
+  bool WaitForTranslation();
+
+  already_AddRefed<gfx::DataSourceSurface> WrapShmem(
+      const std::shared_ptr<ipc::ReadOnlySharedMemoryMapping>& aShmem,
+      int32_t aStride, const gfx::IntSize& aSize, gfx::SurfaceFormat aFormat);
 
   static void ReleaseDataShmemHolder(void* aClosure);
 
@@ -201,7 +216,6 @@ class CanvasChild final : public PCanvasChild, public SupportsWeakPtr {
   std::shared_ptr<ipc::ReadOnlySharedMemoryMapping> mDataSurfaceShmem;
   bool mDataSurfaceShmemAvailable = false;
   uint32_t mNextDataSurfaceShmemId = 0;
-  int64_t mLastWriteLockCheckpoint = 0;
   uint32_t mTransactionsSinceGetDataSurface = kCacheDataSurfaceThreshold;
   struct TextureInfo {
     std::shared_ptr<mozilla::ipc::ReadOnlySharedMemoryMapping> mSnapshotShmem;

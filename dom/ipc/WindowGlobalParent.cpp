@@ -17,6 +17,7 @@
 #include "MMPrinter.h"
 #include "mozilla/AntiTrackingUtils.h"
 #include "mozilla/AsyncEventDispatcher.h"
+#include "mozilla/AutoRestore.h"
 #include "mozilla/BasePrincipal.h"
 #include "mozilla/BounceTrackingProtection.h"
 #include "mozilla/ClearOnShutdown.h"
@@ -68,6 +69,7 @@
 #include "mozilla/dom/ipc/StructuredCloneData.h"
 #include "mozilla/glean/CaptchadetectionMetrics.h"
 #include "mozilla/glean/DomMediaMetrics.h"
+#include "mozilla/glean/DomMetrics.h"
 #include "mozilla/glean/DomSecurityMetrics.h"
 #include "mozilla/glean/DomUseCounterMetrics.h"
 #include "mozilla/glean/GeckoviewMetrics.h"
@@ -2426,7 +2428,22 @@ RefPtr<PrefetchMatchPromise> WindowGlobalParent::WaitForMatchingPrefetchRecord(
   // Steps 5.1.3-5.1.5: build potentialRecords (ongoing records that could
   // still satisfy aURI) and, "if potentialRecords is empty, return null"
   // without ever registering a waiter.
-  if (!HasPotentialPrefetchMatch(aURI)) {
+  bool hasPotentialRecord = false;
+  bool hasNonImmediatePotentialRecord = false;
+  nsTArray<PPrefetchRecordParent*> managed;
+  ManagedPPrefetchRecordParent(managed);
+  for (auto* p : managed) {
+    auto* rec = static_cast<PrefetchRecordParent*>(p);
+    if (rec->State() == PrefetchState::Ongoing &&
+        rec->IsExpectedToMatch(aURI)) {
+      hasPotentialRecord = true;
+      if (!rec->IsImmediate()) {
+        hasNonImmediatePotentialRecord = true;
+        break;
+      }
+    }
+  }
+  if (!hasPotentialRecord) {
     LOG_SPECRULES(
         ("WindowGlobalParent::WaitForMatchingPrefetchRecord: "
          "this=%p no potential records",
@@ -2437,16 +2454,19 @@ RefPtr<PrefetchMatchPromise> WindowGlobalParent::WaitForMatchingPrefetchRecord(
   // Otherwise "wait until the state of any element of ... prefetch records
   // changes" and re-run the loop: PrefetchMatchWaiter re-checks for a match
   // (or gives up) each time NotifyPrefetchStateChanged fires, until the
-  // dom.speculation_rules.wait_timeout_ms timeout.
+  // timeout. The spec leaves the wait unbounded; the timeout is longer when a
+  // non-immediate prefetch could match.
+  uint32_t timeoutMs =
+      hasNonImmediatePotentialRecord
+          ? StaticPrefs::dom_speculation_rules_wait_timeout_non_immediate_ms()
+          : StaticPrefs::dom_speculation_rules_wait_timeout_immediate_ms();
   RefPtr<PrefetchMatchWaiter> waiter = PrefetchMatchWaiter::Create(
-      this, aURI,
-      TimeDuration::FromMilliseconds(
-          StaticPrefs::dom_speculation_rules_wait_timeout_ms()));
+      this, aURI, TimeDuration::FromMilliseconds(timeoutMs));
   mPrefetchWaiters.AppendElement(waiter);
   LOG_SPECRULES(
       ("WindowGlobalParent::WaitForMatchingPrefetchRecord: "
-       "this=%p registered waiter=%p",
-       this, waiter.get()));
+       "this=%p registered waiter=%p timeout=%ums",
+       this, waiter.get(), timeoutMs));
   return waiter->Promise();
 }
 
@@ -2599,6 +2619,162 @@ PrefetchRecordParent* WindowGlobalParent::FindMatchingPrefetchRecord(
   return toUse;
 }
 
+void WindowGlobalParent::AdmitPrefetchRecord(PrefetchRecordParent* aRec) {
+  // A record goes through two limits, in this order:
+  //  1. The in-flight limit: how many fetches this document can have running
+  //     at once. Over it, the record waits in a queue, and isn't rejected.
+  //  2. The budgets: how many records this document can hold in total, in
+  //     flight or completed and not expired, per bucket (immediate or
+  //     non-immediate), and how many response bytes its prefetches can receive
+  //     over its lifetime. TryStartPrefetch checks them when the record is
+  //     about to start, so a queued record is checked when it leaves the queue.
+  if (InFlightPrefetchCount() >=
+      StaticPrefs::
+          dom_speculation_rules_max_inflight_prefetches_per_document()) {
+    LOG_SPECRULES(
+        ("WindowGlobalParent::AdmitPrefetchRecord: this=%p rec=%p queued", this,
+         aRec));
+    aRec->MarkQueued();
+    glean::speculation_rules::prefetch_limited
+        .EnumGet(
+            glean::speculation_rules::PrefetchLimitedLabel::eInflightQueued)
+        .Add();
+    (aRec->IsImmediate() ? mQueuedImmediatePrefetches
+                         : mQueuedNonImmediatePrefetches)
+        .AppendElement(aRec);
+    return;
+  }
+
+  TryStartPrefetch(aRec);
+}
+
+uint32_t WindowGlobalParent::InFlightPrefetchCount() {
+  nsTArray<PPrefetchRecordParent*> managed;
+  ManagedPPrefetchRecordParent(managed);
+  uint32_t count = 0;
+  for (auto* p : managed) {
+    if (static_cast<PrefetchRecordParent*>(p)->State() ==
+        PrefetchState::Ongoing) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void WindowGlobalParent::PumpPrefetchQueue() {
+  if (mPrefetchQueueBusy) {
+    return;
+  }
+  AutoRestore<bool> busy(mPrefetchQueueBusy);
+  mPrefetchQueueBusy = true;
+
+  while ((!mQueuedNonImmediatePrefetches.IsEmpty() ||
+          !mQueuedImmediatePrefetches.IsEmpty()) &&
+         InFlightPrefetchCount() <
+             StaticPrefs::
+                 dom_speculation_rules_max_inflight_prefetches_per_document()) {
+    auto& queue = !mQueuedNonImmediatePrefetches.IsEmpty()
+                      ? mQueuedNonImmediatePrefetches
+                      : mQueuedImmediatePrefetches;
+    RefPtr<PrefetchRecordParent> rec = queue[0];
+    queue.RemoveElementAt(0);
+    LOG_SPECRULES(
+        ("WindowGlobalParent::PumpPrefetchQueue: this=%p dequeued rec=%p", this,
+         rec.get()));
+    TryStartPrefetch(rec);
+  }
+}
+
+void WindowGlobalParent::RemoveQueuedPrefetch(PrefetchRecordParent* aRec) {
+  mQueuedNonImmediatePrefetches.RemoveElement(aRec);
+  mQueuedImmediatePrefetches.RemoveElement(aRec);
+}
+
+void WindowGlobalParent::AddPrefetchBytesReceived(uint32_t aCount) {
+  mPrefetchBytesReceived += aCount;
+}
+
+bool WindowGlobalParent::PrefetchBytesBudgetExceeded() const {
+  return mPrefetchBytesReceived >
+         StaticPrefs::dom_speculation_rules_max_total_bytes_per_document();
+}
+
+void WindowGlobalParent::TryStartPrefetch(PrefetchRecordParent* aRec) {
+  if (PrefetchBytesBudgetExceeded()) {
+    LOG_SPECRULES(
+        ("WindowGlobalParent::TryStartPrefetch: this=%p rec=%p rejected, "
+         "total bytes budget used up (%" PRIu64 ")",
+         this, aRec, mPrefetchBytesReceived));
+    glean::speculation_rules::prefetch_limited
+        .EnumGet(
+            glean::speculation_rules::PrefetchLimitedLabel::eTotalBytesExceeded)
+        .Add();
+    aRec->MarkCanceled();
+    return;
+  }
+
+  // Immediate and non-immediate records have separate budgets. A record
+  // counts against its budget while its fetch is in flight, and once
+  // completed until it expires.
+  const bool immediate = aRec->IsImmediate();
+  const uint32_t limit =
+      immediate
+          ? StaticPrefs::dom_speculation_rules_max_immediate_prefetches()
+          : StaticPrefs::dom_speculation_rules_max_non_immediate_prefetches();
+  const TimeStamp now = TimeStamp::Now();
+  uint32_t count = 0;
+  PrefetchRecordParent* oldestCompleted = nullptr;
+
+  nsTArray<PPrefetchRecordParent*> managed;
+  ManagedPPrefetchRecordParent(managed);
+  for (auto* p : managed) {
+    auto* rec = static_cast<PrefetchRecordParent*>(p);
+    if (rec == aRec || rec->IsImmediate() != immediate) {
+      continue;
+    }
+    if (rec->State() == PrefetchState::Ongoing) {
+      ++count;
+    } else if (rec->State() == PrefetchState::Completed &&
+               rec->ExpiryTime() >= now) {
+      ++count;
+      // Every record gets the same lifetime, so the earliest expiry is the
+      // earliest completion.
+      if (!oldestCompleted ||
+          rec->ExpiryTime() < oldestCompleted->ExpiryTime()) {
+        oldestCompleted = rec;
+      }
+    }
+  }
+
+  if (count >= limit) {
+    if (immediate || !oldestCompleted) {
+      LOG_SPECRULES(
+          ("WindowGlobalParent::TryStartPrefetch: this=%p rec=%p rejected, "
+           "%s budget full (%u)",
+           this, aRec, immediate ? "immediate" : "non-immediate", limit));
+      if (immediate) {
+        glean::speculation_rules::prefetch_limited
+            .EnumGet(glean::speculation_rules::PrefetchLimitedLabel::
+                         eImmediateBudgetFull)
+            .Add();
+      }
+      aRec->MarkCanceled();
+      return;
+    }
+    LOG_SPECRULES(
+        ("WindowGlobalParent::TryStartPrefetch: this=%p rec=%p evicting "
+         "oldest non-immediate rec=%p",
+         this, aRec, oldestCompleted));
+    glean::speculation_rules::prefetch_limited
+        .EnumGet(glean::speculation_rules::PrefetchLimitedLabel::
+                     eNonImmediateEvicted)
+        .Add();
+    oldestCompleted->MarkCanceled();
+  }
+
+  aRec->StartFetch(this);
+}
+
 void WindowGlobalParent::DedupePrefetchRecords(
     PrefetchRecordParent* aJustCompleted) {
   // Implements "complete a prefetch record" step 4: remove all other completed
@@ -2675,6 +2851,10 @@ void WindowGlobalParent::ClearPrefetchCache(
               "records",
               fmt::ptr(wgp.get()), managed.Length());
         }
+        // Canceling a record frees its slot, which must not start a queued
+        // record that is about to be canceled too.
+        AutoRestore<bool> busy(wgp->mPrefetchQueueBusy);
+        wgp->mPrefetchQueueBusy = true;
         for (auto* p : managed) {
           // 1.2.3.1. is skipped: prerendering is not implemented, so a
           // record's prerendering traversable is always null.

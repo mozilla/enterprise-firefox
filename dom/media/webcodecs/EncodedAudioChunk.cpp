@@ -187,7 +187,8 @@ already_AddRefed<EncodedAudioChunk> EncodedAudioChunk::Constructor(
   if (data.IsArrayBuffer()) {
     JS::Rooted<JSObject*> transferBuffer(aGlobal.Context(),
                                          data.GetAsArrayBuffer().Obj());
-    if (transferSet.Contains(transferBuffer)) {
+    if (!aInit.mTransfer.IsEmpty() &&
+        aInit.mTransfer[0].Obj() == transferBuffer.get()) {
       if (!JS_WrapObject(aGlobal.Context(), &transferBuffer)) {
         aRv.NoteJSContextException(aGlobal.Context());
         return nullptr;
@@ -195,6 +196,10 @@ already_AddRefed<EncodedAudioChunk> EncodedAudioChunk::Constructor(
       transferLength = JS::GetArrayBufferByteLength(transferBuffer);
       transferData =
           JS::StealArrayBufferContents(aGlobal.Context(), transferBuffer);
+      if (!transferData) {
+        aRv.NoteJSContextException(aGlobal.Context());
+        return nullptr;
+      }
     }
   } else if (data.IsArrayBufferView()) {
     JS::Rooted<JSObject*> transferView(aGlobal.Context(),
@@ -203,11 +208,20 @@ already_AddRefed<EncodedAudioChunk> EncodedAudioChunk::Constructor(
     JS::Rooted<JSObject*> transferBuffer(
         aGlobal.Context(), JS_GetArrayBufferViewBuffer(
                                aGlobal.Context(), transferView, &isShared));
-    if (transferSet.Contains(transferBuffer)) {
+    if (!transferBuffer) {
+      aRv.NoteJSContextException(aGlobal.Context());
+      return nullptr;
+    }
+    if (!aInit.mTransfer.IsEmpty() &&
+        aInit.mTransfer[0].Obj() == transferBuffer.get()) {
       transferOffset = JS_GetArrayBufferViewByteOffset(transferView);
       transferLength = JS_GetArrayBufferViewByteLength(transferView);
       transferData =
           JS::StealArrayBufferContents(aGlobal.Context(), transferBuffer);
+      if (!transferData) {
+        aRv.NoteJSContextException(aGlobal.Context());
+        return nullptr;
+      }
     }
   }
 
@@ -267,7 +281,10 @@ already_AddRefed<EncodedAudioChunk> EncodedAudioChunk::Constructor(
       aRv.NoteJSContextException(aGlobal.Context());
       return nullptr;
     }
-    JS::DetachArrayBuffer(aGlobal.Context(), obj);
+    if (!JS::DetachArrayBuffer(aGlobal.Context(), obj)) {
+      aRv.NoteJSContextException(aGlobal.Context());
+      return nullptr;
+    }
   }
 
   return MakeAndAddRef<EncodedAudioChunk>(global, buffer.forget(), aInit.mType,

@@ -63,6 +63,8 @@ skip-if = ["enterprise"] # Applies Extensions, unsupported on enterprise (x-comp
 
 ["test_import_enterprise_roots.js"]
 
+["test_local_file_links.js"]
+
 ["test_local_network_access.js"]
 
 ["test_macos_policy_sources.js"]

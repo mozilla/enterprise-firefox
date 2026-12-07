@@ -610,8 +610,6 @@ async function asyncConnectTo(
   /* optional */ aOriginAttributes = undefined,
   /* optional */ aEchConfig = undefined
 ) {
-  const REMOTE_PORT = 8443;
-
   function Connection(host) {
     this.host = host;
     this.thread = Services.tm.currentThread;
@@ -622,7 +620,7 @@ async function asyncConnectTo(
     this.transport = sts.createTransport(
       ["ssl"],
       host,
-      REMOTE_PORT,
+      gTLSServerPort,
       null,
       null
     );
@@ -757,6 +755,9 @@ function getCertDirCopy(certsPath) {
   return copy;
 }
 
+// The port of the server started by asyncStartTLSTestServer.
+var gTLSServerPort;
+
 async function asyncStartTLSTestServer(
   serverBinName,
   certsPath,
@@ -770,21 +771,21 @@ async function asyncStartTLSTestServer(
     addCertFromFile(certdb, `${certsPath}/test-ca.pem`, "CTu,u,u");
   }
 
-  const CALLBACK_PORT = 8444;
-
   let greBinDir = Services.dirsvc.get("GreBinD", Ci.nsIFile);
   Services.env.set("DYLD_LIBRARY_PATH", greBinDir.path);
   // TODO(bug 1107794): Android libraries are in /data/local/xpcb, but "GreBinD"
   // does not return this path on Android, so hard code it here.
   Services.env.set("LD_LIBRARY_PATH", greBinDir.path + ":/data/local/xpcb");
   Services.env.set("MOZ_TLS_SERVER_DEBUG_LEVEL", "3");
-  Services.env.set("MOZ_TLS_SERVER_CALLBACK_PORT", CALLBACK_PORT);
 
   let httpServer = new HttpServer();
   let serverReady = new Promise(resolve => {
     httpServer.registerPathHandler(
       "/",
       function handleServerCallback(aRequest, aResponse) {
+        gTLSServerPort = parseInt(
+          new URLSearchParams(aRequest.queryString).get("port")
+        );
         aResponse.setStatusLine(aRequest.httpVersion, 200, "OK");
         aResponse.setHeader("Content-Type", "text/plain");
         let responseBody = "OK!";
@@ -794,8 +795,12 @@ async function asyncStartTLSTestServer(
         });
       }
     );
-    httpServer.start(CALLBACK_PORT);
+    httpServer.start(-1);
   });
+  Services.env.set(
+    "MOZ_TLS_SERVER_CALLBACK_PORT",
+    httpServer.identity.primaryPort
+  );
 
   let serverBin = _getBinaryUtil(serverBinName);
   let process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
@@ -847,25 +852,79 @@ function generateOCSPResponses(ocspRespArray, nssDBlocation) {
   return retArray;
 }
 
-// Starts and returns an http responder that will cause a test failure if it is
-// queried. The server identities are given by a non-empty array
+// The test certificates' AIA names port 8888 (http://localhost:8888/,
+// http://www.example.com:8888/). The servers answering there listen on a port
+// the OS picks, so that tests using them can run in parallel, and a proxy
+// filter sends the requests for port 8888 to the port of the one started last.
+const OCSP_PORT = 8888;
+let gOCSPPortFilter = null;
+
+// Sends the http requests for port 8888 to the given local port.
+function routeOCSPPortTo(port) {
+  let pps = Cc["@mozilla.org/network/protocol-proxy-service;1"].getService(
+    Ci.nsIProtocolProxyService
+  );
+  if (!gOCSPPortFilter) {
+    gOCSPPortFilter = {
+      proxyInfo: null,
+      applyFilter(uri, defaultProxyInfo, callback) {
+        callback.onProxyFilterResult(
+          uri.schemeIs("http") && uri.port == OCSP_PORT
+            ? this.proxyInfo
+            : defaultProxyInfo
+        );
+      },
+    };
+    pps.registerFilter(gOCSPPortFilter, 0);
+    // Without this, the proxy service never proxies requests to localhost.
+    Services.prefs.setBoolPref("network.proxy.allow_hijacking_localhost", true);
+    registerCleanupFunction(() => {
+      pps.unregisterFilter(gOCSPPortFilter);
+      Services.prefs.clearUserPref("network.proxy.allow_hijacking_localhost");
+    });
+  }
+  gOCSPPortFilter.proxyInfo = pps.newProxyInfo(
+    "http",
+    "127.0.0.1",
+    port,
+    "",
+    "",
+    0,
+    4096,
+    null
+  );
+}
+
+// Starts httpServer on a port the OS picks, for the given hosts. The server
+// doesn't listen on port 8888, but behaves (from the point of view of xpcshell)
+// as if it's listening on port 8888: its identity names that port, and the
+// proxy filter of routeOCSPPortTo sends the requests for it to the server.
+function startHttpServerOnOCSPPort(httpServer, hosts = ["localhost"]) {
+  httpServer.start(-1);
+  routeOCSPPortTo(httpServer.identity.primaryPort);
+  httpServer.identity.setPrimary("http", hosts[0], OCSP_PORT);
+  for (let host of [...hosts.slice(1), "localhost", "127.0.0.1"]) {
+    httpServer.identity.add("http", host, OCSP_PORT);
+  }
+}
+
+// Starts and returns an http responder that behaves (from the point of view of
+// xpcshell) as if it's listening on port 8888, and will cause a test failure if
+// it is queried. The server identities are given by a non-empty array
 // serverIdentities.
-function getFailingHttpServer(serverPort, serverIdentities) {
+function getFailingHttpServer(serverIdentities) {
   let httpServer = new HttpServer();
   httpServer.registerPrefixHandler("/", function () {
     Assert.ok(false, "HTTP responder should not have been queried");
   });
-  httpServer.identity.setPrimary("http", serverIdentities.shift(), serverPort);
-  serverIdentities.forEach(function (identity) {
-    httpServer.identity.add("http", identity, serverPort);
-  });
-  httpServer.start(serverPort);
+  startHttpServerOnOCSPPort(httpServer, serverIdentities);
   return httpServer;
 }
 
-// Starts an http OCSP responder that serves good OCSP responses and
-// returns an object with a method stop that should be called to stop
-// the http server.
+// Starts an http OCSP responder that behaves (from the point of view of
+// xpcshell) as if it's listening on port 8888, serves good OCSP responses and
+// returns an object with a method stop that should be called to stop the http
+// server.
 // NB: Because generating OCSP responses inside the HTTP request
 // handler can cause timeouts, the expected responses are pre-generated
 // all at once before starting the server. This means that their producedAt
@@ -873,7 +932,6 @@ function getFailingHttpServer(serverPort, serverIdentities) {
 // perhaps calling startOCSPResponder twice (at different times) will be
 // necessary.
 //
-// serverPort is the port of the http OCSP responder
 // identity is the http hostname that will answer the OCSP requests
 // nssDBLocation is the location of the NSS database from where the OCSP
 //   responses will be generated (assumes appropiate keys are present)
@@ -887,7 +945,6 @@ function getFailingHttpServer(serverPort, serverIdentities) {
 // responseHeaderPairs is an optional array of HTTP header (name, value) pairs
 //   to set in each response.
 function startOCSPResponder(
-  serverPort,
   identity,
   nssDBLocation,
   expectedCertNames,
@@ -952,8 +1009,7 @@ function startOCSPResponder(
       aResponse.write(ocspResponses.shift());
     }
   );
-  httpServer.identity.setPrimary("http", identity, serverPort);
-  httpServer.start(serverPort);
+  startHttpServerOnOCSPPort(httpServer, [identity]);
   return {
     stop(callback) {
       // make sure we consumed each expected response
@@ -1005,7 +1061,13 @@ function add_cert_override(aHost, aSecurityInfo) {
   let certOverrideService = Cc[
     "@mozilla.org/security/certoverride;1"
   ].getService(Ci.nsICertOverrideService);
-  certOverrideService.rememberValidityOverride(aHost, 8443, {}, cert, true);
+  certOverrideService.rememberValidityOverride(
+    aHost,
+    gTLSServerPort,
+    {},
+    cert,
+    true
+  );
 }
 
 // Given a host and an expected error code, tests that an initial connection to
@@ -1054,7 +1116,13 @@ function attempt_adding_cert_override(aHost, aSecurityInfo) {
     let certOverrideService = Cc[
       "@mozilla.org/security/certoverride;1"
     ].getService(Ci.nsICertOverrideService);
-    certOverrideService.rememberValidityOverride(aHost, 8443, {}, cert, true);
+    certOverrideService.rememberValidityOverride(
+      aHost,
+      gTLSServerPort,
+      {},
+      cert,
+      true
+    );
   }
 }
 

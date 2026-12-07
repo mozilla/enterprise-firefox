@@ -28,6 +28,7 @@ import androidx.biometric.BiometricManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -196,7 +197,6 @@ import org.mozilla.fenix.components.FenixSuggestStrongPasswordPrompt
 import org.mozilla.fenix.components.FindInPageIntegration
 import org.mozilla.fenix.components.accounts.FxaWebChannelIntegration
 import org.mozilla.fenix.components.appstate.AppAction
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MicrosurveyAction
 import org.mozilla.fenix.components.metrics.MetricsUtils
 import org.mozilla.fenix.components.metrics.toSearchAccessPoint
 import org.mozilla.fenix.components.share.ShareSource
@@ -235,7 +235,9 @@ import org.mozilla.fenix.ext.tabClosedUndoMessage
 import org.mozilla.fenix.ipprotection.recordProxyUnavailable
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
 import org.mozilla.fenix.messaging.MessagingFeature
+import org.mozilla.fenix.messaging.MicrosurveyMessageController
 import org.mozilla.fenix.microsurvey.ui.MicrosurveyRequestPrompt
+import org.mozilla.fenix.microsurvey.ui.ext.toMicrosurveyUIData
 import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.pbmlock.BlackScreenOverlay
 import org.mozilla.fenix.pbmlock.NavigationOrigin
@@ -2015,6 +2017,8 @@ abstract class BaseBrowserFragment :
             binding.browserLayout.removeView(navigationBar)
         }
 
+        val microsurveyMessageController = MicrosurveyMessageController(appStore = context.components.appStore)
+
         _bottomToolbarContainerView =
             BottomToolbarContainerView(
                     context = context,
@@ -2024,13 +2028,21 @@ abstract class BaseBrowserFragment :
                         FirefoxTheme {
                             Column {
                                 val microsurveyState by
-                                    context.components.appStore.observeAsComposableState {
-                                        it.microsurvey
-                                    }
+                                    context.components.appStore.observeAsComposableState(
+                                        { it.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY]?.id },
+                                        {
+                                            it.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY]
+                                                ?.toMicrosurveyUIData()
+                                        },
+                                    )
 
-                                microsurveyState.current?.let {
+                                microsurveyState?.let {
                                     if (isToolbarAtBottom) {
                                         removeBottomToolbarDivider()
+                                    }
+
+                                    LaunchedEffect(it.id) {
+                                        microsurveyMessageController.onMessageDisplayed(it.id)
                                     }
 
                                     HorizontalDivider()
@@ -2038,7 +2050,6 @@ abstract class BaseBrowserFragment :
                                     MicrosurveyRequestPrompt(
                                         microsurvey = it,
                                         onStartSurveyClicked = {
-                                            context.components.appStore.dispatch(MicrosurveyAction.Started(it.id))
                                             findNavController()
                                                 .nav(
                                                     R.id.browserFragment,
@@ -2046,7 +2057,7 @@ abstract class BaseBrowserFragment :
                                                 )
                                         },
                                         onCloseButtonClicked = {
-                                            context.components.appStore.dispatch(MicrosurveyAction.Dismissed(it.id))
+                                            microsurveyMessageController.onMicrosurveyDismissed(it.id)
                                         },
                                     )
                                 }
@@ -2096,7 +2107,7 @@ abstract class BaseBrowserFragment :
     private fun listenForMicrosurveyMessage(context: Context) {
         var wasMicrosurveyVisible = isMicrosurveyPromptVisible()
         binding.root.consumeFrom(context.components.appStore, viewLifecycleOwner) { state ->
-            val isMicrosurveyVisible = state.microsurvey.current != null
+            val isMicrosurveyVisible = state.messaging.messageToShow[FenixMessageSurfaceId.MICROSURVEY] != null
             if (isMicrosurveyVisible && _bottomToolbarContainerView == null) {
                 initializeMicrosurveyPrompt()
             } else if (isMicrosurveyVisible != wasMicrosurveyVisible) {

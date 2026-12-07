@@ -75,7 +75,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   BrowserInitState: "moz-src:///browser/components/BrowserGlue.sys.mjs",
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
   ClientEnvironmentBase:
-    "resource://gre/modules/components-utils/ClientEnvironment.sys.mjs",
+    "moz-src:///toolkit/components/utils/ClientEnvironment.sys.mjs",
   CustomizableUI:
     "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
   ExperimentAPI: "resource://nimbus/ExperimentAPI.sys.mjs",
@@ -555,9 +555,15 @@ export const QueryCache = {
           } catch {
             bs = lazy.BackupService.init();
           }
-          return bs.findBackupsInWellKnownLocations({
+          const info = bs.findBackupsInWellKnownLocations({
             source: "onboarding",
           });
+          // Convert all properties to booleans to avoid exposing paths.
+          return {
+            found: !!info.found,
+            backupFileToRestore: !!info.backupFileToRestore,
+            multipleBackupsFound: !!info.multipleBackupsFound,
+          };
         },
       }
     ),
@@ -1088,10 +1094,23 @@ const TargetingGetters = {
 
     return false;
   },
+  get hasBrowserWindow() {
+    return [...Services.wm.getEnumerator("navigator:browser")].some(
+      win => !win.closed && !!win.gBrowser
+    );
+  },
   get hasActiveAIWindow() {
     return !!lazy.AIWindow?.hasActiveAIWindows?.();
   },
   get isAutoTabGroupingAvailable() {
+    // Reading the home region would start region detection, which makes a
+    // network request that background tasks must not make.
+    let bts = Cc["@mozilla.org/backgroundtasks;1"]?.getService(
+      Ci.nsIBackgroundTasks
+    );
+    if (bts?.isBackgroundTaskMode) {
+      return false;
+    }
     return !!lazy.AutoTabGroupingSuggestions?.isAvailable;
   },
   get hasAccessedFxAPanel() {

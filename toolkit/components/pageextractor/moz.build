@@ -15,11 +15,10 @@ MOZ_SRC_FILES += [
     "DOMExtractor.sys.mjs",
     "GoogleDocsExtraction.sys.mjs",
     "PageExtractorEvents.sys.mjs",
+    "StructuredMetadata.sys.mjs",
+    "StructuredMetadataReader.sys.mjs",
     "YouTubeExtraction.sys.mjs",
 ]
 
 with Files("**"):
     BUG_COMPONENT = ("Core", "Machine Learning: On Device")
-
-with Files("docs/**"):
-    SCHEDULES.exclusive = ["docs"]

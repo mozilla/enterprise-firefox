@@ -201,9 +201,6 @@ requesttimeoutfactor = 2  # Slow on tsan and debug: each of its 8 content pages 
 ["test_locale.js"]
 
 ["test_moved_extension_metadata.js"]
-skip-if = [
-  "true", # bug 1777900
-]
 
 ["test_no_addons.js"]
 
@@ -251,9 +248,6 @@ run-if = [
 ["test_reinstall_disabled_addon.js"]
 
 ["test_reload.js"]
-skip-if = [
-  "os == 'win'", # There's a problem removing a temp file without manually clearing the cache on Windows
-]
 tags = "webextensions"
 
 ["test_remote_pref_telemetry.js"]

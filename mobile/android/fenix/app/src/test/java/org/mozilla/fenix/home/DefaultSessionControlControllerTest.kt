@@ -494,18 +494,22 @@ class DefaultSessionControlControllerTest {
     }
 
     @Test
-    fun `WHEN handleMessageClicked and handleMessageClosed are called THEN delegate to messageController`() {
+    fun `WHEN handleMessageDisplayed, handleMessageClicked and handleMessageClosed are called THEN delegate to messageController`() {
         val controller = createController()
         val message = mockk<Message>()
 
+        controller.handleMessageDisplayed("message-id")
         controller.handleMessageClicked(message)
-        controller.handleMessageClosed(message)
+        controller.handleMessageClosed("message-id")
 
+        verify {
+            messageController.onMessageDisplayed("message-id")
+        }
         verify {
             messageController.onMessagePressed(message)
         }
         verify {
-            messageController.onMessageDismissed(message)
+            messageController.onMessageDismissed("message-id")
         }
     }
 

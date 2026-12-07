@@ -14,6 +14,7 @@
 #include "ASpdySession.h"
 #include "NSSErrorsService.h"
 #include "TLSTransportLayer.h"
+#include "TunnelSetupTransaction.h"
 #include "mozilla/ChaosMode.h"
 #include "mozilla/StaticPrefs_network.h"
 #include "mozilla/glean/NetwerkMetrics.h"
@@ -130,7 +131,8 @@ nsresult nsHttpConnection::Init(
   mConnInfo = info;
   MOZ_ASSERT(mConnInfo);
 
-  mLastWriteTime = mLastReadTime = PR_IntervalNow();
+  mLastReadTime = PR_IntervalNow();
+  mLastWriteTime = TimeStamp::Now();
   mRtt = rtt;
   mMaxHangTime = PR_SecondsToInterval(maxHangTime);
 
@@ -590,7 +592,8 @@ nsresult nsHttpConnection::Activate(nsAHttpTransaction* trans, uint32_t caps,
   NS_ENSURE_TRUE(!mTransaction, NS_ERROR_IN_PROGRESS);
 
   // reset the read timers to wash away any idle time
-  mLastWriteTime = mLastReadTime = PR_IntervalNow();
+  mLastReadTime = PR_IntervalNow();
+  mLastWriteTime = TimeStamp::Now();
 
   // Connection failures are Activated() just like regular transacions.
   // If we don't have a confirmation of a connected socket then test it
@@ -786,6 +789,16 @@ nsresult nsHttpConnection::AddTransaction(nsAHttpTransaction* httpTransaction,
   return NS_OK;
 }
 
+void nsHttpConnection::DetachSetupTransaction(nsAHttpTransaction* aDriver) {
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+  if (!aDriver || mTransaction != aDriver) {
+    return;
+  }
+  LOG(("nsHttpConnection::DetachSetupTransaction [this=%p trans=%p]", this,
+       aDriver));
+  mTransaction = nullptr;
+}
+
 void nsHttpConnection::SwapTransaction(nsAHttpTransaction* aOld,
                                        nsAHttpTransaction* aNew) {
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
@@ -798,6 +811,24 @@ void nsHttpConnection::SwapTransaction(nsAHttpTransaction* aOld,
     return;
   }
   mTransaction = aNew;
+}
+
+nsresult nsHttpConnection::CreateInnerConnection(
+    TunnelSetupTransaction* aDriver, HttpConnectionBase** aInnerConnection) {
+  if (!mSpdySession) {
+    return NS_ERROR_UNEXPECTED;
+  }
+
+  nsCOMPtr<nsIInterfaceRequestor> callbacks = GetCallbacks();
+  auto result =
+      mSpdySession->CreateTunnelStream(aDriver, callbacks, mRtt,
+                                       /* aIsExtendedCONNECT */ false);
+  if (result.isErr()) {
+    return result.unwrapErr();
+  }
+  RefPtr<nsHttpConnection> conn = result.unwrap();
+  conn.forget(aInnerConnection);
+  return NS_OK;
 }
 
 nsresult nsHttpConnection::CreateTunnelStream(
@@ -1324,6 +1355,12 @@ nsresult nsHttpConnection::TakeTransport(nsISocketTransport** aTransport,
     return NS_ERROR_NOT_INITIALIZED;
   }
 
+  // The new owner sets its own callbacks; until then, one of ours left on a
+  // stream would be called back into this connection, which no longer has
+  // the stream.
+  (void)mSocketIn->AsyncWait(nullptr, 0, 0, nullptr);
+  (void)mSocketOut->AsyncWait(nullptr, 0, 0, nullptr);
+
   if (mInputOverflow) mSocketIn = mInputOverflow.forget();
 
   // Change TCP Keepalive frequency to long-lived if currently short-lived.
@@ -1375,19 +1412,24 @@ uint32_t nsHttpConnection::ReadTimeoutTick(PRIntervalTime now) {
     return mSpdySession->ReadTimeoutTick(now);
   }
 
+  if (!mResponseTimeoutEnabled && mTlsHandshaker->NPNComplete()) {
+    return UINT32_MAX;
+  }
+
   uint32_t nextTickAfter = UINT32_MAX;
+  TimeDuration elapsed = TimeStamp::Now() - mLastWriteTime;
   // Timeout if the response is taking too long to arrive.
   if (mResponseTimeoutEnabled) {
     NS_WARNING_ASSERTION(
         gHttpHandler->ResponseTimeoutEnabled(),
         "Timing out a response, but response timeout is disabled!");
 
-    PRIntervalTime initialResponseDelta = now - mLastWriteTime;
+    TimeDuration responseTimeout = TimeDuration::FromMilliseconds(
+        PR_IntervalToMilliseconds(mTransaction->ResponseTimeout()));
 
-    if (initialResponseDelta > mTransaction->ResponseTimeout()) {
-      LOG(("canceling transaction: no response for %ums: timeout is %dms\n",
-           PR_IntervalToMilliseconds(initialResponseDelta),
-           PR_IntervalToMilliseconds(mTransaction->ResponseTimeout())));
+    if (elapsed > responseTimeout) {
+      LOG(("canceling transaction: no response for %.0fms: timeout is %.0fms\n",
+           elapsed.ToMilliseconds(), responseTimeout.ToMilliseconds()));
 
       mResponseTimeoutEnabled = false;
       SetCloseReason(ConnectionCloseReason::IDLE_TIMEOUT);
@@ -1395,8 +1437,8 @@ uint32_t nsHttpConnection::ReadTimeoutTick(PRIntervalTime now) {
       CloseTransaction(mTransaction, NS_ERROR_NET_TIMEOUT);
       return UINT32_MAX;
     }
-    nextTickAfter = PR_IntervalToSeconds(mTransaction->ResponseTimeout()) -
-                    PR_IntervalToSeconds(initialResponseDelta);
+    nextTickAfter = static_cast<uint32_t>(responseTimeout.ToSeconds()) -
+                    static_cast<uint32_t>(elapsed.ToSeconds());
     nextTickAfter = std::max(nextTickAfter, 1U);
   }
 
@@ -1405,14 +1447,12 @@ uint32_t nsHttpConnection::ReadTimeoutTick(PRIntervalTime now) {
     // connection is activated and only change when a transaction
     // succesfullu write to the socket and this can only happen after
     // the TLS handshake is done.
-    PRIntervalTime initialTLSDelta = now - mLastWriteTime;
-    if (initialTLSDelta >
-        PR_MillisecondsToInterval(gHttpHandler->TLSHandshakeTimeout())) {
+    if (elapsed >
+        TimeDuration::FromMilliseconds(gHttpHandler->TLSHandshakeTimeout())) {
       LOG(
           ("canceling transaction: tls handshake takes too long: tls handshake "
-           "last %ums, timeout is %dms.",
-           PR_IntervalToMilliseconds(initialTLSDelta),
-           gHttpHandler->TLSHandshakeTimeout()));
+           "last %.0fms, timeout is %dms.",
+           elapsed.ToMilliseconds(), gHttpHandler->TLSHandshakeTimeout()));
 
       // This will also close the connection
       NoteHandshakeTimeout();
@@ -1650,7 +1690,7 @@ HttpVersion nsHttpConnection::Version() {
   return mLastHttpResponseVersion;
 }
 
-PRIntervalTime nsHttpConnection::LastWriteTime() { return mLastWriteTime; }
+TimeStamp nsHttpConnection::LastWriteTime() { return mLastWriteTime; }
 
 //-----------------------------------------------------------------------------
 // nsHttpConnection <private>
@@ -1778,7 +1818,7 @@ nsresult nsHttpConnection::OnReadSegment(const char* buf, uint32_t count,
   } else if (*countRead == 0) {
     mSocketOutCondition = NS_BASE_STREAM_CLOSED;
   } else {
-    mLastWriteTime = PR_IntervalNow();
+    mLastWriteTime = TimeStamp::Now();
     mSocketOutCondition = NS_OK;  // reset condition
     if (!TunnelSetupInProgress()) {
       mTotalBytesWritten += *countRead;
@@ -1802,7 +1842,12 @@ nsresult nsHttpConnection::OnSocketWritable() {
   const uint32_t maxWriteAttempts = 128;
   uint32_t writeAttempts = 0;
 
-  if (mTransactionCaps & NS_HTTP_CONNECT_ONLY) {
+  // Only the connection that issues the CONNECT, once the real transaction
+  // rides it. An H2 outer proxy connection and an inner connection's setup
+  // driver still have work to do, and closing them here would fail the attempt.
+  if ((mTransactionCaps & NS_HTTP_CONNECT_ONLY) &&
+      mUsingSpdyVersion == SpdyVersion::NONE && mTransaction &&
+      mTransaction->QueryHttpTransaction()) {
     if (!mConnInfo->UsingConnect()) {
       // A CONNECT has been requested for this connection but will never
       // be performed. This should never happen.
@@ -1851,7 +1896,11 @@ nsresult nsHttpConnection::OnSocketWritable() {
           // already finished 0RTT data, or the early data limit is reached.
           mSocketOutCondition = NS_BASE_STREAM_WOULD_BLOCK;
         } else if (!mTransaction) {
-          rv = NS_ERROR_FAILURE;
+          // A connect-only connection waits for the consumer to take the
+          // transport; failing here would close the tunnel under the handover.
+          rv = (mTransactionCaps & NS_HTTP_CONNECT_ONLY)
+                   ? NS_BASE_STREAM_WOULD_BLOCK
+                   : NS_ERROR_FAILURE;
           LOG(("  No Transaction In OnSocketWritable\n"));
         } else if (NS_SUCCEEDED(rv)) {
           // for non spdy sessions let the connection manager know
@@ -2029,8 +2078,11 @@ nsresult nsHttpConnection::OnSocketReadable() {
     mSocketInCondition = NS_OK;
     uint32_t n = 0;
     if (!mTransaction) {
-      rv = NS_ERROR_FAILURE;
-      LOG(("  No Transaction In OnSocketWritable\n"));
+      // See the matching case in OnSocketWritable.
+      rv = (mTransactionCaps & NS_HTTP_CONNECT_ONLY)
+               ? NS_BASE_STREAM_WOULD_BLOCK
+               : NS_ERROR_FAILURE;
+      LOG(("  No Transaction In OnSocketReadable\n"));
     } else {
       RefPtr<nsAHttpTransaction> transaction = mTransaction;
       rv = transaction->WriteSegmentsAgain(

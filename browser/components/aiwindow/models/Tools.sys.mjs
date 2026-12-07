@@ -11,6 +11,7 @@
 /**
  * @import { ChatConversation } from "moz-src:///browser/components/aiwindow/ui/modules/ChatConversation.sys.mjs"
  * @import { TraceId } from "moz-src:///toolkit/components/pageextractor/PageExtractorEvents.sys.mjs"
+ * @import { StructuredMetadata } from "moz-src:///toolkit/components/pageextractor/PageExtractor.d.ts"
  * @import { AITabContext, AITabResult } from "moz-src:///browser/components/aiwindow/models/aitab/AITab.sys.mjs"
  */
 
@@ -144,9 +145,8 @@ export const MANAGE_TABS = "manage_tabs";
 export const GET_SKILL = "get_skill";
 export const ADD_MEMORY = "add_memory";
 
-// Tools gated behind a feature pref. Filtered out of the model's tool list
-// in Chat.sys.mjs when the pref is off.
-export const AITAB_PREF = "browser.smartwindow.aitab.enabled";
+// Tools gated behind the "aitab" SmartWindowAvailability key. Filtered out of
+// the model's tool list in Chat.sys.mjs when it is unavailable.
 export const AITAB_TOOLS = new Set([GENERATE_AITAB]);
 export const INCLUDE_CHAT_TAB_PREF =
   "browser.smartwindow.manageTabs.includeChatTab";
@@ -1204,12 +1204,16 @@ export class GetPageContent {
    * @param {AbortSignal} [toolParams.signal] - Cancels in-flight extractions
    *   (and tears down any headless browser) when it aborts.
    * @param {number} [toolParams.settleDelayMs] - Extra wait for headless loads.
+   * @param {boolean} [toolParams.includeMetadata] - Adds the `metadata` each
+   *   page declares about itself to its result, for the caller to pick from
+   *   and format. It is bounded for safety, not sized for a prompt, and is
+   *   missing when the read failed.
    * @param {ChatConversation} conversation
    * @returns {Promise<Array<{url: ?string, ok: boolean, content: string,
-   *   accessDenied?: true}>>}
+   *   accessDenied?: true, metadata?: StructuredMetadata}>>}
    */
   static async getPageContent(
-    { url_list, signal, settleDelayMs },
+    { url_list, signal, settleDelayMs, includeMetadata = false },
     conversation
   ) {
     // Sanitize the inputs from the language model:
@@ -1248,22 +1252,27 @@ export class GetPageContent {
         }
         const startTime = ChromeUtils.now();
         try {
-          const { ok, content, accessDenied } =
+          const { ok, content, accessDenied, metadata } =
             await GetPageContent.#getPageContentsForSingleURL(
               url,
               mentionedUrls,
               conversation,
               signal,
-              settleDelayMs
+              settleDelayMs,
+              includeMetadata
             );
           ChromeUtils.addProfilerMarker(
             "SmartWindow",
             { startTime },
             `Tool:get_page_content(${url})`
           );
-          return accessDenied
-            ? { url, ok, content, accessDenied }
-            : { url, ok, content };
+          return {
+            url,
+            ok,
+            content,
+            ...(accessDenied && { accessDenied }),
+            ...(metadata && { metadata }),
+          };
         } catch (error) {
           if (signal?.aborted) {
             return {
@@ -1375,8 +1384,10 @@ export class GetPageContent {
    * @param {AbortSignal} [signal] - Cancels the extraction (and tears down any
    *   headless browser) when it aborts.
    * @param {number} [settleDelayMs] - Extra wait for headless loads.
+   * @param {boolean} [includeMetadata]
    *
-   * @returns {Promise<{ok: boolean, content: string, accessDenied?: true}>}
+   * @returns {Promise<{ok: boolean, content: string, accessDenied?: true,
+   *   metadata?: StructuredMetadata}>}
    *   ok is false when content is a failure description rather than page text.
    */
   static async #getPageContentsForSingleURL(
@@ -1384,7 +1395,8 @@ export class GetPageContent {
     mentionedUrls,
     conversation,
     signal,
-    settleDelayMs
+    settleDelayMs,
+    includeMetadata
   ) {
     if (signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
@@ -1414,7 +1426,8 @@ export class GetPageContent {
         conversation,
         `${sanitizeUntrustedContent(tab.label)} (${url})`,
         url,
-        signal
+        signal,
+        includeMetadata
       );
     }
 
@@ -1440,6 +1453,7 @@ export class GetPageContent {
               label,
               url,
               signal,
+              includeMetadata,
               traceId
             ),
           anonymousFetch: true,
@@ -1465,6 +1479,7 @@ export class GetPageContent {
           label,
           url,
           signal,
+          includeMetadata,
           traceId
         ),
       settleDelayMs,
@@ -1482,9 +1497,11 @@ export class GetPageContent {
    * @param {string} sourceUrl
    * @param {AbortSignal} [signal] - Rejects the extraction early if it aborts,
    *   which lets the headless browser hosting the read be torn down promptly.
+   * @param {boolean} [includeMetadata]
    * @param {TraceId} [traceId] - Correlates this extraction with the enclosing
    *   headless-extractor profiler marker.
-   * @returns {Promise<{ok: boolean, content: string}>}
+   * @returns {Promise<{ok: boolean, content: string,
+   *   metadata?: StructuredMetadata}>}
    *  A promise resolving to a formatted string containing the page content
    *  with mode and label information, or (with ok false) a failure message
    *  if no content is available.
@@ -1495,8 +1512,12 @@ export class GetPageContent {
     label,
     sourceUrl,
     signal,
+    includeMetadata,
     traceId
   ) {
+    const pendingMetadata = includeMetadata
+      ? GetPageContent.#readPageMetadata(pageExtractor, signal, traceId)
+      : null;
     const extraction = await raceAbort(
       pageExtractor.getText(
         {
@@ -1534,7 +1555,36 @@ export class GetPageContent {
       };
     }
 
-    return { ok: true, content: `Content from ${label}:\n\n${text}` };
+    const metadata = await pendingMetadata;
+    signal?.throwIfAborted();
+    return {
+      ok: true,
+      content: `Content from ${label}:\n\n${text}`,
+      ...(metadata && { metadata }),
+    };
+  }
+
+  /**
+   * Never rejects, so a failed read leaves the page text to stand alone. The
+   * caller checks for an abort.
+   *
+   * @param {PageExtractorParent} pageExtractor
+   * @param {AbortSignal} [signal]
+   * @param {TraceId} [traceId]
+   * @returns {Promise<StructuredMetadata | null>} Null when the read failed.
+   */
+  static async #readPageMetadata(pageExtractor, signal, traceId) {
+    try {
+      return await raceAbort(
+        pageExtractor.getStructuredMetadata(traceId),
+        signal
+      );
+    } catch (error) {
+      if (!signal?.aborted) {
+        lazy.console.warn("Could not read the page metadata", error);
+      }
+      return null;
+    }
   }
 }
 

@@ -111,8 +111,20 @@ void MacroAssembler::move32ZeroExtendToPtr(Register src, Register dest) {
 // ===============================================================
 // Load instructions
 
+void MacroAssembler::load8SignExtendToPtr(const Address& src, Register dest) {
+  Ldrsb(ARMRegister(dest, 64), toMemOperand(src));
+}
+
+void MacroAssembler::load16SignExtendToPtr(const Address& src, Register dest) {
+  Ldrsh(ARMRegister(dest, 64), toMemOperand(src));
+}
+
 void MacroAssembler::load32SignExtendToPtr(const Address& src, Register dest) {
   Ldrsw(ARMRegister(dest, 64), toMemOperand(src));
+}
+
+void MacroAssembler::load32ZeroExtendToPtr(const Address& src, Register dest) {
+  Ldr(ARMRegister(dest, 32), toMemOperand(src));
 }
 
 void MacroAssembler::loadAbiReturnAddress(Register dest) { movePtr(lr, dest); }
@@ -2729,8 +2741,8 @@ void MacroAssembler::fallibleUnboxPtr(const ValueOperand& src, Register dest,
   const ARMRegister src64(src.valueReg(), 64);
   const ARMRegister dest64(dest, 64);
   Eor(dest64, src64, Operand(JSVAL_TYPE_TO_SHIFTED_TAG(type)));
-  Cmp(vixl::xzr, Operand(dest64, vixl::LSR, JSVAL_TAG_SHIFT));
-  j(Assembler::NotEqual, fail);
+  Tst(dest64, Operand(~uint64_t(0) << JSVAL_TAG_SHIFT));
+  j(Assembler::NonZero, fail);
 }
 
 void MacroAssembler::fallibleUnboxPtr(const Address& src, Register dest,

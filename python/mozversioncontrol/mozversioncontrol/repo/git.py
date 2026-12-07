@@ -163,7 +163,7 @@ class GitRepository(Repository):
             "rev-list", "HEAD", "--topo-order", "--boundary", "--not", *remote_args
         ).splitlines()
         if refs:
-            return refs[-1][1:]  # boundary starts with a prefix `-`
+            return refs[-1].removeprefix("-")  # boundary starts with a prefix `-`
         return self.head_rev
 
     def base_ref_as_hg(self):
@@ -399,11 +399,7 @@ class GitRepository(Repository):
         self._run(*args, **runargs)
 
     def _resolve_try_branch(self):
-        if not self.branch:
-            raise ValueError(
-                "Cannot push to try from a detached HEAD; checkout a branch first."
-            )
-        return self.branch
+        return self.branch or f"push-{self.head_rev[:12]}"
 
     def _push_to_hg_try(self, message, changed_files, remote, allow_log_capture):
         if not self.has_git_cinnabar:

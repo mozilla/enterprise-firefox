@@ -4,7 +4,6 @@
 
 "use strict";
 
-const { l10n } = require("resource://devtools/shared/inspector/css-logic.js");
 const {
   PSEUDO_CLASSES,
   ELEMENT_SPECIFIC_PSEUDO_CLASSES,
@@ -32,7 +31,9 @@ const {
   SELECTOR_PSEUDO_CLASS,
 } = require("resource://devtools/shared/css/parsing-utils.js");
 const EventEmitter = require("resource://devtools/shared/event-emitter.js");
-const CssLogic = require("resource://devtools/shared/inspector/css-logic.js");
+const {
+  shortSource,
+} = require("resource://devtools/client/shared/stylesheet-utils.js");
 
 loader.lazyRequireGetter(
   this,
@@ -264,7 +265,9 @@ class RuleEditor extends EventEmitter {
           "aria-pressed": isHighlighted,
           // This is used in rules.js for the selector highlighter
           "data-computed-selector": computedSelector,
-          title: l10n("rule.selectorHighlighter.tooltip"),
+          title: STYLE_INSPECTOR_L10N.getStr(
+            "rule.selectorHighlighter.tooltip"
+          ),
         });
       }
     }
@@ -603,7 +606,7 @@ class RuleEditor extends EventEmitter {
       line = originalLocation.line;
     }
 
-    let sourceTextContent = CssLogic.shortSource({
+    let sourceTextContent = shortSource({
       constructed,
       href: displayURL,
     });

@@ -1871,6 +1871,10 @@ class GeckoEngineSession(
                 stopKeepingActiveForPictureInPicture()
                 notifyObservers { onExitPictureInPicture() }
             }
+
+            override fun onPictureInPictureAvailable(session: GeckoSession) {
+                notifyObservers { onPictureInPictureAvailable() }
+            }
         }
 
     /**
@@ -1964,7 +1968,9 @@ class GeckoEngineSession(
         geckoSession.mediaSessionDelegate = GeckoMediaSessionDelegate(this)
         geckoSession.scrollDelegate = createScrollDelegate()
         geckoSession.translationsSessionDelegate = GeckoTranslateSessionDelegate(this)
-        geckoSession.pictureInPictureDelegate = createPictureInPictureDelegate()
+        if (defaultSettings?.pictureInPictureWindowAvailable == true) {
+            geckoSession.pictureInPictureDelegate = createPictureInPictureDelegate()
+        }
     }
 
     companion object {
@@ -2041,17 +2047,11 @@ private fun EngineSession.LoadUrlFlags.getGeckoAppLinkLaunchType(): Int {
 }
 
 /** Provides all gecko flags ignoring flags that only exists on AC. */
-@VisibleForTesting
-internal fun EngineSession.LoadUrlFlags.getGeckoFlags(): Int {
-    var newValue = value
+@VisibleForTesting internal fun EngineSession.LoadUrlFlags.getGeckoFlags(): Int = value and AC_ONLY_LOAD_URL_FLAGS.inv()
 
-    if (contains(ALLOW_ADDITIONAL_HEADERS)) {
-        newValue -= ALLOW_ADDITIONAL_HEADERS
-    }
-
-    if (contains(ALLOW_JAVASCRIPT_URL)) {
-        newValue -= ALLOW_JAVASCRIPT_URL
-    }
-
-    return newValue
-}
+private const val AC_ONLY_LOAD_URL_FLAGS =
+    ALLOW_ADDITIONAL_HEADERS or
+        ALLOW_JAVASCRIPT_URL or
+        EngineSession.LoadUrlFlags.APP_LINK_LAUNCH_TYPE_COLD or
+        EngineSession.LoadUrlFlags.APP_LINK_LAUNCH_TYPE_WARM or
+        EngineSession.LoadUrlFlags.APP_LINK_LAUNCH_TYPE_HOT

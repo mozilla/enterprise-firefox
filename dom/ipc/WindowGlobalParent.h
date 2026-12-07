@@ -469,6 +469,25 @@ class WindowGlobalParent final : public WindowContext,
   void NotifyPrefetchStateChanged(dom::PrefetchRecordParent* aRec);
   void DedupePrefetchRecords(dom::PrefetchRecordParent* aJustCompleted);
 
+  // Takes aRec, which Init accepted, and either queues it or starts it subject
+  // to the prefetch budgets.
+  void AdmitPrefetchRecord(dom::PrefetchRecordParent* aRec);
+
+  // Starts queued prefetch records while fewer than the allowed number are in
+  // flight. Called whenever an in-flight record completes or is canceled.
+  void PumpPrefetchQueue();
+
+  // Forgets a queued record that is being canceled or destroyed.
+  void RemoveQueuedPrefetch(dom::PrefetchRecordParent* aRec);
+
+  // Adds aCount response body bytes to what this document's prefetches have
+  // received over its lifetime.
+  void AddPrefetchBytesReceived(uint32_t aCount);
+
+  // Whether this document's prefetches have received more than
+  // dom.speculation_rules.max_total_bytes_per_document.
+  bool PrefetchBytesBudgetExceeded() const;
+
   static void ClearPrefetchCache(nsIPrincipal* aPartitionedPrincipal);
 
   // "Find a matching complete prefetch record": synchronous lookup of a
@@ -479,16 +498,16 @@ class WindowGlobalParent final : public WindowContext,
 
   // "Wait for a matching prefetch record": returns null if no ongoing
   // prefetch could match aURI, otherwise a promise that resolves when a match
-  // completes (or with nullptr when none can, or when
-  // dom.speculation_rules.wait_timeout_ms expires).
+  // completes (or with nullptr when none can, or when the
+  // dom.speculation_rules.wait_timeout_immediate_ms or
+  // dom.speculation_rules.wait_timeout_non_immediate_ms timeout expires).
   // Spec:
   // https://wicg.github.io/nav-speculation/prefetch.html#wait-for-a-matching-prefetch-record
   RefPtr<PrefetchMatchPromise> WaitForMatchingPrefetchRecord(nsIURI* aURI);
 
   // Whether some ongoing prefetch record could still become a matching
-  // prefetch record for aURI once it completes. Used by
-  // WaitForMatchingPrefetchRecord and by PrefetchMatchWaiter to decide
-  // whether to keep waiting or give up early.
+  // prefetch record for aURI once it completes. Used by PrefetchMatchWaiter to
+  // decide whether to keep waiting or give up early.
   // Spec:
   // https://wicg.github.io/nav-speculation/prefetch.html#wait-for-a-matching-prefetch-record
   bool HasPotentialPrefetchMatch(nsIURI* aURI);
@@ -608,6 +627,23 @@ class WindowGlobalParent final : public WindowContext,
   // will point to ourselves.)
   RefPtr<WindowGlobalParent> mPageUseCountersWindow;
   nsTArray<RefPtr<PrefetchMatchWaiter>> mPrefetchWaiters;
+
+  // Applies the prefetch budgets to aRec and starts its fetch, possibly
+  // evicting an older non-immediate record, or cancels it. Every record is
+  // canceled once the total bytes budget is used up.
+  void TryStartPrefetch(dom::PrefetchRecordParent* aRec);
+  uint32_t InFlightPrefetchCount();
+
+  // Prefetch records waiting for an in-flight slot, oldest first.
+  // Non-immediate ones are started before immediate ones.
+  nsTArray<RefPtr<dom::PrefetchRecordParent>> mQueuedNonImmediatePrefetches;
+  nsTArray<RefPtr<dom::PrefetchRecordParent>> mQueuedImmediatePrefetches;
+  // Set while the queue must not start records: while it is being pumped, and
+  // while every record is being canceled at once.
+  bool mPrefetchQueueBusy = false;
+  // Response body bytes this document's prefetches have received over its
+  // lifetime. Never decreases.
+  uint64_t mPrefetchBytesReceived = 0;
 
   // Our page use counters, if we are a top-level document.
   UniquePtr<PageUseCounters> mPageUseCounters;

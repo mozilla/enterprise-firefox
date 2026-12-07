@@ -414,7 +414,10 @@ class MessageLogger:
 
 def _port_in_use(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # On Windows, SO_REUSEADDR lets bind() succeed on a port another
+        # process is listening on.
+        if not mozinfo.isWin:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
             return False
@@ -1410,6 +1413,17 @@ class MochitestDesktop:
         JS needs (eg; ICE server for webrtc testing)
         """
 
+        port = int(options.websocket_process_bridge_port)
+        if _port_in_use(port):
+            new_port = self.findFreePort(socket.SOCK_STREAM)
+            self.log.info(
+                f"websocket/process bridge port {port} already in use, "
+                f"falling back to port {new_port}"
+            )
+            port = new_port
+            options.websocket_process_bridge_port = str(port)
+        self.profile.set_preferences({"mochitest.websocketProcessBridgePort": port})
+
         command = [
             sys.executable,
             os.path.join("websocketprocessbridge", "websocketprocessbridge.py"),
@@ -1431,7 +1445,7 @@ class MochitestDesktop:
                 return
 
             try:
-                sock = socket.create_connection(("127.0.0.1", 8191))
+                sock = socket.create_connection(("127.0.0.1", port))
                 sock.close()
                 break
             except Exception:
@@ -1520,7 +1534,7 @@ class MochitestDesktop:
         serverOptions = {}
         serverOptions["http3ServerPath"] = http3ServerPath
         serverOptions["profilePath"] = options.profilePath
-        serverOptions["isMochitest"] = True
+        serverOptions["mochitestHttpPort"] = options.httpPort
         serverOptions["isWin"] = mozinfo.isWin
         serverOptions["proxyPort"] = options.http3ServerPort
         env = test_environment(xrePath=options.xrePath, log=self.log)
@@ -1560,6 +1574,7 @@ class MochitestDesktop:
         serverOptions["nodeBin"] = self.findNodeBin()
         serverOptions["isWin"] = mozinfo.isWin
         serverOptions["port"] = options.http2ServerPort
+        serverOptions["dstServerPort"] = options.httpPort
         env = test_environment(xrePath=options.xrePath, log=self.log)
         self.http2Server = Http2Server(serverOptions, env, self.log)
         self.http2Server.start()

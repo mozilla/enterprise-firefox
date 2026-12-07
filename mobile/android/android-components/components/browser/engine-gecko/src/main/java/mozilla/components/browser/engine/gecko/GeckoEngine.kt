@@ -477,7 +477,10 @@ class GeckoEngine(
                     GeckoResult<Void>()
                 },
                 { throwable ->
-                    onError(extension.id, GeckoWebExtensionException(throwable))
+                    onError(
+                        GeckoWebExtensionException.describeUpdateError(throwable),
+                        GeckoWebExtensionException(throwable),
+                    )
                     GeckoResult<Void>()
                 },
             )
@@ -1612,6 +1615,12 @@ class GeckoEngine(
                     get() = defaultSettings?.suspendMediaWhenInactive ?: false
                     set(value) {
                         defaultSettings?.suspendMediaWhenInactive = value
+                    }
+
+                override var pictureInPictureWindowAvailable: Boolean
+                    get() = defaultSettings?.pictureInPictureWindowAvailable ?: false
+                    set(value) {
+                        defaultSettings?.pictureInPictureWindowAvailable = value
                     }
 
                 override var clearColor: Int?

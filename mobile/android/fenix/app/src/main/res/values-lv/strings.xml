@@ -112,12 +112,14 @@
   <string name="browser_menu_passwords">Paroles</string>
   <!-- Content description (not visible, used by screen readers, etc.) for the heading of the menu opened from the customize menu screen to preview pending changes. It is read before the menu items. The items are shown for preview only and do nothing when tapped. -->
   <string name="browser_menu_preview_heading_content_description">Izvēlnes priekšskatījums. Šeit ar vienumiem nevar mijiedarboties.</string>
+  <!-- Content description (not visible, for screen readers etc.) for the handle that can be dragged or double-tapped to close the custom menu preview panel. -->
+  <string name="browser_close_custom_menu_preview_handlebar_content_description">Aizvērt pielāgotās izvēlnes priekšskatījjumu</string>
+  <!-- Content description (not visible, for screen readers etc.) for the handle that can be dragged or double-tapped to close the browser options panel. This options panel is displayed in simplified versions of the browser only (known as "custom tabs") and is equivalent to the main menu in the regular browser. -->
+  <string name="browser_custom_tab_menu_handlebar_content_description_2">Aizvērt pārlūka iespējas</string>
   <!-- URL bar indicator shown on a cached version of the website, when the tab is reloading, but the content is not live yet -->
   <string name="browser_toolbar_cached_page_indicator">No kešatmiņas</string>
   <!-- Message shown when a cached website has finished reloading and the tab is now showing the live version of the page -->
   <string name="browser_toolbar_live_page_toast">Lapas pašreizējā versija</string>
-  <!-- Browser menu badge text for new, highlighted feature -->
-  <string name="browser_menu_page_badge_text">Jaunums</string>
   <!-- Browser menu label for adding a tab to a tab group -->
   <string name="browser_menu_add_to_tab_group">Pievienot kopai</string>
   <!-- Browser menu label for moving a tab to a tab group -->
@@ -326,6 +328,8 @@
   <string name="customize_toggle_continue">Turpināt</string>
   <!-- Label for the menu item that opens the customize homepage settings screen. -->
   <string name="browser_menu_customize_homepage">Pielāgot sākumlapu</string>
+  <!-- Label for the Customize Home preference toggle that shows or hides the Wrexham widget on the homepage. The widget shows matches and scores for the Wrexham AFC football club, which is a football club from Wrexham, Wales. “Wrexham AFC” is the club’s name. Use the name the club is known by in your language, if it has one: in Welsh, “CPD Wrecsam”. -->
+  <string name="customize_toggle_wrexham_widget">Wrexham logrīks</string>
   <!-- Snackbar label for action to retry downloading the wallpaper -->
   <string name="wallpaper_download_error_snackbar_action">Mēģināt vēlreiz</string>
   <!-- Text displayed that links to website containing documentation about the "Limited Edition" wallpapers. -->
@@ -354,8 +358,6 @@
   <string name="preferences_enable_sync_summary_sync_enabled">Dati ir dublēti un pieejami vienādotajās ierīcēs.</string>
   <!-- Preference summary for the toggle that turns sync on or off for the device, shown when sync is off. It explains where synced data comes from. -->
   <string name="preferences_enable_sync_summary_sync_disabled_2">Izmanto kontā saglabātos datus.</string>
-  <!-- Preference summary for the toggle that turns sync on or off for the device, shown when sync is off. It explains where synced data comes from. %1$s is the Firefox brand name. -->
-  <string name="preferences_enable_sync_summary_sync_disabled">Izmanto kontā %1$s saglabātos datus.</string>
   <!-- Summary for the sync preference category. -->
   <string name="preferences_sync_category_summary">Pārvaldīt, kas tiek vienādots visās savienotājās ierīcēs</string>
   <!-- Summary for the sync preference category, when user has disabled all synchronisation items. -->
@@ -984,8 +986,10 @@
   <!--
     Sports widget
 
-    Label shown on the sports widget scoreboard when a match is currently being played live.
+    Name of the football club shown in the Wrexham widget header, the Wrexham wallpapers section title and the title of shared match pages. Wrexham AFC is a football club from Wrexham, Wales. “Wrexham AFC” is the club’s name. Use the name the club is known by in your language, if it has one: in Welsh, “CPD Wrecsam”.
   -->
+  <string name="wrexham_afc_team_name">Wrexham AFC</string>
+  <!-- Label shown on the sports widget scoreboard when a match is currently being played live. -->
   <string name="wrex_widget_match_live">TIEŠRAIDE</string>
   <!-- Label shown on the sports widget match status badge when the start of a match has been delayed. -->
   <string name="wrex_widget_match_delayed">Kavējas</string>
@@ -1058,8 +1062,6 @@
   <string name="wrex_widget_error_try_refreshing">Jāmēģina atsvaidzināt vai vēlāk jāieskatās atkal.</string>
   <!-- Sports widget error card title shown when the latest match results fail to load. -->
   <string name="wrex_widget_error_results_load_failed_title">Šobrīd nevar parādīt iznākumu</string>
-  <!-- Content description (for accessibility, not displayed) for teams which have not yet been determined in the match schedule. -->
-  <string name="wrex_widget_team_to_be_determined">Komanda vēl tiks noteikta</string>
   <!--
     Collections migration homepage card
 

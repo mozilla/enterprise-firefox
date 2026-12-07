@@ -123,7 +123,7 @@ static std::tuple<JS::ArrayBufferOrView, size_t, size_t> GetArrayBufferInfo(
       JS::GetArrayBufferMaybeSharedLengthAndData(buffer.Obj(), &length,
                                                  &isShared, &data);
     }
-    return std::make_tuple(JS::ArrayBufferOrView::fromObject(buffer.Obj()),
+    return std::make_tuple(JS::ArrayBufferOrView::unwrap(buffer.Obj()),
                            (size_t)0, length);
   }
 
@@ -132,7 +132,7 @@ static std::tuple<JS::ArrayBufferOrView, size_t, size_t> GetArrayBufferInfo(
   bool isSharedMemory;
   JS::Rooted<JSObject*> obj(aCx, view.Obj());
   return std::make_tuple(
-      JS::ArrayBufferOrView::fromObject(
+      JS::ArrayBufferOrView::unwrap(
           JS_GetArrayBufferViewBuffer(aCx, obj, &isSharedMemory)),
       JS_GetArrayBufferViewByteOffset(obj),
       JS_GetArrayBufferViewByteLength(obj));
@@ -142,6 +142,7 @@ Result<Ok, nsresult> CloneBuffer(JSContext* aCx,
                                  OwningAllowSharedBufferSource& aDest,
                                  const OwningAllowSharedBufferSource& aSrc,
                                  ErrorResult& aRv) {
+  aRv.MightThrowJSException();
   std::tuple<JS::ArrayBufferOrView, size_t, size_t> info =
       GetArrayBufferInfo(aCx, aSrc);
   JS::Rooted<JS::ArrayBufferOrView> abov(aCx);
@@ -149,6 +150,7 @@ Result<Ok, nsresult> CloneBuffer(JSContext* aCx,
   size_t offset = std::get<1>(info);
   size_t len = std::get<2>(info);
   if (NS_WARN_IF(!abov)) {
+    aRv.StealExceptionFromJSContext(aCx);
     return Err(NS_ERROR_UNEXPECTED);
   }
 
@@ -156,13 +158,13 @@ Result<Ok, nsresult> CloneBuffer(JSContext* aCx,
   JS::Rooted<JSObject*> cloned(aCx,
                                JS::ArrayBufferClone(aCx, obj, offset, len));
   if (NS_WARN_IF(!cloned)) {
-    aRv.MightThrowJSException();
     aRv.StealExceptionFromJSContext(aCx);
     return Err(NS_ERROR_OUT_OF_MEMORY);
   }
 
   JS::Rooted<JS::Value> value(aCx, JS::ObjectValue(*cloned));
   if (NS_WARN_IF(!aDest.Init(aCx, value))) {
+    aRv.StealExceptionFromJSContext(aCx);
     return Err(NS_ERROR_UNEXPECTED);
   }
   return Ok();

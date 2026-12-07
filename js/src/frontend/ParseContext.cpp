@@ -408,6 +408,26 @@ bool ParseContext::init() {
   return true;
 }
 
+bool ParseContext::isInNestedClassBody() {
+  if (sc()->inNestedClassBody()) {
+    return true;
+  }
+  auto isClassBody = [](Statement* stmt) {
+    return stmt->is<ClassStatement>() && stmt->as<ClassStatement>().inBody;
+  };
+  return findInnermostStatement(isClassBody);
+}
+
+bool ParseContext::isInNestedClassHeritage() {
+  if (sc()->inNestedClassHeritage()) {
+    return true;
+  }
+  auto isClassHeritage = [](Statement* stmt) {
+    return stmt->is<ClassStatement>() && !stmt->as<ClassStatement>().inBody;
+  };
+  return findInnermostStatement(isClassHeritage);
+}
+
 bool ParseContext::computeAnnexBAppliesToLexicalFunctionInInnermostScope(
     FunctionBox* funbox, ParserBase* parser, bool* annexBApplies) {
   MOZ_ASSERT(!sc()->strict());

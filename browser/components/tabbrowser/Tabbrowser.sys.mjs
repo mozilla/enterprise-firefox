@@ -328,6 +328,13 @@ export class Tabbrowser {
     this.document = window.document;
   }
 
+  /**
+   * The kinds of tab closing. `warnAboutClosingTabs` uses this to decide
+   * whether to ask at all and which pref controls its dialog. `ALL` is closing
+   * a window; the others are the commands that close the other tabs, the tabs
+   * before or after a tab, the selected tabs, the duplicates of a tab, and
+   * every duplicate in the window.
+   */
   static closingTabsEnum = {
     ALL: 0,
     OTHER: 1,
@@ -376,6 +383,13 @@ export class Tabbrowser {
 
   /** @type {WeakMap<MozTabbrowserTab, Promise<MozFindbar | null>>} */
   static #pendingFindBars = new WeakMap();
+
+  /**
+   * Tabs whose find bar had focus when another tab was selected.
+   *
+   * @type {WeakSet<MozTabbrowserTab>}
+   */
+  static #tabsWithFocusedFindBar = new WeakSet();
 
   /**
    * The timestamp part of the last generated tab group ID, shared by all
@@ -701,6 +715,17 @@ export class Tabbrowser {
     return i;
   }
 
+  /**
+   * Selects a tab. `selectedTab`, `selectedBrowser` and the `TabSelect` event
+   * update before this returns; the async tab switcher shows the tab's
+   * content later.
+   *
+   * Does nothing while a window-modal dialog is open, or when the window or
+   * screen is being shared and the shared-tab warning shows instead.
+   *
+   * @param {MozTabbrowserTab} val
+   * @param {TabMetricsContext} [metricsContext]
+   */
   setSelectedTab(val, metricsContext = null) {
     if (this.selectedTab === val) {
       return;
@@ -727,18 +752,35 @@ export class Tabbrowser {
   /** @type {MozBrowser} */
   #selectedBrowser = null;
 
-  set selectedTab(val) {
-    this.setSelectedTab(val);
-  }
-
+  /**
+   * The selected tab. Setting it calls `setSelectedTab` without a metrics
+   * context.
+   *
+   * @returns {MozTabbrowserTab}
+   */
   get selectedTab() {
     return this.#selectedTab;
   }
 
+  set selectedTab(val) {
+    this.setSelectedTab(val);
+  }
+
+  /**
+   * The browser of the selected tab.
+   *
+   * @returns {MozBrowser}
+   */
   get selectedBrowser() {
     return this.#selectedBrowser;
   }
 
+  /**
+   * The browsers showing content: those of the active split view, or else
+   * just `selectedBrowser`.
+   *
+   * @returns {MozBrowser[]}
+   */
   get selectedBrowsers() {
     const splitViewBrowsers = this.splitViewBrowsers;
     return splitViewBrowsers.length
@@ -1522,6 +1564,17 @@ export class Tabbrowser {
     this.#notifyPinnedStatus(aTab, { metricsContext });
   }
 
+  /**
+   * Selects `aTab` while `aCallback` runs, then selects the previously
+   * selected tab again, even if `aCallback` throws. Neither switch dispatches
+   * `TabSelect` or changes the multiselection, last-accessed times or the
+   * window title. When `setSelectedTab` refuses the switch,
+   * `aCallback` runs with the selection unchanged.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {Function} aCallback
+   *   Called synchronously with no arguments.
+   */
   previewTab(aTab, aCallback) {
     let currentTab = this.selectedTab;
     try {
@@ -2083,6 +2136,18 @@ export class Tabbrowser {
     this.document.title = this.getWindowTitleForBrowser(this.selectedBrowser);
   }
 
+  /**
+   * Brings the window up to date with the tab selected in `tabContainer`:
+   * `selectedTab` and `selectedBrowser`, the replay to global progress
+   * listeners, the `TabSelect` event and the window title. The tabbrowser
+   * calls it when the selection changes, so callers select a tab through
+   * `selectedTab` instead.
+   *
+   * @param {boolean} [aForceUpdate]
+   *   Whether to update even when the selected browser hasn't changed, as
+   *   after swapping another browser's content into the selected tab. A
+   *   forced update doesn't start the async tab switcher.
+   */
   updateCurrentBrowser(aForceUpdate) {
     let newBrowser = this.getBrowserAtIndex(this.tabContainer.selectedIndex);
     if (this.selectedBrowser == newBrowser && !aForceUpdate) {
@@ -2420,8 +2485,14 @@ export class Tabbrowser {
 
     if (this.isFindBarInitialized(oldTab)) {
       let findBar = this.getCachedFindBar(oldTab);
-      oldTab._findBarFocused =
-        !findBar.hidden && findBar._findField.getAttribute("focused") == "true";
+      if (
+        !findBar.hidden &&
+        findBar._findField.getAttribute("focused") == "true"
+      ) {
+        Tabbrowser.#tabsWithFocusedFindBar.add(oldTab);
+      } else {
+        Tabbrowser.#tabsWithFocusedFindBar.delete(oldTab);
+      }
     }
 
     let activeEl = this.document.activeElement;
@@ -2544,7 +2615,7 @@ export class Tabbrowser {
     if (
       this.documentGlobal.gFindBarInitialized &&
       !this.documentGlobal.gFindBar.hidden &&
-      this.selectedTab._findBarFocused
+      Tabbrowser.#tabsWithFocusedFindBar.has(this.selectedTab)
     ) {
       this.documentGlobal.gFindBar._findField.focus();
       return;
@@ -2602,6 +2673,17 @@ export class Tabbrowser {
     aTab.dispatchEvent(event);
   }
 
+  /**
+   * Clears a browser's device sharing state and removes the `sharing`
+   * attribute from its tab, so neither the tab nor the site permission panel
+   * shows a sharing indicator. Called when a tab's browser is discarded and
+   * whenever a browser's top-level document is replaced, e.g. by navigating or
+   * reloading, but not on a same-document navigation such as `pushState`. A
+   * browser that has used WebRTC keeps an empty `webRTC` entry in its state.
+   *
+   * @param {MozBrowser} aBrowser
+   *   The browser to reset. Does nothing for a browser without a tab.
+   */
   resetBrowserSharing(aBrowser) {
     let tab = this.getTabForBrowser(aBrowser);
     if (!tab) {
@@ -2618,6 +2700,26 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Merges device sharing state into a browser's `_sharingState` and updates
+   * the indicators. Only WebRTC and serial sharing set the tab's `sharing`
+   * attribute, and WebRTC is prioritized over serial; geolocation and XR show
+   * only in the site permission panel.
+   *
+   * @param {MozBrowser} aBrowser
+   *   The browser that is sharing. Does nothing for a browser without a tab.
+   * @param {object} aState
+   *   The kinds of sharing to replace. Kinds left out keep their state.
+   * @param {object} [aState.webRTC]
+   *   The camera, microphone and screen sharing state from `webrtcUI`.
+   * @param {boolean} [aState.geo]
+   *   Whether the page is using the location.
+   * @param {boolean} [aState.xr]
+   *   Whether the page is using a virtual reality device.
+   * @param {"serial"|false|null} [aState.serial]
+   *   `"serial"` while the page is connected to a serial port, otherwise
+   *   falsy.
+   */
   updateBrowserSharing(aBrowser, aState) {
     let tab = this.getTabForBrowser(aBrowser);
     if (!tab) {
@@ -2649,6 +2751,16 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Returns a tab's WebRTC sharing state in the shape the extension `tabs` API
+   * reports. Geolocation, XR and serial sharing are left out.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @returns {{camera: boolean, microphone: boolean, screen: string|undefined}}
+   *   Whether the tab shares the camera and the microphone, and what it shares
+   *   of the screen (i.e. `"Screen"`, `"Window"` or `"Browser"`). A paused
+   *   device is reported as shared.
+   */
   static getTabSharingState(aTab) {
     // Normalize the state object for consumers (ie.extensions).
     let browser = aTab.linkedBrowser;
@@ -5320,7 +5432,6 @@ export class Tabbrowser {
     let tabs = [];
     let tabsFragment = this.document.createDocumentFragment();
     let tabToSelect = null;
-    let hiddenTabs = new Map();
     /** @type {Map<TabGroupId, TabGroupWorkingData>} */
     let tabGroupWorkingData = new Map();
     /** @type {Map<TabSplitViewId, SplitViewWorkingData>} */
@@ -5458,19 +5569,9 @@ export class Tabbrowser {
           tabsFragment.appendChild(tabGroup.node);
         }
       } else {
-        if (tab.hidden) {
-          tab.hidden = true;
-          hiddenTabs.set(tab, tabData.extData && tabData.extData.hiddenBy);
-        }
-
         if (!splitView) {
           tabsFragment.appendChild(tab);
         } else if (splitView?.node) {
-          // Treat split views as a unit for hiding purposes -- both tabs and
-          // the split view wrapper itself should be hidden.
-          if (splitView.tabs.some(t => t.hidden)) {
-            splitView.node.toggleAttribute("hidden", true);
-          }
           tabsFragment.appendChild(splitView.node);
         }
 
@@ -5494,15 +5595,6 @@ export class Tabbrowser {
     for (const splitView of splitViewWorkingData.values()) {
       if (splitView.node) {
         splitView.node.addTabs(splitView.tabs, { isSessionRestore: true });
-      }
-    }
-
-    for (let [tab, hiddenBy] of hiddenTabs) {
-      let event = this.document.createEvent("Events");
-      event.initEvent("TabHide", true, false);
-      tab.dispatchEvent(event);
-      if (hiddenBy) {
-        lazy.SessionStore.setCustomTabValue(tab, "hiddenBy", hiddenBy);
       }
     }
 
@@ -5593,6 +5685,27 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Asks the user to confirm closing tabs when the prefs and the count call
+   * for it, and returns whether to go ahead. The dialog is modal, and the call
+   * returns once the user answers it.
+   *
+   * The first time a profile closes every duplicate, it asks whatever the
+   * count. Otherwise a single tab never asks. `ALL` follows
+   * `browser.tabs.warnOnClose`, or `browser.tabs.warnOnClose.pbmode` in a
+   * private window outside permanent private browsing, and its dialog has a
+   * checkbox that turns that pref off. The other kinds follow
+   * `browser.tabs.warnOnCloseOtherTabs` and ask only for more tabs than
+   * `browser.sessionstore.max_tabs_undo`, the number of closed tabs sessionstore
+   * keeps per window for reopening.
+   *
+   * @param {number} tabsToClose
+   *   How many tabs would close.
+   * @param {number} aCloseTabs
+   *   A value of `Tabbrowser.closingTabsEnum`.
+   * @returns {boolean}
+   *   Whether to close the tabs.
+   */
   warnAboutClosingTabs(tabsToClose, aCloseTabs) {
     // We want to warn about closing duplicates even if there was only a
     // single duplicate, so we intentionally place this above the check for
@@ -5999,6 +6112,17 @@ export class Tabbrowser {
     return uri;
   }
 
+  /**
+   * Returns the other tabs that show the same URL as `aTab` in the same
+   * container, or as any selected tab when `aTab` is one of them. Pinned tabs,
+   * closing tabs and tabs waiting for a restored page are left out, and so are
+   * the selected tabs when `aTab` is one of them.
+   * Smart Window chat tabs are duplicates only when they show the same
+   * conversation.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @returns {MozTabbrowserTab[]}
+   */
   getDuplicateTabsToClose(aTab) {
     // One would think that a set is better, but it would need to copy all
     // the strings instead of just keeping references to the nsIURI objects,
@@ -6057,6 +6181,15 @@ export class Tabbrowser {
     return duplicateTabs;
   }
 
+  /**
+   * Returns every unpinned tab in the window that shows the same URL in the
+   * same container as a tab selected more recently, so that closing them keeps
+   * the most recently selected tab of each set. Closing tabs and tabs waiting
+   * for a restored page are left out, and Smart Window chat tabs are
+   * duplicates only when they show the same conversation.
+   *
+   * @returns {MozTabbrowserTab[]}
+   */
   getAllDuplicateTabsToClose() {
     let lastSeenTabs = this.tabs.toSorted(
       (a, b) => b.lastSeenActive - a.lastSeenActive
@@ -6087,6 +6220,15 @@ export class Tabbrowser {
     return duplicateTabs;
   }
 
+  /**
+   * Closes the tabs that `getDuplicateTabsToClose` returns for `aTab`, unless
+   * the user cancels the `warnAboutClosingTabs` dialog, and shows a hint
+   * anchored on `aTab` that says how many closed.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {object} [options]
+   *   Passed on to `removeTabs`.
+   */
   removeDuplicateTabs(aTab, options) {
     this.#removeDuplicateTabs(
       aTab,
@@ -8040,6 +8182,14 @@ export class Tabbrowser {
     return aTab.linkedBrowser;
   }
 
+  /**
+   * Shows a hidden tab and dispatches `TabShow` on it. Showing a tab in a
+   * split view shows the whole view. Does nothing for a tab that isn't hidden
+   * or for the Firefox View tab, which is always hidden.
+   * The session forgets which extension hid the tab.
+   *
+   * @param {MozTabbrowserTab} aTab
+   */
   showTab(aTab) {
     if (!aTab.hidden || aTab == this.documentGlobal.FirefoxViewHandler.tab) {
       return;
@@ -8070,6 +8220,20 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Hides a tab from the tab strip and dispatches `TabHide` on it. Hiding a
+   * tab in a split view hides the whole view, though a selected tab in it
+   * doesn't get the `hidden` attribute. Silently does nothing for a tab
+   * that is pinned, selected, closing or sharing the camera, microphone or
+   * screen, so a caller that needs to know checks `aTab.hidden` afterwards.
+   * A hidden tab drops out of every line of succession.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {string} [aSource]
+   *   The ID of the extension hiding the tab, kept in the session so the tab
+   *   is shown again when that extension is disabled or loses the `tabHide`
+   *   permission.
+   */
   hideTab(aTab, aSource) {
     if (
       aTab.hidden ||
@@ -8996,13 +9160,14 @@ export class Tabbrowser {
   moveTabForward({ metricsContext } = {}) {
     let { selectedTab } = this;
     let selectedTabOrSplitview = selectedTab.splitview || selectedTab;
-    let nextTab = this.tabContainer.findNextTab(
-      selectedTab.splitview?.lastElementChild || selectedTab,
-      {
-        direction: DIRECTION_FORWARD,
-        filter: tab => !tab.hidden && selectedTab.pinned == tab.pinned,
-      }
-    );
+    let startTab =
+      /** @type {MozTabbrowserTab} */ (
+        selectedTab.splitview?.lastElementChild
+      ) || selectedTab;
+    let nextTab = this.tabContainer.findNextTab(startTab, {
+      direction: DIRECTION_FORWARD,
+      filter: tab => !tab.hidden && selectedTab.pinned == tab.pinned,
+    });
     let nextTabOrSplitview = nextTab?.splitview || nextTab;
     if (nextTab) {
       this.#handleTabMove(
@@ -9047,13 +9212,14 @@ export class Tabbrowser {
   moveTabBackward({ metricsContext } = {}) {
     let { selectedTab } = this;
     let selectedTabOrSplitview = selectedTab.splitview || selectedTab;
-    let previousTab = this.tabContainer.findNextTab(
-      selectedTab.splitview?.firstElementChild || selectedTab,
-      {
-        direction: DIRECTION_BACKWARD,
-        filter: tab => !tab.hidden && selectedTab.pinned == tab.pinned,
-      }
-    );
+    let startTab =
+      /** @type {MozTabbrowserTab} */ (
+        selectedTab.splitview?.firstElementChild
+      ) || selectedTab;
+    let previousTab = this.tabContainer.findNextTab(startTab, {
+      direction: DIRECTION_BACKWARD,
+      filter: tab => !tab.hidden && selectedTab.pinned == tab.pinned,
+    });
     let previousTabOrSplitview = previousTab?.splitview || previousTab;
     if (previousTab) {
       this.#handleTabMove(

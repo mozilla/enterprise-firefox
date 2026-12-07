@@ -3,7 +3,6 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 UNIFIED_SOURCES += [
-    "gfxSurfaceRefCountTest.cpp",
     "MockWidget.cpp",
     "PolygonTestUtils.cpp",
     "TestArena.cpp",
@@ -11,6 +10,7 @@ UNIFIED_SOURCES += [
     "TestAvar2.cpp",
     "TestBSPTree.cpp",
     "TestBufferRotation.cpp",
+    "TestCOLRFonts.cpp",
     "TestConfigManager.cpp",
     "TestConvolutionFilter.cpp",
     "TestCoord.cpp",
@@ -61,6 +61,13 @@ if CONFIG["OS_TARGET"] == "Darwin":
         "TestNativeLayerCA.mm",
     ]
 
+if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
+    CXXFLAGS += CONFIG["FT2_CFLAGS"]
+    LOCAL_INCLUDES += CONFIG["SKIA_INCLUDES"]
+    TEST_HARNESS_FILES.gtest += [
+        "/layout/reftests/font-face/CAhem.ttf",
+    ]
+
 if CONFIG["OS_ARCH"] == "WINNT":
     SOURCES += [
         "TestRenderD3D11TextureHost.cpp",
@@ -71,7 +78,6 @@ UNIFIED_SOURCES += [
     for p in [
         "TestBase.cpp",
         "TestBugs.cpp",
-        "TestCairo.cpp",
         "TestScaling.cpp",
     ]
 ]
@@ -95,7 +101,6 @@ include("/ipc/chromium/chromium-config.mozbuild")
 LOCAL_INCLUDES += [
     "/gfx/2d",
     "/gfx/2d/unittest",
-    "/gfx/cairo/cairo/src",
     "/gfx/config",
     "/gfx/layers",
     "/gfx/ots/src",

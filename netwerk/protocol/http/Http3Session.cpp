@@ -65,6 +65,7 @@ const uint64_t HTTP3_APP_ERROR_VERSION_FALLBACK = 0x110;
 const uint32_t MAX_PTO_COUNTS = 16;
 
 const uint32_t TRANSPORT_ERROR_STATELESS_RESET = 20;
+const uint32_t TRANSPORT_ERROR_TOO_MANY_PTOS = 31;
 
 NS_IMPL_ADDREF_INHERITED(Http3Session, nsAHttpConnection)
 NS_IMPL_RELEASE_INHERITED(Http3Session, nsAHttpConnection)
@@ -426,7 +427,7 @@ void Http3Session::Shutdown() {
         }
       }
     } else if (!stream->HasStreamId()) {
-      if (NS_SUCCEEDED(mError)) {
+      if (NS_SUCCEEDED(mError) || mBlackholeError) {
         // Connection has not been started yet. We can restart it.
         stream->Transaction()->DoNotRemoveAltSvc();
       }
@@ -442,6 +443,11 @@ void Http3Session::Shutdown() {
       stream->Close(NS_ERROR_NET_PARTIAL_TRANSFER);
     } else if (mError == NS_ERROR_NET_HTTP3_PROTOCOL_ERROR) {
       stream->Close(NS_ERROR_NET_HTTP3_PROTOCOL_ERROR);
+    } else if (mBlackholeError) {
+      // The session closed due to a dead connection, so retry on
+      // a new connection with the same connection info.
+      stream->Transaction()->DoNotRemoveAltSvc();
+      stream->Close(NS_ERROR_NET_RESET);
     } else if (mError == NS_ERROR_NET_RESET) {
       stream->Close(NS_ERROR_NET_RESET);
     } else {
@@ -464,12 +470,14 @@ void Http3Session::Shutdown() {
   }
   mWebTransportSessions.Clear();
 
-  for (const auto& stream : mTunnelStreams) {
+  // Closing a stream can end in ForgetTunnelStream, which takes it out of
+  // mTunnelStreams, so walk a copy.
+  nsTArray<RefPtr<Http3StreamBase>> tunnelStreams = std::move(mTunnelStreams);
+  for (const auto& stream : tunnelStreams) {
     stream->Close(NS_ERROR_ABORT);
     ForgetStreamQueueMembership(stream);
     mStreamIdHash.Remove(stream->StreamId());
   }
-  mTunnelStreams.Clear();
 
   for (const auto& stream : mWebTransportStreams) {
     stream->Close(NS_ERROR_ABORT);
@@ -829,9 +837,11 @@ nsresult Http3Session::ProcessEvents() {
           LOG(("Got a resumption token"));
           nsAutoCString peerId;
           mSocketControl->GetPeerId(peerId);
+          // TODO: Bug 2099282 - get the certificate from the inner TLS token.
           if (NS_FAILED(SSLTokensCache::Put(
                   peerId, data.Elements(), data.Length(), mSocketControl,
-                  PR_Now() + event.resumption_token.expire_in))) {
+                  PR_Now() + event.resumption_token.expire_in,
+                  event.resumption_token.plaintext_secret))) {
             LOG(("Adding resumption token failed"));
           }
         }
@@ -912,15 +922,23 @@ nsresult Http3Session::ProcessEvents() {
         }
         return mError;
         break;
-      case Http3Event::Tag::ConnectionClosed:
+      case Http3Event::Tag::ConnectionClosed: {
         LOG(("Http3Session::ProcessEvents - ConnectionClosed"));
-        if (NS_SUCCEEDED(mError)) {
+        CloseError& closeError = event.connection_closed.error;
+        if (closeError.tag == CloseError::Tag::TransportInternalErrorOther &&
+            closeError.transport_internal_error_other._0 ==
+                TRANSPORT_ERROR_TOO_MANY_PTOS) {
+          mBlackholeError = true;
+          mUdpConn->SetCloseReason(ConnectionCloseReason::NET_TIMEOUT);
+          mError = NS_ERROR_NET_TIMEOUT;
+          CloseConnectionTelemetry(closeError, false);
+        } else if (NS_SUCCEEDED(mError)) {
           mError = NS_ERROR_NET_TIMEOUT;
           mUdpConn->SetCloseReason(ConnectionCloseReason::IDLE_TIMEOUT);
-          CloseConnectionTelemetry(event.connection_closed.error, false);
+          CloseConnectionTelemetry(closeError, false);
         }
         mIsClosedByNeqo = true;
-        if (event.connection_closed.error.tag == CloseError::Tag::EchRetry) {
+        if (closeError.tag == CloseError::Tag::EchRetry) {
           mSocketControl->SetRetryEchConfig(Substring(
               reinterpret_cast<const char*>(data.Elements()), data.Length()));
           mError = psm::GetXPCOMFromNSSError(SSL_ERROR_ECH_RETRY_WITH_ECH);
@@ -929,7 +947,7 @@ nsresult Http3Session::ProcessEvents() {
              static_cast<uint32_t>(mError)));
         // We need to return here and let HttpConnectionUDP close the session.
         return mError;
-        break;
+      } break;
       case Http3Event::Tag::EchFallbackAuthenticationNeeded: {
         nsCString echPublicName(reinterpret_cast<const char*>(data.Elements()),
                                 data.Length());
@@ -1163,7 +1181,7 @@ nsresult Http3Session::ProcessEvents() {
                  " streamId=0x%" PRIx64,
                  id));
             RefPtr<Http3StreamBase> stream = mStreamIdHash.Get(id);
-            if (!stream) {
+            if (!stream || stream->Done()) {
               LOG(
                   ("Http3Session::ProcessEvents - ConnectUdp Session - "
                    "stream not found "
@@ -1364,13 +1382,10 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
             }
           }
           self->mTotalBytesWritten += aLength;
-          self->mLastWriteTime = PR_IntervalNow();
+          self->mLastWriteTime = TimeStamp::Now();
           return NS_OK;
         },
-        [](void* aContext, uint64_t timeout) {
-          Http3Session* self = (Http3Session*)aContext;
-          self->SetupTimer(timeout);
-        });
+        SetupTimerCallback);
     mSocket = nullptr;
     if (NS_SUCCEEDED(rv)) {
       NotifyOutgoingDatagramProgress();
@@ -1380,11 +1395,7 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
 
   // Not using NSPR.
 
-  auto rv = mHttp3Connection->ProcessOutputAndSend(
-      this, [](void* aContext, uint64_t timeout) {
-        Http3Session* self = (Http3Session*)aContext;
-        self->SetupTimer(timeout);
-      });
+  auto rv = mHttp3Connection->ProcessOutputAndSend(this, SetupTimerCallback);
   if (rv.result == NS_BASE_STREAM_WOULD_BLOCK) {
     // The OS buffer was full. Tell the UDP socket to poll for
     // write-availability.
@@ -1397,7 +1408,7 @@ nsresult Http3Session::ProcessOutput(nsIUDPSocket* socket) {
   }
   if (rv.bytes_written != 0) {
     mTotalBytesWritten += rv.bytes_written;
-    mLastWriteTime = PR_IntervalNow();
+    mLastWriteTime = TimeStamp::Now();
     socket->AddOutputBytes(rv.bytes_written);
   }
 
@@ -1487,13 +1498,22 @@ Http3Session::OnQuicTimeout::GetName(nsACString& aName) {
   return NS_OK;
 }
 
-void Http3Session::SetupTimer(uint64_t aTimeout) {
+// static
+void Http3Session::SetupTimerCallback(void* aContext, uint64_t aTimeoutUs) {
+  static_cast<Http3Session*>(aContext)->SetupTimer(aTimeoutUs);
+}
+
+void Http3Session::SetupTimer(uint64_t aTimeoutUs) {
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
   // UINT64_MAX indicated a no-op from neqo, which only happens when a
   // connection is in or going to be Closed state.
-  if (aTimeout == UINT64_MAX) {
+  if (aTimeoutUs == UINT64_MAX) {
     return;
   }
+
+  TimeStamp now = TimeStamp::Now();
+  TimeDuration timeout =
+      TimeDuration::FromMicroseconds(static_cast<double>(aTimeoutUs));
 
   // If we're in ZERORTT state, ensure the timeout doesn't exceed the
   // 0-RTT timeout to prevent the session from being closed later than expected.
@@ -1501,25 +1521,24 @@ void Http3Session::SetupTimer(uint64_t aTimeout) {
     MOZ_ASSERT(mZeroRttStarted);
     uint32_t zeroRttTimeout = StaticPrefs::network_http_http3_0rtt_timeout();
     if (zeroRttTimeout > 0) {
-      TimeDuration elapsed = TimeStamp::Now() - mZeroRttStarted;
-      uint64_t remainingMs =
-          static_cast<uint64_t>(zeroRttTimeout - elapsed.ToMilliseconds());
+      TimeDuration remaining = TimeDuration::FromMilliseconds(zeroRttTimeout) -
+                               (now - mZeroRttStarted);
 
-      if (elapsed.ToMilliseconds() < zeroRttTimeout && aTimeout > remainingMs) {
-        LOG3(("Http3Session::SetupTimer capping timeout from %" PRIu64
-              "ms to %" PRIu64 "ms (0-RTT timeout remaining) [this=%p].",
-              aTimeout, remainingMs, this));
-        aTimeout = remainingMs;
+      if (remaining > TimeDuration() && timeout > remaining) {
+        LOG3(
+            ("Http3Session::SetupTimer capping timeout from %.0fus to %.0fus "
+             "(0-RTT timeout remaining) [this=%p].",
+             timeout.ToMicroseconds(), remaining.ToMicroseconds(), this));
+        timeout = remaining;
       }
     }
   }
 
-  LOG3(
-      ("Http3Session::SetupTimer to %" PRIu64 "ms [this=%p].", aTimeout, this));
+  LOG3(("Http3Session::SetupTimer to %.0fus [this=%p].",
+        timeout.ToMicroseconds(), this));
 
   // Remember the time when the timer should trigger.
-  mTimerShouldTrigger =
-      TimeStamp::Now() + TimeDuration::FromMilliseconds(aTimeout);
+  mTimerShouldTrigger = now + timeout;
 
   if (!mTimerCallback) {
     // We can keep the same callback object for all our lifetime.
@@ -1531,8 +1550,13 @@ void Http3Session::SetupTimer(uint64_t aTimeout) {
     mTimer = NS_NewTimer();
   }
 
-  DebugOnly<nsresult> rv = mTimer->InitWithCallback(mTimerCallback, aTimeout,
-                                                    nsITimer::TYPE_ONE_SHOT);
+  // The timer thread fires timers up to this early.
+  uint32_t earlyUs = 0;
+  (void)mTimer->GetAllowedEarlyFiringMicroseconds(&earlyUs);
+
+  DebugOnly<nsresult> rv = mTimer->InitHighResolutionWithCallback(
+      mTimerCallback, timeout + TimeDuration::FromMicroseconds(earlyUs),
+      nsITimer::TYPE_ONE_SHOT);
   // There is no meaningful error handling we can do here. But an error here
   // should only be possible if the timer thread did already shut down.
   MOZ_ASSERT(NS_SUCCEEDED(rv));
@@ -1578,7 +1602,7 @@ bool Http3Session::AddStream(nsAHttpTransaction* aHttpTransaction,
   aHttpTransaction->SetConnection(this);
   aHttpTransaction->OnActivated();
   // reset the read timers to wash away any idle time
-  mLastWriteTime = PR_IntervalNow();
+  mLastWriteTime = TimeStamp::Now();
 
   ClassOfService cos;
   if (trans) {
@@ -2564,6 +2588,34 @@ void Http3Session::CloseStream(Http3StreamBase* aStream, nsresult aResult) {
   CloseStreamInternal(aStream, aResult);
 }
 
+void Http3Session::ForgetTunnelStream(Http3StreamBase* aStream,
+                                      nsAHttpTransaction* aTransaction) {
+  MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+  LOG(("Http3Session::ForgetTunnelStream %p %p", this, aStream));
+  if (aStream->HasStreamId()) {
+    mStreamIdHash.Remove(aStream->StreamId());
+  }
+  if (aTransaction) {
+    mStreamTransactionHash.Remove(aTransaction);
+  }
+  mTunnelStreams.RemoveElement(aStream);
+  // A candidate that lost while waiting for stream credit is still queued.
+  RemoveStreamFromQueues(aStream);
+  // Tell the proxy as well, or it keeps the session and its UDP socket until
+  // this whole connection closes.
+  if (aStream->HasStreamId() && !IsClosing() &&
+      NS_SUCCEEDED(
+          mHttp3Connection->CloseConnectUdp(aStream->StreamId(), 0, ""_ns)) &&
+      mUdpConn) {
+    (void)mUdpConn->ForceSendNow();
+  }
+  // As CloseStreamInternal: this may have been the last stream standing.
+  if ((mShouldClose || mGoawayReceived) && HasNoActiveStreams() &&
+      !IsClosing()) {
+    Close(NS_OK);
+  }
+}
+
 void Http3Session::CloseStreamInternal(Http3StreamBase* aStream,
                                        nsresult aResult) {
   LOG3(("Http3Session::CloseStreamInternal %p %p 0x%" PRIx32, this, aStream,
@@ -2607,8 +2659,10 @@ void Http3Session::CloseStreamInternal(Http3StreamBase* aStream,
   // Close(NS_OK) implies that the NeqoHttp3Conn will be closed, so we can only
   // do this when there is no Http3Steeam, WebTransportSession and
   // WebTransportStream.
-  if ((mShouldClose || mGoawayReceived) && HasNoActiveStreams()) {
-    MOZ_ASSERT(!IsClosing());
+  // Closing the stream can have ended in ForgetTunnelStream, which closes the
+  // session on the same condition.
+  if ((mShouldClose || mGoawayReceived) && HasNoActiveStreams() &&
+      !IsClosing()) {
     Close(NS_OK);
   }
 }
@@ -3343,7 +3397,7 @@ nsresult Http3Session::GetTransactionTLSSocketControl(
   return NS_OK;
 }
 
-PRIntervalTime Http3Session::LastWriteTime() { return mLastWriteTime; }
+TimeStamp Http3Session::LastWriteTime() { return mLastWriteTime; }
 
 uint32_t Http3Session::ReadTimeoutTick() {
   MOZ_ASSERT(OnSocketThread(), "not on socket thread");

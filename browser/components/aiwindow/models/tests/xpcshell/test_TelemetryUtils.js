@@ -554,7 +554,7 @@ add_task(
   }
 );
 
-add_task(async function test_runTelemetryByName_happy_path() {
+add_task(async function test_buildTelemetryJobs_happy_path() {
   const engine = new TelemetryEngine();
   const TELEMETRY_NAMES = ["wasSuccessful", "conversationCategory"];
 
@@ -580,32 +580,54 @@ add_task(async function test_runTelemetryByName_happy_path() {
         run_terminal: true,
       },
     ]);
-    sb.stub(engine, "_runPrompts").callsFake(records =>
-      Promise.resolve(
-        records.map(r => ({ telemetry_name: r.telemetry_name, result: {} }))
-      )
-    );
-    const fakeEngine = { run: sb.stub().resolves({}) };
-    sb.stub(TelemetryPromptEngine, "build").resolves(fakeEngine);
+    const buildStub = sb.stub(TelemetryPromptEngine, "build");
 
-    // long_conversation matches isLongConvo prompt, not wasSuccessful
-    const results = await engine.runTelemetryByName(
-      TELEMETRY_NAMES,
-      makeConversation()
+    const jobs = await engine.buildTelemetryJobs(
+      makeConversation({ turnIndex: 4 }),
+      {
+        type: "chat",
+        event: "endOfConversation",
+        telemetryNames: TELEMETRY_NAMES,
+        samplingProbabilities: { wasSuccessful: 0.5 },
+        triggers: [UNIFORM_SAMPLE],
+        model: "inference",
+      }
     );
 
     Assert.strictEqual(
-      results.length,
+      jobs.length,
       TELEMETRY_NAMES.length,
-      `Results should be run on all telemetry`
+      `A job should be built for all telemetry`
     );
-    Assert.ok(
-      results.some(r => r.telemetry_name === TELEMETRY_NAMES[0]),
-      `${TELEMETRY_NAMES[0]} should be run`
+    const jobFor = name =>
+      jobs.find(j => j.gleanMetadata.telemetry_name === name);
+    for (const name of TELEMETRY_NAMES) {
+      const job = jobFor(name);
+      Assert.ok(job, `${name} should have a job`);
+      Assert.equal(job.messages.length, 1, `${name} job has rendered messages`);
+      Assert.deepEqual(
+        job.judge.output_schema,
+        { myField: ["a", "b"] },
+        `${name} job carries the output schema for verification`
+      );
+    }
+    Assert.ok(buildStub.notCalled, "Building jobs sends nothing to the judge");
+
+    const { gleanMetadata } = jobFor("wasSuccessful");
+    Assert.equal(gleanMetadata.turn_number, 4, "Adaptor adds chat fields");
+    Assert.equal(gleanMetadata.model, "inference", "Model is passed through");
+    Assert.equal(gleanMetadata.record_type, "endOfConversation");
+    Assert.equal(gleanMetadata.telemetry_version, "1.0");
+    Assert.deepEqual(gleanMetadata.triggers, [UNIFORM_SAMPLE]);
+    Assert.equal(
+      gleanMetadata.trigger_sampling_probability,
+      0.5,
+      "Each job gets its own prompt's sampling probability"
     );
-    Assert.ok(
-      results.some(r => r.telemetry_name === TELEMETRY_NAMES[1]),
-      `${TELEMETRY_NAMES[1]} should be run`
+    Assert.equal(
+      jobFor("conversationCategory").gleanMetadata.trigger_sampling_probability,
+      0,
+      "A prompt without a stored probability defaults to 0"
     );
   } finally {
     sb.restore();
@@ -771,34 +793,26 @@ add_task(
   async function test_submitTelemetryResult_records_one_event_per_attribute() {
     Services.fog.testResetFOG();
 
-    const conversation = {
-      id: "conversation-id",
-      currentTurnIndex() {
-        return 3;
-      },
-    };
-
-    submitTelemetryResult(
-      [
-        {
-          telemetry_name: "hello",
-          samplingProbability: 0.25,
-          result: {
-            was_successful: "successful",
-            conversation_topic: "sports",
-            memory_referenced: true,
-          },
-        },
-      ],
-      conversation,
-      "fake-model",
+    submitTelemetryResult([
       {
-        chat_version: "chat-v1",
-        record_type: "terminal",
-        uniform_sampling_probability: 0.5,
-        triggers: ["uniform_sample"],
-      }
-    );
+        result: {
+          was_successful: "successful",
+          conversation_topic: "sports",
+          memory_referenced: true,
+        },
+        gleanMetadata: {
+          telemetry_name: "hello",
+          chat_id: "conversation-id",
+          turn_number: 3,
+          model: "fake-model",
+          chat_version: "chat-v1",
+          record_type: "terminal",
+          uniform_sampling_probability: 0.5,
+          trigger_sampling_probability: 0.25,
+          triggers: ["uniform_sample"],
+        },
+      },
+    ]);
 
     const events = Glean.smartWindow.llmajBasedTelemetry.testGetValue();
 

@@ -66,11 +66,14 @@ interface SessionControlController {
     /** @see [CollectionInteractor.onToggleCollectionExpanded] */
     fun handleToggleCollectionExpanded(collection: TabCollection, expand: Boolean)
 
+    /** @see [MessageCardInteractor.onMessageDisplayed] */
+    fun handleMessageDisplayed(id: String)
+
     /** @see [MessageCardInteractor.onMessageClicked] */
     fun handleMessageClicked(message: Message)
 
     /** @see [MessageCardInteractor.onMessageClosedClicked] */
-    fun handleMessageClosed(message: Message)
+    fun handleMessageClosed(id: String)
 
     /** @see [WallpaperInteractor.showWallpapersOnboardingDialog] */
     fun handleShowWallpapersOnboardingDialog(state: WallpaperState): Boolean
@@ -254,12 +257,16 @@ class DefaultSessionControlController(
         )
     }
 
+    override fun handleMessageDisplayed(id: String) {
+        messageController.onMessageDisplayed(id)
+    }
+
     override fun handleMessageClicked(message: Message) {
         messageController.onMessagePressed(message)
     }
 
-    override fun handleMessageClosed(message: Message) {
-        messageController.onMessageDismissed(message)
+    override fun handleMessageClosed(id: String) {
+        messageController.onMessageDismissed(id)
     }
 
     override fun handleReportSessionMetrics(state: AppState) {

@@ -8,7 +8,7 @@
 # documentation and how to modify this file.
 repo: mozilla-central
 created_at: '2021-10-14T12:50:40.073465'
-updated_at: '2026-12-03T16:08:24.212125+00:00'
+updated_at: '2026-12-04T22:28:59.064423+00:00'
 export:
   path: ./docs/mots/index.md
   format: md
@@ -1651,6 +1651,11 @@ modules:
           and releases; as well as Docker and VM images used to execute those tasks.
         includes:
           - taskcluster
+        excludes:
+          - taskcluster/kinds/fetch/toolchain*.yml
+          - taskcluster/kinds/toolchain/**/*
+          - taskcluster/scripts/misc/build-*.sh
+          - taskcluster/scripts/misc/repack-*
         meta:
           components:
             - Firefox Build System::Task Configuration
@@ -1671,6 +1676,26 @@ modules:
           - *jlorenzo
           - *jmaher
         machine_name: core_build_config_taskgraph
+
+      - name: 'Core: Build Config - Toolchains'
+        description: Toolchain build and fetch tasks, used in CI and installed locally
+          by `mach bootstrap`.
+        includes:
+          - taskcluster/kinds/fetch/toolchain*.yml
+          - taskcluster/kinds/toolchain/**/*
+          - taskcluster/scripts/misc/build-*.sh
+          - taskcluster/scripts/misc/repack-*
+        meta:
+          group: dev-builds
+          components:
+            - Firefox Build System::Toolchains
+          review_group: firefox-build-system-reviewers
+        owners:
+          - *glandium
+        peers:
+          - *ahochheiden
+          - *sergesanspaille
+        machine_name: core_build_config_toolchains
     machine_name: core_build_config
 
   - name: 'Core: Canvas (Graphics submodule)'
@@ -2939,6 +2964,7 @@ modules:
     owners:
     peers:
       - *glandium
+      - *gstoll
     machine_name: core_preferences
 
   - name: 'Core: Private Browsing'
@@ -4565,6 +4591,7 @@ modules:
           - mobile/android/android-components/components/feature/tabs/**/*
           - mobile/android/android-components/components/feature/tabgroups-storage/**/*
           - mobile/android/android-components/components/feature/tabdata-coordinator/**/*
+          - mobile/android/android-components/components/feature/tab-settings/**/*
           - mobile/android/fenix/app/src/*/java/org/mozilla/fenix/tabstray/**/*
           - mobile/android/fenix/app/src/*/java/org/mozilla/fenix/tabgroups/**/*
           - mobile/android/fenix/app/src/*/java/org/mozilla/fenix/components/tabs/**/*
@@ -5355,5 +5382,5 @@ modules:
         - Ryan Tilder
       group: dev-platform
 hashes:
-  config: ca3594cf0faa096abcde0b6b13d14f257621bf09
-  export: 599b027cd6fbd66bee7d5fbc5e2da5a33c6b1500
+  config: 8f54261546b9e36943b08b0de69315d9544e2d6c
+  export: c637ffd68828d4fb92e9f8fdb6c90c49ddb35cea

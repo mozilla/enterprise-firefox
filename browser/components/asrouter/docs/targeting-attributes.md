@@ -1161,6 +1161,22 @@ actually emit from tabs, this is always true. For other triggers, like
 declare const browserIsSelected: boolean;
 ```
 
+### `hasBrowserWindow`
+
+Whether a browser window is open. This can be false if all browser windows have
+been closed. On macOS, the app does not automatically exit when all windows are
+closed. On Windows, the app will remain open after the last browser window has
+been closed if other windows, such as the Library or the Browser Console, remain
+open.
+
+This should be used if your message's trigger does not depend on interaction
+with a browser window, but your message's rendering does require a browser
+window. For example, the `messagesLoaded` trigger might fire independently of
+any browser window. In that case, without this targeting condition, the message
+will be selected and will record exposure, but because there is no browser
+window, most message templates (e.g. `feature_callout` or `spotlight`) will not
+be able to actually render, leading to a spurious exposure event.
+
 ### `hasActiveAIWindow`
 
 Whether any currently open window is an active Smart Window. Unlike
@@ -1208,9 +1224,10 @@ or equivalently
 
 Whether Smart Window's Organize Tabs (Auto Tab Grouping) can run for this user,
 delegating to `AutoTabGroupingSuggestions.isAvailable`: the feature is enabled
-(`browser.smartwindow.autoTabGrouping.enabled`), on-device ML is allowed, the app
-locale is listed in `browser.smartwindow.autoTabGrouping.supportedLocales`, and
-the machine has enough memory.
+(`browser.smartwindow.autoTabGrouping.enabled`), on-device ML is allowed, the home
+region and app locale are covered by
+`browser.smartwindow.autoTabGrouping.supportedRegions`, and the machine has enough
+memory.
 
 #### Definition
 
@@ -1607,9 +1624,11 @@ declare const backupsInfo: {
   // True if multiple backups were found.
   multipleBackupsFound: boolean;
 
-  // Absolute path to the selected backup to restore when `found` is true.
-  // Null when no single file is selected (none or multiple).
-  backupFileToRestore: string | null;
+  // If a valid backup exists, it will have an absolute path. We don't want to
+  // expose this path to the targeting environment, but we may want to confirm
+  // that a path exists, since a successful restoration will rely on it. So we
+  // expose a boolean to allow checking that a restorable backup will be found.
+  backupFileToRestore: boolean;
 };
 ```
 

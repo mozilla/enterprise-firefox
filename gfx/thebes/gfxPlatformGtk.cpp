@@ -15,13 +15,11 @@
 #include "base/message_loop.h"
 #include "base/task.h"
 #include "base/thread.h"
-#include "cairo.h"
 #include "gfx2DGlue.h"
 #include "gfxConfig.h"
 #include "gfxContext.h"
 #include "gfxFT2FontBase.h"
 #include "gfxFcPlatformFontList.h"
-#include "gfxImageSurface.h"
 #include "gfxTextRun.h"
 #include "gfxUserFontSet.h"
 #include "gfxUtils.h"
@@ -29,6 +27,7 @@
 #include "mozilla/FontPropertyTypes.h"
 #include "mozilla/Monitor.h"
 #include "mozilla/Preferences.h"
+#include "mozilla/ScopeExit.h"
 #include "mozilla/StaticPrefs_gfx.h"
 #include "mozilla/StaticPrefs_layers.h"
 #include "mozilla/StaticPrefs_media.h"
@@ -50,8 +49,6 @@
 #  include "GLContextGLX.h"
 #  include "GLXLibrary.h"
 #  include "SoftwareVsyncSource.h"
-#  include "cairo-xlib.h"
-#  include "gfxXlibSurface.h"
 #  include "mozilla/X11Util.h"
 #  include "mozilla/gfx/XlibDisplay.h"
 
@@ -237,7 +234,91 @@ void gfxPlatformGtk::InitDmabufConfig() {
   }
 }
 
+bool gfxPlatformGtk::RequiresWaylandAndDmabuf(FeatureState& aFeature) {
+  if (!GdkIsWaylandDisplay()) {
+    aFeature.ForceDisable(FeatureStatus::Unavailable, "Requires Wayland",
+                          "FEATURE_FAILURE_REQUIRES_WAYLAND"_ns);
+    return false;
+  }
+  if (!gfxConfig::IsEnabled(Feature::DMABUF)) {
+    aFeature.ForceDisable(FeatureStatus::Unavailable, "Requires Dmabuf",
+                          "FEATURE_FAILURE_REQUIRES_DMABUF"_ns);
+    return false;
+  }
+  return true;
+}
+
+void gfxPlatformGtk::InitHDRConfig() {
+  FeatureState& featureHDR = gfxConfig::GetFeature(Feature::VIDEO_HDR);
+
+  auto setPref = MakeScopeExit([&]() {
+    gfxVars::SetVideoHDR(featureHDR.IsEnabled());
+
+    FeatureState& featureCompositor =
+        gfxConfig::GetFeature(Feature::WEBRENDER_COMPOSITOR);
+    if (featureCompositor.IsEnabled() && !featureHDR.IsEnabled() &&
+        !gfxConfig::IsEnabled(Feature::GPU_PROCESS)) {
+      featureCompositor.Disable(FeatureStatus::Blocked,
+                                "Not used, HDR and GPU process are disabled",
+                                "FEATURE_FAILURE_NOT_USED"_ns);
+      if (!featureCompositor.IsEnabled()) {
+        gfxVars::SetUseWebRenderCompositor(false);
+      }
+    }
+  });
+
+  if (!RequiresWaylandAndDmabuf(featureHDR)) {
+    return;
+  }
+
+#ifdef MOZ_WAYLAND
+  if (featureHDR.IsEnabled()) {
+    bool displaySupport = WaylandDisplayGet()->IsHDREnabled() &&
+                          WaylandDisplayGet()->GetFractionalScaleManager();
+    if (!displaySupport) {
+      featureHDR.Disable(FeatureStatus::Blocklisted,
+                         "Missing Wayland display HDR protocol support",
+                         "FEATURE_FAILURE_REQUIRES_DISPLAY"_ns);
+    }
+  }
+  if (featureHDR.IsEnabled() && !gfxVars::UseDMABufYUVDirectComposition()) {
+    featureHDR.Disable(
+        FeatureStatus::Unavailable,
+        "Requires YUV composition (DMABUF_YUV_DIRECT_COMPOSITION)",
+        "FEATURE_FAILURE_REQUIRES_YUV"_ns);
+  }
+  if (featureHDR.IsEnabled() &&
+      !GetGlobalDMABufFormats()->SupportsHDRComposition()) {
+    featureHDR.Disable(FeatureStatus::Unavailable,
+                       "Missing dmabuf Wayland compositor support",
+                       "FEATURE_FAILURE_REQUIRES_HDR_DMABUF"_ns);
+  }
+#endif
+
+  if (!featureHDR.IsEnabled() &&
+      StaticPrefs::gfx_color_management_hdr_force_enabled()) {
+    featureHDR.UserForceEnable("Force enabled by pref");
+  }
+}
+
+void gfxPlatformGtk::InitPlatformGPUProcessPrefs() {
+  FeatureState& feature = gfxConfig::GetFeature(Feature::GPU_PROCESS);
+
+  // GPU process also needs WEBRENDER_COMPOSITOR but we configure that
+  // together with HDR setup at InitHDRConfig().
+  if (!RequiresWaylandAndDmabuf(feature)) {
+    return;
+  }
+
+  if (StaticPrefs::layers_gpu_process_force_enabled_AtStartup()) {
+    feature.UserForceEnable("Force enabled by pref");
+  }
+}
+
 void gfxPlatformGtk::InitPlatformHardwareVideoConfig() {
+  // Init HDR video playback setup first
+  InitHDRConfig();
+
   FeatureState& featureDec =
       gfxConfig::GetFeature(Feature::HARDWARE_VIDEO_DECODING);
   if (!gfxVars::UseEGL()) {
@@ -373,43 +454,6 @@ void gfxPlatformGtk::InitMesaThreading() {
   if (!featureMesaThreading.IsEnabled()) {
     PR_SetEnv("mesa_glthread=false");
   }
-}
-
-already_AddRefed<gfxASurface> gfxPlatformGtk::CreateOffscreenSurface(
-    const IntSize& aSize, gfxImageFormat aFormat) {
-  if (!Factory::AllowedSurfaceSize(aSize)) {
-    return nullptr;
-  }
-
-  RefPtr<gfxASurface> newSurface;
-  bool needsClear = true;
-  // XXX we really need a different interface here, something that passes
-  // in more context, including the display and/or target surface type that
-  // we should try to match
-  GdkScreen* gdkScreen = gdk_screen_get_default();
-  if (gdkScreen) {
-    newSurface = new gfxImageSurface(aSize, aFormat);
-    // The gfxImageSurface ctor zeroes this for us, no need to
-    // waste time clearing again
-    needsClear = false;
-  }
-
-  if (!newSurface) {
-    // We couldn't create a native surface for whatever reason;
-    // e.g., no display, no RENDER, bad size, etc.
-    // Fall back to image surface for the data.
-    newSurface = new gfxImageSurface(aSize, aFormat);
-  }
-
-  if (newSurface->CairoStatus()) {
-    newSurface = nullptr;  // surface isn't valid for some reason
-  }
-
-  if (newSurface && needsClear) {
-    gfxUtils::ClearThebesSurface(newSurface);
-  }
-
-  return newSurface.forget();
 }
 
 nsresult gfxPlatformGtk::GetFontList(nsAtom* aLangGroup,

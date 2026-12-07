@@ -2387,6 +2387,11 @@ pub fn prepare_picture_clips(
 
         // Collect the source clips, also add image-mask dependencies as needed
         let mut source_clips = QuadClipStack::new();
+        let (source_raster_spatial_node_index, source_device_pixel_scale) = {
+            let pic_task = frame_state.rg_builder.get_task(parent_task_id);
+            let RenderTaskKind::Picture(info) = &pic_task.kind else { unreachable!() };
+            (info.raster_spatial_node_index, info.device_pixel_scale)
+        };
         for instance in source_masks {
             let clip_instance = frame_state.clip_store.get_instance_from_range(&clip_chain.clips_range, instance);
 
@@ -2402,6 +2407,11 @@ pub fn prepare_picture_clips(
                 clip_instance,
                 clips,
                 frame_context.dl_stores,
+                source_raster_spatial_node_index,
+                source_device_pixel_scale,
+                frame_context.spatial_tree,
+                frame_state.stroked_paths,
+                false,
             );
         }
 
@@ -2440,9 +2450,23 @@ pub fn prepare_picture_clips(
         let mut target_clips = QuadClipStack::new();
         let dest = if use_quads { &mut *composite_target_clips } else { &mut target_clips };
 
+        let target_surface = &frame_state.surfaces[pic_context.surface_index.0];
+        let target_raster_spatial_node_index = target_surface.raster_spatial_node_index;
+        let target_device_pixel_scale = target_surface.device_pixel_scale;
+
         for instance in target_masks {
             let clip_instance = frame_state.clip_store.get_instance_from_range(&clip_chain.clips_range, instance);
-            frame_state.clip_store.push_quad_clip(dest, clip_instance, clips, frame_context.dl_stores);
+            frame_state.clip_store.push_quad_clip(
+                dest,
+                clip_instance,
+                clips,
+                frame_context.dl_stores,
+                target_raster_spatial_node_index,
+                target_device_pixel_scale,
+                frame_context.spatial_tree,
+                frame_state.stroked_paths,
+                false,
+            );
         }
 
         if !use_quads {

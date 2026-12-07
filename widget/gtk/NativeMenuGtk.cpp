@@ -7,22 +7,32 @@
 #include <dlfcn.h>
 #include <gtk/gtk.h>
 
+#include <algorithm>
+
 #include "AsyncDBus.h"
 #include "DBusMenu.h"
+#include "ImageRegion.h"
 #include "gdk/gdkkeysyms-compat.h"
+#include "gfxContext.h"
+#include "gfxPlatform.h"
 #include "mozilla/BasicEvents.h"
 #include "mozilla/EventDispatcher.h"
+#include "mozilla/SVGImageContext.h"
 #include "mozilla/StaticPrefs_widget.h"
+#include "mozilla/UniquePtr.h"
+#include "mozilla/WeakPtr.h"
 #include "mozilla/WidgetUtilsGtk.h"
 #include "mozilla/dom/Document.h"
 #include "mozilla/dom/DocumentInlines.h"
 #include "mozilla/dom/Element.h"
 #include "mozilla/dom/XULCommandEvent.h"
 #include "mozilla/intl/LocaleService.h"
+#include "mozilla/widget/IconLoader.h"
 #include "nsCRT.h"
 #include "nsGtkKeyUtils.h"
 #include "nsGtkUtils.h"
 #include "nsIWidget.h"
+#include "nsImageToPixbuf.h"
 #include "nsLayoutUtils.h"
 #include "nsPresContext.h"
 #include "nsStubMutationObserver.h"
@@ -71,6 +81,7 @@ struct Actions {
 
   nsPrintfCString Register(const dom::Element&, bool aForSubmenu);
   void Clear();
+  ~Actions() { Clear(); }
 };
 
 static MOZ_CAN_RUN_SCRIPT void ActivateItem(dom::Element& aElement) {
@@ -105,6 +116,9 @@ static MOZ_CAN_RUN_SCRIPT void ActivateSignal(GSimpleAction* aAction,
                                               GVariant* aParam,
                                               gpointer aUserData) {
   RefPtr element = static_cast<dom::Element*>(aUserData);
+  if (!element->IsInComposedDoc()) {
+    return;
+  }
   ActivateItem(*element);
 }
 
@@ -145,12 +159,18 @@ nsPrintfCString Actions::Register(const dom::Element& aMenuItem,
   } else {
     action = dont_AddRef(g_simple_action_new(actionName.get(), nullptr));
   }
-  if (aForSubmenu) {
-    g_signal_connect(action, "change-state", G_CALLBACK(ChangeStateSignal),
-                     gpointer(&aMenuItem));
-  } else {
-    g_signal_connect(action, "activate", G_CALLBACK(ActivateSignal),
-                     gpointer(&aMenuItem));
+  // The action keeps its element alive, so that it can't outlive it even if
+  // the element is removed before the model is recomputed.
+  RefPtr element = const_cast<dom::Element*>(&aMenuItem);
+  g_signal_connect_data(
+      action, aForSubmenu ? "change-state" : "activate",
+      aForSubmenu ? G_CALLBACK(ChangeStateSignal) : G_CALLBACK(ActivateSignal),
+      element.forget().take(),
+      [](gpointer aData, GClosure*) {
+        static_cast<dom::Element*>(aData)->Release();
+      },
+      GConnectFlags(0));
+  if (!aForSubmenu) {
     g_simple_action_set_enabled(action,
                                 !aMenuItem.GetBoolAttr(nsGkAtoms::disabled));
   }
@@ -201,10 +221,19 @@ class MenuModel : public nsStubMutationObserver {
   virtual ~MenuModel() { mElement->RemoveMutationObserver(this); }
 
   void DirtyModel() {
-    mDirty = true;
-    if (mShowing) {
-      RecomputeModelIfNeeded();
+    if (mDirty) {
+      return;
     }
+    mDirty = true;
+    if (!mShowing) {
+      return;
+    }
+    NS_DispatchToCurrentThread(
+        NS_NewRunnableFunction("MenuModel::DirtyModel", [self = RefPtr{this}] {
+          if (self->mShowing) {
+            self->RecomputeModelIfNeeded();
+          }
+        }));
   }
 
   RefPtr<dom::Element> mElement;
@@ -240,25 +269,27 @@ class MenuModelGMenu final : public MenuModel {
 
 NS_IMPL_ISUPPORTS(MenuModel, nsIMutationObserver)
 
+// Whether aNode is an element of the menus or the icon of one, which a menu
+// item adds only when it is first shown.
+static bool NodeChangesModel(const nsINode& aNode) {
+  return NodeIsRelevant(aNode) || NativeMenu::GetIconOwner(aNode);
+}
+
 void MenuModel::ContentWillBeRemoved(nsIContent* aChild,
                                      const ContentRemoveInfo&) {
-  if (NodeIsRelevant(*aChild)) {
-    // Keep the child alive until the model is recomputed, so that no item
-    // outlives the element it was created for.
-    nsContentUtils::AddScriptRunner(NS_NewRunnableFunction(
-        "MenuModel::ContentWillBeRemoved",
-        [self = RefPtr{this}, child = RefPtr{aChild}] { self->DirtyModel(); }));
+  if (NodeChangesModel(*aChild)) {
+    DirtyModel();
   }
 }
 
 void MenuModel::ContentInserted(nsIContent* aChild, const ContentInsertInfo&) {
-  if (NodeIsRelevant(*aChild)) {
+  if (NodeChangesModel(*aChild)) {
     DirtyModel();
   }
 }
 
 void MenuModel::ContentAppended(nsIContent* aChild, const ContentAppendInfo&) {
-  if (NodeIsRelevant(*aChild)) {
+  if (NodeChangesModel(*aChild)) {
     DirtyModel();
   }
 }
@@ -270,6 +301,10 @@ void MenuModel::AttributeChanged(dom::Element* aElement, int32_t,
       (aAttribute == nsGkAtoms::label || aAttribute == nsGkAtoms::aria_label ||
        aAttribute == nsGkAtoms::accesskey ||
        aAttribute == nsGkAtoms::disabled || aAttribute == nsGkAtoms::hidden)) {
+    DirtyModel();
+  } else if ((aAttribute == nsGkAtoms::src ||
+              aAttribute == nsGkAtoms::srcset) &&
+             NativeMenu::GetIconOwner(*aElement)) {
     DirtyModel();
   }
 }
@@ -681,6 +716,126 @@ static void UpdateEnabled(DbusmenuMenuitem* aItem, const nsIContent* aContent) {
                                       !disabled);
 }
 
+// The icon of a DbusmenuMenuitem.
+class DBusMenuItemIcon final : public IconLoader::Listener {
+  static constexpr int32_t kSize = 32;
+
+ public:
+  explicit DBusMenuItemIcon(DbusmenuMenuitem* aItem) : mItem(aItem) {}
+
+  ~DBusMenuItemIcon() {
+    if (mLoader) {
+      mLoader->Destroy();
+    }
+  }
+
+  void Update(dom::Element& aElement) {
+    NativeMenuIcon icon = NativeMenu::GetIcon(aElement);
+    if (mURI == icon.mURI) {
+      return;
+    }
+    bool eq = false;
+    if (mURI && icon.mURI && NS_SUCCEEDED(mURI->Equals(icon.mURI, &eq)) && eq) {
+      return;
+    }
+    mURI = icon.mURI;
+    if (mLoader) {
+      mLoader->Destroy();
+      mLoader = nullptr;
+    }
+    if (!icon) {
+      dbusmenu_menuitem_property_remove(mItem,
+                                        DBUSMENU_MENUITEM_PROP_ICON_DATA);
+      return;
+    }
+    mStyle = std::move(icon.mStyle);
+    mPresContext = aElement.OwnerDoc()->GetPresContext();
+    mLoader = new IconLoader(this);
+    if (NS_FAILED(mLoader->LoadIcon(mURI, &aElement))) {
+      mLoader->Destroy();
+      mLoader = nullptr;
+      mStyle = nullptr;
+      mPresContext = nullptr;
+      dbusmenu_menuitem_property_remove(mItem,
+                                        DBUSMENU_MENUITEM_PROP_ICON_DATA);
+    }
+  }
+
+  nsresult OnComplete(imgIContainer* aImage) override {
+    RefPtr<GdkPixbuf> pixbuf = ToPixbuf(aImage);
+    mStyle = nullptr;
+    mPresContext = nullptr;
+    if (pixbuf) {
+      dbusmenu_menuitem_property_set_image(
+          mItem, DBUSMENU_MENUITEM_PROP_ICON_DATA, pixbuf);
+    } else {
+      dbusmenu_menuitem_property_remove(mItem,
+                                        DBUSMENU_MENUITEM_PROP_ICON_DATA);
+    }
+    RefPtr<IconLoader> loader = std::move(mLoader);
+    loader->Destroy();
+    return NS_OK;
+  }
+
+ private:
+  already_AddRefed<GdkPixbuf> ToPixbuf(imgIContainer* aImage) {
+    const nsIntSize size(kSize, kSize);
+    RefPtr<nsPresContext> presContext = mPresContext.get();
+    if (aImage->GetType() != imgIContainer::TYPE_VECTOR || !presContext ||
+        !mStyle) {
+      // GetFrameAtSize() returns the frame of a raster image at another size
+      // when the image has none at the requested size.
+      return FitIntoIconSize(
+          nsImageToPixbuf::ImageToPixbuf(aImage, Some(size)));
+    }
+    RefPtr<gfx::DrawTarget> drawTarget =
+        gfxPlatform::GetPlatform()->CreateOffscreenContentDrawTarget(
+            size, gfx::SurfaceFormat::B8G8R8A8);
+    if (!drawTarget || !drawTarget->IsValid()) {
+      return nullptr;
+    }
+    gfxContext context(drawTarget);
+    SVGImageContext svgContext;
+    SVGImageContext::MaybeStoreContextPaint(svgContext, *presContext, *mStyle,
+                                            aImage);
+    if (aImage->Draw(
+            &context, size, image::ImageRegion::Create(size),
+            imgIContainer::FRAME_CURRENT, gfx::SamplingFilter::POINT,
+            svgContext,
+            imgIContainer::FLAG_SYNC_DECODE | imgIContainer::FLAG_ASYNC_NOTIFY,
+            1.0) != image::ImgDrawResult::SUCCESS) {
+      return nullptr;
+    }
+    RefPtr<gfx::SourceSurface> surface = drawTarget->Snapshot();
+    return nsImageToPixbuf::SourceSurfaceToPixbuf(surface, size.width,
+                                                  size.height);
+  }
+
+  static already_AddRefed<GdkPixbuf> FitIntoIconSize(
+      RefPtr<GdkPixbuf> aPixbuf) {
+    if (!aPixbuf) {
+      return nullptr;
+    }
+    const int width = gdk_pixbuf_get_width(aPixbuf);
+    const int height = gdk_pixbuf_get_height(aPixbuf);
+    const int largest = std::max(width, height);
+    if (largest <= kSize) {
+      return aPixbuf.forget();
+    }
+    return dont_AddRef(gdk_pixbuf_scale_simple(
+        aPixbuf, std::max(1, width * kSize / largest),
+        std::max(1, height * kSize / largest), GDK_INTERP_BILINEAR));
+  }
+
+  DbusmenuMenuitem* const mItem;
+  RefPtr<IconLoader> mLoader;
+  // The style and the document of the icon being loaded, for context paint.
+  RefPtr<const ComputedStyle> mStyle;
+  WeakPtr<nsPresContext> mPresContext;
+  // The URL of the icon loaded last, if any.
+  nsCOMPtr<nsIURI> mURI;
+};
+
 enum class DBusItemKind : uint8_t {
   MenuItem = 1,
   Separator,
@@ -699,16 +854,47 @@ namespace Props {
                         reinterpret_cast<gpointer>(cast_<uintptr_t>(aValue))); \
     }
 
-PROP(dom::Element*, Element, "moz-menu-item-element", reinterpret_cast);
 PROP(DBusItemKind, Kind, "moz-menu-item-kind", static_cast);
 
 #  undef PROP
+
+// The element of an item, which the item keeps alive, so that no item outlives
+// the element it was created for, also when the model is recomputed only after
+// the element was removed.
+static dom::Element* Element(DbusmenuMenuitem* aItem) {
+  return static_cast<dom::Element*>(
+      g_object_get_data(G_OBJECT(aItem), "moz-menu-item-element"));
+}
+
+static void SetElement(DbusmenuMenuitem* aItem, const dom::Element* aElement) {
+  if (!aElement) {
+    g_object_set_data(G_OBJECT(aItem), "moz-menu-item-element", nullptr);
+    return;
+  }
+  RefPtr element = const_cast<dom::Element*>(aElement);
+  g_object_set_data_full(
+      G_OBJECT(aItem), "moz-menu-item-element", element.forget().take(),
+      [](gpointer aData) { static_cast<dom::Element*>(aData)->Release(); });
+}
 
 static void ForgetElements(DbusmenuMenuitem* aItem) {
   SetElement(aItem, nullptr);
   for (GList* l = dbusmenu_menuitem_get_children(aItem); l; l = l->next) {
     ForgetElements(static_cast<DbusmenuMenuitem*>(l->data));
   }
+}
+
+// The DBusMenuItemIcon of an item, which the item owns.
+static DBusMenuItemIcon* Icon(DbusmenuMenuitem* aItem) {
+  return static_cast<DBusMenuItemIcon*>(
+      g_object_get_data(G_OBJECT(aItem), "moz-menu-item-icon"));
+}
+
+static void SetIcon(DbusmenuMenuitem* aItem,
+                    UniquePtr<DBusMenuItemIcon> aIcon) {
+  g_object_set_data_full(
+      G_OBJECT(aItem), "moz-menu-item-icon", aIcon.release(),
+      [](gpointer aData) { delete static_cast<DBusMenuItemIcon*>(aData); });
 }
 
 }  // namespace Props
@@ -797,6 +983,17 @@ static DbusmenuMenuitem* GetOrCreateChild(
   }
   dbusmenu_menuitem_child_add_position(aParent, item, aPosition);
   return aChildren.InsertElementAt(aPosition, std::move(item))->get();
+}
+
+// Gives aItem the icon of aElement, see NativeMenu::GetIcon().
+static void UpdateIcon(DbusmenuMenuitem* aItem, dom::Element& aElement) {
+  DBusMenuItemIcon* icon = Props::Icon(aItem);
+  if (!icon) {
+    auto newIcon = std::make_unique<DBusMenuItemIcon>(aItem);
+    icon = newIcon.get();
+    Props::SetIcon(aItem, std::move(newIcon));
+  }
+  icon->Update(aElement);
 }
 
 // Appends aText to aResult, doubling its underscores, which the dbusmenu
@@ -908,7 +1105,9 @@ void MenubarModelDBus::SyncChildren(DbusmenuMenuitem* aParent,
       UpdateAccel(item, element);
       UpdateRadioOrCheck(item, element);
       UpdateEnabled(item, element);
-      // TODO: icons
+      // NativeMenu::GetIcon() computes the style of the icon, which needs a
+      // mutable element.
+      UpdateIcon(item, const_cast<dom::Element&>(*element));
       continue;
     }
     if (child->IsXULElement(nsGkAtoms::menuseparator)) {

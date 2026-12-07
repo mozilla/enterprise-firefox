@@ -4,20 +4,26 @@
 
 package mozilla.components.compose.browser.toolbar.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Magnifier
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -31,7 +37,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import kotlin.test.assertNotNull
+import mozilla.components.compose.base.theme.AcornTheme
+import mozilla.components.compose.base.theme.lightColorPalette
 import mozilla.components.compose.browser.toolbar.concept.BrowserToolbarTestTags.ADDRESSBAR_SEARCH_BOX
 import mozilla.components.concept.toolbar.AutocompleteResult
 import mozilla.components.support.test.any
@@ -39,6 +49,7 @@ import mozilla.components.support.test.eq
 import mozilla.components.support.test.mock
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.test.whenever
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -105,6 +116,58 @@ class InlineAutocompleteTextFieldTest {
     }
 
     @Test
+    fun `GIVEN a suggestion is shown WHEN only the highlight colour of the theme changes THEN the suggestion uses the new colour`() {
+        val suggestion =
+            AutocompleteResult(
+                input = "wiki",
+                text = "wikipedia.org",
+                url = "https://wikipedia.org",
+                source = "test",
+                totalItems = 1,
+            )
+        var colors by mutableStateOf(lightColorPalette.copy(autofillText = Color.Red))
+
+        composeTestRule.setContent {
+            AcornTheme(colors = colors) {
+                InlineAutocompleteTextField(
+                    query = "wiki",
+                    hint = "",
+                    suggestion = suggestion,
+                    showQueryAsPreselected = false,
+                    usePrivateModeQueries = false,
+                )
+            }
+        }
+
+        assertEquals(Color.Red, suggestionBackground())
+
+        colors = colors.copy(autofillText = Color.Blue)
+        composeTestRule.waitForIdle()
+
+        assertEquals(Color.Blue, suggestionBackground())
+    }
+
+    private fun suggestionBackground(): Color? {
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val hasLayoutResult =
+            composeTestRule
+                .onNodeWithTag(ADDRESSBAR_SEARCH_BOX)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.GetTextLayoutResult)
+                ?.action
+                ?.invoke(layoutResults) == true
+        if (!hasLayoutResult) return null
+        return layoutResults
+            .firstOrNull()
+            ?.layoutInput
+            ?.text
+            ?.spanStyles
+            ?.map { it.item.background }
+            ?.firstOrNull { it != Color.Unspecified }
+    }
+
+    @Test
     fun `GIVEN an autocomplete suggestion is shown WHEN the query is tapped, THEN don't do anything`() {
         val onUrlEdit: (BrowserToolbarQuery) -> Unit = mock()
         val suggestion =
@@ -160,6 +223,63 @@ class InlineAutocompleteTextFieldTest {
         composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { click(position = centerRight) }
 
         verify(onUrlEdit).invoke(BrowserToolbarQuery(previous = "w", current = "wikipedia.org"))
+    }
+
+    @Test
+    fun `GIVEN a suggestion which does not match the typed text WHEN tapping outside the query THEN the typed text is kept`() {
+        val onUrlEdit: (BrowserToolbarQuery) -> Unit = mock()
+        val suggestion =
+            AutocompleteResult(
+                input = "w",
+                text = "wikipedia.org",
+                url = "https://wikipedia.org",
+                source = "test",
+                totalItems = 1,
+            )
+
+        composeTestRule.setContent {
+            InlineAutocompleteTextField(
+                query = "wikx",
+                hint = "",
+                suggestion = suggestion,
+                showQueryAsPreselected = false,
+                usePrivateModeQueries = false,
+                onUrlEdit = onUrlEdit,
+            )
+        }
+
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { click(position = centerRight) }
+
+        verify(onUrlEdit, never()).invoke(any())
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).assertTextEquals("wikx")
+    }
+
+    @Test
+    fun `GIVEN the typed text is the whole suggestion WHEN tapping outside the query THEN nothing is reported`() {
+        val onUrlEdit: (BrowserToolbarQuery) -> Unit = mock()
+        val suggestion =
+            AutocompleteResult(
+                input = "w",
+                text = "wikipedia.org",
+                url = "https://wikipedia.org",
+                source = "test",
+                totalItems = 1,
+            )
+
+        composeTestRule.setContent {
+            InlineAutocompleteTextField(
+                query = "wikipedia.org",
+                hint = "",
+                suggestion = suggestion,
+                showQueryAsPreselected = false,
+                usePrivateModeQueries = false,
+                onUrlEdit = onUrlEdit,
+            )
+        }
+
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { click(position = centerRight) }
+
+        verify(onUrlEdit, never()).invoke(any())
     }
 
     @Test
@@ -252,6 +372,123 @@ class InlineAutocompleteTextFieldTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).assertTextEquals("wikipedia.org")
+    }
+
+    @Test
+    @Config(shadows = [ShadowMagnifier::class])
+    fun `GIVEN a finger is held on the typed text WHEN a suggestion arrives before the long press time passes THEN the suggestion is accepted`() {
+        val wikipediaSuggestion =
+            AutocompleteResult(
+                input = "wiki",
+                text = "wikipedia.org",
+                url = "https://wikipedia.org",
+                source = "test",
+                totalItems = 1,
+            )
+        var query by mutableStateOf("wiki")
+        var suggestion by mutableStateOf<AutocompleteResult?>(null)
+        val reportedQueries = mutableListOf<String>()
+
+        composeTestRule.setContent {
+            InlineAutocompleteTextField(
+                query = query,
+                hint = "",
+                suggestion = suggestion,
+                showQueryAsPreselected = false,
+                usePrivateModeQueries = false,
+                onUrlEdit = {
+                    reportedQueries += it.current
+                    query = it.current
+                },
+            )
+        }
+
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { down(centerLeft) }
+        composeTestRule.runOnUiThread { suggestion = wikipediaSuggestion }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput {
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf("wikipedia.org"), reportedQueries)
+        assertEquals("wikipedia.org", query)
+    }
+
+    @Test
+    @Config(shadows = [ShadowMagnifier::class])
+    fun `GIVEN a finger is held on the typed text WHEN the suggestion goes away before the long press time passes THEN nothing is accepted`() {
+        var query by mutableStateOf("wiki")
+        var suggestion by
+            mutableStateOf<AutocompleteResult?>(
+                AutocompleteResult(
+                    input = "wiki",
+                    text = "wikipedia.org",
+                    url = "https://wikipedia.org",
+                    source = "test",
+                    totalItems = 1,
+                )
+            )
+        val reportedQueries = mutableListOf<String>()
+
+        composeTestRule.setContent {
+            InlineAutocompleteTextField(
+                query = query,
+                hint = "",
+                suggestion = suggestion,
+                showQueryAsPreselected = false,
+                usePrivateModeQueries = false,
+                onUrlEdit = {
+                    reportedQueries += it.current
+                    query = it.current
+                },
+            )
+        }
+
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { down(centerLeft) }
+        composeTestRule.runOnUiThread { suggestion = null }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput {
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            up()
+        }
+        composeTestRule.waitForIdle()
+
+        assertTrue(reportedQueries.isEmpty())
+        assertEquals("wiki", query)
+    }
+
+    @Test
+    @Config(shadows = [ShadowMagnifier::class])
+    fun `GIVEN text is selected WHEN text is pasted from the contextual menu THEN the text from before the paste is reported as the previous query`() {
+        (testContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(
+            ClipData.newPlainText("", "firefox")
+        )
+        val toolbar = RecordingTextToolbar()
+        val onUrlEdit: (BrowserToolbarQuery) -> Unit = mock()
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+                InlineAutocompleteTextField(
+                    query = "moz",
+                    hint = "",
+                    suggestion = null,
+                    showQueryAsPreselected = false,
+                    usePrivateModeQueries = false,
+                    onUrlEdit = onUrlEdit,
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(ADDRESSBAR_SEARCH_BOX).performTouchInput { longClick(position = centerLeft) }
+        composeTestRule.waitForIdle()
+        assertNotNull(toolbar.onPasteRequested)
+
+        composeTestRule.runOnUiThread { toolbar.onPasteRequested!!.invoke() }
+        composeTestRule.waitForIdle()
+
+        verify(onUrlEdit).invoke(BrowserToolbarQuery(previous = "moz", current = "firefox"))
     }
 
     @Test
@@ -407,14 +644,12 @@ class InlineAutocompleteTextFieldTest {
         verify(urlCommitedCallback).invoke(userQuery)
     }
 
-    // Unit tests for the IME-driven accept heuristic used by autocompleteInputConnection.
-    // The function translates three distinct keyboard cursor-control gestures into a
+    // Unit tests for the IME-driven accept heuristic used by AutocompleteInputConnection.
+    // The function translates two distinct keyboard cursor-control gestures into a
     // suggestion accept signal:
     //   - the cursor moves from inside the typed query to its end,
-    //   - the redundant setSelection-at-end pattern emitted by Gboard's spacebar swipe,
-    //   - a position inside the visible suggestion suffix emitted by IMEs that read
-    //     the OutputTransformation-rendered text.
-    // Each branch is covered along with the main negative cases that must not accept.
+    //   - the redundant setSelection-at-end pattern emitted by Gboard's spacebar swipe.
+    // Each gesture is covered along with the main negative cases that must not accept.
 
     @Test
     fun `GIVEN cursor was inside the real text WHEN setSelection moves it to the end of real text THEN should accept`() {
@@ -424,7 +659,6 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(2),
                 requestedSelectionStart = 4,
                 requestedSelectionEnd = 4,
-                suggestionLength = 13,
                 hasTextChangedSinceLastSelection = false,
             )
 
@@ -439,7 +673,6 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(4),
                 requestedSelectionStart = 4,
                 requestedSelectionEnd = 4,
-                suggestionLength = 13,
                 hasTextChangedSinceLastSelection = false,
             )
 
@@ -447,33 +680,17 @@ class InlineAutocompleteTextFieldTest {
     }
 
     @Test
-    fun `GIVEN cursor was at the end WHEN setSelection moves cursor into the visible suggestion suffix THEN should accept`() {
+    fun `GIVEN cursor was at the end WHEN setSelection requests a position past the end of the real text THEN should not accept`() {
         val result =
             shouldAcceptSuggestionOnSelectionUpdate(
                 currentTextLength = 4,
                 oldSelection = TextRange(4),
-                requestedSelectionStart = 8,
-                requestedSelectionEnd = 8,
-                suggestionLength = 13,
+                requestedSelectionStart = 9,
+                requestedSelectionEnd = 9,
                 hasTextChangedSinceLastSelection = false,
             )
 
-        assertTrue(result)
-    }
-
-    @Test
-    fun `GIVEN cursor was at the end WHEN setSelection moves cursor to the very end of the visible suggestion THEN should accept`() {
-        val result =
-            shouldAcceptSuggestionOnSelectionUpdate(
-                currentTextLength = 4,
-                oldSelection = TextRange(4),
-                requestedSelectionStart = 13,
-                requestedSelectionEnd = 13,
-                suggestionLength = 13,
-                hasTextChangedSinceLastSelection = false,
-            )
-
-        assertTrue(result)
+        assertFalse(result)
     }
 
     @Test
@@ -484,7 +701,6 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(4),
                 requestedSelectionStart = 4,
                 requestedSelectionEnd = 4,
-                suggestionLength = 13,
                 hasTextChangedSinceLastSelection = true,
             )
 
@@ -499,37 +715,6 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(2),
                 requestedSelectionStart = 4,
                 requestedSelectionEnd = 5,
-                suggestionLength = 13,
-                hasTextChangedSinceLastSelection = false,
-            )
-
-        assertFalse(result)
-    }
-
-    @Test
-    fun `GIVEN setSelection requests a position past the suggestion end THEN should not accept`() {
-        val result =
-            shouldAcceptSuggestionOnSelectionUpdate(
-                currentTextLength = 4,
-                oldSelection = TextRange(4),
-                requestedSelectionStart = 14,
-                requestedSelectionEnd = 14,
-                suggestionLength = 13,
-                hasTextChangedSinceLastSelection = false,
-            )
-
-        assertFalse(result)
-    }
-
-    @Test
-    fun `GIVEN no active suggestion WHEN setSelection requests a position past real text end THEN should not accept`() {
-        val result =
-            shouldAcceptSuggestionOnSelectionUpdate(
-                currentTextLength = 4,
-                oldSelection = TextRange(4),
-                requestedSelectionStart = 8,
-                requestedSelectionEnd = 8,
-                suggestionLength = null,
                 hasTextChangedSinceLastSelection = false,
             )
 
@@ -544,7 +729,6 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(4),
                 requestedSelectionStart = 2,
                 requestedSelectionEnd = 2,
-                suggestionLength = 13,
                 hasTextChangedSinceLastSelection = false,
             )
 
@@ -559,14 +743,13 @@ class InlineAutocompleteTextFieldTest {
                 oldSelection = TextRange(2, 3),
                 requestedSelectionStart = 4,
                 requestedSelectionEnd = 4,
-                suggestionLength = 13,
                 hasTextChangedSinceLastSelection = false,
             )
 
         assertFalse(result)
     }
 
-    // End of autocompleteInputConnection specific tests
+    // End of AutocompleteInputConnection specific tests
 
     @Test
     fun `WHEN the text field is removed from composition THEN the keyboard is hidden`() {
@@ -596,7 +779,37 @@ class InlineAutocompleteTextFieldTest {
     }
 
     @Test
-    fun `GIVEN all actions are possible WHEN showing the contextual menu THEN all are made available`() {
+    fun `WHEN text is pasted at the cursor THEN it is inserted there and the text from before is the previous query`() {
+        val state = TextFieldState("mozilla", TextRange(3))
+
+        val result = state.paste("X")
+
+        assertEquals(BrowserToolbarQuery(previous = "mozilla", current = "mozXilla"), result)
+        assertEquals("mozXilla", state.text.toString())
+    }
+
+    @Test
+    fun `WHEN text is pasted over a selection THEN the selection is replaced`() {
+        val state = TextFieldState("mozilla", TextRange(1, 3))
+
+        val result = state.paste("X")
+
+        assertEquals(BrowserToolbarQuery(previous = "mozilla", current = "mXilla"), result)
+        assertEquals("mXilla", state.text.toString())
+    }
+
+    @Test
+    fun `WHEN text is pasted over a selection made backwards THEN the selection is replaced`() {
+        val state = TextFieldState("mozilla", TextRange(3, 1))
+
+        val result = state.paste("X")
+
+        assertEquals(BrowserToolbarQuery(previous = "mozilla", current = "mXilla"), result)
+        assertEquals("mXilla", state.text.toString())
+    }
+
+    @Test
+    fun `GIVEN all actions are possible WHEN showing the contextual menu THEN all except autofill are made available`() {
         val delegate: TextToolbar = mock()
         val copyAction = {}
         val pasteAction = {}
@@ -629,7 +842,7 @@ class InlineAutocompleteTextFieldTest {
                 onPasteRequested = any(),
                 onCutRequested = eq(cutAction),
                 onSelectAllRequested = eq(selectAllAction),
-                onAutofillRequested = eq(autofillAction),
+                onAutofillRequested = eq(null),
             )
     }
 
@@ -677,4 +890,21 @@ internal class ShadowMagnifier {
     @Implementation fun dismiss() {}
 
     @Implementation fun update() {}
+}
+
+private class RecordingTextToolbar : TextToolbar {
+    var onPasteRequested: (() -> Unit)? = null
+    override val status = TextToolbarStatus.Hidden
+
+    override fun hide() {}
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        this.onPasteRequested = onPasteRequested
+    }
 }

@@ -2790,27 +2790,38 @@ void MacroAssembler::isCallableOrConstructor(bool isCallable, Register obj,
 }
 
 void MacroAssembler::loadJSContext(Register dest) {
+#ifdef JS_USE_CONTEXT_REGISTER
+  debugAssertContextReg();
+  movePtr(ContextReg, dest);
+#else
   movePtr(ImmPtr(runtime()->mainContextPtr()), dest);
+#endif
 }
 
-static const uint8_t* ContextRealmPtr(CompileRuntime* rt) {
-  return (static_cast<const uint8_t*>(rt->mainContextPtr()) +
-          JSContext::offsetOfRealm());
+MacroAssembler::ContextFieldAddress MacroAssembler::contextField(
+    size_t offset) {
+#ifdef JS_USE_CONTEXT_REGISTER
+  debugAssertContextReg();
+  return Address(ContextReg, int32_t(offset));
+#else
+  const uint8_t* cx = static_cast<const uint8_t*>(runtime()->mainContextPtr());
+  return AbsoluteAddress(cx + offset);
+#endif
 }
 
 void MacroAssembler::loadGlobalObjectData(Register dest) {
-  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
+  loadPtr(contextField(JSContext::offsetOfRealm()), dest);
   loadPtr(Address(dest, Realm::offsetOfActiveGlobal()), dest);
   loadPrivate(Address(dest, GlobalObject::offsetOfGlobalDataSlot()), dest);
 }
 
 void MacroAssembler::switchToRealm(Register realm) {
-  storePtr(realm, AbsoluteAddress(ContextRealmPtr(runtime())));
+  storePtr(realm, contextField(JSContext::offsetOfRealm()));
 }
 
 void MacroAssembler::loadRealmFuse(RealmFuses::FuseIndex index, Register dest) {
   // Load Realm pointer
-  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
+  loadPtr(contextField(JSContext::offsetOfRealm()), dest);
   loadPtr(Address(dest, RealmFuses::offsetOfFuseWordRelativeToRealm(index)),
           dest);
 }
@@ -2856,7 +2867,7 @@ void MacroAssembler::switchToWasmInstanceRealm(Register scratch1,
 
 template <typename ValueType>
 void MacroAssembler::storeLocalAllocSite(ValueType value, Register scratch) {
-  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), scratch);
+  loadPtr(contextField(JSContext::offsetOfRealm()), scratch);
   storePtr(value, Address(scratch, JS::Realm::offsetOfLocalAllocSite()));
 }
 
@@ -2869,8 +2880,8 @@ void MacroAssembler::debugAssertContextRealm(const void* realm,
 #ifdef DEBUG
   Label ok;
   movePtr(ImmPtr(realm), scratch);
-  branchPtr(Assembler::Equal, AbsoluteAddress(ContextRealmPtr(runtime())),
-            scratch, &ok);
+  branchPtr(Assembler::Equal, contextField(JSContext::offsetOfRealm()), scratch,
+            &ok);
   assumeUnreachable("Unexpected context realm");
   bind(&ok);
 #endif
@@ -2890,8 +2901,8 @@ void MacroAssembler::setIsCrossRealmArrayConstructor(Register obj,
   loadPtr(Address(obj, JSObject::offsetOfShape()), output);
   loadPtr(Address(output, Shape::offsetOfBaseShape()), output);
   loadPtr(Address(output, BaseShape::offsetOfRealm()), output);
-  branchPtr(Assembler::Equal, AbsoluteAddress(ContextRealmPtr(runtime())),
-            output, &isFalse);
+  branchPtr(Assembler::Equal, contextField(JSContext::offsetOfRealm()), output,
+            &isFalse);
 
   // The object must be a function.
   branchTestObjIsFunction(Assembler::NotEqual, obj, output, obj, &isFalse);
@@ -2915,7 +2926,7 @@ void MacroAssembler::guardObjectHasSameRealm(Register obj, Register scratch,
   loadPtr(Address(obj, JSObject::offsetOfShape()), scratch);
   loadPtr(Address(scratch, Shape::offsetOfBaseShape()), scratch);
   loadPtr(Address(scratch, BaseShape::offsetOfRealm()), scratch);
-  branchPtr(Assembler::NotEqual, AbsoluteAddress(ContextRealmPtr(runtime())),
+  branchPtr(Assembler::NotEqual, contextField(JSContext::offsetOfRealm()),
             scratch, fail);
 }
 
@@ -4002,7 +4013,7 @@ void MacroAssembler::loadJitActivation(Register dest) {
 }
 
 void MacroAssembler::loadBaselineCompileQueue(Register dest) {
-  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
+  loadPtr(contextField(JSContext::offsetOfRealm()), dest);
   computeEffectiveAddress(Address(dest, Realm::offsetOfBaselineCompileQueue()),
                           dest);
 }
@@ -6530,6 +6541,18 @@ static void CollapseWasmFrameFast(MacroAssembler& masm,
 #ifndef JS_USE_LINK_REGISTER
   masm.push(tempForRA);
 #endif
+#ifdef JS_CODEGEN_ARM
+  // tempForRA is lr, which is also the default second scratch register that
+  // storePtr uses for large offsets below. Use another one while the return
+  // address is live.
+  static constexpr Register secondScratch = WasmTailCallSecondScratchReg;
+  static_assert(tempForRA == lr);
+  static_assert(secondScratch != tempForCaller && secondScratch != tempForFP);
+  const Address secondScratchSave(
+      InstanceReg, wasm::Instance::offsetOfBaselineScratchWords());
+  masm.storePtr(secondScratch, secondScratchSave);
+  masm.setSecondScratchReg(secondScratch);
+#endif
 
   // Load the FP, RA, and instance slots into registers to preserve them while
   // the new frame is collapsed over the current one.
@@ -6566,6 +6589,11 @@ static void CollapseWasmFrameFast(MacroAssembler& masm,
   masm.storePtr(
       InstanceReg,
       Address(FramePointer, newArgDest + WasmCalleeInstanceOffsetBeforeCall));
+
+#ifdef JS_CODEGEN_ARM
+  masm.setSecondScratchReg(lr);
+  masm.loadPtr(secondScratchSave, secondScratch);
+#endif
 
 #ifdef JS_USE_LINK_REGISTER
   // RA is already in its place, just move stack.

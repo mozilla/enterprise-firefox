@@ -5,7 +5,6 @@
 "use strict";
 
 const LINE_BREAK_RE = /\r\n?|\n|\u2028|\u2029/;
-const MAX_DATA_URL_LENGTH = 40;
 /**
  * Provide access to the style information in a page.
  * CssLogic uses the standard DOM API, and the Gecko InspectorUtils API to
@@ -34,10 +33,6 @@ loader.lazyRequireGetter(
   "getNodeDisplayName",
   "resource://devtools/server/actors/inspector/utils.js",
   true
-);
-const { LocalizationHelper } = require("resource://devtools/shared/l10n.js");
-const styleInspectorL10N = new LocalizationHelper(
-  "devtools/shared/locales/styleinspector.properties"
 );
 
 /**
@@ -106,17 +101,6 @@ exports.getCSSAtRuleTypeName = function (cssRule) {
 };
 
 /**
- * Lookup a l10n string in the shared styleinspector string bundle.
- *
- * @param {string} name
- *        The key to lookup.
- * @returns {string} A localized version of the given key.
- */
-exports.l10n = name => styleInspectorL10N.getStr(name);
-exports.l10nFormatStr = (name, ...args) =>
-  styleInspectorL10N.getFormatStr(name, ...args);
-
-/**
  * Is the given property sheet an author stylesheet?
  *
  * @param {CSSStyleSheet} sheet a stylesheet
@@ -147,76 +131,6 @@ exports.isUserStylesheet = function (sheet) {
  */
 exports.isAgentStylesheet = function (sheet) {
   return sheet.parsingMode === "agent";
-};
-
-/**
- * Return a shortened version of a style sheet's source.
- *
- * @param {CSSStyleSheet} sheet the DOM object for the style sheet.
- */
-exports.shortSource = function (sheet) {
-  if (!sheet) {
-    return exports.l10n("rule.sourceInline");
-  }
-
-  if (!sheet.href) {
-    return exports.l10n(
-      sheet.constructed ? "rule.sourceConstructed" : "rule.sourceInline"
-    );
-  }
-
-  let name = sheet.href;
-
-  // If the sheet is a data URL, return a trimmed version of it.
-  const dataUrl = sheet.href.trim().match(/^data:.*?,((?:.|\r|\n)*)$/);
-  if (dataUrl) {
-    name =
-      dataUrl[1].length > MAX_DATA_URL_LENGTH
-        ? `${dataUrl[1].substr(0, MAX_DATA_URL_LENGTH - 1)}…`
-        : dataUrl[1];
-  } else {
-    // We try, in turn, the filename, filePath, query string, whole thing
-    const url = URL.parse(sheet.href);
-    if (url) {
-      if (url.pathname) {
-        const index = url.pathname.lastIndexOf("/");
-        if (index !== -1 && index < url.pathname.length) {
-          name = url.pathname.slice(index + 1);
-        } else {
-          name = url.pathname;
-        }
-      } else if (url.query) {
-        name = url.query;
-      }
-    } // else some UA-provided stylesheets are not valid URLs.
-  }
-
-  try {
-    name = decodeURIComponent(name);
-  } catch (e) {
-    // This may still fail if the URL contains invalid % numbers (for ex)
-  }
-
-  return name;
-};
-
-/**
- * Return the style sheet's source, handling element, inline and constructed stylesheets.
- *
- * @param {CSSStyleSheet} sheet the DOM object for the style sheet.
- */
-exports.longSource = function (sheet) {
-  if (!sheet) {
-    return exports.l10n("rule.sourceInline");
-  }
-
-  if (!sheet.href) {
-    return exports.l10n(
-      sheet.constructed ? "rule.sourceConstructed" : "rule.sourceInline"
-    );
-  }
-
-  return sheet.href;
 };
 
 const TAB_CHARS = "\t";

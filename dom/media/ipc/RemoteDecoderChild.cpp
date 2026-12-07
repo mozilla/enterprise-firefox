@@ -11,7 +11,7 @@ namespace mozilla {
 RemoteDecoderChild::RemoteDecoderChild(RemoteMediaIn aLocation)
     : ShmemRecycleAllocator(this),
       mLocation(aLocation),
-      mThread(GetCurrentSerialEventTarget()) {
+      mManagerThread(GetCurrentSerialEventTarget()) {
 #ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
   auto managerThread = RemoteMediaManagerChild::GetManagerThread();
   MOZ_DIAGNOSTIC_ASSERT(managerThread);
@@ -61,7 +61,7 @@ RefPtr<MediaDataDecoder::InitPromise> RemoteDecoderChild::Init() {
   RefPtr<RemoteDecoderChild> self = this;
   SendInit()
       ->Then(
-          mThread, __func__,
+          mManagerThread.GetEventTarget(), __func__,
           [self, this](InitResultIPDL&& aResponse) {
             mInitPromiseRequest.Complete();
             if (aResponse.type() == InitResultIPDL::TMediaResult) {
@@ -82,6 +82,7 @@ RefPtr<MediaDataDecoder::InitPromise> RemoteDecoderChild::Init() {
             mConversion = initResponse.conversion();
             mShouldDecoderAlwaysBeRecycled =
                 initResponse.shouldDecoderAlwaysBeRecycled();
+            mSupportDecoderRecycling = initResponse.supportDecoderRecycling();
             for (auto p : initResponse.decodeProperties()) {
               mDecodeProperties[p.name()] = Some(p.value());
             }
@@ -111,6 +112,8 @@ RefPtr<MediaDataDecoder::DecodePromise> RemoteDecoderChild::Decode(
         GetCrashedErrorCode(), __func__);
   }
 
+  OnDecode(aSamples);
+
   auto samples = MakeNotNull<RefPtr<ArrayOfRemoteMediaRawData>>();
   if (!samples->Fill(aSamples,
                      [&](size_t aSize) { return AllocateBuffer(aSize); })) {
@@ -118,7 +121,7 @@ RefPtr<MediaDataDecoder::DecodePromise> RemoteDecoderChild::Decode(
         NS_ERROR_OUT_OF_MEMORY, __func__);
   }
   SendDecode(samples)->Then(
-      mThread, __func__,
+      mManagerThread.GetEventTarget(), __func__,
       [self = RefPtr{this}, this](
           PRemoteDecoderChild::DecodePromise::ResolveOrRejectValue&& aValue) {
         // We no longer need the samples as the data has been
@@ -163,10 +166,11 @@ RefPtr<MediaDataDecoder::FlushPromise> RemoteDecoderChild::Flush() {
   AssertOnManagerThread();
   mDecodePromise.RejectIfExists(NS_ERROR_DOM_MEDIA_CANCELED, __func__);
   mDrainPromise.RejectIfExists(NS_ERROR_DOM_MEDIA_CANCELED, __func__);
+  OnFlush();
 
   RefPtr<RemoteDecoderChild> self = this;
   SendFlush()->Then(
-      mThread, __func__,
+      mManagerThread.GetEventTarget(), __func__,
       [self](const MediaResult& aResult) {
         if (NS_SUCCEEDED(aResult)) {
           self->mFlushPromise.ResolveIfExists(true, __func__);
@@ -189,7 +193,7 @@ RefPtr<MediaDataDecoder::DecodePromise> RemoteDecoderChild::Drain() {
 
   RefPtr<RemoteDecoderChild> self = this;
   SendDrain()->Then(
-      mThread, __func__,
+      mManagerThread.GetEventTarget(), __func__,
       [self, this](DecodeResultIPDL&& aResponse) {
         if (mDrainPromise.IsEmpty()) {
           // We got flushed.
@@ -230,7 +234,7 @@ RefPtr<mozilla::ShutdownPromise> RemoteDecoderChild::Shutdown() {
 
   RefPtr<RemoteDecoderChild> self = this;
   SendShutdown()->Then(
-      mThread, __func__,
+      mManagerThread.GetEventTarget(), __func__,
       [self](
           PRemoteDecoderChild::ShutdownPromise::ResolveOrRejectValue&& aValue) {
         self->mShutdownPromise.ResolveIfExists(aValue.IsResolve(), __func__);
@@ -276,8 +280,9 @@ bool RemoteDecoderChild::ShouldDecoderAlwaysBeRecycled() const {
   return mShouldDecoderAlwaysBeRecycled;
 }
 
-void RemoteDecoderChild::AssertOnManagerThread() const {
-  MOZ_ASSERT(mThread->IsOnCurrentThread());
+bool RemoteDecoderChild::SupportDecoderRecycling() const {
+  AssertOnManagerThread();
+  return mSupportDecoderRecycling;
 }
 
 nsresult RemoteDecoderChild::GetCrashedErrorCode() const {

@@ -98,11 +98,14 @@ interface CollectionInteractor {
 }
 
 interface MessageCardInteractor {
+    /** Called when the [Message] card with the given [id] is displayed. */
+    fun onMessageDisplayed(id: String)
+
     /** Called when a [Message]'s button is clicked */
     fun onMessageClicked(message: Message)
 
-    /** Called when close button on a [Message] card. */
-    fun onMessageClosedClicked(message: Message)
+    /** Called when the close button on the card of the message with the given [id] is clicked. */
+    fun onMessageClosedClicked(id: String)
 }
 
 /** Interface for wallpaper related actions. */
@@ -344,12 +347,16 @@ class SessionControlInteractor(
         controller.handleReportSessionMetrics(state)
     }
 
+    override fun onMessageDisplayed(id: String) {
+        controller.handleMessageDisplayed(id)
+    }
+
     override fun onMessageClicked(message: Message) {
         controller.handleMessageClicked(message)
     }
 
-    override fun onMessageClosedClicked(message: Message) {
-        controller.handleMessageClosed(message)
+    override fun onMessageClosedClicked(id: String) {
+        controller.handleMessageClosed(id)
     }
 
     override fun onPrivacyNoticeBannerCloseClicked() {

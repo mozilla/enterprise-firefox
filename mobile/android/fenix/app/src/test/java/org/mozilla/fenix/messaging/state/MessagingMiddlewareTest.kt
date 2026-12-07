@@ -9,6 +9,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import mozilla.components.service.nimbus.messaging.Message
 import mozilla.components.service.nimbus.messaging.MessageData
@@ -23,8 +24,7 @@ import org.mozilla.fenix.components.AppStore
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.Evaluate
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageClicked
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageDismissed
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MicrosurveyAction
-import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MicrosurveyAction.Dismissed
+import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageDisplayed
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.Restore
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
@@ -105,7 +105,7 @@ class MessagingMiddlewareTest {
 
         assertEquals(message, store.state.messaging.messages.first())
 
-        store.dispatch(MessageClicked(message))
+        store.dispatch(MessageClicked(message.id))
         testScheduler.advanceUntilIdle()
 
         assertTrue(store.state.messaging.messages.isEmpty())
@@ -113,28 +113,22 @@ class MessagingMiddlewareTest {
     }
 
     @Test
-    fun `GVIEN a microsurvey WHEN Started THEN only notify the controller`() = runTest {
-        val message = createMessage(data = mockk<MessageData>(relaxed = true))
-        val store =
-            AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages = listOf(message),
-                            messageToShow = mapOf(message.id to message),
-                        )
-                ),
-                listOf(MessagingMiddleware(controller, this)),
-            )
+    fun `GIVEN a message not in the app state WHEN MessageClicked or MessageDismissed THEN do not update storage`() =
+        runTest {
+            val store =
+                AppStore(
+                    AppState(messaging = MessagingState(messages = emptyList())),
+                    listOf(MessagingMiddleware(controller, this)),
+                )
 
-        assertEquals(message, store.state.messaging.messages.first())
+            store.dispatch(MessageClicked("unknown-message-id"))
+            store.dispatch(MessageDismissed("unknown-message-id"))
+            testScheduler.advanceUntilIdle()
 
-        store.dispatch(MicrosurveyAction.Started(message.id))
-        testScheduler.advanceUntilIdle()
-
-        assertFalse(store.state.messaging.messages.isEmpty())
-        coVerify { controller.onMicrosurveyStarted(id = message.id) }
-    }
+            coVerify(exactly = 0) { controller.onMessageClicked(any()) }
+            coVerify(exactly = 0) { controller.onMessageDismissed(any()) }
+            coVerify(exactly = 0) { controller.getMessage(any()) }
+        }
 
     @Test
     fun `WHEN MessageDismissed THEN update storage`() = runTest {
@@ -145,99 +139,11 @@ class MessagingMiddlewareTest {
                 AppState(messaging = MessagingState(messages = listOf(message))),
                 listOf(MessagingMiddleware(controller, this)),
             )
-        store.dispatch(MessageDismissed(message))
+        store.dispatch(MessageDismissed(message.id))
         testScheduler.advanceUntilIdle()
 
         assertTrue(store.state.messaging.messages.isEmpty())
         coVerify { controller.onMessageDismissed(message = message) }
-    }
-
-    @Test
-    fun `WHEN onMicrosurveyDismissed THEN update storage`() = runTest {
-        val metadata = createMetadata(displayCount = 1, "same-id")
-        val message = createMessage(metadata)
-        val store =
-            AppStore(
-                AppState(messaging = MessagingState(messages = listOf(message))),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-        store.dispatch(Dismissed(message.id))
-        testScheduler.advanceUntilIdle()
-
-        assertTrue(store.state.messaging.messages.isEmpty())
-        coVerify { controller.onMicrosurveyDismissed(message = message) }
-    }
-
-    @Test
-    fun `GIVEN a microsurvey WHEN onMicrosurveyShown THEN only notify the controller`() = runTest {
-        val message = createMessage()
-        val store =
-            AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages = listOf(message),
-                            messageToShow = mapOf(message.id to message),
-                        )
-                ),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-
-        assertEquals(message, store.state.messaging.messages.first())
-
-        store.dispatch(MicrosurveyAction.Shown(message.id))
-        testScheduler.advanceUntilIdle()
-
-        assertFalse(store.state.messaging.messages.isEmpty())
-        coVerify { controller.onMicrosurveyShown(id = message.id) }
-    }
-
-    @Test
-    fun `GVIEN a microsurvey WHEN onMicrosurveyConfirmationShown THEN only notify the controller`() = runTest {
-        val message = createMessage()
-        val store =
-            AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages = listOf(message),
-                            messageToShow = mapOf(message.id to message),
-                        )
-                ),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-
-        assertEquals(message, store.state.messaging.messages.first())
-
-        store.dispatch(MicrosurveyAction.SentConfirmationShown(message.id))
-        testScheduler.advanceUntilIdle()
-
-        assertFalse(store.state.messaging.messages.isEmpty())
-        coVerify { controller.onMicrosurveySentConfirmationShown(id = message.id) }
-    }
-
-    @Test
-    fun `GVIEN a microsurvey WHEN onPrivacyNoticeTapped THEN only notify the controller`() = runTest {
-        val message = createMessage()
-        val store =
-            AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages = listOf(message),
-                            messageToShow = mapOf(message.id to message),
-                        )
-                ),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-
-        assertEquals(message, store.state.messaging.messages.first())
-
-        store.dispatch(MicrosurveyAction.OnPrivacyNoticeTapped(message.id))
-        testScheduler.advanceUntilIdle()
-
-        assertFalse(store.state.messaging.messages.isEmpty())
-        coVerify { controller.onMicrosurveyPrivacyNoticeTapped(id = message.id) }
     }
 
     @Test
@@ -255,30 +161,7 @@ class MessagingMiddlewareTest {
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        store.dispatch(MessageDismissed(message))
-
-        // removeMessages causes messages size to be 0
-        assertEquals(0, store.state.messaging.messages.size)
-        // consumeMessageToShowIfNeeded causes messageToShow map size to be 0
-        assertEquals(0, store.state.messaging.messageToShow.size)
-    }
-
-    @Test
-    fun `WHEN onMicrosurveyDismissed THEN remove the message from storage and state`() = runTest {
-        val message = createMessage(createMetadata(displayCount = 1))
-        val store =
-            AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages = listOf(message),
-                            messageToShow = mapOf(message.surface to message),
-                        )
-                ),
-                listOf(MessagingMiddleware(controller, this)),
-            )
-
-        store.dispatch(Dismissed(message.id))
+        store.dispatch(MessageDismissed(message.id))
 
         // removeMessages causes messages size to be 0
         assertEquals(0, store.state.messaging.messages.size)
@@ -301,14 +184,33 @@ class MessagingMiddlewareTest {
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        store.dispatch(MessageClicked(message))
+        store.dispatch(MessageClicked(message.id))
 
         assertTrue(store.state.messaging.messages.isEmpty())
         assertTrue(store.state.messaging.messageToShow.isEmpty())
     }
 
     @Test
-    fun `WHEN updateMessage THEN update available messages`() = runTest {
+    fun `WHEN Evaluate THEN do not count a display`() = runTest {
+        val message = createMessage()
+        val store =
+            AppStore(
+                AppState(messaging = MessagingState(messages = listOf(message))),
+                listOf(MessagingMiddleware(controller, this)),
+            )
+
+        every { controller.getNextMessage(FenixMessageSurfaceId.HOMESCREEN, any()) } returns message
+
+        store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+        testScheduler.advanceUntilIdle()
+
+        coVerify(exactly = 0) { controller.onMessageDisplayed(any(), any()) }
+        assertEquals(listOf(message), store.state.messaging.messages)
+        assertEquals(mapOf(message.surface to message), store.state.messaging.messageToShow)
+    }
+
+    @Test
+    fun `WHEN MessageDisplayed THEN update available messages`() = runTest {
         val message = createMessage()
         val messageDisplayed = message.copy(metadata = createMetadata(displayCount = 1))
         val store =
@@ -317,102 +219,63 @@ class MessagingMiddlewareTest {
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        every {
-            controller.getNextMessage(
-                FenixMessageSurfaceId.HOMESCREEN,
-                any(),
-            )
-        } returns message
+        coEvery { controller.onMessageDisplayed(eq(message), any()) } returns messageDisplayed
 
-        coEvery {
-            controller.onMessageDisplayed(eq(message), any())
-        } returns messageDisplayed
-
-        store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+        store.dispatch(MessageDisplayed(message.id))
         testScheduler.advanceUntilIdle()
 
-        assertEquals(1, store.state.messaging.messages.count())
-        assertEquals(1, store.state.messaging.messages.first().displayCount)
+        assertEquals(listOf(messageDisplayed), store.state.messaging.messages)
     }
 
     @Test
-    fun `WHEN evaluate THEN update displayCount without altering message order`() = runTest {
+    fun `WHEN MessageDisplayed THEN update displayCount without altering message order`() = runTest {
         val message1 = createMessage()
         val message2 = message1.copy(id = "message2", action = "action2")
         // An updated message1 that has been displayed once.
         val messageDisplayed1 = incrementDisplayCount(message1)
         val store =
             AppStore(
-                AppState(
-                    messaging =
-                        MessagingState(
-                            messages =
-                                listOf(
-                                    message1,
-                                    message2,
-                                )
-                        )
-                ),
+                AppState(messaging = MessagingState(messages = listOf(message1, message2))),
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        every {
-            controller.getNextMessage(
-                FenixMessageSurfaceId.HOMESCREEN,
-                any(),
-            )
-        } returns message1
-        coEvery {
-            controller.onMessageDisplayed(message1, any())
-        } returns messageDisplayed1
+        coEvery { controller.onMessageDisplayed(eq(message1), any()) } returns messageDisplayed1
 
-        coEvery {
-            controller.onMessageDisplayed(eq(message1), any())
-        } returns messageDisplayed1
-
-        store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+        store.dispatch(MessageDisplayed(message1.id))
         testScheduler.advanceUntilIdle()
 
-        assertEquals(messageDisplayed1, store.state.messaging.messages[0])
-        assertEquals(message2, store.state.messaging.messages[1])
+        assertEquals(listOf(messageDisplayed1, message2), store.state.messaging.messages)
     }
 
     @Test
-    fun `GIVEN a message has not surpassed the maxDisplayCount WHEN evaluate THEN update the message displayCount`() =
+    fun `GIVEN a message to show has not surpassed the maxDisplayCount WHEN MessageDisplayed THEN update the message displayCount`() =
         runTest {
             val message = createMessage()
             // An updated message that has been displayed once.
             val messageDisplayed = incrementDisplayCount(message)
             val store =
                 AppStore(
-                    AppState(messaging = MessagingState(messages = listOf(message))),
+                    AppState(
+                        messaging =
+                            MessagingState(
+                                messages = listOf(message),
+                                messageToShow = mapOf(message.surface to message),
+                            )
+                    ),
                     listOf(MessagingMiddleware(controller, this)),
                 )
 
-            every {
-                controller.getNextMessage(
-                    FenixMessageSurfaceId.HOMESCREEN,
-                    any(),
-                )
-            } returns message
-            coEvery {
-                controller.onMessageDisplayed(message, any())
-            } returns messageDisplayed
+            coEvery { controller.onMessageDisplayed(eq(message), any()) } returns messageDisplayed
 
-            coEvery {
-                controller.onMessageDisplayed(eq(message), any())
-            } returns messageDisplayed
-
-            store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+            store.dispatch(MessageDisplayed(message.id))
             testScheduler.advanceUntilIdle()
 
-            assertEquals(messageDisplayed.displayCount, store.state.messaging.messages[0].displayCount)
-            assertEquals(1, store.state.messaging.messages.size)
-            assertEquals(1, store.state.messaging.messageToShow.size)
+            assertEquals(listOf(messageDisplayed), store.state.messaging.messages)
+            assertEquals(mapOf(message.surface to messageDisplayed), store.state.messaging.messageToShow)
         }
 
     @Test
-    fun `GIVEN a message has reached the maxDisplayCount WHEN onMessagedDisplayed THEN remove the message`() = runTest {
+    fun `GIVEN a message has reached the maxDisplayCount WHEN MessageDisplayed THEN remove the message`() = runTest {
         val message = createMessage(createMetadata(displayCount = 4))
         val messageDisplayed = createMessage(createMetadata(displayCount = 5))
         assertFalse(message.isExpired)
@@ -430,29 +293,17 @@ class MessagingMiddlewareTest {
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        every {
-            controller.getNextMessage(
-                FenixMessageSurfaceId.HOMESCREEN,
-                any(),
-            )
-        } returns message
-        coEvery {
-            controller.onMessageDisplayed(message, any())
-        } returns incrementDisplayCount(message)
+        coEvery { controller.onMessageDisplayed(eq(message), any()) } returns messageDisplayed
 
-        coEvery {
-            controller.onMessageDisplayed(eq(message), any())
-        } returns messageDisplayed
-
-        store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+        store.dispatch(MessageDisplayed(message.id))
         testScheduler.advanceUntilIdle()
 
-        assertEquals(0, store.state.messaging.messages.size)
-        assertEquals(1, store.state.messaging.messageToShow.size)
+        assertEquals(emptyList<Message>(), store.state.messaging.messages)
+        assertEquals(mapOf(message.surface to message), store.state.messaging.messageToShow)
     }
 
     @Test
-    fun `GIVEN a microsurvey message that surpassed the maxDisplayCount WHEN onMessagedDisplayed THEN remove the message`() =
+    fun `GIVEN a microsurvey message that surpassed the maxDisplayCount WHEN MessageDisplayed THEN remove the message`() =
         runTest {
             val message =
                 createMessage(metadata = createMetadata(displayCount = 4), data = MessageData(surface = "microsurvey"))
@@ -474,15 +325,13 @@ class MessagingMiddlewareTest {
                     listOf(MessagingMiddleware(controller, this)),
                 )
 
-            every { controller.getNextMessage(FenixMessageSurfaceId.MICROSURVEY, any()) } returns message
-            coEvery { controller.onMessageDisplayed(message, any()) } returns incrementDisplayCount(message)
             coEvery { controller.onMessageDisplayed(eq(message), any()) } returns messageDisplayed
 
-            store.dispatch(Evaluate(FenixMessageSurfaceId.MICROSURVEY))
+            store.dispatch(MessageDisplayed(message.id))
             testScheduler.advanceUntilIdle()
 
-            assertEquals(0, store.state.messaging.messages.size)
-            assertEquals(1, store.state.messaging.messageToShow.size)
+            assertEquals(emptyList<Message>(), store.state.messaging.messages)
+            assertEquals(mapOf(message.surface to message), store.state.messaging.messageToShow)
         }
 
     @Test
@@ -495,21 +344,82 @@ class MessagingMiddlewareTest {
                 listOf(MessagingMiddleware(controller, this)),
             )
 
-        every {
-            controller.getNextMessage(
-                FenixMessageSurfaceId.HOMESCREEN,
-                any(),
-            )
-        } returns message
+        coEvery { controller.onMessageDisplayed(eq(message), any()) } returns message2
 
-        coEvery {
-            controller.onMessageDisplayed(eq(message), any())
-        } returns message2
+        store.dispatch(MessageDisplayed(message.id))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf(message), store.state.messaging.messages)
+    }
+
+    @Test
+    fun `GIVEN no message with the given id WHEN MessageDisplayed THEN do not count a display`() = runTest {
+        val message = createMessage()
+        val store =
+            AppStore(
+                AppState(messaging = MessagingState(messages = listOf(message))),
+                listOf(MessagingMiddleware(controller, this)),
+            )
+
+        store.dispatch(MessageDisplayed("unknown-message-id"))
+        testScheduler.advanceUntilIdle()
+
+        coVerify(exactly = 0) { controller.onMessageDisplayed(any(), any()) }
+        assertEquals(listOf(message), store.state.messaging.messages)
+    }
+
+    @Test
+    fun `GIVEN a shown message that reached the maxDisplayCount WHEN MessageClicked THEN record the click with the message to show`() =
+        runTest {
+            val message = createMessage(createMetadata(displayCount = 4))
+            val messageDisplayed = createMessage(createMetadata(displayCount = 5))
+            val store = expiredShownMessageStore(message, messageDisplayed)
+
+            store.dispatch(MessageClicked(message.id))
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptyMap<String, Message>(), store.state.messaging.messageToShow)
+            coVerify { controller.onMessageClicked(message) }
+            coVerify(exactly = 0) { controller.getMessage(any()) }
+        }
+
+    @Test
+    fun `GIVEN a shown message that reached the maxDisplayCount WHEN MessageDismissed THEN record the dismissal with the message to show`() =
+        runTest {
+            val message = createMessage(createMetadata(displayCount = 4))
+            val messageDisplayed = createMessage(createMetadata(displayCount = 5))
+            val store = expiredShownMessageStore(message, messageDisplayed)
+
+            store.dispatch(MessageDismissed(message.id))
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(emptyMap<String, Message>(), store.state.messaging.messageToShow)
+            coVerify { controller.onMessageDismissed(message) }
+            coVerify(exactly = 0) { controller.getMessage(any()) }
+        }
+
+    /**
+     * Returns a store whose [message] was displayed for the last time, as [messageDisplayed], so that it is shown but
+     * no longer in the messages.
+     */
+    private fun TestScope.expiredShownMessageStore(message: Message, messageDisplayed: Message): AppStore {
+        assertFalse(message.isExpired)
+        assertTrue(messageDisplayed.isExpired)
+        val store =
+            AppStore(
+                AppState(messaging = MessagingState(messages = listOf(message))),
+                listOf(MessagingMiddleware(controller, this)),
+            )
+        every { controller.getNextMessage(FenixMessageSurfaceId.HOMESCREEN, any()) } returns message
+        coEvery { controller.onMessageDisplayed(eq(message), any()) } returns messageDisplayed
 
         store.dispatch(Evaluate(FenixMessageSurfaceId.HOMESCREEN))
+        store.dispatch(MessageDisplayed(message.id))
+        testScheduler.advanceUntilIdle()
 
-        assertEquals(1, store.state.messaging.messages.count())
-        assertEquals(message, store.state.messaging.messages.first())
+        assertEquals(emptyList<Message>(), store.state.messaging.messages)
+        assertEquals(mapOf(message.surface to message), store.state.messaging.messageToShow)
+        return store
     }
 }
 

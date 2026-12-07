@@ -88,6 +88,33 @@ SPHINX_TREES["profiler"] = "profiler/docs"
 
 SPHINX_TREES["update-verify"] = "update-verify/docs"
 
+with Files("lint/**"):
+    SCHEDULES.exclusive = []
+
+with Files(
+    "lint/eslint/__init__.py",
+    "lint/eslint/eslint-plugin-mozilla/package-lock.json",
+    "lint/eslint/eslint-plugin-mozilla/package.json",
+    "lint/eslint/eslint-plugin-spidermonkey-js/package.json",
+    "lint/eslint/setup_helper.py",
+):
+    SCHEDULES.exclusive = ["docs"]
+
+with Files(
+    "@types/**",
+    "ts/**",
+):
+    SCHEDULES.exclusive = []
+
+with Files(
+    "clang-tidy/**",
+    "coverity/**",
+):
+    SCHEDULES.exclusive = []
+
+with Files("tryselect/**"):
+    SCHEDULES.exclusive = []
+
 with Files("tryselect/docs/**"):
     SCHEDULES.exclusive = ["docs"]
 

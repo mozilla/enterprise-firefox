@@ -62,6 +62,7 @@ XPIDLJavaConstants(
     "geckoview/src/main/java",
     "org.mozilla.gecko.xpidl",
     [
+        "/modules/libpref/nsIPrefBranch.idl",
         "/netwerk/base/nsINetworkLinkService.idl",
         "/uriloader/base/nsIWebProgressListener.idl",
         "/xpcom/base/nsISupports.idl",
@@ -183,5 +184,5 @@ SPHINX_TREES["/mobile/android"] = "docs"
 SPHINX_TREES["/mobile/android/fenix"] = "fenix/docs"
 SPHINX_TREES["/mobile/android/focus-android"] = "focus-android/docs"
 
-with Files("docs/**"):
+with Files("**/docs/**"):
     SCHEDULES.exclusive = ["docs"]

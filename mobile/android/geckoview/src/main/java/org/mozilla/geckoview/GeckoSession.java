@@ -2234,11 +2234,17 @@ public class GeckoSession {
 
     @Override
     public int hashCode() {
-      // Move to Objects.hashCode once our MIN_SDK >= 19
-      return Arrays.hashCode(
-          new Object[] {
-            mUri, mReferrerSession, mReferrerUri, mHeaders, mLoadFlags, mIsDataUri, mHeaderFilter
-          });
+      return Objects.hash(
+          mUri,
+          mReferrerSession,
+          mReferrerUri,
+          mHeaders,
+          mLoadFlags,
+          mIsDataUri,
+          mHeaderFilter,
+          mOriginalInput,
+          mTextDirectiveUserActivation,
+          mAppLinkLaunchType);
     }
 
     private static boolean equals(final Object a, final Object b) {
@@ -2259,7 +2265,9 @@ public class GeckoSession {
           && equals(mLoadFlags, other.mLoadFlags)
           && equals(mIsDataUri, other.mIsDataUri)
           && equals(mHeaderFilter, other.mHeaderFilter)
-          && equals(mTextDirectiveUserActivation, other.mTextDirectiveUserActivation);
+          && equals(mOriginalInput, other.mOriginalInput)
+          && equals(mTextDirectiveUserActivation, other.mTextDirectiveUserActivation)
+          && equals(mAppLinkLaunchType, other.mAppLinkLaunchType);
     }
 
     /**
@@ -5377,7 +5385,11 @@ public class GeckoSession {
 
     /** Contains all the Identity credential prompts (FedCM) */
     final class IdentityCredential {
-      /** Public constructor for IdentityCredential. */
+      /**
+       * @deprecated Not meant to be instantiated. This constructor will become private.
+       */
+      @Deprecated
+      @DeprecationSchedule(id = "private-api-constructors", version = 167)
       public IdentityCredential() {}
 
       /**
