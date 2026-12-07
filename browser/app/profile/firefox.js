@@ -3330,6 +3330,12 @@ pref("browser.crashReports.cleanupCheck.enabled", true);
 // Checkbox in sync options for credit card data sync service
 pref("services.sync.engine.creditcards.available", true);
 
+#ifdef MOZ_ENTERPRISE
+// Users must opt in to syncing these; see SyncPolicy.sys.mjs.
+pref("services.sync.engine.passwords", false);
+pref("services.sync.engine.creditcards", false);
+#endif
+
 // Whether or not to restore a session with lazy-browser tabs.
 pref("browser.sessionstore.restore_tabs_lazily", true);
 
