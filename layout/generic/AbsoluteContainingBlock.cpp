@@ -759,8 +759,8 @@ static ModifiedContainingBlock ComputeContainingBlock(
     MOZ_ASSERT(aContainingBlockRects.mScrollable ==
                aContainingBlockRects.mLocal);
     containingBlock = scrollableContainingBlock =
-        viewport->GetContainingBlockAdjustedForScrollbars(aReflowInput,
-                                                          aKidFrame);
+        viewport->GetContainingBlockAdjustedForScrollbars(
+            aReflowInput.ComputedPhysicalSize(), aKidFrame);
   }
 
   // https://drafts.csswg.org/css-position/#original-cb
@@ -991,8 +991,8 @@ void AbsoluteContainingBlock::Reflow(nsContainerFrame* aDelegatingFrame,
               "UnfragmentedPositionProperty and UnfragmentedSizeProperty "
               "should only be set on first-in-flow!");
         }
-        MOZ_ASSERT(!kidStatus.IsInlineBreakBefore(),
-                   "ShouldAvoidBreakInside should prevent this from happening");
+        MOZ_RELEASE_ASSERT(!kidStatus.IsInlineBreakBefore(),
+                           "CanBreakBefore should prevent this from happening");
       }
 
       nsIFrame* nextFrame = kidFrame->GetNextInFlow();

@@ -565,7 +565,9 @@ MOZ_ALWAYS_INLINE bool NativeObject::setShapeAndAddNewSlots(
     uint32_t oldCapacity = numDynamicSlots();
     uint32_t newCapacity =
         calculateDynamicSlots(numFixed, newSpan, newShape->getObjectClass());
+#ifndef JS_GC_CONCURRENT_MARKING
     MOZ_ASSERT(oldCapacity <= newCapacity);
+#endif
 
     if (oldCapacity < newCapacity) {
       if (MOZ_UNLIKELY(!growSlots(cx, oldCapacity, newCapacity))) {
@@ -583,6 +585,10 @@ MOZ_ALWAYS_INLINE bool NativeObject::setShapeAndAddNewSlots(
     }
   };
   forEachSlotRangeUnchecked(oldSpan, newSpan, initRange);
+
+  // Fence to prevent concurrent marking observing uninitialized slot contents
+  // after reading updated shape.
+  gc::MemoryReleaseFence(zone());
 
   setShape(newShape);
   return true;
@@ -626,6 +632,10 @@ MOZ_ALWAYS_INLINE bool NativeObject::setShapeAndAddNewSlot(
     }
     initDynamicSlot(numFixed, slot, UndefinedValue());
   }
+
+  // Fence to prevent concurrent marking observing uninitialized slot contents
+  // after reading updated shape.
+  gc::MemoryReleaseFence(zone());
 
   setShape(newShape);
   return true;
@@ -922,6 +932,42 @@ MOZ_ALWAYS_INLINE bool AddDataPropertyToNativeObjectNoHooks(
   MOZ_ASSERT(obj->canDoSetPropertyFastpath());
   MOZ_ASSERT(!obj->hasUnpreservedWrapper());
   return true;
+}
+
+// True if `{...from}` produces an object with exactly |from|'s shape, so the
+// clone can be allocated with that shape and its slots copied directly.
+// |plainObjectBase| is the BaseShape of `{}` in the current realm.
+MOZ_ALWAYS_INLINE bool ShapeAllowsCloneByReuse(NativeShape* shape,
+                                               BaseShape* plainObjectBase) {
+  MOZ_ASSERT(shape->getObjectClass() == &PlainObject::class_);
+  // Dictionary shapes are never shared.
+  if (shape->isDictionary()) {
+    return false;
+  }
+  // The clone gets the current realm and Object.prototype.
+  if (shape->base() != plainObjectBase) {
+    return false;
+  }
+  // Object flags aren't copied by `{...x}`, except for HasEnumerable,
+  // which will be set if there are any properties.
+  if (!shape->objectFlags().isEmpty() &&
+      shape->objectFlags() != ObjectFlags({ObjectFlag::HasEnumerable})) {
+    return false;
+  }
+  // {...x} always creates default data properties.
+  for (ShapePropertyIter<NoGC> iter(shape); !iter.done(); iter++) {
+    if (!iter->isDataProperty() ||
+        iter->flags() != PropertyFlags::defaultDataPropFlags) {
+      return false;
+    }
+  }
+  return true;
+}
+
+MOZ_ALWAYS_INLINE bool ObjectAllowsCloneByReuse(PlainObject* from,
+                                                BaseShape* plainObjectBase) {
+  return from->getDenseInitializedLength() == 0 &&
+         ShapeAllowsCloneByReuse(from->shape(), plainObjectBase);
 }
 
 // Give empty object |target| the shape |newShape| and copy |numSlots| slots

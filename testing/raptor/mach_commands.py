@@ -12,13 +12,14 @@ import os
 import socket
 import subprocess
 import sys
+from pathlib import Path
 
 from mach.decorators import Command
 from mach.util import get_state_dir
 from mozbuild.base import BinaryNotFoundException, MozbuildObject
 from mozbuild.base import MachCommandConditions as Conditions
 
-HERE = os.path.dirname(os.path.realpath(__file__))
+HERE = str(Path(os.path.realpath(__file__)).parent)
 
 ANDROID_BROWSERS = ["geckoview", "refbrow", "fenix", "chrome-m", "cstm-car-m"]
 
@@ -80,16 +81,16 @@ class RaptorRunner(MozbuildObject):
 
         self.python = sys.executable
 
-        self.raptor_dir = os.path.join(self.topsrcdir, "testing", "raptor")
-        self.mozharness_dir = os.path.join(self.topsrcdir, "testing", "mozharness")
-        self.config_file_path = os.path.join(
-            self._topobjdir, "testing", "raptor-in_tree_conf.json"
+        self.raptor_dir = str(Path(self.topsrcdir, "testing", "raptor"))
+        self.mozharness_dir = str(Path(self.topsrcdir, "testing", "mozharness"))
+        self.config_file_path = str(
+            Path(self._topobjdir, "testing", "raptor-in_tree_conf.json")
         )
 
-        self.virtualenv_script = os.path.join(
-            self.topsrcdir, "third_party", "python", "virtualenv", "virtualenv.py"
+        self.virtualenv_script = str(
+            Path(self.topsrcdir, "third_party", "python", "virtualenv", "virtualenv.py")
         )
-        self.virtualenv_path = os.path.join(self._topobjdir, "testing", "raptor-venv")
+        self.virtualenv_path = str(Path(self._topobjdir, "testing", "raptor-venv"))
 
     def make_config(self):
         default_actions = [
@@ -129,7 +130,7 @@ class RaptorRunner(MozbuildObject):
             "screenshot_on_failure": self.screenshot_on_failure,
         }
 
-        sys.path.insert(0, os.path.join(self.topsrcdir, "tools", "browsertime"))
+        sys.path.insert(0, str(Path(self.topsrcdir, "tools", "browsertime")))
         try:
             import platform
 
@@ -147,7 +148,7 @@ class RaptorRunner(MozbuildObject):
 
             def _get_browsertime_package():
                 with open(
-                    os.path.join(
+                    Path(
                         self.topsrcdir,
                         "tools",
                         "browsertime",
@@ -161,7 +162,7 @@ class RaptorRunner(MozbuildObject):
             def _get_browsertime_resolved():
                 try:
                     with open(
-                        os.path.join(
+                        Path(
                             self.topsrcdir,
                             "tools",
                             "browsertime",
@@ -179,21 +180,22 @@ class RaptorRunner(MozbuildObject):
             def _should_install():
                 # If ffmpeg doesn't exist in the .mozbuild directory,
                 # then we should install
-                btime_cache = os.path.join(self.config["mozbuild_path"], "browsertime")
-                if not os.path.exists(btime_cache) or not any([
+                btime_cache = Path(self.config["mozbuild_path"], "browsertime")
+                if not btime_cache.exists() or not any([
                     "ffmpeg" in cache_dir for cache_dir in os.listdir(btime_cache)
                 ]):
                     return True
 
                 # If browsertime doesn't exist, install it
-                if not os.path.exists(
-                    self.config["browsertime_browsertimejs"]
-                ) or not os.path.exists(self.config["browsertime_vismet_script"]):
+                if (
+                    not Path(self.config["browsertime_browsertimejs"]).exists()
+                    or not Path(self.config["browsertime_vismet_script"]).exists()
+                ):
                     return True
 
                 # Browsertime exists, check if it's outdated
                 with open(
-                    os.path.join(self.topsrcdir, "tools", "browsertime", "package.json")
+                    Path(self.topsrcdir, "tools", "browsertime", "package.json")
                 ) as new:
                     new_pkg = json.load(new)
 
@@ -215,7 +217,7 @@ class RaptorRunner(MozbuildObject):
                 print("Missing browsertime files...attempting to install")
                 subprocess.check_output(
                     [
-                        os.path.join(self.topsrcdir, "mach"),
+                        str(Path(self.topsrcdir, "mach")),
                         "browsertime",
                         "--setup",
                         "--clobber",
@@ -288,29 +290,29 @@ def setup_node(command_context):
 
     print("Setting up node for browsertime...")
     state_dir = get_state_dir()
-    cache_path = os.path.join(state_dir, "browsertime", f"node-{node_major}")
+    cache_path = Path(state_dir, "browsertime", f"node-{node_major}")
 
     def __check_for_node():
         # Check standard locations first
         node_exe = find_node_executable(min_version=Version(f"{node_major}.0.0"))
         if node_exe and (node_exe[0] is not None):
             return node_exe[0]
-        if not os.path.exists(cache_path):
+        if not cache_path.exists():
             return None
 
         # Check the browsertime-specific node location next
         node_name = "node"
         if platform.system() == "Windows":
             node_name = "node.exe"
-            node_exe_path = os.path.join(cache_path, "node")
+            node_exe_path = cache_path / "node"
         else:
-            node_exe_path = os.path.join(cache_path, "node", "bin")
+            node_exe_path = cache_path / "node" / "bin"
 
-        node_exe = os.path.join(node_exe_path, node_name)
-        if not os.path.exists(node_exe):
+        node_exe = node_exe_path / node_name
+        if not node_exe.exists():
             return None
 
-        return node_exe
+        return str(node_exe)
 
     node_exe = __check_for_node()
     if node_exe is None:
@@ -318,8 +320,7 @@ def setup_node(command_context):
             f"Downloading Node {node_major} from Taskcluster toolchain {toolchain_job}..."
         )
 
-        if not os.path.exists(cache_path):
-            os.makedirs(cache_path, exist_ok=True)
+        cache_path.mkdir(parents=True, exist_ok=True)
 
         # Change directories to where node should be installed
         # before installing. Otherwise, it gets installed in the
@@ -332,7 +333,7 @@ def setup_node(command_context):
             from_build=[toolchain_job],
             no_unpack=False,
             retry=0,
-            cache_dir=cache_path,
+            cache_dir=str(cache_path),
         )
         os.chdir(cur_dir)
 

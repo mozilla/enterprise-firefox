@@ -569,6 +569,7 @@ bool IonCacheIRCompiler::init() {
     case CacheKind::LazyConstant:
     case CacheKind::NewArray:
     case CacheKind::NewObject:
+    case CacheKind::CloneObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
       MOZ_CRASH("Unsupported IC");
@@ -699,6 +700,7 @@ void IonCacheIRCompiler::assertFloatRegisterAvailable(FloatRegister reg) {
     case CacheKind::LazyConstant:
     case CacheKind::NewArray:
     case CacheKind::NewObject:
+    case CacheKind::CloneObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
       MOZ_CRASH("Unsupported IC");
@@ -1481,16 +1483,11 @@ bool IonCacheIRCompiler::emitAddAndStoreSlotShared(
     scratch2.emplace(allocator, masm);
   }
 
-  FailurePath* failure = nullptr;
   if (preserveWrapper) {
-    if (!addFailurePath(&failure)) {
-      return false;
-    }
     LiveRegisterSet save = liveVolatileRegs();
     save.takeUnchecked(scratch1);
     save.takeUnchecked(scratch2.ref());
     masm.preserveWrapper(obj, scratch1, scratch2.ref(), save);
-    masm.branchIfFalseBool(scratch1, failure->label());
   }
 
   Shape* newShape = shapeStubField(newShapeOffset);
@@ -1500,7 +1497,8 @@ bool IonCacheIRCompiler::emitAddAndStoreSlotShared(
     // only fallible operation here. Note that growSlotsPure is
     // fallible but does not GC.
 
-    if (!failure && !addFailurePath(&failure)) {
+    FailurePath* failure;
+    if (!addFailurePath(&failure)) {
       return false;
     }
 
@@ -1527,12 +1525,6 @@ bool IonCacheIRCompiler::emitAddAndStoreSlotShared(
     masm.branchIfFalseBool(scratch1, failure->label());
   }
 
-  // Update the object's shape.
-  masm.storeObjShape(newShape, obj,
-                     [](MacroAssembler& masm, const Address& addr) {
-                       EmitPreBarrier(masm, addr, MIRType::Shape);
-                     });
-
   // Perform the store. No pre-barrier required since this is a new
   // initialization.
   if (op == CacheOp::AddAndStoreFixedSlot) {
@@ -1545,6 +1537,12 @@ bool IonCacheIRCompiler::emitAddAndStoreSlotShared(
     Address slot(scratch1, offset);
     masm.storeConstantOrRegister(val, slot);
   }
+
+  // Update the object's shape.
+  masm.storeObjShape(newShape, obj,
+                     [](MacroAssembler& masm, const Address& addr) {
+                       EmitPreBarrier(masm, addr, MIRType::Shape);
+                     });
 
   emitPostBarrierSlot(obj, val, scratch1);
 
@@ -2108,7 +2106,7 @@ void IonIC::attachCacheIRStub(JSContext* cx, const CacheIRWriter& writer,
   // Record the stub code if perf spewer is enabled.
   CacheKind stubKind = newStub->stubInfo()->kind();
   compiler.perfSpewer().saveProfile(cx, script(), code,
-                                    CacheKindNames[uint8_t(stubKind)]);
+                                    CacheKindName(stubKind));
 
   // Add an entry to the profiler's code table, so that the profiler can
   // identify this as Ion code.
@@ -2395,6 +2393,19 @@ bool IonCacheIRCompiler::emitNewArrayObjectResult(uint32_t arrayLength,
                                                   uint32_t shapeOffset,
                                                   uint32_t siteOffset) {
   MOZ_CRASH("NewArray ICs not used in ion");
+}
+
+bool IonCacheIRCompiler::emitCloneObjectCopySlotsResult(
+    ObjOperandId objId, uint32_t numFixedSlots, uint32_t numDynamicSlots,
+    gc::AllocKind allocKind, uint32_t shapeOffset, uint32_t numSlots,
+    uint32_t siteOffset) {
+  MOZ_CRASH("CloneObject ICs not used in ion");
+}
+
+bool IonCacheIRCompiler::emitCloneObjectCopyPropertiesResult(
+    ObjOperandId objId, gc::AllocKind allocKind, uint32_t shapeOffset,
+    uint32_t siteOffset) {
+  MOZ_CRASH("CloneObject ICs not used in ion");
 }
 
 bool IonCacheIRCompiler::emitNewPlainObjectResult(uint32_t numFixedSlots,

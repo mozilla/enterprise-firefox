@@ -2012,6 +2012,14 @@ class Settings(
         )
 
     /**
+     * Whether the engine can fill a saved login without the user selecting it, e.g. when the page loads. Always false
+     * on Android Automotive OS, where the user has to authenticate before a password is filled, so logins can only be
+     * filled from the select login prompt.
+     */
+    val shouldAutofillLoginsWithoutPrompt: Boolean
+        get() = shouldAutofillLogins && !appContext.isAndroidAutomotiveAvailable()
+
+    /**
      * In Bug 1853113, we changed the type of [searchWidgetInstalled] from int to boolean without changing the pref key,
      * now we have to migrate users that were using the previous type int to the new one boolean. The migration will
      * only happens if pref_key_search_widget_installed is detected.
@@ -3601,6 +3609,26 @@ class Settings(
             key = appContext.getPreferenceKey(R.string.pref_key_enable_qwac_ui),
             default = { FxNimbus.features.qwacUi.value().enabled },
         )
+
+    private var powerSavingModeAllowedPreference by
+        booleanPreference(
+            key = appContext.getPreferenceKey(R.string.pref_key_power_saving_mode_allowed),
+            default = { FxNimbus.features.powerSavingMode.value().enabled },
+        )
+
+    /**
+     * Indicates if the user is allowed to use Power Saving Mode. Turning this off also turns off both
+     * [powerSavingModeAutoEnabled] and [powerSavingModeManuallyEnabled].
+     */
+    var powerSavingModeAllowed: Boolean
+        get() = powerSavingModeAllowedPreference
+        set(value) {
+            powerSavingModeAllowedPreference = value
+            if (!value) {
+                powerSavingModeAutoPreference = false
+                powerSavingModeManuallyPreference = false
+            }
+        }
 
     private var powerSavingModeAutoPreference by
         booleanPreference(

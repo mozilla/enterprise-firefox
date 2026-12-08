@@ -1167,6 +1167,15 @@
   possibly_calls: true
   generate_lir: true
 
+- name: CloneObject
+  operands:
+    value: Value
+  arguments:
+    propertyCount: uint32_t
+  result_type: Object
+  possibly_calls: true
+  generate_lir: true
+
 - name: ToPropertyKeyCache
   operands:
     input: Value
@@ -4070,6 +4079,14 @@
   result_type: Object
   # May throw if prototype is neither an object nor null.
   guard: true
+  possibly_calls: true
+  generate_lir: true
+
+- name: CloneObjectCopyInto
+  operands:
+    target: Object
+    source: Value
+  result_type: Object
   possibly_calls: true
   generate_lir: true
 

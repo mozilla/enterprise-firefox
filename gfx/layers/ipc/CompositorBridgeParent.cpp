@@ -33,10 +33,9 @@
 #include "mozilla/gfx/Rect.h"     // for IntSize
 #include "mozilla/gfx/gfxVars.h"  // for gfxVars
 #include "mozilla/glean/GfxMetrics.h"
-#include "mozilla/layers/APZCTreeManagerParent.h"  // for APZCTreeManagerParent
-#include "mozilla/layers/APZSampler.h"             // for APZSampler
-#include "mozilla/layers/APZThreadUtils.h"         // for APZThreadUtils
-#include "mozilla/layers/APZUpdater.h"             // for APZUpdater
+#include "mozilla/layers/APZSampler.h"      // for APZSampler
+#include "mozilla/layers/APZThreadUtils.h"  // for APZThreadUtils
+#include "mozilla/layers/APZUpdater.h"      // for APZUpdater
 #include "mozilla/layers/AsyncImagePipelineManager.h"
 #include "mozilla/layers/CompositionRecorder.h"  // for CompositionRecorder
 #include "mozilla/layers/Compositor.h"           // for Compositor
@@ -168,8 +167,7 @@ bool CompositorBridgeParentBase::OwnsPipelineId(
 }
 
 CompositorBridgeParent::LayerTreeState::LayerTreeState()
-    : mApzcTreeManagerParent(nullptr),
-      mApzBridgeParent(nullptr),
+    : mApzBridgeParent(nullptr),
       mParent(nullptr),
       mContentCompositorBridgeParent(nullptr) {}
 
@@ -599,32 +597,6 @@ void CompositorBridgeParent::ScheduleComposition(wr::RenderReasons aReasons) {
   }
 }
 
-already_AddRefed<PAPZCTreeManagerParent>
-CompositorBridgeParent::AllocPAPZCTreeManagerParent(const LayersId& aLayersId) {
-  // This should only ever get called in the GPU process.
-  MOZ_RELEASE_ASSERT(XRE_IsGPUProcess());
-  // We should only ever get this if APZ is enabled in this compositor.
-  MOZ_RELEASE_ASSERT(mOptions.UseAPZ());
-  // The mApzcTreeManager and mApzUpdater should have been created via
-  // RecvInitialize()
-  MOZ_RELEASE_ASSERT(mApzcTreeManager);
-  MOZ_RELEASE_ASSERT(mApzUpdater);
-  // The main process should pass in 0 because we assume mRootLayerTreeID
-  MOZ_RELEASE_ASSERT(!aLayersId.IsValid());
-
-  StaticMonitorAutoLock lock(sIndirectLayerTreesLock);
-  CompositorBridgeParent::LayerTreeState& state =
-      EnsureLayerTreeStateUnderLock(mRootLayerTreeID, lock);
-  MOZ_RELEASE_ASSERT(state.mParent.get() == this);
-  MOZ_RELEASE_ASSERT(!state.mApzcTreeManagerParent);
-
-  auto treeManager = MakeRefPtr<APZCTreeManagerParent>(
-      mRootLayerTreeID, mApzcTreeManager, mApzUpdater);
-  state.mApzcTreeManagerParent = treeManager;
-
-  return treeManager.forget();
-}
-
 void CompositorBridgeParent::SetAPZBridgeParent(
     const LayersId& aLayersId, RefPtr<APZBridgeParent>&& aApzBridgeParent) {
   MOZ_RELEASE_ASSERT(XRE_IsGPUProcess());
@@ -634,23 +606,6 @@ void CompositorBridgeParent::SetAPZBridgeParent(
       EnsureLayerTreeStateUnderLock(aLayersId, lock);
   MOZ_RELEASE_ASSERT(!state.mApzBridgeParent);
   state.mApzBridgeParent = std::move(aApzBridgeParent);
-}
-
-already_AddRefed<APZCTreeManagerParent>
-CompositorBridgeParent::AllocateAPZCTreeManagerParent(
-    const StaticMonitorAutoLock& aProofOfLayerTreeStateLock,
-    const LayersId& aLayersId, LayerTreeState& aState) {
-  MOZ_RELEASE_ASSERT(CompositorThreadHolder::IsInCompositorThread());
-  MOZ_RELEASE_ASSERT(aState.mParent == this);
-  MOZ_RELEASE_ASSERT(mApzcTreeManager);
-  MOZ_RELEASE_ASSERT(mApzUpdater);
-
-  // BrowserChild::ReinitRendering can create a new PAPZCTreeManager for a
-  // layer tree whose previous actor is still alive. The newest one wins.
-  auto treeManager = MakeRefPtr<APZCTreeManagerParent>(
-      aLayersId, mApzcTreeManager, mApzUpdater);
-  aState.mApzcTreeManagerParent = treeManager;
-  return treeManager.forget();
 }
 
 already_AddRefed<PAPZParent> CompositorBridgeParent::AllocPAPZParent(
@@ -932,24 +887,6 @@ void CompositorBridgeParent::ScheduleForcedComposition(
   }
 }
 
-void CompositorBridgeParent::DisconnectApzcTreeManager(
-    APZCTreeManagerParent* aTreeManager) {
-  StaticMonitorAutoLock lock(CompositorBridgeParent::sIndirectLayerTreesLock);
-  auto iter = CompositorBridgeParent::sIndirectLayerTrees.find(
-      aTreeManager->GetLayersId());
-  if (iter == CompositorBridgeParent::sIndirectLayerTrees.end()) {
-    return;
-  }
-
-  // The tree manager may not be the one registered for its layers id, for
-  // example the dummy one ContentCompositorBridgeParent creates when the layer
-  // tree has no parent compositor.
-  CompositorBridgeParent::LayerTreeState& state = iter->second;
-  if (state.mApzcTreeManagerParent == aTreeManager) {
-    state.mApzcTreeManagerParent = nullptr;
-  }
-}
-
 mozilla::ipc::IPCResult CompositorBridgeParent::RecvNotifyChildCreated(
     const LayersId& aChild, const LayersId& aEmbedderId,
     CompositorOptions* aOptions) {
@@ -1076,7 +1013,6 @@ static CompositorOptionsChangeKind ClassifyCompositorOptionsChange(
 mozilla::ipc::IPCResult CompositorBridgeParent::RecvAdoptChild(
     const LayersId& child, const LayersId& embedderId) {
   RefPtr<APZUpdater> oldApzUpdater;
-  RefPtr<APZCTreeManagerParent> parent;
   bool apzEnablementChanged = false;
   RefPtr<WebRenderBridgeParent> childWrBridge;
 
@@ -1130,7 +1066,6 @@ mozilla::ipc::IPCResult CompositorBridgeParent::RecvAdoptChild(
     if (mWrBridge) {
       childWrBridge = childState.mWrBridge;
     }
-    parent = childState.mApzcTreeManagerParent;
   }
 
   if (childWrBridge) {
@@ -1175,10 +1110,6 @@ mozilla::ipc::IPCResult CompositorBridgeParent::RecvAdoptChild(
     }
   }
   if (mApzUpdater) {
-    if (parent) {
-      MOZ_RELEASE_ASSERT(mApzcTreeManager);
-      parent->ChildAdopted(mApzcTreeManager, mApzUpdater);
-    }
     mApzUpdater->NotifyLayerTreeAdopted(child, oldApzUpdater);
   }
   if (apzEnablementChanged) {
@@ -1583,6 +1514,31 @@ already_AddRefed<IAPZCTreeManager> CompositorBridgeParent::GetAPZCTreeManager(
   return apzctm.forget();
 }
 
+/*static*/
+bool CompositorBridgeParent::GetAPZCTreeManagerAndUpdater(
+    LayersId aLayersId, RefPtr<IAPZCTreeManager>& aManager,
+    RefPtr<APZUpdater>& aUpdater) {
+  // An adoption is published from RecvAdoptChild, which runs on the compositor
+  // thread. So this must be used on the compositor thread to guarantee that no
+  // adoption lands between the lookup and the use.
+  MOZ_ASSERT(CompositorThreadHolder::IsInCompositorThread());
+
+  StaticMonitorAutoLock lock(sIndirectLayerTreesLock);
+  LayerTreeMap::iterator cit = sIndirectLayerTrees.find(aLayersId);
+  if (sIndirectLayerTrees.end() == cit) {
+    return false;
+  }
+  LayerTreeState* lts = &cit->second;
+  if (!lts->mParent || !lts->mParent->mApzcTreeManager ||
+      !lts->mParent->mApzUpdater) {
+    return false;
+  }
+
+  aManager = lts->mParent->mApzcTreeManager;
+  aUpdater = lts->mParent->mApzUpdater;
+  return true;
+}
+
 struct VsyncMarker : public BaseMarkerType<VsyncMarker> {
   static constexpr const char* Name = "VsyncTimestamp";
   static constexpr const char* Description =
@@ -1891,12 +1847,12 @@ static CompositorBridgeParent::LayerTreeState* GetStateForRoot(
       CompositorBridgeParent::GetLayerTreeStateUnderLock(aContentLayersId,
                                                          aProofOfLock);
 
-  // |contentState| is the state for the content process, but we want the
-  // APZCTMParent for the parent process owning that content process. So we have
-  // to jump to the LayerTreeState for the root layer tree id for that layer
-  // tree, and use the mApzcTreeManagerParent from that. This should also work
-  // with nested content processes, because RootLayerTreeId() will bypass any
-  // intermediate processes' ids and go straight to the root.
+  // |contentState| is the state for the content process, but callers want the
+  // state of the parent process owning that content process. So we have to
+  // jump to the LayerTreeState for the root layer tree id for that layer tree.
+  // This should also work with nested content processes, because
+  // RootLayerTreeId() will bypass any intermediate processes' ids and go
+  // straight to the root.
   if (contentState && contentState->mParent) {
     LayersId rootLayersId = contentState->mParent->RootLayerTreeId();
     return CompositorBridgeParent::GetLayerTreeStateUnderLock(rootLayersId,

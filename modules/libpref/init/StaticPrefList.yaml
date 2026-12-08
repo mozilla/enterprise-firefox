@@ -3239,6 +3239,19 @@
   value: true
   mirror: always
 
+# Whether to keep exposing application/x-moz-file in DataTransfer.types on
+# pages whose script is known to require it.
+- name: dom.events.dataTransfer.mozFileTypeCompatHack.enabled
+  type: bool
+  value: true
+  mirror: always
+
+# Per-domain blocklist for the previous hack.
+- name: dom.events.dataTransfer.mozFileTypeCompatHack.disabled-domains
+  type: String
+  value: ""
+  mirror: never
+
 # User interaction timer interval, in ms
 - name: dom.events.user_interaction_interval
   type: uint32_t
@@ -6289,15 +6302,9 @@
 
 # W3C touch events
 # 0 - disabled, 1 - enabled, 2 - autodetect
-# Autodetection is currently only supported on Windows and GTK3 (and assumed on
-# Android).
 - name: dom.w3c_touch_events.enabled
   type: int32_t
-#if defined(XP_MACOSX)
-  value: 0
-#else
   value: 2
-#endif
   mirror: always
 
 # Is support for the Web Audio API enabled?
@@ -10226,6 +10233,13 @@
   value: true
   mirror: always
   set_spidermonkey_pref: startup
+
+  # Experimental support for Promise.isPromise in JavaScript.
+- name: javascript.options.experimental.promise_ispromise
+  type: bool
+  value: false
+  mirror: always
+  set_spidermonkey_pref: always
 
   # Improve field initializer bytecode.
 - name: javascript.options.experimental.inline_simple_field_initializers
@@ -16667,7 +16681,7 @@
 # Enable persistence of the SSL tokens cache to disk
 - name: network.ssl_tokens_cache_persistence
   type: RelaxedAtomicBool
-  value: false
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
   rust: true
 
@@ -18881,7 +18895,7 @@
 # Unrecognized values behave as 0.
 - name: privacy.trackingprotection.content.mirror.mode
   type: uint32_t
-#if defined(NIGHTLY_BUILD) && !defined(ANDROID)
+#if defined(NIGHTLY_BUILD)
   value: 1
 #else
   value: 0
@@ -18914,7 +18928,7 @@
 # classifier) engine is active.
 - name: privacy.trackingprotection.urlclassifier.disable_for_channel_classifier
   type: bool
-#if defined(NIGHTLY_BUILD) && !defined(ANDROID)
+#if defined(NIGHTLY_BUILD)
   value: true
 #else
   value: false
@@ -20102,7 +20116,7 @@
 # Whether to enable ML-DSA in TLS and in certificate verification.
 - name: security.tls.enable_mldsa
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
 
 - name: security.tls.enable_certificate_compression_zlib
@@ -20810,6 +20824,14 @@
 # Whether native key bindings in the environment or builtin shortcut key
 # definitions in Gecko are used first in <input> and <textarea>
 - name: ui.key.textcontrol.prefer_native_key_bindings_over_builtin_shortcut_key_definitions
+  type: bool
+  value: true
+  mirror: always
+
+# Whether PageUp/PageDown without Shift in a single-line text control scroll
+# the nearest scrollable ancestor (usually the document) instead of being
+# confined to the text control, which can never scroll a page.
+- name: ui.key.textcontrol.single_line_page_keys_scroll_ancestor
   type: bool
   value: true
   mirror: always

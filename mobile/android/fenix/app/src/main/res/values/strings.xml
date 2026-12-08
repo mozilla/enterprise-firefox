@@ -2348,12 +2348,6 @@
     <string name="qr_scanner_dialog_invalid">Web address not valid.</string>
     <!-- QR code scanner prompt dialog positive option when there is an error -->
     <string name="qr_scanner_dialog_invalid_ok">OK</string>
-    <!-- Sample text for accessibility font size -->
-    <string name="accessibility_text_size_sample_text_1">This is sample text. It is here to show how text will appear when you increase or decrease the size with this setting.</string>
-    <!-- Summary for Accessibility Text Size Scaling Preference -->
-    <string name="preference_accessibility_text_size_summary">Make text on websites larger or smaller</string>
-    <!-- Title for Accessibility Text Size Scaling Preference -->
-    <string name="preference_accessibility_font_size_title">Font Size</string>
 
     <!-- Title for Accessibility Text Automatic Size Scaling Preference -->
     <string name="preference_accessibility_auto_size_2">Automatic font sizing</string>
@@ -2803,6 +2797,8 @@
     <string name="saved_login_hide_password">Hide password</string>
     <!-- Message displayed in biometric prompt displayed for authentication before allowing users to view their passwords -->
     <string name="logins_biometric_prompt_message_2">Unlock to view your saved passwords</string>
+    <!-- Message displayed in the authentication prompt shown, asking the user to unlock the device in order to use autofill with saved passwords. -->
+    <string name="logins_biometric_prompt_autofill_message">Unlock to use saved passwords</string>
     <!-- Button for unlocking logins on the biometric lock screen -->
     <string name="logins_biometric_unlock_button">Unlock</string>
     <!-- Button for leaving logins on the biometric lock screen -->
@@ -3299,12 +3295,8 @@
     <string name="top_sites_toggle_top_recent_sites_4">Shortcuts</string>
     <!-- Label for the preference to show frequently visited sites as shortcuts on the browser homepage -->
     <string name="top_sites_toggle_frequently_visited_sites">Frequently visited sites</string>
-    <!-- Title text displayed in the rename top site dialog. -->
-    <string name="top_sites_rename_dialog_title">Name</string>
     <!-- Hint for renaming title of a shortcut -->
     <string name="shortcut_name_hint">Shortcut name</string>
-    <!-- Hint for editing URL of a shortcut. -->
-    <string name="shortcut_url_hint">Shortcut URL</string>
     <!-- Dialog button text for canceling the rename top site prompt. -->
     <string name="top_sites_rename_dialog_cancel">Cancel</string>
     <!-- Text for the menu button to open the homepage settings. -->

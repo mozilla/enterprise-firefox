@@ -4,13 +4,14 @@
 
 import os
 import sys
+from pathlib import Path
 
 import mozinfo
 import yaml
 from marionette_driver.errors import JavascriptException, ScriptTimeoutException
 from mozproxy import get_playback
 
-AWSY_PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+AWSY_PATH = str(Path(os.path.realpath(__file__)).parent.parent)
 if AWSY_PATH not in sys.path:
     sys.path.append(AWSY_PATH)
 
@@ -45,7 +46,7 @@ class TestMemoryUsage(AwsyTestCase):
         return self._extra_opts
 
     def setupTp6(self):
-        default_tp6_pages_manifest = os.path.join(AWSY_PATH, "conf", "tp6-pages.yml")
+        default_tp6_pages_manifest = str(Path(AWSY_PATH, "conf", "tp6-pages.yml"))
         tp6_pages_manifest = self.testvars.get(
             "pageManifest", default_tp6_pages_manifest
         )
@@ -68,7 +69,7 @@ class TestMemoryUsage(AwsyTestCase):
             self._extra_opts.append("fission")
 
         # Now we setup the mitm proxy with our tp6 pageset.
-        tp6_pageset_manifest = os.path.join(AWSY_PATH, "tp6-pageset.manifest")
+        tp6_pageset_manifest = str(Path(AWSY_PATH, "tp6-pageset.manifest"))
         config = {
             "playback_tool": "mitmproxy",
             "playback_version": "5.1.1",

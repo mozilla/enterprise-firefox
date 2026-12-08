@@ -835,6 +835,13 @@ features:
           Toggles the security.tls.enable_kyber and network.http.http3.enable_kyber preferences.
         type: Option<Boolean>
         default: null
+      mlDsaEnabled:
+        description: >
+          Toggles the security.tls.enable_mldsa preference.
+        type: Option<Boolean>
+        gecko-pref:
+          pref: "security.tls.enable_mldsa"
+          branch: "default"
 
   javascript:
     no-lint: [MISSING_CONTACTS]
@@ -1055,6 +1062,16 @@ features:
           Whether or not to enable the tab groups strip.
         type: Boolean
         default: false
+    defaults:
+      - channel: release
+        value:
+          enabled: false
+      - channel: beta
+        value:
+          enabled: false
+      - channel: nightly
+        value:
+          enabled: true
   tab-groups-menu:
     description: Control whether Tab Group options are shown in the browser menu.
     contacts:
@@ -1433,6 +1450,20 @@ features:
         type: Boolean
         default: false
 
+  power-saving-mode:
+    description: Feature to make Power Saving Mode available on Firefox for Android.
+    contacts:
+      - hoglesby@mozilla.com
+    variables:
+      enabled:
+        description: If true, Power Saving Mode is available and its settings are shown.
+        type: Boolean
+        default: false
+    defaults:
+      - channel: developer
+        value:
+          enabled: true
+
   pairing-signin-prompt:
     description: >
       Controls the pairing sync card shown during initial onboarding to users who installed Firefox
@@ -1542,6 +1573,13 @@ features:
           If true, videos requested for picture-in-picture are cloned into a picture-in-picture window.
         type: Boolean
         default: false
+    defaults:
+      - channel: developer
+        value:
+          enabled: true
+      - channel: nightly
+        value:
+          enabled: true
 
   qwac-ui:
     contacts:

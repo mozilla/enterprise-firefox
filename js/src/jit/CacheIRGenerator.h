@@ -40,6 +40,7 @@ class ArrayObject;
 class BoundFunctionObject;
 class NativeObject;
 class ObjectFuse;
+class PlainObject;
 class PropertyResult;
 class ProxyObject;
 enum class UnaryMathFunction : uint8_t;
@@ -84,6 +85,10 @@ class MOZ_RAII IRGenerator {
   // it must point to a C string literal with static lifetime, not a heap- or
   // stack- allocated string.
   const char* stubName_ = nullptr;
+
+  // Don't optimize allocations with too many dynamic slots. We use an unrolled
+  // loop when initializing slots and this avoids generating too much code.
+  static constexpr uint32_t MaxDynamicSlotsForJitAlloc = 64;
 
   JSOp jsop() const { return JSOp(*pc_); }
 
@@ -1226,6 +1231,21 @@ class MOZ_RAII NewObjectIRGenerator : public IRGenerator {
   AttachDecision tryAttachPlainObject();
 };
 
+class MOZ_RAII CloneObjectIRGenerator : public IRGenerator {
+  HandleValue val_;
+
+  void trackAttached(const char* name /* must be a C string literal */);
+
+ public:
+  CloneObjectIRGenerator(JSContext* cx, HandleScript, jsbytecode* pc,
+                         ICState state, HandleValue val, BaselineFrame* frame);
+
+  AttachDecision tryAttachStub();
+  AttachDecision tryAttachNullOrUndefined();
+  AttachDecision tryAttachCopyShape();
+  AttachDecision tryAttachCopyProperties();
+};
+
 class MOZ_RAII LambdaIRGenerator : public IRGenerator {
 #ifdef JS_CACHEIR_SPEW
   JSOp op_;
@@ -1259,7 +1279,8 @@ inline bool BytecodeGetOpCanHaveInlinableNative(JSOp op) {
 
 inline bool BytecodeOpCanHaveAllocSite(JSOp op) {
   return BytecodeCallOpCanHaveInlinableNative(op) || op == JSOp::NewArray ||
-         op == JSOp::NewObject || op == JSOp::NewInit || op == JSOp::CallIter ||
+         op == JSOp::NewObject || op == JSOp::NewInit ||
+         op == JSOp::CloneObject || op == JSOp::CallIter ||
          op == JSOp::CallContentIter || op == JSOp::Lambda || IsConstructOp(op);
 }
 

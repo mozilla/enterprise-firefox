@@ -272,38 +272,6 @@ class GLTextureSource : public DataTextureSource, public TextureSourceOGL {
   gfx::SurfaceFormat mFormat;
 };
 
-class GLTextureHost : public TextureHost {
- public:
-  GLTextureHost(TextureFlags aFlags, GLuint aTextureHandle, GLenum aTarget,
-                GLsync aSync, gfx::IntSize aSize, bool aHasAlpha);
-
-  virtual ~GLTextureHost();
-
-  // We don't own anything.
-  void DeallocateDeviceData() override {}
-
-  gfx::SurfaceFormat GetFormat() const override;
-
-  already_AddRefed<gfx::DataSourceSurface> GetAsSurface(
-      gfx::DataSourceSurface* aSurface) override {
-    return nullptr;  // XXX - implement this (for MOZ_DUMP_PAINTING)
-  }
-
-  gl::GLContext* gl() const;
-
-  gfx::IntSize GetSize() const override { return mSize; }
-
-  const char* Name() override { return "GLTextureHost"; }
-
- protected:
-  const GLuint mTexture;
-  const GLenum mTarget;
-  GLsync mSync;
-  const gfx::IntSize mSize;
-  const bool mHasAlpha;
-  RefPtr<GLTextureSource> mTextureSource;
-};
-
 ////////////////////////////////////////////////////////////////////////
 // SurfaceTexture
 
@@ -491,11 +459,6 @@ class AndroidHardwareBufferTextureHost : public TextureHost {
   gl::GLContext* gl() const;
 
   const char* Name() override { return "AndroidHardwareBufferTextureHost"; }
-
-  AndroidHardwareBufferTextureHost* AsAndroidHardwareBufferTextureHost()
-      override {
-    return this;
-  }
 
   void CreateRenderTexture(
       const wr::ExternalImageId& aExternalImageId) override;

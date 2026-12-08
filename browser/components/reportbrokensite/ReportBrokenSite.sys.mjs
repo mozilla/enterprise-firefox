@@ -10,6 +10,7 @@ const MINIMUM_DESCRIPTION_LENGTH = 10;
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  getMozRemoteImageURL: "moz-src:///toolkit/modules/FaviconUtils.sys.mjs",
   SafeBrowsing:
     "moz-src:///toolkit/components/url-classifier/SafeBrowsing.sys.mjs",
 });
@@ -198,6 +199,16 @@ export class ViewState {
   resetURLToCurrentTab() {
     const { currentURI } = this.#doc.documentGlobal.gBrowser.selectedBrowser;
     this.url = this.currentTabURL = URL.fromURI(currentURI);
+  }
+
+  updateFaviconFromCurrentTab() {
+    const { mIconURL } = this.#doc.documentGlobal.gBrowser.selectedBrowser;
+    const favicon = mIconURL
+      ? lazy.getMozRemoteImageURL(mIconURL, { size: 16 })
+      : "";
+    for (const input of this.urlInputs) {
+      input.favicon = favicon;
+    }
   }
 
   focusInput(view, input) {
@@ -635,6 +646,13 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
       input.addEventListener("blur", e => this.#saveURLInputSelectionRange(e));
     }
 
+    // Panel chrome isn't focusable, so clicking it doesn't blur the URL input.
+    for (const view of [state.mainPanelview, state.detailsPanelview]) {
+      view.addEventListener("mousedown", e =>
+        this.#blurURLInputOnClickElsewhere(e)
+      );
+    }
+
     state.mainPanelview.addEventListener("ViewShowing", e =>
       this.#onMainViewShowing(e)
     );
@@ -788,6 +806,16 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
       target.input.selectionStart,
       target.input.selectionEnd,
     ];
+  }
+
+  #blurURLInputOnClickElsewhere({ target }) {
+    const { activeElement } = target.documentGlobal.document;
+    if (
+      activeElement?.nodeName == "html:url-input" &&
+      !activeElement.contains(target)
+    ) {
+      activeElement.requestBlur();
+    }
   }
 
   #resetURLInputsOrCloseOnEscapePress(event) {
@@ -964,6 +992,7 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
     } else if (!state.currentTabURL) {
       state.resetURLToCurrentTab();
     }
+    state.updateFaviconFromCurrentTab();
 
     this.#recordGleanEvent("opened", { source });
 
@@ -1006,10 +1035,6 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
         state.screenshot = info.tabInfo?.screenshot?.value;
         state.noBlockedTrackers =
           !info?.antitracking?.blockedOrigins?.value?.length;
-        const faviconDataURL = info?.tabInfo?.favicon?.value ?? "";
-        for (const input of state.urlInputs) {
-          input.favicon = faviconDataURL;
-        }
         return info;
       })
       ?.catch(err => {

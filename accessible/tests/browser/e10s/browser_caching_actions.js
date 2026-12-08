@@ -351,3 +351,39 @@ addAccessibleTask(
   },
   { topLevel: true, chrome: true }
 );
+
+/**
+ * Verify a text leaf gets an action from its ancestor.
+ */
+addAccessibleTask(
+  `<button id="button">text</button>`,
+  async function testLeafActionFromAncestor(browser, docAcc) {
+    const button = findAccessibleChildByID(docAcc, "button");
+    is(button.actionCount, 1, "Button has 1 action");
+    const leaf = button.firstChild;
+    is(leaf.actionCount, 1, "Text leaf has 1 action");
+    is(leaf.getActionName(0), "clickAncestor", "Text leaf has ancestor action");
+  },
+  { topLevel: true, chrome: true }
+);
+
+/**
+ * Verify a text leaf is never actionable itself, even if its text node has a
+ * click listener.
+ */
+addAccessibleTask(
+  `<div id="div">text</div>`,
+  async function testTextLeafListener(browser, docAcc) {
+    const div = findAccessibleChildByID(docAcc, "div");
+    is(div.actionCount, 0, "div has no actions");
+    is(div.firstChild.actionCount, 0, "Text leaf has no actions");
+  },
+  {
+    topLevel: true,
+    chrome: true,
+    contentSetup: async function contentSetup() {
+      const textNode = content.document.getElementById("div").firstChild;
+      textNode.addEventListener("click", () => {});
+    },
+  }
+);

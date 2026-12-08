@@ -755,20 +755,13 @@ void JSRuntime::commitPendingWrapperPreservations() {
 }
 
 void JSRuntime::commitPendingWrapperPreservations(JS::Zone* zone) {
+  JSContext* cx = mainContextFromOwnThread();
+  JS::AutoSuppressGCAnalysis nogc(cx);
+
   for (JSObject* wrapper : zone->slurpPendingWrapperPreservations()) {
     MOZ_RELEASE_ASSERT(!IsWrapper(wrapper));
     MOZ_ASSERT(wrapper->getClass()->preservesWrapper());
-
-    JS::Value objectWrapperSlot =
-        JS::GetReservedSlot(wrapper, JS_OBJECT_WRAPPER_SLOT);
-    // This mirrors logic in MaybePreserveDOMWrapper, and should be kept in
-    // sync with that.
-    if (objectWrapperSlot.isUndefined() || !objectWrapperSlot.toPrivate()) {
-      continue;
-    }
-
-    Rooted<JSObject*> rooted(mainContextFromOwnThread(), wrapper);
-    preserveWrapperCallback(mainContextFromOwnThread(), rooted);
+    preserveWrapperCallback(cx, wrapper);
   }
 
   // The callback must not cause more wrappers to be preserved or they will

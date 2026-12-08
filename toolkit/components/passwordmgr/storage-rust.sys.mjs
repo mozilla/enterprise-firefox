@@ -458,9 +458,10 @@ class RustLoginStorageAuthenticator extends PrimaryPasswordAuthenticator {
 
   constructor() {
     super();
-    this.#logger = lazy.LoginHelper.createLogger(
-      "RustLoginStorageAuthenticator"
-    );
+    this.#logger = console.createInstance({
+      logModule: "RustLoginStorageAuthenticator",
+      maxLogLevelPref: "signon.loglevel",
+    });
   }
 
   // Called by Rust when the NSS key needs to be unlocked. Concurrent calls are not
@@ -572,10 +573,26 @@ class RustLoginStorageAuthenticator extends PrimaryPasswordAuthenticator {
   }
 }
 
+const InitStep = Object.freeze({
+  NOT_STARTED: "not started",
+  INITIALIZING_COMPONENTS: "initializing Rust components",
+  CREATING_STORE: "creating store",
+  READY: "ready",
+  FAILED: "failed",
+});
+
+const ShutdownStep = Object.freeze({
+  NOT_STARTED: "not started",
+  WAITING_FOR_INITIALIZATION: "waiting for initialization",
+  FINALIZING: "finalizing",
+  DONE: "done",
+});
+
 export class LoginManagerRustStorage {
   #storageAdapter = null;
   #authenticator = null;
   #initializationPromise = null;
+  #initStep = InitStep.NOT_STARTED;
   #initTimings = null;
   // Only the active backend fires storage-changed events to avoid duplicates
   // when both JSON and Rust stores are initialized.
@@ -684,10 +701,12 @@ export class LoginManagerRustStorage {
       const path = `${profilePath}/logins.db`;
       this.log(`Initializing Rust login storage at ${path}`);
 
+      this.#initStep = InitStep.INITIALIZING_COMPONENTS;
       const startedAt = ChromeUtils.now();
       await initRustComponents(profilePath);
       const componentsReadyAt = ChromeUtils.now();
 
+      this.#initStep = InitStep.CREATING_STORE;
       this.#authenticator = new RustLoginStorageAuthenticator();
       const store = await createLoginStoreWithNssKeymanager(
         path,
@@ -699,9 +718,11 @@ export class LoginManagerRustStorage {
       };
       this.#storageAdapter = new RustLoginsStoreAdapter(store);
 
+      this.#initStep = InitStep.READY;
       this.log("Rust login storage ready.");
       return this;
     } catch (e) {
+      this.#initStep = InitStep.FAILED;
       this.log(`Initialization failed: ${e}`);
       // Failing after the store was created leaves it holding the only
       // reference to the authenticator, and UniFFI asserts at xpcom-shutdown
@@ -754,14 +775,33 @@ export class LoginManagerRustStorage {
       await this.finalize();
       return false;
     }
+    let step = ShutdownStep.NOT_STARTED;
     phase.addBlocker(
       "LoginManagerRustStorage: Interrupt IO operations on login store",
       async () => {
+        step = ShutdownStep.WAITING_FOR_INITIALIZATION;
         await this.initialize().catch(() => {});
+        step = ShutdownStep.FINALIZING;
         await this.finalize();
-      }
+        step = ShutdownStep.DONE;
+      },
+      { fetchState: () => ({ step, ...this._shutdownBlockerState() }) }
     );
     return true;
+  }
+
+  /**
+   * Describes the storage for the shutdown blocker state, which ends up in
+   * the `AsyncShutdownTimeout` crash annotation.
+   *
+   * @returns {object}
+   */
+  _shutdownBlockerState() {
+    return {
+      initialization: this.#initStep,
+      storeOpen: !!this.#storageAdapter,
+      primaryPasswordPromptOpen: !!this.#authenticator?.uiBusy,
+    };
   }
 
   /**
@@ -1417,6 +1457,9 @@ export class LoginManagerRustStorage {
 }
 
 ChromeUtils.defineLazyGetter(LoginManagerRustStorage.prototype, "log", () => {
-  const logger = lazy.LoginHelper.createLogger("RustLogins");
+  const logger = console.createInstance({
+    logModule: "RustLogins",
+    maxLogLevelPref: "signon.loglevel",
+  });
   return logger.log.bind(logger);
 });

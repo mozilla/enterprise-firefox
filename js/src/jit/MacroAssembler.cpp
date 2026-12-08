@@ -776,25 +776,24 @@ void MacroAssembler::newGCBigInt(Register result, Register temp,
   freeListAllocate(result, temp, allocKind, fail);
 }
 
-void MacroAssembler::preserveWrapper(Register wrapper, Register scratchSuccess,
+void MacroAssembler::preserveWrapper(Register wrapper, Register scratch1,
                                      Register scratch2,
                                      const LiveRegisterSet& liveRegs) {
   Label done, abiCall;
   CompileZone* zone = realm()->zone();
 
   loadPtr(AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCount()),
-          scratchSuccess);
+          scratch1);
   branchPtr(Assembler::Equal,
             AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCapacity()),
-            scratchSuccess, &abiCall);
+            scratch1, &abiCall);
   loadPtr(AbsoluteAddress(zone->zone()->addressOfPreservedWrappers()),
           scratch2);
 
-  storePtr(wrapper, BaseIndex(scratch2, scratchSuccess, ScalePointer));
-  addPtr(Imm32(1), scratchSuccess);
-  storePtr(scratchSuccess,
+  storePtr(wrapper, BaseIndex(scratch2, scratch1, ScalePointer));
+  addPtr(Imm32(1), scratch1);
+  storePtr(scratch1,
            AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCount()));
-  move32(Imm32(1), scratchSuccess);
 
   jump(&done);
   bind(&abiCall);
@@ -802,15 +801,13 @@ void MacroAssembler::preserveWrapper(Register wrapper, Register scratchSuccess,
   save.set() = RegisterSet::Intersect(liveRegs.set(), RegisterSet::Volatile());
   PushRegsInMask(save);
 
-  using Fn = bool (*)(JSContext* cx, JSObject* wrapper);
+  using Fn = void (*)(JSContext* cx, JSObject* wrapper);
   setupUnalignedABICall(scratch2);
   loadJSContext(scratch2);
   passABIArg(scratch2);
   passABIArg(wrapper);
   callWithABI<Fn, js::jit::PreserveWrapper>();
-  storeCallBoolResult(scratchSuccess);
 
-  MOZ_ASSERT(!save.has(scratchSuccess));
   PopRegsInMask(save);
   bind(&done);
 }
@@ -3451,7 +3448,6 @@ void MacroAssembler::emitMegamorphicCachedSetSlot(
     save.takeUnchecked(scratch1);
     save.takeUnchecked(scratch2);
     preserveWrapper(obj, scratch1, scratch2, save);
-    branchIfFalseBool(scratch1, &cacheMiss);
   }
   bind(&skipPreserve);
 
@@ -3514,14 +3510,22 @@ void MacroAssembler::emitMegamorphicCachedSetSlot(
   andPtr(Imm32(~int32_t(MegamorphicSetPropCache::Entry::ShouldPreserveBit)),
          scratch3);
 
+  // Initialize the slot before updating the shape. This is not required on x86
+  // where concurrent marking is not supported and the value registers are used
+  // as scratch registers.
+#ifndef JS_CODEGEN_X86
+  storeValue(value, slotAddr);
+#endif
+
   storeObjShape(scratch3, obj,
                 [emitPreBarrier](MacroAssembler& masm, const Address& addr) {
                   emitPreBarrier(masm, addr, MIRType::Shape);
                 });
+
 #ifdef JS_CODEGEN_X86
   popValue(value);
-#endif
   storeValue(value, slotAddr);
+#endif
   jump(cacheHit);
 
   bind(&doSetDynamic);

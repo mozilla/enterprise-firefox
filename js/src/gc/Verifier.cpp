@@ -427,6 +427,9 @@ void gc::GCRuntime::endVerifyPreBarriers() {
   resetDeferredWeakMaps();
 
   for (AllZonesIter zone(this); !zone.done(); zone.next()) {
+#  ifdef JS_GC_CONCURRENT_MARKING
+    MOZ_ASSERT(zone->objectsToShrinkSlots().empty());
+#  endif
     zone->bufferAllocator.clearMarkStateAfterBarrierVerification();
   }
 
@@ -1348,8 +1351,14 @@ void GCRuntime::checkHeapBeforeMinorGC(AutoHeapSession& session) {
   }
 }
 
-void js::gc::MaybeSleepForConcurrentMarkingDelays(JSContext* cx) {
-  if (cx->runtime()->hasZealMode(ZealMode::ConcurrentMarkingDelays)) {
+void js::gc::MaybeSleepForConcurrentMarkingMutatorDelays(JSContext* cx) {
+  if (cx->runtime()->hasZealMode(ZealMode::ConcurrentMarkingMutatorDelays)) {
+    ThisThread::SleepMilliseconds(1);
+  }
+}
+
+void js::gc::MaybeSleepForConcurrentMarkingMarkerDelays(JSRuntime* rt) {
+  if (rt->hasZealMode(ZealMode::ConcurrentMarkingMarkerDelays)) {
     ThisThread::SleepMilliseconds(1);
   }
 }

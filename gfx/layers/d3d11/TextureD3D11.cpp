@@ -675,12 +675,6 @@ void D3D11TextureData::Deallocate(LayersIPCChannel* aAllocator) {
   mTexture = nullptr;
 }
 
-TextureData* D3D11TextureData::CreateSimilar(
-    LayersIPCChannel* aAllocator, LayersBackend aLayersBackend,
-    TextureFlags aFlags, TextureAllocationFlags aAllocFlags) const {
-  return D3D11TextureData::Create(mSize, mFormat, aAllocFlags);
-}
-
 TextureFlags D3D11TextureData::GetTextureFlags() const {
   // With WebRender, resource open happens asynchronously on RenderThread.
   // During opening the resource on host side, TextureClient needs to be alive.
@@ -1570,8 +1564,7 @@ bool DataTextureSourceD3D11::Update(DataSourceSurface* aSurface,
   CD3D11_TEXTURE2D_DESC desc(dxgiFormat, mSize.width, mSize.height, 1, 1);
 
   int32_t maxSize = GetMaxTextureSizeFromDevice(mDevice);
-  if ((mSize.width <= maxSize && mSize.height <= maxSize) ||
-      (mFlags & TextureFlags::DISALLOW_BIGIMAGE)) {
+  if (mSize.width <= maxSize && mSize.height <= maxSize) {
     if (mTexture) {
       D3D11_TEXTURE2D_DESC currentDesc;
       mTexture->GetDesc(&currentDesc);
@@ -1593,10 +1586,6 @@ bool DataTextureSourceD3D11::Update(DataSourceSurface* aSurface,
       if (FAILED(hr) || !mTexture) {
         Reset();
         return false;
-      }
-
-      if (mFlags & TextureFlags::COMPONENT_ALPHA) {
-        regionToUpdate = nullptr;
       }
     }
 

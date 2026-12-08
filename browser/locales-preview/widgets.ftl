@@ -19,6 +19,12 @@ preferences-ai-controls-custom-widgets-group =
     .label = Custom widgets
     .description = Create widgets to add to your homepage or sidebar. For your privacy, Mozilla can’t access your widgets.
 
+# Badge next to the "Custom widgets" heading in the AI controls section of
+# Settings, marking the feature as a Firefox Labs experiment. "LABS" is the
+# uppercase short form of { -firefoxlabs-brand-name }.
+preferences-ai-controls-custom-widgets-badge =
+    .label = LABS
+
 # Label of the dropdown in the AI controls section of Settings that makes
 # custom widgets available, enabled or blocked.
 preferences-ai-controls-custom-widgets-control =
@@ -83,6 +89,22 @@ widget-studio-menu-share-feedback = Share Feedback
 
 # Opens the support page about custom widgets.
 widget-studio-menu-about = About Custom Widgets
+
+## Picker at the top of the widgets sidebar, which switches between all widgets
+## and only the widgets on the homepage. The empty-state messages show when the
+## chosen list has no widgets.
+
+# Accessible name of the picker, which has no visible label.
+widget-studio-view-picker =
+  .aria-label = Widgets to show
+widget-studio-view-all =
+  .label = All
+widget-studio-view-homepage =
+  .label = On homepage
+widget-studio-empty-title = Put your homepage to work
+widget-studio-empty-description = Add custom widgets you want to see on your homepage.
+
+##
 
 # Text field describing the widget to make.
 widget-composer-input =
@@ -251,3 +273,9 @@ widget-studio-sign-in-calendar-title =
     }
 # Decoration only: the period the habit tracker preview shows.
 widget-studio-sign-in-calendar-period = This month
+
+##
+
+# Shown at the bottom of the Custom Widgets sidebar, instead of the sign-in
+# prompt, to people who are signed out but still have widgets they made earlier.
+widget-studio-signed-out-message = Sign in again to create or edit widgets.

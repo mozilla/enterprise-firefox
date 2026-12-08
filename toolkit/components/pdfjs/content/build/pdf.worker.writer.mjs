@@ -20,8 +20,8 @@
  */
 
 /**
- * pdfjsVersion = 7.0.306
- * pdfjsBuild = 99b87c5d5
+ * pdfjsVersion = 7.0.359
+ * pdfjsBuild = 7c583ba16
  */
 export const __webpack_esm_ids__ = ["writer"];
 export const __webpack_esm_modules__ = {
@@ -490,7 +490,7 @@ async function incrementalUpdate({
   }
   return array;
 }
-
+;
 
 /***/ }
 

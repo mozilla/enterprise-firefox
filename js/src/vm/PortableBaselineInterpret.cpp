@@ -838,6 +838,8 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
     DECLARE_CACHEOP_CASE(Int32NotResult);
     DECLARE_CACHEOP_CASE(LoadDoubleTruthyResult);
     DECLARE_CACHEOP_CASE(NewPlainObjectResult);
+    DECLARE_CACHEOP_CASE(CloneObjectCopySlotsResult);
+    DECLARE_CACHEOP_CASE(CloneObjectCopyPropertiesResult);
     DECLARE_CACHEOP_CASE(NewArrayObjectResult);
     DECLARE_CACHEOP_CASE(CompareObjectResult);
     DECLARE_CACHEOP_CASE(CompareSymbolResult);
@@ -1951,18 +1953,20 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
         uint32_t newShapeOffset = cacheIRReader.stubOffset();
         bool preserveWrapper = cacheIRReader.readBool();
         JSObject* obj = reinterpret_cast<JSObject*>(READ_REG(objId.id()));
-        if (preserveWrapper &&
-            !PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj)) {
-          FAIL_IC();
+        if (preserveWrapper) {
+          PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj);
         }
         int32_t offset = stubInfo->getStubRawInt32(cstub, offsetOffset);
         Value rhs = READ_VALUE_REG(rhsId.id());
         Shape* newShape = reinterpret_cast<Shape*>(
             stubInfo->getStubRawWord(cstub, newShapeOffset));
-        obj->setShape(newShape);
         GCPtr<Value>* slot = reinterpret_cast<GCPtr<Value>*>(
             reinterpret_cast<uintptr_t>(obj) + offset);
         slot->init(rhs);
+        // Fence to prevent concurrent marking observing uninitialized slot
+        // contents after reading updated shape.
+        gc::MemoryReleaseFence(obj->zone());
+        obj->setShape(newShape);
         PREDICT_RETURN();
         DISPATCH_CACHEOP();
       }
@@ -1974,20 +1978,22 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
         uint32_t newShapeOffset = cacheIRReader.stubOffset();
         bool preserveWrapper = cacheIRReader.readBool();
         JSObject* obj = reinterpret_cast<JSObject*>(READ_REG(objId.id()));
-        if (preserveWrapper &&
-            !PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj)) {
-          FAIL_IC();
+        if (preserveWrapper) {
+          PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj);
         }
         int32_t offset = stubInfo->getStubRawInt32(cstub, offsetOffset);
         Value rhs = READ_VALUE_REG(rhsId.id());
         Shape* newShape = reinterpret_cast<Shape*>(
             stubInfo->getStubRawWord(cstub, newShapeOffset));
         NativeObject* nobj = &obj->as<NativeObject>();
-        obj->setShape(newShape);
         HeapSlot* slots = nobj->getSlotsUnchecked();
         size_t dynSlot = offset / sizeof(Value);
         size_t slot = dynSlot + nobj->numFixedSlots();
         slots[dynSlot].init(nobj, HeapSlot::Slot, slot, rhs);
+        // Fence to prevent concurrent marking observing uninitialized slot
+        // contents after reading updated shape.
+        gc::MemoryReleaseFence(obj->zone());
+        obj->setShape(newShape);
         PREDICT_RETURN();
         DISPATCH_CACHEOP();
       }
@@ -2000,9 +2006,8 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
         uint32_t numNewSlotsOffset = cacheIRReader.stubOffset();
         bool preserveWrapper = cacheIRReader.readBool();
         JSObject* obj = reinterpret_cast<JSObject*>(READ_REG(objId.id()));
-        if (preserveWrapper &&
-            !PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj)) {
-          FAIL_IC();
+        if (preserveWrapper) {
+          PreserveWrapper(ctx.frameMgr.cxForLocalUseOnly(), obj);
         }
         int32_t offset = stubInfo->getStubRawInt32(cstub, offsetOffset);
         Value rhs = READ_VALUE_REG(rhsId.id());
@@ -2019,11 +2024,14 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
                                          numNewSlots)) {
           FAIL_IC();
         }
-        obj->setShape(newShape);
         HeapSlot* slots = nobj->getSlotsUnchecked();
         size_t dynSlot = offset / sizeof(Value);
         size_t slot = dynSlot + nobj->numFixedSlots();
         slots[dynSlot].init(nobj, HeapSlot::Slot, slot, rhs);
+        // Fence to prevent concurrent marking observing uninitialized slot
+        // contents after reading updated shape.
+        gc::MemoryReleaseFence(obj->zone());
+        obj->setShape(newShape);
         PREDICT_RETURN();
         DISPATCH_CACHEOP();
       }
@@ -4244,6 +4252,51 @@ uint64_t ICInterpretOps(uint64_t arg0, uint64_t arg1, ICStub* stub,
         DISPATCH_CACHEOP();
       }
 
+      CACHEOP_CASE(CloneObjectCopyPropertiesResult) {
+        auto args = cacheIRReader.argsForCloneObjectCopyPropertiesResult();
+        SharedShape* shape = reinterpret_cast<SharedShape*>(
+            stubInfo->getStubRawWord(cstub, args.shapeOffset));
+        JSObject* from = reinterpret_cast<JSObject*>(READ_REG(args.objId.id()));
+        {
+          PUSH_IC_FRAME();
+          ReservedRooted<Value> fromVal(&ctx.state.value0, ObjectValue(*from));
+          Rooted<SharedShape*> rootedShape(cx, shape);
+          Rooted<PlainObject*> target(
+              cx, PlainObject::createWithShape(cx, rootedShape, args.allocKind,
+                                               GenericObject));
+          if (!target) {
+            ctx.error = PBIResult::Error;
+            return IC_ERROR_SENTINEL();
+          }
+          JSObject* result = CloneObjectCopyInto(cx, target, fromVal);
+          if (!result) {
+            ctx.error = PBIResult::Error;
+            return IC_ERROR_SENTINEL();
+          }
+          retValue = ObjectValue(*result).asRawBits();
+        }
+        PREDICT_RETURN();
+        DISPATCH_CACHEOP();
+      }
+
+      CACHEOP_CASE(CloneObjectCopySlotsResult) {
+        auto args = cacheIRReader.argsForCloneObjectCopySlotsResult();
+        JSObject* from = reinterpret_cast<JSObject*>(READ_REG(args.objId.id()));
+        {
+          PUSH_IC_FRAME();
+          ReservedRooted<Value> fromVal(&ctx.state.value0, ObjectValue(*from));
+          // This stub reuses |from|'s shape, which ignores the property count.
+          JSObject* result = CloneObjectOperation(cx, fromVal, 0);
+          if (!result) {
+            ctx.error = PBIResult::Error;
+            return IC_ERROR_SENTINEL();
+          }
+          retValue = ObjectValue(*result).asRawBits();
+        }
+        PREDICT_RETURN();
+        DISPATCH_CACHEOP();
+      }
+
       CACHEOP_CASE(NewArrayObjectResult) {
         uint32_t arrayLength = cacheIRReader.uint32Immediate();
         uint32_t shapeOffset = cacheIRReader.stubOffset();
@@ -5603,6 +5656,14 @@ DEFINE_IC(SetProp, 2, {
 DEFINE_IC(NewObject, 0, {
   PUSH_FALLBACK_IC_FRAME();
   if (!DoNewObjectFallback(cx, ctx.frame, fallback, &ctx.state.res)) {
+    goto error;
+  }
+});
+
+DEFINE_IC(CloneObject, 1, {
+  IC_LOAD_VAL(value0, 0);
+  PUSH_FALLBACK_IC_FRAME();
+  if (!DoCloneObjectFallback(cx, ctx.frame, fallback, value0, &ctx.state.res)) {
     goto error;
   }
 });
@@ -7136,6 +7197,13 @@ PBIResult PortableBaselineInterpret(
           INVOKE_IC_AND_PUSH(NewObject, false);
           END_OP(NewObject);
         }
+      }
+      CASE(CloneObject) {
+        IC_POP_ARG(0);
+        IC_ZERO_ARG(1);
+        IC_ZERO_ARG(2);
+        INVOKE_IC_AND_PUSH(CloneObject, false);
+        END_OP(CloneObject);
       }
       CASE(Object) {
         VIRTPUSH(StackVal(ObjectValue(*frame->script()->getObject(pc))));

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
 import mozilla.components.compose.base.button.TextButton
+import mozilla.components.compose.base.favicon.Favicon
 import mozilla.components.compose.base.menu.DropdownMenu
 import mozilla.components.compose.base.menu.MenuItem
 import mozilla.components.compose.base.modifier.rightClickable
@@ -65,7 +66,6 @@ import mozilla.components.compose.base.theme.Theme
 import mozilla.components.feature.top.sites.TopSite
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
-import org.mozilla.fenix.compose.Favicon
 import org.mozilla.fenix.home.fake.FakeHomepagePreview
 import org.mozilla.fenix.home.topsites.TopSitesTestTag.TOP_SITE_CARD_FAVICON
 import org.mozilla.fenix.home.topsites.interactor.TopSiteInteractor
@@ -88,6 +88,7 @@ internal const val TOP_SITES_FAVICON_SIZE = 36
  * @param interactor The interactor which handles user actions with the widget.
  * @param onTopSitesItemBound Invoked during the composition of a top site item.
  * @param onAddShortcutClicked Invoked when the user clicks on the "Add shortcut" tile.
+ * @param onEditTopSiteClicked Invoked when the user clicks on the "Edit" menu item of a top site.
  */
 @Composable
 internal fun TopSites(
@@ -95,6 +96,7 @@ internal fun TopSites(
     interactor: TopSiteInteractor,
     onTopSitesItemBound: () -> Unit,
     onAddShortcutClicked: () -> Unit,
+    onEditTopSiteClicked: (topSite: TopSite) -> Unit,
 ) {
     // Deliberately not persisted: every new homepage starts collapsed.
     var isExpanded by remember { mutableStateOf(false) }
@@ -111,7 +113,7 @@ internal fun TopSites(
         onTopSiteLongClick = interactor::onTopSiteLongClicked,
         onTopSiteImpression = interactor::onTopSiteImpression,
         onOpenInPrivateTabClicked = interactor::onOpenInPrivateTabClicked,
-        onEditTopSiteClicked = interactor::onEditTopSiteClicked,
+        onEditTopSiteClicked = onEditTopSiteClicked,
         onRemoveTopSiteClicked = interactor::onRemoveTopSiteClicked,
         onSettingsClicked = interactor::onSettingsClicked,
         onSponsorPrivacyClicked = interactor::onSponsorPrivacyClicked,

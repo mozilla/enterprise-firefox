@@ -4,17 +4,14 @@
 
 "use strict";
 
-const { LocalizationHelper } = require("resource://devtools/shared/l10n.js");
-const STRINGS_URI = "devtools/client/locales/memory.properties";
-const L10N = (exports.L10N = new LocalizationHelper(STRINGS_URI));
-
+const { l10n } = require("resource://devtools/client/memory/l10n.js");
 const { assert } = require("resource://devtools/shared/DevToolsUtils.js");
 const CUSTOM_CENSUS_DISPLAY_PREF = "devtools.memory.custom-census-displays";
 const CUSTOM_LABEL_DISPLAY_PREF = "devtools.memory.custom-label-displays";
 const CUSTOM_TREE_MAP_DISPLAY_PREF = "devtools.memory.custom-tree-map-displays";
-const BYTES = 1024;
-const KILOBYTES = Math.pow(BYTES, 2);
-const MEGABYTES = Math.pow(BYTES, 3);
+const KIBIBYTE = 1024;
+const MEBIBYTE = 1024 ** 2;
+const GIBIBYTE = 1024 ** 3;
 const DevToolsUtils = require("resource://devtools/shared/DevToolsUtils.js");
 const {
   snapshotState: states,
@@ -25,16 +22,47 @@ const {
   individualsState,
 } = require("resource://devtools/client/memory/constants.js");
 
+function lazyFormat(IntlFormat, options) {
+  let format;
+  return () => {
+    format ??= new IntlFormat(Services.locale.appLocalesAsBCP47, options);
+    return format;
+  };
+}
+
+const getIntegerFormat = lazyFormat(Intl.NumberFormat, {
+  maximumFractionDigits: 0,
+  signDisplay: "negative",
+});
+const getSignedIntegerFormat = lazyFormat(Intl.NumberFormat, {
+  maximumFractionDigits: 0,
+  signDisplay: "exceptZero",
+});
+const getPercentFormat = lazyFormat(Intl.NumberFormat, {
+  style: "percent",
+  maximumFractionDigits: 0,
+  signDisplay: "negative",
+});
+const getSignedPercentFormat = lazyFormat(Intl.NumberFormat, {
+  style: "percent",
+  maximumFractionDigits: 0,
+  signDisplay: "exceptZero",
+});
+const getMegabytesFormat = lazyFormat(Intl.NumberFormat, {
+  style: "unit",
+  unit: "megabyte",
+  maximumFractionDigits: 2,
+});
+
 /**
- * Takes a snapshot object and returns the localized form of its timestamp to be
- * used as a title.
+ * Returns the snapshot's localized timestamp or imported filename, if ready.
  *
  * @param {Snapshot} snapshot
- * @return {string}
+ * @return {string|null}
  */
 exports.getSnapshotTitle = function (snapshot) {
   if (!snapshot.creationTime) {
-    return L10N.getStr("snapshot-title.loading");
+    return null;
   }
 
   if (snapshot.imported) {
@@ -42,8 +70,7 @@ exports.getSnapshotTitle = function (snapshot) {
     return PathUtils.filename(snapshot.path.replace(/\.fxsnapshot$/, ""));
   }
 
-  const date = new Date(snapshot.creationTime / 1000);
-  return date.toLocaleTimeString(void 0, {
+  return new Date(snapshot.creationTime / 1000).toLocaleTimeString(undefined, {
     year: "2-digit",
     month: "2-digit",
     day: "2-digit",
@@ -94,156 +121,114 @@ exports.getCustomTreeMapDisplays = function () {
   return getCustomDisplaysHelper(CUSTOM_TREE_MAP_DISPLAY_PREF);
 };
 
+// Maps each state to the Fluent IDs of its concise status text, displayed in
+// the snapshot list, and of its full status text, displayed in the main view.
+// States mapped to null have no status text, as other content is displayed.
+const STATUS_L10N_IDS = new Map(
+  [
+    [
+      [diffingState.ERROR],
+      "memory-diffing-state-error",
+      "memory-diffing-state-error-full",
+    ],
+    [
+      [states.ERROR],
+      "memory-snapshot-state-error",
+      "memory-snapshot-state-error-full",
+    ],
+    [
+      [states.SAVING],
+      "memory-snapshot-state-saving",
+      "memory-snapshot-state-saving-full",
+    ],
+    [
+      [states.IMPORTING],
+      "memory-snapshot-state-importing",
+      "memory-snapshot-state-importing",
+    ],
+    [
+      [states.SAVED, states.READING],
+      "memory-snapshot-state-reading",
+      "memory-snapshot-state-reading-full",
+    ],
+    [
+      [censusState.SAVING],
+      "memory-snapshot-state-saving-census",
+      "memory-snapshot-state-saving-census-full",
+    ],
+    [
+      [treeMapState.SAVING],
+      "memory-snapshot-state-saving-tree-map",
+      "memory-snapshot-state-saving-tree-map-full",
+    ],
+    [
+      [diffingState.TAKING_DIFF],
+      "memory-diffing-state-taking-diff",
+      "memory-diffing-state-taking-diff-full",
+    ],
+    [
+      [diffingState.SELECTING],
+      "memory-diffing-state-selecting",
+      "memory-diffing-state-selecting-full",
+    ],
+    [
+      [dominatorTreeState.COMPUTING, individualsState.COMPUTING_DOMINATOR_TREE],
+      "memory-dominator-tree-state-computing",
+      "memory-dominator-tree-state-computing-full",
+    ],
+    [
+      [dominatorTreeState.COMPUTED, dominatorTreeState.FETCHING],
+      "memory-dominator-tree-state-fetching",
+      "memory-dominator-tree-state-fetching-full",
+    ],
+    [
+      [dominatorTreeState.INCREMENTAL_FETCHING],
+      "memory-dominator-tree-state-incremental-fetching",
+      "memory-dominator-tree-state-incremental-fetching-full",
+    ],
+    [
+      [dominatorTreeState.ERROR],
+      "memory-dominator-tree-state-error",
+      "memory-dominator-tree-state-error-full",
+    ],
+    [
+      [individualsState.ERROR],
+      "memory-individuals-state-error",
+      "memory-individuals-state-error-full",
+    ],
+    [
+      [individualsState.FETCHING],
+      "memory-individuals-state-fetching",
+      "memory-individuals-state-fetching-full",
+    ],
+    [
+      [
+        dominatorTreeState.LOADED,
+        diffingState.TOOK_DIFF,
+        states.READ,
+        censusState.SAVED,
+        treeMapState.SAVED,
+        individualsState.FETCHED,
+      ],
+      null,
+      null,
+    ],
+  ].flatMap(([stateList, short, full]) =>
+    stateList.map(state => [state, { short, full }])
+  )
+);
+
 /**
- * Returns a string representing a readable form of the snapshot's state. More
- * concise than `getStatusTextFull`.
+ * Returns the Fluent ID for a state, or null when it has no status message.
  *
- * @param {snapshotState | diffingState} state
- * @return {string}
+ * @param {string} state
+ * @param {"short" | "full"} length
+ * @return {string|null}
  */
-// eslint-disable-next-line complexity
-exports.getStatusText = function (state) {
-  assert(state, "Must have a state");
-
-  switch (state) {
-    case diffingState.ERROR:
-      return L10N.getStr("diffing.state.error");
-
-    case states.ERROR:
-      return L10N.getStr("snapshot.state.error");
-
-    case states.SAVING:
-      return L10N.getStr("snapshot.state.saving");
-
-    case states.IMPORTING:
-      return L10N.getStr("snapshot.state.importing");
-
-    case states.SAVED:
-    case states.READING:
-      return L10N.getStr("snapshot.state.reading");
-
-    case censusState.SAVING:
-      return L10N.getStr("snapshot.state.saving-census");
-
-    case treeMapState.SAVING:
-      return L10N.getStr("snapshot.state.saving-tree-map");
-
-    case diffingState.TAKING_DIFF:
-      return L10N.getStr("diffing.state.taking-diff");
-
-    case diffingState.SELECTING:
-      return L10N.getStr("diffing.state.selecting");
-
-    case dominatorTreeState.COMPUTING:
-    case individualsState.COMPUTING_DOMINATOR_TREE:
-      return L10N.getStr("dominatorTree.state.computing");
-
-    case dominatorTreeState.COMPUTED:
-    case dominatorTreeState.FETCHING:
-      return L10N.getStr("dominatorTree.state.fetching");
-
-    case dominatorTreeState.INCREMENTAL_FETCHING:
-      return L10N.getStr("dominatorTree.state.incrementalFetching");
-
-    case dominatorTreeState.ERROR:
-      return L10N.getStr("dominatorTree.state.error");
-
-    case individualsState.ERROR:
-      return L10N.getStr("individuals.state.error");
-
-    case individualsState.FETCHING:
-      return L10N.getStr("individuals.state.fetching");
-
-    // These states do not have any message to show as other content will be
-    // displayed.
-    case dominatorTreeState.LOADED:
-    case diffingState.TOOK_DIFF:
-    case states.READ:
-    case censusState.SAVED:
-    case treeMapState.SAVED:
-    case individualsState.FETCHED:
-      return "";
-
-    default:
-      assert(false, `Unexpected state: ${state}`);
-      return "";
-  }
-};
-
-/**
- * Returns a string representing a readable form of the snapshot's state;
- * more verbose than `getStatusText`.
- *
- * @param {snapshotState | diffingState} state
- * @return {string}
- */
-// eslint-disable-next-line complexity
-exports.getStatusTextFull = function (state) {
-  assert(!!state, "Must have a state");
-
-  switch (state) {
-    case diffingState.ERROR:
-      return L10N.getStr("diffing.state.error.full");
-
-    case states.ERROR:
-      return L10N.getStr("snapshot.state.error.full");
-
-    case states.SAVING:
-      return L10N.getStr("snapshot.state.saving.full");
-
-    case states.IMPORTING:
-      return L10N.getStr("snapshot.state.importing");
-
-    case states.SAVED:
-    case states.READING:
-      return L10N.getStr("snapshot.state.reading.full");
-
-    case censusState.SAVING:
-      return L10N.getStr("snapshot.state.saving-census.full");
-
-    case treeMapState.SAVING:
-      return L10N.getStr("snapshot.state.saving-tree-map.full");
-
-    case diffingState.TAKING_DIFF:
-      return L10N.getStr("diffing.state.taking-diff.full");
-
-    case diffingState.SELECTING:
-      return L10N.getStr("diffing.state.selecting.full");
-
-    case dominatorTreeState.COMPUTING:
-    case individualsState.COMPUTING_DOMINATOR_TREE:
-      return L10N.getStr("dominatorTree.state.computing.full");
-
-    case dominatorTreeState.COMPUTED:
-    case dominatorTreeState.FETCHING:
-      return L10N.getStr("dominatorTree.state.fetching.full");
-
-    case dominatorTreeState.INCREMENTAL_FETCHING:
-      return L10N.getStr("dominatorTree.state.incrementalFetching.full");
-
-    case dominatorTreeState.ERROR:
-      return L10N.getStr("dominatorTree.state.error.full");
-
-    case individualsState.ERROR:
-      return L10N.getStr("individuals.state.error.full");
-
-    case individualsState.FETCHING:
-      return L10N.getStr("individuals.state.fetching.full");
-
-    // These states do not have any full message to show as other content will
-    // be displayed.
-    case dominatorTreeState.LOADED:
-    case diffingState.TOOK_DIFF:
-    case states.READ:
-    case censusState.SAVED:
-    case treeMapState.SAVED:
-    case individualsState.FETCHED:
-      return "";
-
-    default:
-      assert(false, `Unexpected state: ${state}`);
-      return "";
-  }
+exports.getStatusL10nId = function (state, length) {
+  const ids = STATUS_L10N_IDS.get(state);
+  assert(ids, `Unexpected state: ${state}`);
+  return ids?.[length] ?? null;
 };
 
 /**
@@ -454,42 +439,47 @@ exports.openFilePicker = function ({ title, filters, defaultName, mode }) {
   });
 };
 
+// Groups digits with a narrow no-break space in every locale, so that large
+// numbers stay readable and never wrap in the heap view columns.
+function formatWithNarrowSpaces(format, number) {
+  return format
+    .formatToParts(number)
+    .map(part => (part.type === "group" ? "\u202F" : part.value))
+    .join("");
+}
+
 /**
- * Format the provided number with a space every 3 digits, and optionally
- * prefixed by its sign.
+ * Format the provided number as a localized integer, optionally prefixed by its
+ * sign.
  *
  * @param {number} number
  * @param {boolean} showSign (defaults to false)
  */
 exports.formatNumber = function (number, showSign = false) {
-  const rounded = Math.round(number);
-  // eslint-disable-next-line no-compare-neg-zero
-  if (rounded === 0 || rounded === -0) {
-    return "0";
-  }
-
-  const abs = String(Math.abs(rounded));
-  // replace every digit followed by (sets of 3 digits) by (itself and a space)
-  const formatted = abs.replace(/(\d)(?=(\d{3})+$)/g, "$1 ");
-
-  if (showSign) {
-    const sign = rounded < 0 ? "-" : "+";
-    return sign + formatted;
-  }
-  return formatted;
+  const format = showSign ? getSignedIntegerFormat() : getIntegerFormat();
+  return formatWithNarrowSpaces(format, number);
 };
 
 /**
- * Format the provided percentage following the same logic as formatNumber and
- * an additional % suffix.
+ * Format the provided percentage, expressed in the 0-100 range, following the
+ * same logic as formatNumber.
  *
  * @param {number} percent
  * @param {boolean} showSign (defaults to false)
  */
 exports.formatPercent = function (percent, showSign = false) {
-  return exports.L10N.getFormatStr(
-    "tree-item.percent2",
-    exports.formatNumber(percent, showSign)
+  const format = showSign ? getSignedPercentFormat() : getPercentFormat();
+  return formatWithNarrowSpaces(format, Math.round(percent) / 100);
+};
+
+/**
+ * Format the provided number of bytes as localized megabytes.
+ *
+ * @param {number} bytes
+ */
+exports.formatMegabytes = function (bytes) {
+  return getMegabytesFormat().format(
+    Number.isFinite(bytes) ? bytes / 1000000 : 0
   );
 };
 
@@ -527,19 +517,25 @@ exports.lerp = function (a, b, t) {
 };
 
 /**
- * Format a number of bytes as human readable, e.g. 13434 => '13KiB'.
+ * Format a number of bytes as human readable, e.g. 13434 => '13 KiB'.
  *
  * @param  {number} n
  *         Number of bytes
  * @return {string}
  */
 exports.formatAbbreviatedBytes = function (n) {
-  if (n < BYTES) {
-    return n + "B";
-  } else if (n < KILOBYTES) {
-    return Math.floor(n / BYTES) + "KiB";
-  } else if (n < MEGABYTES) {
-    return Math.floor(n / KILOBYTES) + "MiB";
+  if (n < KIBIBYTE) {
+    return l10n.getString("memory-tree-map-size-b", { size: n });
+  } else if (n < MEBIBYTE) {
+    return l10n.getString("memory-tree-map-size-kib", {
+      size: Math.floor(n / KIBIBYTE),
+    });
+  } else if (n < GIBIBYTE) {
+    return l10n.getString("memory-tree-map-size-mib", {
+      size: Math.floor(n / MEBIBYTE),
+    });
   }
-  return Math.floor(n / MEGABYTES) + "GiB";
+  return l10n.getString("memory-tree-map-size-gib", {
+    size: Math.floor(n / GIBIBYTE),
+  });
 };

@@ -445,6 +445,31 @@ namespace {
 mozilla::Atomic<uint64_t> gIDGenerator(0);
 }  // namespace
 
+// https://tc39.es/ecma262/#sec-ispromise
+static bool IsPromise(HandleValue arg) {
+  // Step 1. If arg is not an Object, return false.
+  if (!arg.isObject()) {
+    return false;
+  }
+
+  // Step 2. If arg does not have a [[PromiseState]] internal slot, return
+  // false.
+  //
+  // Step 3. Return true.
+  JS::AutoAssertNoGC nogc;
+
+  JSObject* obj = &arg.toObject();
+  if (obj->is<PromiseObject>()) {
+    return true;
+  }
+
+  if (!IsWrapper(obj)) {
+    return false;
+  }
+
+  return obj->canUnwrapAs<PromiseObject>();
+}
+
 // Returns true if the following properties haven't been mutated:
 // - On the original Promise.prototype object: "constructor" and "then"
 // - On the original Promise constructor: "resolve" and @@species
@@ -6836,37 +6861,20 @@ static bool PromiseAllSettledKeyedRejectElementFunction(JSContext* cx,
   // PromiseResolve
   // Step 1. Assert: Type(C) is Object.
   // (implicit)
-  if (argVal.isObject()) {
+  //
+  // Step 2. If IsPromise(x) is true, then
+  if (IsPromise(argVal)) {
     RootedObject xObj(cx, &argVal.toObject());
-    bool isPromise = false;
-    if (xObj->is<PromiseObject>()) {
-      isPromise = true;
-    } else if (IsWrapper(xObj)) {
-      // Treat instances of Promise from other compartments as Promises
-      // here, too.
-      // It's important to do the GetProperty for the `constructor`
-      // below through the wrapper, because wrappers can change the
-      // outcome, so instead of unwrapping and then performing the
-      // GetProperty, just check here and then operate on the original
-      // object again.
-      if (xObj->canUnwrapAs<PromiseObject>()) {
-        isPromise = true;
-      }
+
+    // Step 2.a. Let xConstructor be ? Get(x, "constructor").
+    RootedValue ctorVal(cx);
+    if (!GetProperty(cx, xObj, xObj, cx->names().constructor, &ctorVal)) {
+      return nullptr;
     }
 
-    // PromiseResolve
-    // Step 2. If IsPromise(x) is true, then
-    if (isPromise) {
-      // Step 2.a. Let xConstructor be ? Get(x, "constructor").
-      RootedValue ctorVal(cx);
-      if (!GetProperty(cx, xObj, xObj, cx->names().constructor, &ctorVal)) {
-        return nullptr;
-      }
-
-      // Step 2.b. If SameValue(xConstructor, C) is true, return x.
-      if (ctorVal == ObjectValue(*C)) {
-        return xObj;
-      }
+    // Step 2.b. If SameValue(xConstructor, C) is true, return x.
+    if (ctorVal == ObjectValue(*C)) {
+      return xObj;
     }
   }
 
@@ -7044,25 +7052,7 @@ PromiseObject* PromiseObject::unforgeableResolveWithNonPromise(
     JSContext* cx, HandleValue value) {
   cx->check(value);
 
-#ifdef DEBUG
-  auto IsPromise = [](HandleValue value) {
-    if (!value.isObject()) {
-      return false;
-    }
-
-    JSObject* obj = &value.toObject();
-    if (obj->is<PromiseObject>()) {
-      return true;
-    }
-
-    if (!IsWrapper(obj)) {
-      return false;
-    }
-
-    return obj->canUnwrapAs<PromiseObject>();
-  };
   MOZ_ASSERT(!IsPromise(value), "must use unforgeableResolve with this value");
-#endif
 
   // Promise.resolve
   // Step 3. Return ? PromiseResolve(C, x).
@@ -7225,6 +7215,18 @@ static bool Promise_static_withResolvers(JSContext* cx, unsigned argc,
 
   // Step 7. Return obj.
   args.rval().setObject(*obj);
+  return true;
+}
+
+/**
+ * Promise.isPromise ( arg )
+ * https://tc39.es/proposal-native-promise-predicate/
+ */
+static bool Promise_static_isPromise(JSContext* cx, unsigned argc, Value* vp) {
+  CallArgs args = CallArgsFromVp(argc, vp);
+
+  // Step 1. Return IsPromise(arg).
+  args.rval().setBoolean(IsPromise(args.get(0)));
   return true;
 }
 
@@ -9693,6 +9695,7 @@ static const JSFunctionSpec promise_static_methods[] = {
     JS_FN("resolve", js::Promise_static_resolve, 1, 0),
     JS_FN("withResolvers", Promise_static_withResolvers, 0, 0),
     JS_FN("try", Promise_static_try, 1, 0),
+    JS_FN("isPromise", Promise_static_isPromise, 1, 0),
     JS_FS_END,
 };
 

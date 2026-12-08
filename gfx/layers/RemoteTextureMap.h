@@ -53,16 +53,8 @@ class RemoteTextureHostWrapper;
 struct RemoteTextureInfo {
   RemoteTextureInfo(const RemoteTextureId aTextureId,
                     const RemoteTextureOwnerId aOwnerId,
-                    const GeckoChildID aForChildID)
-      : mTextureId(aTextureId),
-        mOwnerId(aOwnerId),
-        mForChildID(aForChildID),
-        mWaitForRemoteTextureOwner(false) {}
-
-  RemoteTextureInfo(const RemoteTextureId aTextureId,
-                    const RemoteTextureOwnerId aOwnerId,
                     const GeckoChildID aForChildID,
-                    const bool aWaitForRemoteTextureOwner)
+                    const bool aWaitForRemoteTextureOwner = false)
       : mTextureId(aTextureId),
         mOwnerId(aOwnerId),
         mForChildID(aForChildID),
@@ -77,6 +69,9 @@ struct RemoteTextureInfo {
 struct RemoteTextureInfoList {
   std::queue<RemoteTextureInfo> mList;
 };
+
+using RemoteTextureReadyCallback =
+    std::function<void(const RemoteTextureInfo&)>;
 
 class SharedResourceWrapper {
  public:
@@ -208,7 +203,7 @@ typedef std::unordered_set<RemoteTextureOwnerId, RemoteTextureOwnerId::HashFn>
     RemoteTextureOwnerIdSet;
 
 /**
- * A class provides API for remote texture owners.
+ * A class that provides the API for remote texture owners.
  */
 class RemoteTextureOwnerClient final {
  public:
@@ -272,6 +267,8 @@ class RemoteTextureOwnerClient final {
 /**
  * A class to map RemoteTextureId to remote texture(TextureHost).
  * Remote textures are provided by texture owner.
+ * The state is guarded by mMonitor. Callbacks are called and textures are
+ * released outside of it.
  */
 class RemoteTextureMap {
  public:
@@ -282,11 +279,12 @@ class RemoteTextureMap {
   RemoteTextureMap() = default;
   ~RemoteTextureMap() = default;
 
-  // Push remote texture data and gl::SharedSurface from texture owner.
+  // Push remote texture data and gl::SharedSurface or webgpu::SharedTexture
+  // from texture owner.
   // The texture data is used for creating TextureHost.
-  // gl::SharedSurface is pushed only when the surface needs to be kept alive
-  // during TextureHost usage. The texture data and the surface might be
-  // recycled when TextureHost is destroyed.
+  // The shared surface or texture is pushed only when it needs to be kept alive
+  // during TextureHost usage. The texture data and the shared surface or
+  // texture might be recycled when TextureHost is destroyed.
   void PushTexture(const RemoteTextureId aTextureId,
                    const RemoteTextureOwnerId aOwnerId,
                    const GeckoChildID aForChildID,
@@ -321,11 +319,17 @@ class RemoteTextureMap {
   void NotifyContextRestored(const RemoteTextureOwnerIdSet& aOwnerIds,
                              const GeckoChildID aForChildID);
 
+  // Blocks the compositor thread until the owner has a texture, for up to 10
+  // seconds. Returns false if none will arrive (context lost, or the owner is
+  // going away or gone) or on timeout.
   bool WaitForRemoteTextureOwner(RemoteTextureHostWrapper* aTextureHostWrapper);
 
   // Get remote texture's TextureHost for RemoteTextureHostWrapper.
   void GetRemoteTexture(RemoteTextureHostWrapper* aTextureHostWrapper);
 
+  // Makes unregistering the owner wait until transaction aTxnId of type
+  // aTxnType is complete. Returns false if the owner can't wait, e.g. it is
+  // unknown or no scheduler exists for aTxnType.
   bool WaitForTxn(const RemoteTextureOwnerId aOwnerId,
                   const GeckoChildID aForChildID, RemoteTextureTxnType aTxnType,
                   RemoteTextureTxnId aTxnId);
@@ -344,10 +348,12 @@ class RemoteTextureMap {
   // Returns true if the texture is ready. Otherwise aCallback will be called
   // once it should be checked again, unless aRequester cancels it with
   // CancelRemoteTextureReadyCheck first.
-  bool CheckRemoteTextureReady(
-      const RemoteTextureInfo& aInfo, const void* aRequester,
-      std::function<void(const RemoteTextureInfo&)>&& aCallback);
+  bool CheckRemoteTextureReady(const RemoteTextureInfo& aInfo,
+                               const void* aRequester,
+                               RemoteTextureReadyCallback&& aCallback);
 
+  // Blocks the compositor thread until the texture named by aInfo has been
+  // pushed. Returns false if it will not arrive or the wait times out.
   bool WaitRemoteTextureReady(const RemoteTextureInfo& aInfo);
 
   // Cancels the pending ready checks aRequester made for aInfo's owner.
@@ -375,6 +381,8 @@ class RemoteTextureMap {
  protected:
   friend class RemoteTextureTxnScheduler;
 
+  using OwnerKey = std::pair<GeckoChildID, RemoteTextureOwnerId>;
+
   // Holds data related to remote texture
   struct TextureDataHolder {
     TextureDataHolder(const RemoteTextureId aTextureId,
@@ -395,16 +403,18 @@ class RemoteTextureMap {
   };
 
   struct RenderingReadyCallbackHolder {
-    RenderingReadyCallbackHolder(
-        const RemoteTextureId aTextureId, const void* aRequester,
-        std::function<void(const RemoteTextureInfo&)>&& aCallback);
+    RenderingReadyCallbackHolder(const RemoteTextureId aTextureId,
+                                 const void* aRequester,
+                                 RemoteTextureReadyCallback&& aCallback);
 
     const RemoteTextureId mTextureId;
     // Identifies who made the ready check, so it may be cancelled.
     const void* const mRequester;
     // callback of RemoteTexture ready
-    std::function<void(const RemoteTextureInfo&)> mCallback;
+    RemoteTextureReadyCallback mCallback;
   };
+
+  using TextureDataHolderQueue = std::deque<UniquePtr<TextureDataHolder>>;
 
   struct WaitingTextureOwner {
     std::deque<UniquePtr<RenderingReadyCallbackHolder>>
@@ -412,6 +422,7 @@ class RemoteTextureMap {
   };
 
   struct TextureOwner {
+    // Set from NotifyContextLost() until NotifyContextRestored().
     bool mIsContextLost = false;
     // Whether to wait for a transaction to complete before unregistering.
     bool mWaitForTxn = false;
@@ -420,21 +431,22 @@ class RemoteTextureMap {
 
     // Holds TextureDataHolders that wait to be used for building wr display
     // list.
-    std::deque<UniquePtr<TextureDataHolder>> mWaitingTextureDataHolders;
+    TextureDataHolderQueue mWaitingTextureDataHolders;
     // Holds TextureDataHolders that are used for building wr display list.
-    std::deque<UniquePtr<TextureDataHolder>> mUsingTextureDataHolders;
-    std::deque<UniquePtr<TextureDataHolder>> mReleasingTextureDataHolders;
+    TextureDataHolderQueue mUsingTextureDataHolders;
+    // Holds TextureDataHolders that are no longer used and wait to be recycled
+    // or released on the creating thread.
+    TextureDataHolderQueue mReleasingTextureDataHolders;
     // Holds RemoteTexture ready callbacks.
     std::deque<UniquePtr<RenderingReadyCallbackHolder>>
         mRenderingReadyCallbackHolders;
 
+    // Id of the latest texture pushed by the owner.
     RemoteTextureId mLatestPushedTextureId = {0};
+    // Id of the latest texture moved to mUsingTextureDataHolders, and the
+    // TextureHost of that texture.
     RemoteTextureId mLatestUsingTextureId = {0};
     CompositableTextureHostRef mLatestTextureHost;
-    CompositableTextureHostRef mLatestRenderedTextureHost;
-    // Holds compositable refs to TextureHosts of RenderTextureHosts that are
-    // waiting to be released in non-RenderThread.
-    std::deque<CompositableTextureHostRef> mReleasingRenderedTextureHosts;
     RefPtr<RemoteTextureRecycleBin> mRecycleBin;
   };
 
@@ -456,23 +468,21 @@ class RemoteTextureMap {
       MonitorAutoLock& aProofOfLock, const RemoteTextureOwnerId aOwnerId,
       const GeckoChildID aForChildID,
       std::vector<RefPtr<TextureHost>>& aReleasingTextures,
-      std::vector<std::function<void(const RemoteTextureInfo&)>>&
-          aRenderingReadyCallbacks);
+      std::vector<RemoteTextureReadyCallback>& aRenderingReadyCallbacks);
 
   void GetRenderingReadyCallbacks(
       const MonitorAutoLock& aProofOfLock,
       RemoteTextureMap::TextureOwner* aOwner, const RemoteTextureId aTextureId,
-      std::vector<std::function<void(const RemoteTextureInfo&)>>& aFunctions);
+      std::vector<RemoteTextureReadyCallback>& aFunctions);
 
   void GetAllRenderingReadyCallbacks(
       const MonitorAutoLock& aProofOfLock,
       RemoteTextureMap::TextureOwner* aOwner,
-      std::vector<std::function<void(const RemoteTextureInfo&)>>& aFunctions);
+      std::vector<RemoteTextureReadyCallback>& aFunctions);
 
   void KeepTextureDataAliveForTextureHostIfNecessary(
       const MonitorAutoLock& aProofOfLock,
-      RemoteTextureMap::TextureOwner* aOwner,
-      std::deque<UniquePtr<TextureDataHolder>>& aHolders);
+      RemoteTextureMap::TextureOwner* aOwner, TextureDataHolderQueue& aHolders);
 
   bool RecycleTexture(const RefPtr<RemoteTextureRecycleBin>& aRecycleBin,
                       TextureDataHolder& aHolder, bool aExpireOldTextures);
@@ -497,13 +507,9 @@ class RemoteTextureMap {
 
   Monitor mMonitor MOZ_UNANNOTATED{"RemoteTextureMap::mMonitor"};
 
-  std::map<std::pair<GeckoChildID, RemoteTextureOwnerId>,
-           UniquePtr<WaitingTextureOwner>>
-      mWaitingTextureOwners;
+  std::map<OwnerKey, UniquePtr<WaitingTextureOwner>> mWaitingTextureOwners;
 
-  std::map<std::pair<GeckoChildID, RemoteTextureOwnerId>,
-           UniquePtr<TextureOwner>>
-      mTextureOwners;
+  std::map<OwnerKey, UniquePtr<TextureOwner>> mTextureOwners;
 
   // Texture owners named by live RemoteTextureHostWrappers. This tells an owner
   // that has been unregistered apart from one that is not registered yet, for
@@ -512,8 +518,7 @@ class RemoteTextureMap {
     uint32_t mWrapperCount = 0;
     bool mWasRegistered = false;
   };
-  std::map<std::pair<GeckoChildID, RemoteTextureOwnerId>, TextureOwnerConsumers>
-      mTextureOwnerConsumers;
+  std::map<OwnerKey, TextureOwnerConsumers> mTextureOwnerConsumers;
 
   std::map<std::pair<GeckoChildID, RemoteTextureId>,
            UniquePtr<RemoteTextureHostWrapperHolder>>

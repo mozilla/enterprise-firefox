@@ -219,7 +219,6 @@ already_AddRefed<TextureHost> TextureHost::Create(
     case SurfaceDescriptor::TSurfaceTextureDescriptor:
     case SurfaceDescriptor::TSurfaceDescriptorAndroidHardwareBuffer:
     case SurfaceDescriptor::TAndroidImageReaderImageDescriptor:
-    case SurfaceDescriptor::TSurfaceDescriptorSharedGLTexture:
     case SurfaceDescriptor::TSurfaceDescriptorDMABuf:
       result = CreateTextureHostOGL(aDesc, aDeallocator, aBackend, aFlags);
       break;
@@ -417,13 +416,6 @@ void TextureHost::NotifyNotUsed() {
     return;
   }
 
-  mActor->NotifyNotUsed(mFwdTransactionId);
-}
-
-void TextureHost::CallNotifyNotUsed() {
-  if (!mActor) {
-    return;
-  }
   mActor->NotifyNotUsed(mFwdTransactionId);
 }
 
@@ -876,8 +868,6 @@ ShmemTextureHost::~ShmemTextureHost() {
 void ShmemTextureHost::DeallocateSharedData() {}
 
 void ShmemTextureHost::ForgetSharedData() {}
-
-void ShmemTextureHost::OnShutdown() { mShmemDeallocRunnable = nullptr; }
 
 ShmemTextureHost::ShmemDeallocRunnable::ShmemDeallocRunnable(
     ISurfaceAllocator* aDeallocator, UniquePtr<mozilla::ipc::Shmem>&& aShmem)

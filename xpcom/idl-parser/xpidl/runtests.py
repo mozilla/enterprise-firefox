@@ -20,7 +20,7 @@ import unittest
 
 import mozunit
 
-from xpidl import generate_java_constants, header, typescript, xpidl
+from xpidl import generate_java_constants, header, rust, typescript, xpidl
 
 
 class TestParser(unittest.TestCase):
@@ -255,6 +255,147 @@ attribute long bar;
             self.assertTrue(False, "Must detect undefined symbols")
         except xpidl.IDLError as e:
             self.assertEqual(e.args[0], ("cannot find symbol 'Y'"))
+
+    def test64BitConstIn32BitRange(self):
+        for idl_type, value, expected in [
+            ("int64_t", "2147483647", 2147483647),
+            ("int64_t", "-2147483648", -2147483648),
+            ("int64_t", "(1 << 31) - 1", 2147483647),
+            ("int64_t", "-(1 << 31)", -2147483648),
+            ("uint64_t", "4294967295", 4294967295),
+            ("uint64_t", "0", 0),
+            ("uint64_t", "(1 << 32) - 1", 4294967295),
+            ("long long", "2147483647", 2147483647),
+            ("long long", "-2147483648", -2147483648),
+            ("long long", "(1 << 31) - 1", 2147483647),
+            ("long long", "-(1 << 31)", -2147483648),
+            ("unsigned long long", "4294967295", 4294967295),
+            ("unsigned long long", "0xffffffff", 4294967295),
+            ("unsigned long long", "0", 0),
+            ("unsigned long long", "(1 << 32) - 1", 4294967295),
+        ]:
+            i = self.p.parse(
+                f"""
+                [scriptable, uuid(aaa)] interface nsISupports {{}};
+                [uuid(abc)] interface foo : nsISupports {{
+                  const {idl_type} X = {value};
+                }};
+                """,
+                filename="f",
+            )
+            i.resolve([], self.p, {})
+            self.assertEqual(i.productions[1].members[0].getValue(), expected)
+
+    def test64BitConstOutOf32BitRange(self):
+        for idl_type, value, xpt_range_type in [
+            ("int64_t", "2147483648", "int32_t"),
+            ("int64_t", "-2147483649", "int32_t"),
+            ("int64_t", "1 << 32", "int32_t"),
+            ("int64_t", "-(1 << 32)", "int32_t"),
+            ("uint64_t", "4294967296", "uint32_t"),
+            ("uint64_t", "-1", "uint32_t"),
+            ("uint64_t", "1 << 32", "uint32_t"),
+            ("long long", "2147483648", "int32_t"),
+            ("long long", "-2147483649", "int32_t"),
+            ("long long", "1 << 31", "int32_t"),
+            ("long long", "-(1 << 31) - 1", "int32_t"),
+            ("unsigned long long", "4294967296", "uint32_t"),
+            ("unsigned long long", "0x100000000", "uint32_t"),
+            ("unsigned long long", "-1", "uint32_t"),
+            ("unsigned long long", "1 << 32", "uint32_t"),
+        ]:
+            i = self.p.parse(
+                f"""
+                [scriptable, uuid(aaa)] interface nsISupports {{}};
+                [uuid(abc)] interface foo : nsISupports {{
+                  const {idl_type} X = {value};
+                }};
+                """,
+                filename="f",
+            )
+            with self.assertRaises(xpidl.IDLError) as cm:
+                i.resolve([], self.p, {})
+            self.assertEqual(
+                cm.exception.args[0],
+                f"xpidl constants must fit within {xpt_range_type}",
+            )
+
+
+def parse_constants_fixture():
+    parser = xpidl.IDLParser()
+    idl = parser.parse(
+        """
+        typedef unsigned long Flags;
+        typedef unsigned long long WideFlags;
+        [scriptable, uuid(00000000-0000-0000-0000-000000000000)]
+        interface nsISupports {};
+        [uuid(11111111-1111-1111-1111-111111111111)]
+        interface nsITest : nsISupports {
+          const unsigned long ZERO = 0;
+          const Flags HIGH_BIT = 1 << 31;
+          const unsigned long MAX_UNSIGNED = 0xffffffff;
+          const long MIN_SIGNED = -2147483648;
+          const long MAX_SIGNED = 2147483647;
+          const short NEGATIVE = -1;
+          const unsigned short SHORT = 65535;
+          const int64_t WIDE_SIGNED = -1;
+          const WideFlags WIDE_UNSIGNED = 0xffffffff;
+          void method();
+          const unsigned long COMBINED = HIGH_BIT | SHORT;
+        };
+        """,
+        filename="f",
+    )
+    idl.resolve([], parser, {})
+    return idl
+
+
+class TestHeader(unittest.TestCase):
+    def testConstants(self):
+        idl = parse_constants_fixture()
+        output = io.StringIO()
+        header.print_header(idl, output, filename="f", relpath="f")
+        result = output.getvalue()
+
+        for name, native_type, value in [
+            ("ZERO", "uint32_t", "0U"),
+            ("HIGH_BIT", "Flags", "2147483648U"),
+            ("MAX_UNSIGNED", "uint32_t", "4294967295U"),
+            ("MIN_SIGNED", "int32_t", "-2147483648"),
+            ("MAX_SIGNED", "int32_t", "2147483647"),
+            ("NEGATIVE", "int16_t", "-1"),
+            ("SHORT", "uint16_t", "65535U"),
+            ("WIDE_SIGNED", "int64_t", "-1"),
+            ("WIDE_UNSIGNED", "WideFlags", "4294967295U"),
+            ("COMBINED", "uint32_t", "2147549183U"),
+        ]:
+            self.assertRegex(
+                result, rf"static constexpr {native_type} {name} .*= {value};\n"
+            )
+
+
+class TestRust(unittest.TestCase):
+    def testConstants(self):
+        idl = parse_constants_fixture()
+        output = io.StringIO()
+        rust.print_rust_bindings(idl, output, relpath="f")
+        result = output.getvalue()
+
+        self.assertIn("pub type Flags = u32;\n", result)
+        self.assertIn("pub type WideFlags = u64;\n", result)
+        for name, rust_type, value in [
+            ("ZERO", "u32", 0),
+            ("HIGH_BIT", "Flags", 2147483648),
+            ("MAX_UNSIGNED", "u32", 4294967295),
+            ("MIN_SIGNED", "i32", -2147483648),
+            ("MAX_SIGNED", "i32", 2147483647),
+            ("NEGATIVE", "i16", -1),
+            ("SHORT", "u16", 65535),
+            ("WIDE_SIGNED", "i64", -1),
+            ("WIDE_UNSIGNED", "WideFlags", 4294967295),
+            ("COMBINED", "u32", 2147549183),
+        ]:
+            self.assertIn(f"pub const {name}: {rust_type} = {value};\n", result)
 
 
 class TestTypescript(unittest.TestCase):

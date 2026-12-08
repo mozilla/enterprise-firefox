@@ -10,6 +10,7 @@
 #include "mozilla/ViewportFrame.h"
 
 #include "MobileViewportManager.h"
+#include "StickyScrollContainer.h"
 #include "mozilla/AbsoluteContainingBlock.h"
 #include "mozilla/ComputedStyleInlines.h"
 #include "mozilla/DisplayPortUtils.h"
@@ -51,6 +52,19 @@ NS_IMPL_FRAMEARENA_HELPERS(ViewportFrame)
 NS_QUERYFRAME_HEAD(ViewportFrame)
   NS_QUERYFRAME_ENTRY(ViewportFrame)
 NS_QUERYFRAME_TAIL_INHERITING(nsContainerFrame)
+
+ViewportFrame::ViewportFrame(ComputedStyle* aStyle, nsPresContext* aPresContext,
+                             ClassID aID)
+    : nsContainerFrame(aStyle, aPresContext, aID) {}
+
+ViewportFrame::~ViewportFrame() = default;
+
+StickyScrollContainer& ViewportFrame::EnsureStickyContainer() {
+  if (!mStickyContainer) {
+    mStickyContainer = std::make_unique<StickyScrollContainer>(this);
+  }
+  return *mStickyContainer;
+}
 
 void ViewportFrame::Init(nsIContent* aContent, nsContainerFrame* aParent,
                          nsIFrame* aPrevInFlow) {
@@ -394,38 +408,22 @@ bool ViewportFrame::ShouldCoverScrollbars(const nsIFrame* aKidFrame) {
 }
 
 nsRect ViewportFrame::GetContainingBlockAdjustedForScrollbars(
-    const ReflowInput& aReflowInput, const nsIFrame* aKidFrame) const {
-  MOZ_ASSERT(aReflowInput.mFrame == this,
-             "Caller should pass ViewportFrame's ReflowInput!");
-  MOZ_ASSERT(aKidFrame->GetParent() == this,
+    const nsSize& aSize, const nsIFrame* aKidFrame) const {
+  MOZ_ASSERT(!aKidFrame || aKidFrame->GetParent() == this,
              "aKidFrame should be ViewportFrame's child!");
 
-  const WritingMode wm = aReflowInput.GetWritingMode();
-
-  LogicalSize computedSize = aReflowInput.ComputedSize();
-  const nsPoint& origin = [&]() {
-    if (ShouldCoverScrollbars(aKidFrame)) {
-      return nsPoint();
-    }
-    // Get our prinicpal child frame and see if we're scrollable
-    nsIFrame* kidFrame = mFrames.FirstChild();
-    if (ScrollContainerFrame* scrollContainerFrame = do_QueryFrame(kidFrame)) {
+  nsRect rect(nsPoint(), aSize);
+  if (!aKidFrame || !ShouldCoverScrollbars(aKidFrame)) {
+    // Get our principal child frame and see if we're scrollable.
+    if (ScrollContainerFrame* scrollContainerFrame =
+            do_QueryFrame(mFrames.FirstChild())) {
       // Note: In ReflowInput::CalculateHypotheticalPosition(), we exclude the
       // scrollbar or scrollbar-gutter area when computing the offset to
       // ViewportFrame. Ensure the code there remains in sync with the logic
       // here.
-      LogicalMargin scrollbars(wm,
-                               scrollContainerFrame->GetActualScrollbarSizes());
-      computedSize.ISize(wm) =
-          std::max(0, aReflowInput.ComputedISize() - scrollbars.IStartEnd(wm));
-      computedSize.BSize(wm) =
-          std::max(0, aReflowInput.ComputedBSize() - scrollbars.BStartEnd(wm));
-      return nsPoint(scrollbars.Left(wm), scrollbars.Top(wm));
+      rect.Deflate(scrollContainerFrame->GetActualScrollbarSizes());
     }
-    return nsPoint();
-  }();
-
-  nsRect rect(origin, computedSize.GetPhysicalSize(wm));
+  }
   rect.SizeTo(AdjustViewportSizeForFixedPosition(rect));
 
   return rect;
@@ -500,6 +498,11 @@ void ViewportFrame::Reflow(nsPresContext* aPresContext,
   aDesiredSize.SetSize(wm, maxSize);
   aDesiredSize.SetOverflowAreasToDesiredBounds();
 
+  // Set our size again, since our height might have been unconstrained when we
+  // set it above. Some parts of the fixed-pos reflow below depend on it being
+  // set.
+  SetSize(aDesiredSize.PhysicalSize());
+
   if (HasAbsolutelyPositionedChildren()) {
     // Make a copy of the reflow input and change the computed block size to
     // reflect the available space for the fixed items
@@ -532,6 +535,10 @@ void ViewportFrame::Reflow(nsPresContext* aPresContext,
                                          absposStatus, cb, flags,
                                          /* aOverflowAreas = */ nullptr);
     aStatus.MergeCompletionStatusFrom(absposStatus);
+
+    if (StickyScrollContainer* ssc = GetStickyContainer()) {
+      ssc->UpdatePositions(nsPoint(), this);
+    }
   }
 
   if (mFrames.NotEmpty()) {

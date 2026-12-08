@@ -148,15 +148,15 @@ nasm:
         sha256: 87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d
         size: 1531636
 
-wix-3.14.0:
-    description: wix 3.14.0 binary release
+wix-3.14.1:
+    description: wix 3.14.1 binary release
     # WIX doesn't use a wrapping toplevel DIR, so we should really repackage it when
     # Bug 1479533 and related code is ready.
     fetch:
         type: static-url
-        url: https://github.com/wixtoolset/wix3/releases/download/wix314rtm/wix314-binaries.zip
-        sha256: 13f067f38969faf163d93a804b48ea0576790a202c8f10291f2000f0e356e934
-        size: 41282726
+        url: https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
+        sha256: 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31
+        size: 41297555
 
 zlib:
     description: zlib 1.4 source code
@@ -190,12 +190,12 @@ nsis-3.07-win:
         add-prefix: nsis/
 
 upx:
-    description: upx 5.2.1 source
+    description: upx 5.3.1 source
     fetch:
         type: static-url
-        url: https://github.com/upx/upx/releases/download/v5.2.1/upx-5.2.1-src.tar.xz
-        sha256: a7d457be4ef942e46844ee8f301206b111394cbcbde3599747a6904c54ff116b
-        size: 1778024
+        url: https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-src.tar.xz
+        sha256: ece4a0cbbe9b6584de2e39d0d887b3ecdfd1648d5ad8e20266485a76de09c28a
+        size: 1870080
         artifact-name: upx-src.tar.zst
         strip-components: 1
         add-prefix: upx/
@@ -204,9 +204,9 @@ wine:
     description: wine source code
     fetch:
         type: static-url
-        url: https://dl.winehq.org/wine/source/11.x/wine-11.17.tar.xz
-        sha256: 8e752e29bba2901ad9f915139345c6ee67184b099d425704d915971ca5c055fc
-        size: 46726496
+        url: https://dl.winehq.org/wine/source/11.x/wine-11.23.tar.xz
+        sha256: b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f
+        size: 47026792
         gpg-signature:
             sig-url: "{url}.sign"
             key-path: build/unix/build-gcc/DA23579A74D4AD9AF9D3F945CEFAC8EAAF17519D.key
@@ -364,13 +364,6 @@ clang-19:
         repo: https://github.com/llvm/llvm-project
         revision: cd708029e0b2869e80abe31ddb175f7c35361f90
 
-clang-22:
-    description: clang 22.1.8 source code
-    fetch:
-        type: git
-        repo: https://github.com/llvm/llvm-project
-        revision: ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
-
 clang-23:
     description: clang 23.1.6 source code
     fetch:
@@ -437,23 +430,23 @@ win64-ninja:
         add-prefix: ninja/bin/
 
 macosx64-cmake:
-    description: cmake 4.4.3
+    description: cmake 4.5.1
     fetch:
         type: static-url
-        url: https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3-macos-universal.tar.gz
-        sha256: 0c5d65251c14cc884bfa16bdbed3c263ce5bffe2e21c0d0d00962cb0610464fa
-        size: 89445170
+        url: https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-macos-universal.tar.gz
+        sha256: e1fb288543e4eb2a410e385ecebc64323bda51f0205782f2b094ccd5d572ca2d
+        size: 92792874
         artifact-name: cmake.tar.zst
         strip-components: 3
         add-prefix: cmake/
 
 cmake:
-    description: cmake 4.4.3 source code
+    description: cmake 4.5.1 source code
     fetch:
         type: static-url
-        url: https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3.tar.gz
-        sha256: c46400618b4f1f2b43507f24fb22f3ae830c3416cf23b776e16e1d413aa892f0
-        size: 13288228
+        url: https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1.tar.gz
+        sha256: a79bf33cbe05686fdf79c2bbbcfe5e8e62ad16d3d540fa737cbedfeed41fb69e
+        size: 13897760
         artifact-name: cmake.tar.zst
         strip-components: 1
         add-prefix: cmake/
@@ -491,22 +484,22 @@ upload-symbols-linux64:
         add-prefix: upload-symbols-cli/
 
 7zz:
-    description: 7-zip 26.05 source code
+    description: 7-zip 26.06 source code
     fetch:
         type: static-url
-        url: https://github.com/ip7z/7zip/releases/download/26.05/7z2605-src.tar.xz
-        sha256: 0b6080b8c3e7a579161d2d495224c0e51c467576cb4c7048b0ab485ef44cc22e
-        size: 1565688
+        url: https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz
+        sha256: a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4
+        size: 1567328
         artifact-name: 7z-src.tar.zst
         add-prefix: 7zz/
 
 cabextract:
-    description: cabextract 1.11 source code
+    description: cabextract 1.12 source code
     fetch:
         type: static-url
-        url: https://www.cabextract.org.uk/cabextract-1.11.tar.gz
-        sha256: b5546db1155e4c718ff3d4b278573604f30dd64c3c5bfd4657cd089b823a3ac6
-        size: 489656
+        url: https://www.cabextract.org.uk/cabextract-1.12.tar.gz
+        sha256: 8f39ad5f9c076b9c62c67dea4f8649e75dcc16899a2d8122ca32ba68262cb713
+        size: 494099
         artifact-name: cabextract-src.tar.zst
         strip-components: 1
         add-prefix: cabextract/
@@ -651,12 +644,12 @@ msix-packaging:
         revision: 1d068315fc1cff43c04837816c28a4a66cba22c1
 
 pkgconf:
-    description: pkgconf 3.0.7
+    description: pkgconf 3.0.11
     fetch:
         type: static-url
-        url: https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.7.tar.xz
-        sha256: c926ff491cbd9a331a589160811bd97ab1749b4d5198a519338f2cdfabe6940a
-        size: 427648
+        url: https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.xz
+        sha256: d0cd841bc8e55b9da888106c00dc256d05b7d1d8e5a46f4be4eb4c5125bd2dc4
+        size: 429908
         artifact-name: pkgconf.tar.zst
         strip-components: 1
         add-prefix: pkgconf/
@@ -706,12 +699,12 @@ openssl-1.1.1w:
         add-prefix: openssl-source/
 
 xz:
-    description: xz 5.8.4 source code
+    description: xz 5.8.5 source code
     fetch:
         type: static-url
-        url: https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.xz
-        sha256: 4ce24038fd4221e0d13bc1a2de7a4db56e90b92b3bf75321f6c14be73f65de4b
-        size: 1567192
+        url: https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.xz
+        sha256: 753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2
+        size: 1677716
         artifact-name: xz-source.tar.zst
         strip-components: 1
         add-prefix: xz-source/
@@ -914,9 +907,9 @@ windowsappsdk-redist:
     description: Windows App SDK Redistributable
     fetch:
         type: static-url
-        url: https://aka.ms/windowsappsdk/2.5/2.5.1/Microsoft.WindowsAppRuntime.Redist.2.5.zip
-        sha256: 3c6d3b4d80a194bb4f9a9a91e00f074b7d539929ab53fb7dde3ef9d8a21ddbb4
-        size: 528498305
+        url: https://aka.ms/windowsappsdk/2.7/2.7.0/Microsoft.WindowsAppRuntime.Redist.2.7.zip
+        sha256: 144d1cf0489e576f841505baed22a866634bd8b8d7c395f7e1a31d42a8cc651a
+        size: 547333668
         artifact-name: Microsoft.WindowsAppRuntime.Redist.tar.zst
 
 mozilla-oci-artifacts-cli:
