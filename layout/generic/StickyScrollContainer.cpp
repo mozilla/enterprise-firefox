@@ -12,16 +12,25 @@
 #include "PresShell.h"
 #include "mozilla/OverflowChangedTracker.h"
 #include "mozilla/ScrollContainerFrame.h"
+#include "mozilla/ViewportFrame.h"
 #include "mozilla/layers/LayersTypes.h"
 #include "nsIFrame.h"
 #include "nsIFrameInlines.h"
 #include "nsLayoutUtils.h"
+#include "nsPageContentFrame.h"
 
 namespace mozilla {
 
 StickyScrollContainer::StickyScrollContainer(
     ScrollContainerFrame* aScrollContainerFrame)
-    : mScrollContainerFrame(aScrollContainerFrame) {}
+    : mOwnerFrame(aScrollContainerFrame) {}
+
+StickyScrollContainer::StickyScrollContainer(ViewportFrame* aViewportFrame)
+    : mOwnerFrame(aViewportFrame) {}
+
+ScrollContainerFrame* StickyScrollContainer::ScrollContainer() const {
+  return do_QueryFrame(mOwnerFrame);
+}
 
 static ScrollContainerFrame* GetScrollContainerForStickyFrame(
     const nsIFrame* aFrame) {
@@ -31,32 +40,61 @@ static ScrollContainerFrame* GetScrollContainerForStickyFrame(
                                nsLayoutUtils::SCROLLABLE_INCLUDE_HIDDEN);
 }
 
-// static
-StickyScrollContainer* StickyScrollContainer::GetOrCreateForFrame(
-    nsIFrame* aFrame) {
-  ScrollContainerFrame* scrollContainerFrame =
-      GetScrollContainerForStickyFrame(aFrame);
-  if (!scrollContainerFrame) {
-    // We might not find any, for instance in the case of
-    // <html style="position: fixed">
-    return nullptr;
+// Return the containing block of aFrame's nearest fixed-pos ancestor, or null
+// if there is no such ancestor.
+static ViewportFrame* GetFixedPosContainingBlockForStickyFrame(
+    const nsIFrame* aFrame) {
+  static_assert(std::is_base_of_v<ViewportFrame, nsPageContentFrame>,
+                "The fixed-pos containing block in a paginated document is an "
+                "nsPageContentFrame, which must inherit from ViewportFrame");
+
+  for (const nsIFrame* f = aFrame; f; f = f->GetParent()) {
+    if (f->StyleDisplay()->mPosition == StylePositionProperty::Fixed &&
+        nsLayoutUtils::IsReallyFixedPos(f)) {
+      return static_cast<ViewportFrame*>(f->GetParent());
+    }
   }
-  return &scrollContainerFrame->EnsureStickyContainer();
+  return nullptr;
 }
 
-// static
+StickyScrollContainer* StickyScrollContainer::GetOrCreateForFrame(
+    nsIFrame* aFrame, IncludeFixedPosCB aIncludeFixedPosCB) {
+  if (ScrollContainerFrame* scrollContainerFrame =
+          GetScrollContainerForStickyFrame(aFrame)) {
+    return &scrollContainerFrame->EnsureStickyContainer();
+  }
+  if (aIncludeFixedPosCB == IncludeFixedPosCB::Yes) {
+    if (ViewportFrame* viewportFrame =
+            GetFixedPosContainingBlockForStickyFrame(aFrame)) {
+      return &viewportFrame->EnsureStickyContainer();
+    }
+  }
+  return nullptr;
+}
+
 StickyScrollContainer* StickyScrollContainer::GetForFrame(
-    const nsIFrame* aFrame) {
-  ScrollContainerFrame* scrollContainerFrame =
-      GetScrollContainerForStickyFrame(aFrame);
-  return scrollContainerFrame ? scrollContainerFrame->GetStickyContainer()
-                              : nullptr;
+    const nsIFrame* aFrame, IncludeFixedPosCB aIncludeFixedPosCB) {
+  if (ScrollContainerFrame* scrollContainerFrame =
+          GetScrollContainerForStickyFrame(aFrame)) {
+    return scrollContainerFrame->GetStickyContainer();
+  }
+  if (aIncludeFixedPosCB == IncludeFixedPosCB::Yes) {
+    if (ViewportFrame* viewportFrame =
+            GetFixedPosContainingBlockForStickyFrame(aFrame)) {
+      return viewportFrame->GetStickyContainer();
+    }
+  }
+  return nullptr;
+}
+
+bool StickyScrollContainer::CanBeStickyPositioned(const nsIFrame* aFrame) {
+  // Sticky positioning has no effect on SVG internal frames and frames under
+  // SVG resource elements, since they don't participate in the CSS box model.
+  return !aFrame->HasAnyStateBits(NS_FRAME_IS_NONDISPLAY | NS_FRAME_SVG_LAYOUT);
 }
 
 void StickyScrollContainer::AddFrame(nsIFrame* aFrame) {
-  MOZ_ASSERT(aFrame->IsStickyPositioned() &&
-                 !aFrame->HasAnyStateBits(NS_FRAME_IS_NONDISPLAY |
-                                          NS_FRAME_SVG_LAYOUT),
+  MOZ_ASSERT(aFrame->IsStickyPositioned() && CanBeStickyPositioned(aFrame),
              "Sticky positioning doesn't apply to this frame, so it shouldn't "
              "be registered!");
   mFrames.Add(aFrame);
@@ -85,28 +123,37 @@ static nsSize GetScrollContainerSize(
   return aScrollContainer->GetScrolledFrameSize();
 }
 
-// static
-void StickyScrollContainer::ComputeStickyOffsets(nsIFrame* aFrame) {
-  ScrollContainerFrame* scrollContainerFrame =
-      GetScrollContainerForStickyFrame(aFrame);
-
-  if (!scrollContainerFrame) {
-    // Bail.
-    return;
+StickyScrollContainer::StickyScrollport
+StickyScrollContainer::GetStickyScrollport() const {
+  if (ScrollContainerFrame* scrollContainerFrame = ScrollContainer()) {
+    nsIFrame* scrolledFrame = scrollContainerFrame->GetScrolledFrame();
+    const nsMargin padding = scrolledFrame->GetUsedPadding();
+    return {scrolledFrame,
+            nsRect(nsPoint(padding.left, padding.top),
+                   GetScrollContainerSize(scrollContainerFrame))};
   }
+  // Sticky frames in a fixed-pos subtree have no scrollport. Use the fixed-pos
+  // containing block instead.
+  const ViewportFrame* fixedPosCB = do_QueryFrame(mOwnerFrame);
+  MOZ_ASSERT(fixedPosCB,
+             "The fixed-pos CB should be a ViewportFrame or a subclass!");
+  return {fixedPosCB, fixedPosCB->GetContainingBlockAdjustedForScrollbars(
+                          fixedPosCB->GetSize())};
+}
 
-  nsSize scrollContainerSize = GetScrollContainerSize(scrollContainerFrame);
+void StickyScrollContainer::ComputeStickyOffsets(nsIFrame* aFrame) const {
+  const nsSize scrollportSize = GetStickyScrollport().mRect.Size();
   nsMargin computedOffsets;
   const nsStylePosition* position = aFrame->StylePosition();
 
   computedOffsets.left =
-      ComputeStickySideOffset(eSideLeft, *position, scrollContainerSize.width);
+      ComputeStickySideOffset(eSideLeft, *position, scrollportSize.width);
   computedOffsets.right =
-      ComputeStickySideOffset(eSideRight, *position, scrollContainerSize.width);
+      ComputeStickySideOffset(eSideRight, *position, scrollportSize.width);
   computedOffsets.top =
-      ComputeStickySideOffset(eSideTop, *position, scrollContainerSize.height);
-  computedOffsets.bottom = ComputeStickySideOffset(eSideBottom, *position,
-                                                   scrollContainerSize.height);
+      ComputeStickySideOffset(eSideTop, *position, scrollportSize.height);
+  computedOffsets.bottom =
+      ComputeStickySideOffset(eSideBottom, *position, scrollportSize.height);
 
   aFrame->SetOrUpdateDeletableProperty(nsIFrame::ComputedOffsetProperty(),
                                        computedOffsets);
@@ -138,11 +185,12 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
     return limits;
   }
 
-  nsIFrame* scrolledFrame = mScrollContainerFrame->GetScrolledFrame();
+  const StickyScrollport scrollport = GetStickyScrollport();
   nsIFrame* cbFrame = aFrame->GetContainingBlock();
-  NS_ASSERTION(cbFrame == scrolledFrame ||
-                   nsLayoutUtils::IsProperAncestorFrame(scrolledFrame, cbFrame),
-               "Scroll frame should be an ancestor of the containing block");
+  NS_ASSERTION(
+      cbFrame == scrollport.mFrame ||
+          nsLayoutUtils::IsProperAncestorFrame(scrollport.mFrame, cbFrame),
+      "Scroll frame should be an ancestor of the containing block");
 
   nsRect rect =
       nsLayoutUtils::GetAllInFlowRectsUnion(aFrame, aFrame->GetParent());
@@ -152,14 +200,14 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
   // Anyway, not having this basically disables position: sticky on table cells,
   // which would be really unfortunate, and doesn't match what other browsers
   // do.
-  if (cbFrame != scrolledFrame && cbFrame->IsTableRowGroupFrame()) {
+  if (cbFrame != scrollport.mFrame && cbFrame->IsTableRowGroupFrame()) {
     cbFrame = cbFrame->GetContainingBlock();
   }
 
   // Containing block limits for the position of aFrame relative to its parent.
   // The margin box of the sticky element stays within the content box of the
   // containing-block element.
-  if (cbFrame == scrolledFrame) {
+  if (cbFrame == scrollport.mFrame) {
     // cbFrame is the scrolledFrame, and it won't have continuations. Unlike the
     // else clause, we consider scrollable overflow rect because the union of
     // its in-flow rects doesn't include the scrollable overflow area. We need
@@ -190,9 +238,8 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
   // upper-left corner of aFrame and continuations.
   limits.mContain.Deflate(nsMargin(0, rect.width, rect.height, 0));
 
-  nsMargin sfPadding = scrolledFrame->GetUsedPadding();
-  nsPoint sfOffset = aFrame->GetParent()->GetOffsetTo(scrolledFrame);
-  nsSize sfSize = GetScrollContainerSize(mScrollContainerFrame);
+  const nsPoint offsetToScrollportFrame =
+      aFrame->GetParent()->GetOffsetTo(scrollport.mFrame);
   StyleDirection direction = cbFrame->StyleVisibility()->mDirection;
   nsMargin effectiveOffsets = *computedOffsets;
 
@@ -201,7 +248,8 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
     // Decrease the effective end-edge inset of the sticky view rectangle
     // when its height is less than the height of the border-box of the sticky
     // box.
-    nscoord stickyViewHeight = sfSize.height - computedOffsets->TopBottom();
+    nscoord stickyViewHeight =
+        scrollport.mRect.height - computedOffsets->TopBottom();
     if (rect.height > stickyViewHeight) {
       nscoord delta = rect.height - stickyViewHeight;
       effectiveOffsets.bottom -= delta;
@@ -213,7 +261,8 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
     // Decrease the effective end-edge inset of the sticky view rectangle
     // when its width is less than the width of the border-box of the sticky
     // box.
-    nscoord stickyViewWidth = sfSize.width - computedOffsets->LeftRight();
+    nscoord stickyViewWidth =
+        scrollport.mRect.width - computedOffsets->LeftRight();
     if (rect.width > stickyViewWidth) {
       nscoord delta = rect.width - stickyViewWidth;
       if (direction == StyleDirection::Ltr) {
@@ -237,29 +286,30 @@ StickyScrollContainer::StickyLimits StickyScrollContainer::ComputeStickyLimits(
 
   // Top
   if (computedOffsets->top != NS_AUTOOFFSET) {
-    limits.mStick.SetTopEdge(scrollPosition.y + sfPadding.top +
-                             effectiveOffsets.top - sfOffset.y + frameOffset.y);
+    limits.mStick.SetTopEdge(scrollPosition.y + scrollport.mRect.y +
+                             effectiveOffsets.top - offsetToScrollportFrame.y +
+                             frameOffset.y);
   }
 
   // Bottom
   if (computedOffsets->bottom != NS_AUTOOFFSET) {
-    limits.mStick.SetBottomEdge(scrollPosition.y + sfPadding.top +
-                                sfSize.height - effectiveOffsets.bottom -
-                                rect.height - sfOffset.y + frameOffset.y);
+    limits.mStick.SetBottomEdge(scrollPosition.y + scrollport.mRect.YMost() -
+                                effectiveOffsets.bottom - rect.height -
+                                offsetToScrollportFrame.y + frameOffset.y);
   }
 
   // Left
   if (computedOffsets->left != NS_AUTOOFFSET) {
-    limits.mStick.SetLeftEdge(scrollPosition.x + sfPadding.left +
-                              effectiveOffsets.left - sfOffset.x +
-                              frameOffset.x);
+    limits.mStick.SetLeftEdge(scrollPosition.x + scrollport.mRect.x +
+                              effectiveOffsets.left -
+                              offsetToScrollportFrame.x + frameOffset.x);
   }
 
   // Right
   if (computedOffsets->right != NS_AUTOOFFSET) {
-    limits.mStick.SetRightEdge(scrollPosition.x + sfPadding.left +
-                               sfSize.width - effectiveOffsets.right -
-                               rect.width - sfOffset.x + frameOffset.x);
+    limits.mStick.SetRightEdge(scrollPosition.x + scrollport.mRect.XMost() -
+                               effectiveOffsets.right - rect.width -
+                               offsetToScrollportFrame.x + frameOffset.x);
   }
 
   return limits;
@@ -444,23 +494,19 @@ void StickyScrollContainer::PositionContinuations(nsIFrame* aFrame) {
 
 void StickyScrollContainer::UpdatePositions(nsPoint aScrollPosition,
                                             nsIFrame* aSubtreeRoot) {
-#ifdef DEBUG
-  {
-    nsIFrame* scrollFrameAsFrame = do_QueryFrame(mScrollContainerFrame);
-    NS_ASSERTION(!aSubtreeRoot || aSubtreeRoot == scrollFrameAsFrame,
-                 "If reflowing, should be reflowing the scroll frame");
-  }
-#endif
+  NS_ASSERTION(!aSubtreeRoot || aSubtreeRoot == mOwnerFrame,
+               "If reflowing, should be reflowing our owner frame");
   mScrollPosition = aScrollPosition;
 
   OverflowChangedTracker oct;
   oct.SetSubtreeRoot(aSubtreeRoot);
   // We need to position ancestors before children, so iter from shallowest.
   for (nsIFrame* f : mFrames.IterFromShallowest()) {
-    // mFrames only contains primary frames, because we only register in
-    // nsIFrame::HandlePrimaryFrameStyleChange().
+    // mFrames only contains first continuations, because we only register
+    // primary frames in nsIFrame::HandlePrimaryFrameStyleChange(), and extra
+    // frames during frame construction.
     MOZ_ASSERT(nsLayoutUtils::IsFirstContinuationOrIBSplitSibling(f),
-               "Only primary frames should have been registered");
+               "Only primary and extra frames should have been registered!");
     if (aSubtreeRoot) {
       // Reflowing the scroll frame, so recompute offsets.
       ComputeStickyOffsets(f);
@@ -479,7 +525,7 @@ void StickyScrollContainer::UpdatePositions(nsPoint aScrollPosition,
 }
 
 void StickyScrollContainer::MarkFramesForReflow() {
-  PresShell* ps = mScrollContainerFrame->PresShell();
+  PresShell* ps = mOwnerFrame->PresShell();
   for (nsIFrame* frame : mFrames.IterFromShallowest()) {
     ps->FrameNeedsReflow(frame, IntrinsicDirty::None, NS_FRAME_IS_DIRTY);
   }

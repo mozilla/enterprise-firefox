@@ -1953,6 +1953,11 @@ bool WarpBuilder::build_ToAsyncIter(BytecodeLocation loc) {
   return resumeAfter(ins, loc);
 }
 
+bool WarpBuilder::build_CloneObject(BytecodeLocation loc) {
+  MDefinition* val = current->pop();
+  return buildIC(loc, CacheKind::CloneObject, {val});
+}
+
 bool WarpBuilder::build_ToPropertyKey(BytecodeLocation loc) {
   MDefinition* value = current->pop();
   return buildIC(loc, CacheKind::ToPropertyKey, {value});
@@ -4182,6 +4187,15 @@ bool WarpBuilder::buildIC(BytecodeLocation loc, CacheKind kind,
       current->push(ins);
       return resumeAfter(ins, loc);
     }
+    case CacheKind::CloneObject: {
+      // We don't currently support Ion ICs for CloneObject.
+      MOZ_ASSERT(numInputs == 1);
+      auto* ins = MCloneObject::New(alloc(), getInput(0),
+                                    GET_UINT8(loc.toRawBytecode()));
+      current->add(ins);
+      current->push(ins);
+      return resumeAfter(ins, loc);
+    }
     case CacheKind::LazyConstant:
     case CacheKind::ToBool:
     case CacheKind::Call:
@@ -4220,6 +4234,7 @@ bool WarpBuilder::buildBailoutForColdIC(BytecodeLocation loc, CacheKind kind) {
     case CacheKind::GetIterator:
     case CacheKind::NewArray:
     case CacheKind::NewObject:
+    case CacheKind::CloneObject:
     case CacheKind::Lambda:
       resultType = MIRType::Object;
       break;

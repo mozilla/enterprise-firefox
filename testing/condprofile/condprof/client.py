@@ -8,6 +8,7 @@ import shutil
 import tarfile
 import tempfile
 import time
+from pathlib import Path
 
 from mozprofile.prefs import Preferences
 
@@ -78,7 +79,7 @@ def _check_profile(profile_dir):
         return True
 
     def _clean_pref_file(name):
-        js_file = os.path.join(profile_dir, name)
+        js_file = str(Path(profile_dir, name))
         prefs = Preferences.read_prefs(js_file)
         cleaned_prefs = dict([pref for pref in prefs if _keep_pref(*pref)])
         if name == "prefs.js":
@@ -171,10 +172,9 @@ def get_profile(
     else:
         # using a cache dir in the user home dir
         download_dir = os.path.expanduser(CONDPROF_CACHE)
-        if not os.path.exists(download_dir):
-            os.makedirs(download_dir)
+        Path(download_dir).mkdir(parents=True, exist_ok=True)
 
-    downloaded_archive = os.path.join(download_dir, filename)
+    downloaded_archive = str(Path(download_dir, filename))
     logger.info(f"Downloaded archive path: {downloaded_archive}")
 
     def _get_profile():
@@ -199,7 +199,7 @@ def get_profile(
                     tar.extractall(target_dir)
         except (OSError, tarfile.ReadError) as e:
             logger.info("Failed to extract the tarball")
-            if download_cache and os.path.exists(archive):
+            if download_cache and Path(archive).exists():
                 logger.info("Removing cached file to attempt a new download")
                 os.remove(archive)
             raise ProfileNotFoundError(str(e))
@@ -213,7 +213,7 @@ def get_profile(
 
     def onerror(error):
         logger.info("Failed to get the profile.")
-        if os.path.exists(downloaded_archive):
+        if Path(downloaded_archive).exists():
             try:
                 os.remove(downloaded_archive)
             except Exception:
@@ -236,7 +236,7 @@ def read_changelog(platform, repo="mozilla-central", scenario="settled"):
     changelog_url = CHANGELOG_LINK % params
     logger.info(f"Getting {changelog_url}")
     download_dir = tempfile.mkdtemp()
-    downloaded_changelog = os.path.join(download_dir, "changelog.json")
+    downloaded_changelog = str(Path(download_dir, "changelog.json"))
 
     def _get_changelog():
         try:

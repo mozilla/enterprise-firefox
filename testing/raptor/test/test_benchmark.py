@@ -1,15 +1,16 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest import mock
 
 import mozunit
 import pytest
 
 # need this so raptor imports work both from /raptor and via mach
-here = os.path.abspath(os.path.dirname(__file__))
+here = Path(__file__).absolute().parent
 
-raptor_dir = os.path.join(os.path.dirname(here), "raptor")
+raptor_dir = str(here.parent / "raptor")
 sys.path.insert(0, raptor_dir)
 
 from benchmark import Benchmark

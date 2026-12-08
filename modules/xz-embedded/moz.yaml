@@ -10,11 +10,22 @@ origin:
 
   url: https://tukaani.org/xz/embedded.html
 
-  release: e75f4eb79165213a02d567940d344f5c2ff1be03 (2015-11-03 21:27:39 +0200).
-  revision: e75f4eb79165213a02d567940d344f5c2ff1be03
+  release: 52f2742ffcc8e19ad8fed94c03b8b16337b28bd0 (2026-11-20T15:33:06Z).
+  revision: 52f2742ffcc8e19ad8fed94c03b8b16337b28bd0
 
-  license: Public Domain
+  license: 0BSD
   license-file: COPYING
+
+updatebot:
+  maintainer-phab: "#application-update-reviewers"
+  maintainer-bz: spohl.mozilla.bugs@gmail.com
+  fuzzy-query: "'xpcshell | 'browser-chrome !geckoview !trainhop !-vt !uipc !a11y !standalone !nofis !msix"
+  fuzzy-paths:
+    - toolkit/mozapps/update/tests
+  tasks:
+    - type: vendoring
+      enabled: true
+      frequency: every
 
 vendoring:
   url: https://github.com/tukaani-project/xz-embedded
@@ -24,10 +35,8 @@ vendoring:
   exclude:
     - "**"
 
-  keep:
-    - COPYING
-
   include:
+    - COPYING
     - userspace/xz_config.h
     - linux/include/linux/xz.h
     - linux/lib/xz/xz_private.h

@@ -173,6 +173,10 @@ class Components(
             javascriptEnabled = !settings.shouldBlockJavaScript(),
             remoteDebuggingEnabled = settings.shouldEnableRemoteDebugging(),
             webFontsEnabled = !settings.shouldBlockWebFonts(),
+            automaticFontSizeAdjustment = settings.shouldUseAutoSize,
+            fontInflationEnabled = settings.shouldUseAutoSize,
+            fontSizeFactor = if (settings.shouldUseAutoSize) null else settings.fontSizeFactor,
+            forceUserScalableContent = settings.forceEnableZoom,
             httpsOnlyMode = settings.getHttpsOnlyMode(),
             preferredColorScheme = settings.getPreferredColorScheme(),
             certificateTransparencyMode = FocusNimbus.features.pki.value().certificateTransparencyMode,
@@ -190,6 +194,7 @@ class Components(
         engineOverride
             ?: EngineProvider.createEngine(context, engineDefaultSettings).apply {
                 EngineProvider.setupSafeBrowsing(this, this@Components.settings.shouldUseSafeBrowsing())
+                EngineProvider.keepUrlClassifierTrackingProtection(this)
                 WebCompatFeature.install(this)
                 WebCompatReporterFeature.install(this, "focus-geckoview")
             }

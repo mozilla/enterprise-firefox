@@ -5,6 +5,7 @@
 #include "jit/CacheIR.h"
 
 #include "mozilla/CheckedInt.h"
+#include "mozilla/ConstantStringTable.h"
 #include "mozilla/DebugOnly.h"
 #include "mozilla/FloatingPoint.h"
 
@@ -89,17 +90,25 @@ using mozilla::Maybe;
 using JS::DOMProxyShadowsResult;
 using JS::ExpandoAndGeneration;
 
-const char* const js::jit::CacheKindNames[] = {
+const char* js::jit::CacheKindName(CacheKind kind) {
+  static constexpr mozilla::ConstantStringTable Table = mozilla::StringLiterals<
 #define DEFINE_KIND(kind) #kind,
-    CACHE_IR_KINDS(DEFINE_KIND)
+      CACHE_IR_KINDS(DEFINE_KIND)
 #undef DEFINE_KIND
-};
+          "">{};
+  const auto kindIndex = static_cast<size_t>(kind);
+  return Table[kindIndex];
+}
 
-const char* const js::jit::CacheIROpNames[] = {
+const char* js::jit::CacheIRCodeName(CacheOp op) {
+  static constexpr mozilla::ConstantStringTable Table = mozilla::StringLiterals<
 #define OPNAME(op, ...) #op,
-    CACHE_IR_OPS(OPNAME)
+      CACHE_IR_OPS(OPNAME)
 #undef OPNAME
-};
+          "">{};
+  const auto opIndex = static_cast<size_t>(op);
+  return Table[opIndex];
+}
 
 const CacheIROpInfo js::jit::CacheIROpInfos[] = {
 #define OPINFO(op, len, transpile, ...) {len, transpile},
@@ -125,6 +134,7 @@ size_t js::jit::NumInputsForCacheKind(CacheKind kind) {
     case CacheKind::TypeOf:
     case CacheKind::TypeOfEq:
     case CacheKind::ToPropertyKey:
+    case CacheKind::CloneObject:
     case CacheKind::GetIterator:
     case CacheKind::ToBool:
     case CacheKind::UnaryArith:
@@ -5737,7 +5747,7 @@ AttachDecision SetPropIRGenerator::tryAttachAddSlotStub(
   } else {
     size_t offset = holder->dynamicSlotIndex(propInfo.slot()) * sizeof(Value);
     uint32_t numOldSlots = NativeObject::calculateDynamicSlots(oldSharedShape);
-    uint32_t numNewSlots = holder->numDynamicSlots();
+    uint32_t numNewSlots = NativeObject::calculateDynamicSlots(newShape);
     if (numOldSlots == numNewSlots) {
       writer.addAndStoreDynamicSlot(objId, offset, rhsValId, newShape,
                                     preserveWrapper);
@@ -17063,10 +17073,6 @@ void NewObjectIRGenerator::trackAttached(const char* name) {
 }
 
 AttachDecision NewObjectIRGenerator::tryAttachPlainObject() {
-  // Don't optimize allocations with too many dynamic slots. We use an unrolled
-  // loop when initializing slots and this avoids generating too much code.
-  static const uint32_t MaxDynamicSlotsToOptimize = 64;
-
   NativeObject* nativeObj = &templateObject_->as<NativeObject>();
   MOZ_ASSERT(nativeObj->is<PlainObject>());
 
@@ -17075,7 +17081,7 @@ AttachDecision NewObjectIRGenerator::tryAttachPlainObject() {
     return AttachDecision::NoAction;
   }
 
-  if (nativeObj->numDynamicSlots() > MaxDynamicSlotsToOptimize) {
+  if (nativeObj->numDynamicSlots() > MaxDynamicSlotsForJitAlloc) {
     return AttachDecision::NoAction;
   }
 
@@ -17100,6 +17106,162 @@ AttachDecision NewObjectIRGenerator::tryAttachPlainObject() {
                               site);
 
   trackAttached("NewObject.PlainObject");
+  return AttachDecision::Attach;
+}
+
+CloneObjectIRGenerator::CloneObjectIRGenerator(JSContext* cx,
+                                               HandleScript script,
+                                               jsbytecode* pc, ICState state,
+                                               HandleValue val,
+                                               BaselineFrame* frame)
+    : IRGenerator(cx, script, pc, CacheKind::CloneObject, state, frame),
+      val_(val) {}
+
+void CloneObjectIRGenerator::trackAttached(const char* name) {
+  stubName_ = name ? name : "NotAttached";
+#ifdef JS_CACHEIR_SPEW
+  if (const CacheIRSpewer::Guard& sp = CacheIRSpewer::Guard(*this, name)) {
+    sp.valueProperty("val", val_);
+  }
+#endif
+}
+
+AttachDecision CloneObjectIRGenerator::tryAttachCopyProperties() {
+  if (!val_.isObject() || !val_.toObject().is<PlainObject>()) {
+    return AttachDecision::NoAction;
+  }
+  Rooted<PlainObject*> from(cx_, &val_.toObject().as<PlainObject>());
+
+  // Dictionary shapes are never shared, so a stub guarding on one would only
+  // ever match that one object. Leave these to the VM.
+  if (from->inDictionaryMode()) {
+    return AttachDecision::NoAction;
+  }
+
+  // For sources whose shape can't be reused: an ordinary allocate and copy,
+  // but allocate inline.
+  if (ObjectAllowsCloneByReuse(
+          from, GlobalObject::getEmptyPlainObjectShape(cx_)->base())) {
+    return AttachDecision::NoAction;
+  }
+
+  gc::AllocKind allocKind = CloneObjectAllocKind(from, GET_UINT8(pc_));
+  SharedShape* emptyShape =
+      GlobalObject::getPlainObjectShapeWithDefaultProto(cx_, allocKind);
+  if (!emptyShape) {
+    cx_->recoverFromOutOfMemory();
+    return AttachDecision::NoAction;
+  }
+  MOZ_ASSERT(emptyShape->slotSpan() == 0);
+
+  gc::AllocSite* site = maybeCreateAllocSite();
+  if (!site) {
+    return AttachDecision::NoAction;
+  }
+
+  ValOperandId valId(writer.setInputOperandId(0));
+  ObjOperandId objId = writer.guardToObject(valId);
+  writer.guardShape(objId, from->shape());
+#ifdef DEBUG
+  writer.assertNoAllocationMetadataBuilder(
+      cx_->realm()->addressOfHasAllocationMetadataBuilder());
+#endif
+  writer.cloneObjectCopyPropertiesResult(objId, allocKind, emptyShape, site);
+
+  trackAttached("CloneObject.CopyProperties");
+  return AttachDecision::Attach;
+}
+
+AttachDecision CloneObjectIRGenerator::tryAttachNullOrUndefined() {
+  if (!val_.isNullOrUndefined()) {
+    return AttachDecision::NoAction;
+  }
+
+  gc::AllocKind allocKind = CloneObjectEmptyAllocKind(GET_UINT8(pc_));
+  SharedShape* shape =
+      GlobalObject::getPlainObjectShapeWithDefaultProto(cx_, allocKind);
+  if (!shape) {
+    cx_->recoverFromOutOfMemory();
+    return AttachDecision::NoAction;
+  }
+  MOZ_ASSERT(shape->slotSpan() == 0);
+
+  gc::AllocSite* site = maybeCreateAllocSite();
+  if (!site) {
+    return AttachDecision::NoAction;
+  }
+
+  ValOperandId valId(writer.setInputOperandId(0));
+  writer.guardIsNullOrUndefined(valId);
+#ifdef DEBUG
+  writer.assertNoAllocationMetadataBuilder(
+      cx_->realm()->addressOfHasAllocationMetadataBuilder());
+#endif
+  // An empty object uses none of its fixed slots, so none need initializing.
+  writer.newPlainObjectResult(/* numFixedSlots = */ 0,
+                              /* numDynamicSlots = */ 0, allocKind, shape,
+                              site);
+
+  trackAttached("CloneObject.NullOrUndefined");
+  return AttachDecision::Attach;
+}
+
+AttachDecision CloneObjectIRGenerator::tryAttachStub() {
+  AutoAssertNoPendingException aanpe(cx_);
+
+  // The stubs don't support the allocation metadata builder.
+  if (cx_->realm()->hasAllocationMetadataBuilder()) {
+    trackAttached(IRGenerator::NotAttached);
+    return AttachDecision::NoAction;
+  }
+
+  TRY_ATTACH(tryAttachNullOrUndefined());
+  TRY_ATTACH(tryAttachCopyShape());
+  TRY_ATTACH(tryAttachCopyProperties());
+
+  trackAttached(IRGenerator::NotAttached);
+  return AttachDecision::NoAction;
+}
+
+AttachDecision CloneObjectIRGenerator::tryAttachCopyShape() {
+  if (!val_.isObject() || !val_.toObject().is<PlainObject>()) {
+    return AttachDecision::NoAction;
+  }
+  PlainObject* from = &val_.toObject().as<PlainObject>();
+
+  // Same predicate the interpreter fast path uses, so the two can't drift.
+  if (!ObjectAllowsCloneByReuse(
+          from, GlobalObject::getEmptyPlainObjectShape(cx_)->base())) {
+    return AttachDecision::NoAction;
+  }
+
+  if (from->numDynamicSlots() > MaxDynamicSlotsForJitAlloc) {
+    return AttachDecision::NoAction;
+  }
+
+  gc::AllocSite* site = maybeCreateAllocSite();
+  if (!site) {
+    return AttachDecision::NoAction;
+  }
+
+  uint32_t numFixedSlots = from->numUsedFixedSlots();
+  uint32_t numDynamicSlots = from->numDynamicSlots();
+  uint32_t numSlots = from->slotSpan();
+  gc::AllocKind allocKind = from->allocKindForTenure();
+  SharedShape* shape = from->sharedShape();
+
+  ValOperandId valId(writer.setInputOperandId(0));
+  ObjOperandId objId = writer.guardToObject(valId);
+  writer.guardShape(objId, shape);
+  writer.guardNoDenseElements(objId);
+#ifdef DEBUG
+  writer.assertNoAllocationMetadataBuilder(
+      cx_->realm()->addressOfHasAllocationMetadataBuilder());
+#endif
+  writer.cloneObjectCopySlotsResult(objId, numFixedSlots, numDynamicSlots,
+                                    allocKind, shape, numSlots, site);
+
+  trackAttached("CloneObject.PlainObject");
   return AttachDecision::Attach;
 }
 

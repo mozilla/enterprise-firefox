@@ -27,6 +27,7 @@ preprocessed_intervention_files = [
     "bug1842437-YouTube_back_forward_fix.js",
     "bug1845299-Google_Slides-hide_extra_scrollbars.css",
     "bug1848849-theaa.com-fix_blank_print_preview.css",
+    "bug1851177-search.yahoo.com.js",
     "bug1851182-search.yahoo.com-fix_select_text_alignment.css",
     "bug1854165-Sites_relying_on_there_being_no_window.InstallTrigger.js",
     "bug1860417-www.samsung.com_images_fix.js",
@@ -80,6 +81,7 @@ preprocessed_intervention_files = [
     "bug1928605-votermaps.org-center-map-icons.css",
     "bug1928941-oasis.decart.ai.js",
     "bug1928945-vizzy.io.js",
+    "bug1930862-canva.com-hide_video_filter_overlay.css",
     "bug1931538-buzzfeed.com-card_game_fix.css",
     "bug1934261-console.bloomberg.com.js",
     "bug1934534-thnet.gov.cn.js",
@@ -175,6 +177,7 @@ preprocessed_intervention_files = [
     "bug2057149-patreon.com.js",
     "bug2058162-the-image-editor.com-allow_body_scrollbar.css",
     "bug2087036-word.cloud.microsoft-show_native_mathml_equations.css",
+    "bug2088414-apnews.com-remove_marker_filters.css",
     "bug2096414-motogp.com-1.js",
     "bug2096414-motogp.com.js",
 ]

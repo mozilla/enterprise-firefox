@@ -23,7 +23,6 @@
 #include "mozilla/gfx/DataSurfaceHelpers.h"  // for CreateDataSourceSurfaceByCloning
 #include "mozilla/gfx/Logging.h"             // for gfxDebug
 #include "mozilla/gfx/gfxVars.h"
-#include "mozilla/ipc/CrossProcessSemaphore.h"
 #include "mozilla/layers/CanvasRenderer.h"
 #include "mozilla/layers/CompositableForwarder.h"
 #include "mozilla/layers/ISurfaceAllocator.h"
@@ -482,9 +481,6 @@ void DeallocateTextureClient(TextureDeallocParams& params) {
 }
 
 void TextureClient::Destroy() {
-  // Async paints should have been flushed by now.
-  MOZ_RELEASE_ASSERT(mPaintThreadRefs == 0);
-
   // Protect mActor and mActorDestroying with the same mutex used by
   // LockActor() and InitIPDLActor().
   // This does not synchronize TextureData destruction with drawing operations.
@@ -607,11 +603,7 @@ void TextureClient::UnlockActor() const {
 
 void TextureClient::EnsureHasReadLock() {
   if (mFlags & TextureFlags::NON_BLOCKING_READ_LOCK) {
-    MOZ_ASSERT(!(mFlags & TextureFlags::BLOCKING_READ_LOCK));
     EnableReadLock();
-  } else if (mFlags & TextureFlags::BLOCKING_READ_LOCK) {
-    MOZ_ASSERT(!(mFlags & TextureFlags::NON_BLOCKING_READ_LOCK));
-    EnableBlockingReadLock();
   }
 }
 
@@ -905,9 +897,6 @@ bool TextureClient::OnForwardedToHost() {
 }
 
 TextureClient::~TextureClient() {
-  // TextureClients should be kept alive while there are references on the
-  // paint thread.
-  MOZ_ASSERT(mPaintThreadRefs == 0);
   mReadLock = nullptr;
   Destroy();
 }
@@ -941,28 +930,6 @@ void TextureClient::UpdateFromSurface(gfx::SourceSurface* aSurface) {
     }
   }
   NS_WARNING("TextureClient::UpdateFromSurface failed");
-}
-
-already_AddRefed<TextureClient> TextureClient::CreateSimilar(
-    LayersBackend aLayersBackend, TextureFlags aFlags,
-    TextureAllocationFlags aAllocFlags) const {
-  MOZ_ASSERT(IsValid());
-
-  MOZ_ASSERT(!mIsLocked);
-  if (mIsLocked) {
-    return nullptr;
-  }
-
-  LockActor();
-  TextureData* data =
-      mData->CreateSimilar(mAllocator, aLayersBackend, aFlags, aAllocFlags);
-  UnlockActor();
-
-  if (!data) {
-    return nullptr;
-  }
-
-  return MakeAndAddRef<TextureClient>(data, aFlags, mAllocator);
 }
 
 gfx::DrawTarget* TextureClient::BorrowDrawTarget() {
@@ -1168,33 +1135,6 @@ void TextureClient::SetAddedToCompositableClient() {
       mActor->SendRecycleTexture(mFlags);
     }
     UnlockActor();
-  }
-}
-
-static void CancelTextureClientNotifyNotUsed(uint64_t aTextureId,
-                                             LayersIPCChannel* aAllocator) {
-  if (!aAllocator) {
-    return;
-  }
-  nsCOMPtr<nsISerialEventTarget> thread = aAllocator->GetThread();
-  if (!thread) {
-    return;
-  }
-  if (thread->IsOnCurrentThread()) {
-    aAllocator->CancelWaitForNotifyNotUsed(aTextureId);
-  } else {
-    thread->Dispatch(NewRunnableFunction(
-        "CancelTextureClientNotifyNotUsedRunnable",
-        CancelTextureClientNotifyNotUsed, aTextureId, aAllocator));
-  }
-}
-
-void TextureClient::CancelWaitForNotifyNotUsed() {
-  MOZ_ASSERT(mAllocator && mAllocator->GetThread() &&
-             mAllocator->GetThread()->IsOnCurrentThread());
-  if (GetFlags() & TextureFlags::RECYCLE) {
-    CancelTextureClientNotifyNotUsed(mSerial, GetAllocator());
-    return;
   }
 }
 
@@ -1677,8 +1617,6 @@ class MemoryTextureReadLock : public NonBlockingTextureReadLock {
 
   int32_t GetReadCount() override;
 
-  LockType GetType() override { return TYPE_NONBLOCKING_MEMORY; }
-
   bool IsValid() const override { return true; };
 
   bool Serialize(ReadLockDescriptor& aOutput) override;
@@ -1712,8 +1650,6 @@ class ShmemTextureReadLock : public NonBlockingTextureReadLock {
 
   bool IsValid() const override { return mAllocSuccess; };
 
-  LockType GetType() override { return TYPE_NONBLOCKING_SHMEM; }
-
   bool Serialize(ReadLockDescriptor& aOutput) override;
 
   mozilla::layers::ShmemSection& GetShmemSection() { return mShmemSection; }
@@ -1732,44 +1668,6 @@ class ShmemTextureReadLock : public NonBlockingTextureReadLock {
   RefPtr<LayersIPCChannel> mClientAllocator;
   mozilla::layers::ShmemSection mShmemSection;
   bool mAllocSuccess;
-};
-
-class CrossProcessSemaphoreReadLock : public TextureReadLock {
- public:
-  CrossProcessSemaphoreReadLock()
-      : mSemaphore(CrossProcessSemaphore::Create("TextureReadLock", 1)),
-        mShared(false) {}
-  explicit CrossProcessSemaphoreReadLock(CrossProcessSemaphoreHandle aHandle)
-      : mSemaphore(CrossProcessSemaphore::Create(std::move(aHandle))),
-        mShared(false) {}
-
-  bool ReadLock() override {
-    if (!IsValid()) {
-      return false;
-    }
-    return mSemaphore->Wait();
-  }
-  bool TryReadLock(TimeDuration aTimeout) override {
-    if (!IsValid()) {
-      return false;
-    }
-    return mSemaphore->Wait(Some(aTimeout));
-  }
-  int32_t ReadUnlock() override {
-    if (!IsValid()) {
-      return 1;
-    }
-    mSemaphore->Signal();
-    return 1;
-  }
-  bool IsValid() const override { return !!mSemaphore; }
-
-  bool Serialize(ReadLockDescriptor& aOutput) override;
-
-  LockType GetType() override { return TYPE_CROSS_PROCESS_SEMAPHORE; }
-
-  UniquePtr<CrossProcessSemaphore> mSemaphore;
-  bool mShared;
 };
 
 // static
@@ -1806,10 +1704,6 @@ already_AddRefed<TextureReadLock> TextureReadLock::Deserialize(
       }
 
       return lock.forget();
-    }
-    case ReadLockDescriptor::TCrossProcessSemaphoreDescriptor: {
-      return MakeAndAddRef<CrossProcessSemaphoreReadLock>(
-          std::move(aDescriptor.get_CrossProcessSemaphoreDescriptor().sem()));
     }
     case ReadLockDescriptor::Tnull_t: {
       return nullptr;
@@ -1952,25 +1846,6 @@ int32_t ShmemTextureReadLock::GetReadCount() {
   }
   ShmReadLockInfo* info = GetShmReadLockInfoPtr();
   return info->readCount;
-}
-
-bool CrossProcessSemaphoreReadLock::Serialize(ReadLockDescriptor& aOutput) {
-  if (!mShared && IsValid()) {
-    aOutput = ReadLockDescriptor(
-        CrossProcessSemaphoreDescriptor(mSemaphore->CloneHandle()));
-    mSemaphore->CloseHandle();
-    mShared = true;
-    return true;
-  } else {
-    return mShared;
-  }
-}
-
-void TextureClient::EnableBlockingReadLock() {
-  MOZ_ASSERT(ShouldReadLock());
-  if (!mReadLock) {
-    mReadLock = new CrossProcessSemaphoreReadLock();
-  }
 }
 
 bool UpdateYCbCrTextureClient(TextureClient* aTexture,

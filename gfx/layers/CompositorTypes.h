@@ -27,21 +27,8 @@ namespace layers {
  */
 enum class TextureFlags : uint32_t {
   NO_FLAGS = 0,
-  // Use nearest-neighbour texture filtering (as opposed to linear filtering).
-  USE_NEAREST_FILTER = 1 << 0,
   // The compositor assumes everything is origin-top-left by default.
   ORIGIN_BOTTOM_LEFT = 1 << 1,
-  // Force the texture to be represented using a single tile (note that this
-  // means tiled textures, not tiled layers).
-  DISALLOW_BIGIMAGE = 1 << 2,
-  // The buffer will be treated as if the RB bytes are swapped.
-  // This is useful for rendering using Cairo/Thebes, because there is no
-  // BGRX Android pixel format, and so we have to do byte swapping.
-  //
-  // For example, if the GraphicBuffer has an Android pixel format of
-  // PIXEL_FORMAT_RGBA_8888 and isRBSwapped is true, when it is sampled
-  // (for example, with GL), a BGRA shader should be used.
-  RB_SWAPPED = 1 << 3,
   // Data in this texture has not been alpha-premultiplied.
   // XXX - Apparently only used with ImageClient/Host
   NON_PREMULTIPLIED = 1 << 4,
@@ -54,39 +41,20 @@ enum class TextureFlags : uint32_t {
   // deallocation.
   // The default behaviour is to deallocate on the host side.
   DEALLOCATE_CLIENT = 1 << 6,
-  DEALLOCATE_SYNC = 1 << 6,  // XXX - make it a separate flag.
   // After being shared ith the compositor side, an immutable texture is never
   // modified, it can only be read. It is safe to not Lock/Unlock immutable
   // textures.
   IMMUTABLE = 1 << 9,
-  // The contents of the texture must be uploaded or copied immediately
-  // during the transaction, because the producer may want to write
-  // to it again.
-  IMMEDIATE_UPLOAD = 1 << 10,
-  // The texture is part of a component-alpha pair
-  COMPONENT_ALPHA = 1 << 11,
-  // The texture is being allocated for a compositor that no longer exists.
-  // This flag is only used in the parent process.
-  INVALID_COMPOSITOR = 1 << 12,
-  // The texture was created by converting from YCBCR to RGB
-  RGB_FROM_YCBCR = 1 << 13,
   // The texture is used for snapshot.
   SNAPSHOT = 1 << 14,
   // Enable a non blocking read lock.
   NON_BLOCKING_READ_LOCK = 1 << 15,
-  // Enable a blocking read lock.
-  BLOCKING_READ_LOCK = 1 << 16,
   // Keep TextureClient alive when host side is used
   WAIT_HOST_USAGE_END = 1 << 17,
   // The texture is guaranteed to have alpha 1.0 everywhere; some backends
   // have trouble with RGBX/BGRX formats, so we use RGBA/BGRA but set this
   // hint when we know alpha is opaque (eg. WebGL)
   IS_OPAQUE = 1 << 18,
-  // The ExternalImageId bound to the texture is borrowed and should not be
-  // explicitly released when the texture is freed. This is meant to be used
-  // with WebRenderTextureHost wrapping another TextureHost which was
-  // initialized with its own external image ID.
-  BORROWED_EXTERNAL_ID = 1 << 19,
   // The texture is used for remote texture.
   REMOTE_TEXTURE = 1 << 20,
   // The texture is from a DRM source.

@@ -27,11 +27,7 @@ class SurfaceFactory;
 
 namespace layers {
 
-class SharedSurfaceTextureClient;
-
 class SharedSurfaceTextureData : public TextureData {
-  friend class SharedSurfaceTextureClient;
-
  public:
   const SurfaceDescriptor mDesc;
   const gfx::SurfaceFormat mFormat;
@@ -56,10 +52,6 @@ class SharedSurfaceTextureData : public TextureData {
   void Deallocate(LayersIPCChannel*) override;
 
   TextureFlags GetTextureFlags() const override;
-
-  Maybe<uint64_t> GetBufferId() const override;
-
-  UniqueFileHandle GetAcquireFence() override;
 };
 
 }  // namespace layers

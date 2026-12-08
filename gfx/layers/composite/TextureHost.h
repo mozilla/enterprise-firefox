@@ -9,7 +9,6 @@
 #include <stdint.h>  // for uint64_t, uint32_t, uint8_t
 
 #include "mozilla/Assertions.h"  // for MOZ_ASSERT, etc
-#include "mozilla/Attributes.h"  // for override
 #include "mozilla/Range.h"
 #include "mozilla/RefPtr.h"               // for RefPtr, already_AddRefed, etc
 #include "mozilla/UniquePtr.h"            // for UniquePtr
@@ -368,7 +367,6 @@ enum class TextureHostType : int8_t {
   AndroidSurfaceTexture,
   AndroidHardwareBuffer,
   EGLImage,
-  GLTexture,
   Last
 };
 
@@ -425,15 +423,6 @@ class TextureHost : public AtomicRefCountedWithFinalize<TextureHost> {
       const SurfaceDescriptor& aDesc, ReadLockDescriptor&& aReadLock,
       HostIPCAllocator* aDeallocator, LayersBackend aBackend,
       TextureFlags aFlags, wr::MaybeExternalImageId& aExternalImageId);
-
-  /**
-   * Lock the texture host for compositing without using compositor.
-   */
-  virtual bool LockWithoutCompositor() { return true; }
-  /**
-   * Similar to Unlock(), but it should be called with LockWithoutCompositor().
-   */
-  virtual void UnlockWithoutCompositor() {}
 
   /**
    * Note that the texture host format can be different from its corresponding
@@ -506,11 +495,6 @@ class TextureHost : public AtomicRefCountedWithFinalize<TextureHost> {
   virtual gfx::IntSize GetSize() const = 0;
 
   /**
-   * Should be overridden if TextureHost supports crop rect.
-   */
-  virtual void SetCropRect(nsIntRect aCropRect) {}
-
-  /**
    * Return TextureHost's data as DataSourceSurface.
    *
    * @param aSurface may be used as returned DataSourceSurface.
@@ -570,13 +554,6 @@ class TextureHost : public AtomicRefCountedWithFinalize<TextureHost> {
    */
   PTextureParent* GetIPDLActor();
 
-  // If a texture host holds a reference to shmem, it should override this
-  // method to forget about the shmem _without_ releasing it.
-  virtual void OnShutdown() {}
-
-  // Forget buffer actor. Used only for hacky fix for bug 966446.
-  virtual void ForgetBufferActor() {}
-
   virtual const char* Name() { return "TextureHost"; }
 
   /**
@@ -619,15 +596,7 @@ class TextureHost : public AtomicRefCountedWithFinalize<TextureHost> {
   }
   virtual WebRenderTextureHost* AsWebRenderTextureHost() { return nullptr; }
   virtual SurfaceTextureHost* AsSurfaceTextureHost() { return nullptr; }
-  virtual AndroidHardwareBufferTextureHost*
-  AsAndroidHardwareBufferTextureHost() {
-    return nullptr;
-  }
   virtual RemoteTextureHostWrapper* AsRemoteTextureHostWrapper() {
-    return nullptr;
-  }
-
-  virtual TextureHostWrapperD3D11* AsTextureHostWrapperD3D11() {
     return nullptr;
   }
 
@@ -762,9 +731,6 @@ class TextureHost : public AtomicRefCountedWithFinalize<TextureHost> {
    * Called when mCompositableCount becomes 0.
    */
   virtual void NotifyNotUsed();
-
-  // for Compositor.
-  void CallNotifyNotUsed();
 
   TextureHostType mTextureHostType;
   RefPtr<TextureParent> mActor;
@@ -915,8 +881,6 @@ class ShmemTextureHost : public BufferTextureHost {
 
   const char* Name() override { return "ShmemTextureHost"; }
 
-  void OnShutdown() override;
-
   ShmemTextureHost* AsShmemTextureHost() override { return this; }
 
  protected:
@@ -975,26 +939,6 @@ class MemoryTextureHost : public BufferTextureHost {
 
   uint8_t* mBuffer;
   RefPtr<BufferOwner> mBufferOwner;
-};
-
-class MOZ_STACK_CLASS AutoLockTextureHostWithoutCompositor {
- public:
-  explicit AutoLockTextureHostWithoutCompositor(TextureHost* aTexture)
-      : mTexture(aTexture) {
-    mLocked = mTexture ? mTexture->LockWithoutCompositor() : false;
-  }
-
-  ~AutoLockTextureHostWithoutCompositor() {
-    if (mTexture && mLocked) {
-      mTexture->UnlockWithoutCompositor();
-    }
-  }
-
-  bool Failed() { return mTexture && !mLocked; }
-
- private:
-  RefPtr<TextureHost> mTexture;
-  bool mLocked;
 };
 
 /**

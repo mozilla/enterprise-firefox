@@ -3496,6 +3496,18 @@ bool BaselineCodeGen<Handler>::emit_NewInit() {
 }
 
 template <typename Handler>
+bool BaselineCodeGen<Handler>::emit_CloneObject() {
+  frame.popRegsAndSync(1);
+
+  if (!emitNextIC()) {
+    return false;
+  }
+
+  frame.push(R0);
+  return true;
+}
+
+template <typename Handler>
 bool BaselineCodeGen<Handler>::emitNewObject() {
   frame.syncStack(0);
 
@@ -5093,7 +5105,7 @@ bool BaselineCodeGen<Handler>::emit_TypeofEq() {
     return false;
   }
 
-  frame.push(R0);
+  frame.push(R0, JSVAL_TYPE_BOOLEAN);
   return true;
 }
 
@@ -6070,7 +6082,7 @@ bool BaselineCodeGen<Handler>::emit_OptimizeGetIterator() {
     return false;
   }
 
-  frame.push(R0);
+  frame.push(R0, JSVAL_TYPE_BOOLEAN);
   return true;
 }
 

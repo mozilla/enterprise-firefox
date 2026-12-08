@@ -85,6 +85,8 @@ prefs = ["network.xhr.block_sync_system_requests=false"] # Bug 721336
 
 ["test_alt-data_overwrite.js"]
 
+["test_alt-data_producer_marker.js"]
+
 ["test_alt-data_simple.js"]
 skip-if = [
   "os == 'win' && os_version == '10.2009' && arch == 'x86_64'", # Bug 1760081
@@ -611,10 +613,6 @@ prefs = [
 ["test_cookies_async_failure.js"]
 prefs = ["security.storage.encryption.sqlite.enabled=false"]
 requesttimeoutfactor = 2  # Slow on Windows
-run-sequentially = [
-  "os == 'mac'", # frequent timeouts in parallel on Mac
-  "os == 'linux'", # frequent timeouts in parallel on Linux
-]
 
 ["test_cookies_chips_purge_crash.js"]
 
@@ -995,7 +993,6 @@ skip-if = [
 ]
 
 ["test_http2-proxy.js"]
-run-sequentially = ["true"] # one http2 node proxy is used for all tests, this test is using global session counter
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'",
 ]
@@ -1082,7 +1079,6 @@ skip-if = [
 ]
 
 ["test_http3_alt_svc_validation.js"]
-run-sequentially = ["true"] # timing-sensitive: under load the first follow-up can use h3 without Alt-Used
 prefs = ["network.http.speculative-parallel-limit=20"]
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'",
@@ -1233,7 +1229,6 @@ skip-if = [
 
 ["test_http3_proxy_late_connect_udp_response.js"]
 head = "head_cookies.js head_channels.js head_cache.js head_http3.js http3_proxy_common.js"
-run-sequentially = ["true"] # http3server
 requesttimeoutfactor = 2
 skip-if = [
   "os == 'android'",
@@ -1303,7 +1298,6 @@ skip-if = [
 ]
 
 ["test_http3_too_many_ptos.js"]
-run-sequentially = ["true"] # http3server
 skip-if = [
   "os == 'android' && os_version == '14' && arch == 'x86_64'", # Bug 1982955
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1807925
@@ -1394,7 +1388,6 @@ requesttimeoutfactor = 2  # Slow on Android debug
 skip-if = [
   "os == 'win' && os_version == '11.26200' && arch == 'x86_64' && msix", # Bug 1808048
 ]
-run-sequentially = ["true"] # tlsserver uses fixed port
 
 ["test_httpssvc_https_upgrade.js"]
 
@@ -1585,6 +1578,13 @@ prefs = ["network.auth.force-generic-ntlm=true"]
 # logged-in user's credentials, which the test has no control over.
 prefs = ["network.auth.force-generic-ntlm=true"]
 
+["test_ntlm_url_identity.js"]
+# Needs "sys-ntlm" to be a real native module that can use the logged-in user's
+# credentials, which is nsAuthSSPI on Windows.
+run-if = [
+  "os == 'win'",
+]
+
 ["test_ntlm_web_auth.js"]
 
 ["test_oblivious_http.js"]
@@ -1719,10 +1719,6 @@ prefs = ["network.xhr.block_sync_system_requests=false"] # Bug 721336
 ["test_referrer_policy.js"]
 
 ["test_remove_invalid_first_party_partitioned_cookie.js"]
-run-sequentially = [
-  "os == 'win'", # frequent parallel fail on Windows
-  "os == 'android'", # frequent parallel fail on Android
-]
 
 ["test_reopen.js"]
 
@@ -1815,7 +1811,6 @@ skip-if = [
 
 ["test_ssl_token_cache_load_clear.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1825,7 +1820,6 @@ skip-if = [
 
 ["test_ssl_token_cache_load_disable.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1835,7 +1829,6 @@ skip-if = [
 
 ["test_ssl_token_cache_load_pause.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1845,7 +1838,6 @@ skip-if = [
 
 ["test_ssl_token_cache_load_removal.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1855,7 +1847,6 @@ skip-if = [
 
 ["test_ssl_token_cache_load_shutdown.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1865,7 +1856,6 @@ skip-if = [
 
 ["test_ssl_token_cache_persist.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 # network.ssl_tokens_cache_persistence must be set here (before xpcshell
 # initialises the IO service and SSLTokensCache::Init runs) rather than
 # in the test add_setup.
@@ -1879,7 +1869,6 @@ skip-if = [
 ]
 
 ["test_ssl_token_cache_persist_disabled.js"]
-run-sequentially = ["true"] # profile dir must be exclusive
 # Init() sees pref=true; the test flips it to false before profile-after-change.
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
@@ -1892,7 +1881,6 @@ skip-if = [
 
 ["test_ssl_token_cache_shutdown_failed_snapshot.js"]
 head = "head_channels.js head_cache.js head_cache2.js head_cookies.js head_trr.js head_http3.js head_telemetry.js head_websocket.js head_webtransport.js head_ssl_token_cache_load.js"
-run-sequentially = ["true"] # profile dir must be exclusive
 prefs = [
   "network.ssl_tokens_cache_persistence=true",
 ]
@@ -1981,7 +1969,6 @@ firefox-appdir = "browser"
 ["test_trackingProtection_annotateChannels.js"]
 
 ["test_transaction_restart_activity.js"]
-run-sequentially = ["true"] # arranging the pooled retry is timing-sensitive
 
 ["test_transparent_redirect.js"]
 
@@ -2000,7 +1987,6 @@ skip-if = [
   "os == 'android'", # intermittent ADB port exhaustion
   "verify",
 ]
-run-sequentially = ["true"] # We want to check performance
 
 ["test_trr_blocklist.js"]
 

@@ -3,10 +3,11 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 import os
 import re
+from pathlib import Path
 
 from talos import allowlist
 
-SCRIPT_DIR = os.path.abspath(os.path.realpath(os.path.dirname(__file__)))
+SCRIPT_DIR = os.path.realpath(Path(__file__).parent)
 
 STAGE_STARTUP = 0
 STAGE_STRINGS = ("startup", "normal", "shutdown")
@@ -49,7 +50,7 @@ NAME_SUBSTITUTIONS = {
 
 TUPLE_EVENT_SOURCE_INDEX = 1
 TUPLE_FILENAME_INDEX = 2
-ALLOWLIST_FILENAME = os.path.join(SCRIPT_DIR, "mtio-allowlist.json")
+ALLOWLIST_FILENAME = Path(SCRIPT_DIR, "mtio-allowlist.json")
 
 
 def parse(logfilename, data):
@@ -131,7 +132,7 @@ def main(argv):
     if len(argv) < 4:
         print(f"Usage: {argv[0]} <main_thread_io_log_file> <output_file> <xre_path>")
         return 1
-    if not os.path.exists(argv[3]):
+    if not Path(argv[3]).exists():
         print(f'XRE Path "{argv[3]}" does not exist')
         return 1
     data = {}

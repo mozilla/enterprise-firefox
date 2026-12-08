@@ -6,19 +6,20 @@
 
 import os
 from collections.abc import Iterable
+from pathlib import Path
 
 import yaml
 from logger.logger import RaptorLogger
 from mozgeckoprofiler import view_gecko_profile
 
 LOG = RaptorLogger(component="raptor-utils")
-here = os.path.dirname(os.path.realpath(__file__))
+here = Path(os.path.realpath(__file__)).parent
 
 external_tools_path = os.environ.get("EXTERNALTOOLSPATH", None)
 
 if external_tools_path is not None:
     # running in production via mozharness
-    TOOLTOOL_PATH = os.path.join(external_tools_path, "tooltool.py")
+    TOOLTOOL_PATH = Path(external_tools_path, "tooltool.py")
 
 
 def strtobool(value: str):
@@ -152,7 +153,7 @@ def view_gecko_profile_from_raptor():
     LOG_GECKO = RaptorLogger(component="raptor-view-gecko-profile")
 
     profile_zip_path = os.environ.get("RAPTOR_LATEST_PROFILE", None)
-    if profile_zip_path is None or not os.path.exists(profile_zip_path):
+    if profile_zip_path is None or not Path(profile_zip_path).exists():
         LOG_GECKO.info(
             "No local raptor gecko profiles were found so not "
             "launching profiler.firefox.com"

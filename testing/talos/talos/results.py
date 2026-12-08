@@ -13,6 +13,7 @@ import csv
 import json
 import os
 import re
+from pathlib import Path
 
 from talos import filter, output, utils
 
@@ -49,9 +50,7 @@ class TalosResults:
             try:
                 _output = output.GraphserverOutput(self)
                 results = _output()
-                _output.output(
-                    "file://" + os.path.join(os.getcwd(), "results.out"), results
-                )
+                _output.output(f"file://{Path(os.getcwd(), 'results.out')}", results)
             except Exception:
                 pass
             fail_msg = str(e).replace("\n", "\nRETURN:")
@@ -461,7 +460,7 @@ class BrowserLogResults:
             return
 
         filename = "etl_output_thread_stats.csv"
-        if not os.path.exists(filename):
+        if not Path(filename).exists():
             raise utils.TalosError(
                 f"Error: we are looking for xperf results file {filename},"
                 " and didn't find it"
@@ -494,7 +493,7 @@ class BrowserLogResults:
 
         if set(mainthread_counters).intersection(counter_results.keys()):
             filename = "etl_output.csv"
-            if not os.path.exists(filename):
+            if not Path(filename).exists():
                 raise utils.TalosError(
                     "Error: we are looking for xperf results file"
                     f" {filename}, and didn't find it"
@@ -534,8 +533,8 @@ class BrowserLogResults:
 
         # we want to measure mtio on xperf runs.
         # this will be shoved into the xperf results as we ignore those
-        SCRIPT_DIR = os.path.abspath(os.path.realpath(os.path.dirname(__file__)))
-        filename = os.path.join(SCRIPT_DIR, "mainthread_io.json")
+        SCRIPT_DIR = os.path.realpath(Path(__file__).parent)
+        filename = Path(SCRIPT_DIR, "mainthread_io.json")
         try:
             contents = open(filename).read()
             counter_results.setdefault("mainthreadio", []).append(contents)

@@ -989,6 +989,7 @@ void CodeGenerator::visitOutOfLineICFallback(OutOfLineICFallback* ool) {
     case CacheKind::LazyConstant:
     case CacheKind::NewArray:
     case CacheKind::NewObject:
+    case CacheKind::CloneObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
       MOZ_CRASH("Unsupported IC");
@@ -18696,11 +18697,6 @@ void CodeGenerator::visitAddAndStoreSlot(LAddAndStoreSlot* ins) {
   ValueOperand value = ToValue(ins->value());
   Register maybeTemp = ToTempRegisterOrInvalid(ins->temp0());
 
-  Shape* shape = ins->mir()->shape();
-  masm.storeObjShape(shape, obj, [](MacroAssembler& masm, const Address& addr) {
-    EmitPreBarrier(masm, addr, MIRType::Shape);
-  });
-
   // Perform the store. No pre-barrier required since this is a new
   // initialization.
 
@@ -18713,6 +18709,11 @@ void CodeGenerator::visitAddAndStoreSlot(LAddAndStoreSlot* ins) {
     Address slot(maybeTemp, offset);
     masm.storeValue(value, slot);
   }
+
+  Shape* shape = ins->mir()->shape();
+  masm.storeObjShape(shape, obj, [](MacroAssembler& masm, const Address& addr) {
+    EmitPreBarrier(masm, addr, MIRType::Shape);
+  });
 }
 
 void CodeGenerator::visitAddAndStoreSlotPreserveWrapper(
@@ -18728,12 +18729,6 @@ void CodeGenerator::visitAddAndStoreSlotPreserveWrapper(
   liveRegs.takeUnchecked(temp0);
   liveRegs.takeUnchecked(temp1);
   masm.preserveWrapper(obj, temp0, temp1, liveRegs);
-  bailoutIfFalseBool(temp0, ins->snapshot());
-
-  Shape* shape = ins->mir()->shape();
-  masm.storeObjShape(shape, obj, [](MacroAssembler& masm, const Address& addr) {
-    EmitPreBarrier(masm, addr, MIRType::Shape);
-  });
 
   // Perform the store. No pre-barrier required since this is a new
   // initialization.
@@ -18747,6 +18742,11 @@ void CodeGenerator::visitAddAndStoreSlotPreserveWrapper(
     Address slot(temp0, offset);
     masm.storeValue(value, slot);
   }
+
+  Shape* shape = ins->mir()->shape();
+  masm.storeObjShape(shape, obj, [](MacroAssembler& masm, const Address& addr) {
+    EmitPreBarrier(masm, addr, MIRType::Shape);
+  });
 }
 
 void CodeGenerator::visitAllocateAndStoreSlot(LAllocateAndStoreSlot* ins) {
@@ -18760,7 +18760,6 @@ void CodeGenerator::visitAllocateAndStoreSlot(LAllocateAndStoreSlot* ins) {
     liveRegs.addUnchecked(obj);
     liveRegs.addUnchecked(value);
     masm.preserveWrapper(obj, temp0, temp1, liveRegs);
-    bailoutIfFalseBool(temp0, ins->snapshot());
   }
 
   masm.Push(obj);
@@ -18781,16 +18780,16 @@ void CodeGenerator::visitAllocateAndStoreSlot(LAllocateAndStoreSlot* ins) {
 
   bailoutIfFalseBool(temp0, ins->snapshot());
 
-  masm.storeObjShape(ins->mir()->shape(), obj,
-                     [](MacroAssembler& masm, const Address& addr) {
-                       EmitPreBarrier(masm, addr, MIRType::Shape);
-                     });
-
   // Perform the store. No pre-barrier required since this is a new
   // initialization.
   masm.loadPtr(Address(obj, NativeObject::offsetOfSlots()), temp0);
   Address slot(temp0, ins->mir()->slotOffset());
   masm.storeValue(value, slot);
+
+  masm.storeObjShape(ins->mir()->shape(), obj,
+                     [](MacroAssembler& masm, const Address& addr) {
+                       EmitPreBarrier(masm, addr, MIRType::Shape);
+                     });
 }
 
 void CodeGenerator::visitStoreFixedSlotV(LStoreFixedSlotV* ins) {
@@ -19690,6 +19689,14 @@ void CodeGenerator::visitToAsyncIter(LToAsyncIter* lir) {
 
   using Fn = JSObject* (*)(JSContext*, HandleObject, HandleValue);
   callVM<Fn, js::CreateAsyncFromSyncIterator>(lir);
+}
+
+void CodeGenerator::visitCloneObject(LCloneObject* lir) {
+  pushArg(Imm32(lir->mir()->propertyCount()));
+  pushArg(ToValue(lir->value()));
+
+  using Fn = JSObject* (*)(JSContext*, HandleValue, uint32_t);
+  callVM<Fn, js::CloneObjectOperation>(lir);
 }
 
 void CodeGenerator::visitToPropertyKeyCache(LToPropertyKeyCache* lir) {
@@ -22676,6 +22683,14 @@ void CodeGenerator::visitGetPrototypeOf(LGetPrototypeOf* lir) {
   masm.tagValue(JSVAL_TYPE_OBJECT, scratch, out);
 
   masm.bind(ool->rejoin());
+}
+
+void CodeGenerator::visitCloneObjectCopyInto(LCloneObjectCopyInto* lir) {
+  pushArg(ToValue(lir->source()));
+  pushArg(ToRegister(lir->target()));
+
+  using Fn = JSObject* (*)(JSContext*, Handle<PlainObject*>, HandleValue);
+  callVM<Fn, js::CloneObjectCopyInto>(lir);
 }
 
 void CodeGenerator::visitObjectWithProto(LObjectWithProto* lir) {

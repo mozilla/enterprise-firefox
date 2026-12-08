@@ -4560,6 +4560,14 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Opens the split view menu at the given element. The menu's commands act on
+   * the active split view, and their telemetry records whether the menu was
+   * opened from an address footer or from the toolbar button.
+   *
+   * @param {Element} anchorElement
+   *   The split view toolbar button, or the menu button of an address footer.
+   */
   openSplitViewMenu(anchorElement) {
     const menu = this.document.getElementById("split-view-menu");
     const isFromFooter =
@@ -4768,9 +4776,16 @@ export class Tabbrowser {
     );
   }
 
+  /**
+   * Moves a split view out of its tab group, to just after the group.
+   *
+   * @param {MozTabSplitViewWrapper} splitView
+   *   The split view to move. It must be in a tab group.
+   * @throws {Error} If `splitView` is not a split view.
+   */
   ungroupSplitView(splitView) {
     if (!Tabbrowser.isSplitViewWrapper(splitView)) {
-      return;
+      throw new Error("ungroupSplitView needs a split view");
     }
 
     this.#handleTabMove(splitView, () =>
@@ -10876,6 +10891,17 @@ export class Tabbrowser {
     this.#tabContextMenuTranslated = true;
   }
 
+  /**
+   * Sets the tab to select when the given tab is closed or hidden while
+   * selected. Closing or hiding the successor hands its predecessors on to its
+   * own successor.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {MozTabbrowserTab|null} successorTab
+   *   The tab to select, or null to clear the successor. Passing `aTab` itself
+   *   also clears it.
+   * @throws {Error} If either tab belongs to another window.
+   */
   setSuccessor(aTab, successorTab) {
     if (aTab.documentGlobal != this.documentGlobal) {
       throw new Error("Cannot set the successor of another window's tab");
@@ -10929,6 +10955,16 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Forgets the last tab that each tab opened. While
+   * `browser.tabs.insertRelatedAfterCurrent` is set, a link opened in a new tab
+   * goes after the tabs that earlier links in the same tab opened, so after
+   * this call the next one goes right after the tab with the link. Selecting
+   * another tab also forgets the last opened tabs. The tab's progress listener
+   * calls this when a load starts from the browser UI rather than from the
+   * page, e.g. a typed URL, a search or a bookmark, so that tabs the new page
+   * opens aren't placed after the ones the old page opened.
+   */
   clearRelatedTabs() {
     this.#lastRelatedTabMap = new WeakMap();
   }

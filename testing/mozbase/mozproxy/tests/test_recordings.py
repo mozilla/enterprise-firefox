@@ -1,15 +1,16 @@
 #!/usr/bin/env python
 import os
+from pathlib import Path
 
 import mozunit
 from mozproxy.recordings import RecordingFile
 
-here = os.path.dirname(__file__)
-os.environ["MOZPROXY_DIR"] = os.path.join(here, "files")
+here = Path(__file__).parent
+os.environ["MOZPROXY_DIR"] = str(here / "files")
 
 
 def test_recording_generation(*args):
-    test_file = os.path.join(here, "files", "new_file.zip")
+    test_file = str(here / "files" / "new_file.zip")
     file = RecordingFile(test_file)
     with open(file.recording_path, "w") as recording:
         recording.write("This is a recording")
@@ -17,18 +18,18 @@ def test_recording_generation(*args):
     file.set_metadata("test_file", True)
     file.generate_zip_file()
 
-    assert os.path.exists(test_file)
+    assert Path(test_file).exists()
     os.remove(test_file)
     os.remove(file.recording_path)
     os.remove(file._metadata_path)
 
 
 def test_recording_content(*args):
-    test_file = os.path.join(here, "files", "recording.zip")
+    test_file = str(here / "files" / "recording.zip")
     file = RecordingFile(test_file)
 
     assert file.metadata("test_file") is True
-    assert os.path.exists(file.recording_path)
+    assert Path(file.recording_path).exists()
     os.remove(file.recording_path)
     os.remove(file._metadata_path)
 
