@@ -11,6 +11,7 @@ import os
 import secrets
 import shutil
 import socket
+import ssl
 import sys
 import tempfile
 import time
@@ -19,6 +20,7 @@ import uuid
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from multiprocessing import Array, Process, Value
+from socketserver import ThreadingMixIn
 
 import requests
 from base_test import EnterpriseTestsBase, Environment, encode_autoconfig
@@ -182,6 +184,40 @@ class ConsoleSSOHTTPServer(ConsoleSSOPortMixin, HTTPServer):
     pass
 
 
+class ConsoleSSOHTTPSServer(ThreadingMixIn, ConsoleSSOHTTPServer):
+    """TLS flavour of ConsoleSSOHTTPServer that requests a client certificate
+    issued by the CA in tls_dir. The handshake does not fail without one: the
+    handler decides, see SsoHttpHandler's /sso_client_cert.
+
+    The handshake runs in the per-connection thread rather than in accept(), so a
+    connection whose handshake is held by the browser's client certificate
+    prompt does not block other connections."""
+
+    daemon_threads = True
+
+    def __init__(self, server_address, handler_class, tls_dir):
+        super().__init__(server_address, handler_class)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(
+            os.path.join(tls_dir, "server.pem"), os.path.join(tls_dir, "server.key")
+        )
+        context.load_verify_locations(os.path.join(tls_dir, "ca.pem"))
+        context.verify_mode = ssl.CERT_OPTIONAL
+        self.socket = context.wrap_socket(
+            self.socket, server_side=True, do_handshake_on_connect=False
+        )
+
+    def finish_request(self, request, client_address):
+        try:
+            request.do_handshake()
+        except OSError as e:
+            # Includes ssl.SSLError, e.g. Firefox cancelling a speculative
+            # connection that received a client certificate request.
+            print(f"TLS handshake with {client_address} failed: {e}")
+            return
+        super().finish_request(request, client_address)
+
+
 # A fresh random primarySecret per test-run process, served at /api/browser/key.
 # Stable across the in-run browser restarts that reuse a profile (so the Password
 # KEK keeps unlocking the per-DB DEKs), but random across runs to avoid any
@@ -210,6 +246,29 @@ class LocalHttpRequestHandler(BaseHTTPRequestHandler):
 
 
 class SsoHttpHandler(LocalHttpRequestHandler):
+    def authenticated(self):
+        """Sets the SSO cookie and sends the browser to the console callback."""
+        expires = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
+        cookie_expiry = expires.strftime("%a, %d %b %Y %H:%M:%S GMT")
+        location = f"http://localhost:{self.server.console_port}/sso/callback?foo"
+        self.send_response(302, "Found")
+        self.send_header(
+            "Set-Cookie",
+            f"{self.server.cookie_name.value}={self.server.cookie_value.value}; Domain=localhost; Path=/; Expires={cookie_expiry}; SameSite=Strict",
+        )
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def client_cert_subject(self):
+        """Subject of the verified client certificate, or None."""
+        if not isinstance(self.connection, ssl.SSLSocket):
+            return None
+        peer_cert = self.connection.getpeercert()
+        if not peer_cert:
+            return None
+        return {k: v for rdn in peer_cert["subject"] for (k, v) in rdn}
+
     def do_GET(self):
         print("GET", self.path)
         m = None
@@ -248,17 +307,27 @@ class SsoHttpHandler(LocalHttpRequestHandler):
             )
 
         elif path == "/auth":
-            expires = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
-            cookie_expiry = expires.strftime("%a, %d %b %Y %H:%M:%S GMT")
-            location = f"http://localhost:{self.server.console_port}/sso/callback?foo"
-            self.send_response(302, "Found")
-            self.send_header(
-                "Set-Cookie",
-                f"{self.server.cookie_name.value}={self.server.cookie_value.value}; Domain=localhost; Path=/; Expires={cookie_expiry}; SameSite=Strict",
-            )
-            self.send_header("Location", location)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            self.authenticated()
+            return
+
+        elif path == "/sso_client_cert":
+            # Certificate-based sso login: only meaningful when served with
+            # serve(tls_dir=...). A client certificate issued by the test CA
+            # replaces the login/password form.
+            if self.client_cert_subject() is not None:
+                self.authenticated()
+                return
+            m = """
+<html>
+<head>
+    <title>SSO!</title>
+</head>
+<body>
+    <h1 id="client_cert_required">A client certificate is required.</h1>
+</body>
+</html>
+            """
+            self.reply(m, 403, "Forbidden", "text/html")
             return
 
         if m is not None:
@@ -793,10 +862,16 @@ def serve(
     signout_count=None,
     posture_edr_agents=None,
     relaunch=None,
+    # Directory holding server.pem, server.key and ca.pem: serve over TLS and
+    # request a client certificate.
+    tls_dir=None,
     # TODO: Behavior is not yet clearly defined
     # device_posture_reply_forbidden=None,
 ):
-    httpd = ConsoleSSOHTTPServer(("", 0), classname)
+    if tls_dir is not None:
+        httpd = ConsoleSSOHTTPSServer(("", 0), classname, tls_dir)
+    else:
+        httpd = ConsoleSSOHTTPServer(("", 0), classname)
     if is_console:
         console_port.value = httpd.server_address[1]
     else:

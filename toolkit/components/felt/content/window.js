@@ -378,8 +378,7 @@ function setupMarionetteEnvironment() {
 
   window.gBrowser = {
     get selectedBrowser() {
-      let rv = document.getElementById("browser");
-      return rv;
+      return document.getElementById("browser");
     },
 
     get tabs() {
@@ -417,12 +416,34 @@ function setupMarionetteEnvironment() {
       return window;
     },
 
+    get browsers() {
+      return [document.getElementById("browser")];
+    },
+
     addEventListener() {
       this.selectedBrowser.addEventListener(...arguments);
     },
 
     removeEventListener() {
       this.selectedBrowser.removeEventListener(...arguments);
+    },
+
+    // No tab-modal dialogs: callers such as ClientAuthDialogService fall back
+    // to gDialogBox.
+    getTabDialogBox() {
+      return null;
+    },
+  };
+
+  window.gDialogBox = {
+    async open(uri, args) {
+      window.openDialog(
+        uri,
+        "_blank",
+        "centerscreen,chrome,modal,titlebar",
+        args
+      );
+      return args;
     },
   };
 
