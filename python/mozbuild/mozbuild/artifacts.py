@@ -1305,6 +1305,12 @@ def _index_trees(tree, job):
     # are indexed. Eg: 'integration/autoland' is indexed as 'autoland'
     tree = tree.rpartition("/")[2]
 
+    # Enterprise shippable builds only come from the nightly cron and release
+    # promotion, and they bake in a channel that ignores MOZ_BYPASS_FELT, so
+    # local and try artifact builds want the per-push plain builds instead.
+    if "-enterprise-" in job:
+        return [tree]
+
     # Optimized builds are normally only published to the `.shippable`
     # index. Some consumers (e.g. the Android Gradle python tests) run on
     # autoland, where shippable Android builds aren't scheduled by default;
