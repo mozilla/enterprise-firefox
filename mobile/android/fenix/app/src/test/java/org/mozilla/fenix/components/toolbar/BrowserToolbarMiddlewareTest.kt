@@ -108,7 +108,7 @@ import mozilla.components.feature.summarize.R as summariesR
 import mozilla.components.feature.tabs.TabsUseCases
 import mozilla.components.lib.publicsuffixlist.PublicSuffixList
 import mozilla.components.lib.state.Middleware
-import mozilla.components.support.ktx.util.URLStringUtils
+import mozilla.components.support.ktx.util.UrlStringUtils
 import mozilla.components.support.test.middleware.CaptureActionsMiddleware
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.utils.ClipboardHandler
@@ -152,7 +152,7 @@ import org.mozilla.fenix.components.appstate.AppAction
 import org.mozilla.fenix.components.appstate.AppAction.CurrentTabClosed
 import org.mozilla.fenix.components.appstate.AppAction.SearchAction.SearchStarted
 import org.mozilla.fenix.components.appstate.AppAction.SnackbarAction.SnackbarDismissed
-import org.mozilla.fenix.components.appstate.AppAction.URLCopiedToClipboard
+import org.mozilla.fenix.components.appstate.AppAction.UrlCopiedToClipboard
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.components.appstate.OrientationMode.Landscape
 import org.mozilla.fenix.components.appstate.OrientationMode.Portrait
@@ -396,7 +396,7 @@ class BrowserToolbarMiddlewareTest {
                 PageOrigin(
                     hint = R.string.search_hint,
                     title = null,
-                    url = URLStringUtils.toDisplayUrl(tab.getUrl()!!).toString(),
+                    url = UrlStringUtils.toDisplayUrl(tab.getUrl()!!).toString(),
                     contextualMenuOptions = ContextualMenuOption.entries,
                     onClick = OriginClicked,
                 )
@@ -784,7 +784,7 @@ class BrowserToolbarMiddlewareTest {
         toolbarStore.dispatch(CopyToClipboardClicked)
 
         assertEquals(currentTab.getUrl(), clipboard.text)
-        verify { appStore.dispatch(URLCopiedToClipboard) }
+        verify { appStore.dispatch(UrlCopiedToClipboard) }
         assertNotNull(Events.copyUrlTapped.testGetValue())
     }
 
@@ -810,7 +810,7 @@ class BrowserToolbarMiddlewareTest {
         toolbarStore.dispatch(CopyToClipboardClicked)
 
         assertEquals(currentTab.getUrl(), clipboard.text)
-        verify { appStore.dispatch(URLCopiedToClipboard) }
+        verify { appStore.dispatch(UrlCopiedToClipboard) }
         assertNotNull(Events.copyUrlTapped.testGetValue())
     }
 
@@ -836,7 +836,7 @@ class BrowserToolbarMiddlewareTest {
         toolbarStore.dispatch(CopyToClipboardClicked)
 
         assertEquals(currentTab.getUrl(), clipboard.text)
-        verify(exactly = 0) { appStore.dispatch(URLCopiedToClipboard) }
+        verify(exactly = 0) { appStore.dispatch(UrlCopiedToClipboard) }
         assertNotNull(Events.copyUrlTapped.testGetValue())
     }
 

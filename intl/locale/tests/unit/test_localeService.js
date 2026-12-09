@@ -28,11 +28,11 @@ add_test(function test_lastFallbackLocale() {
   run_next_test();
 });
 
-add_test(function test_appLocalesAsLangTags() {
-  const appLocale = localeService.appLocaleAsLangTag;
+add_test(function test_appLocales() {
+  const appLocale = localeService.appLocale;
   Assert.notEqual(appLocale, "", "appLocale is non-empty");
 
-  const appLocales = localeService.appLocalesAsLangTags;
+  const appLocales = localeService.appLocales;
   Assert.ok(Array.isArray(appLocales), "appLocales returns an array");
 
   Assert.equal(
@@ -230,13 +230,10 @@ add_test(function test_handle_ja_JP_mac() {
   let avLocales = localeService.availableLocales;
   Assert.equal(avLocales[0], "ja-JP-macos");
 
-  let appLocales = localeService.appLocalesAsBCP47;
+  let appLocales = localeService.appLocales;
   Assert.equal(appLocales[0], "ja-JP-macos");
 
-  let appLocalesAsLT = localeService.appLocalesAsLangTags;
-  Assert.equal(appLocalesAsLT[0], "ja-JP-mac");
-
-  Assert.equal(localeService.appLocaleAsLangTag, "ja-JP-mac");
+  Assert.equal(localeService.appLocale, "ja-JP-macos");
 
   localeService.availableLocales = bkpAvLocales;
 

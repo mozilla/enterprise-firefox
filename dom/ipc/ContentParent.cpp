@@ -2741,7 +2741,7 @@ bool ContentParent::InitInternal(ProcessPriority aInitialPriority) {
 
   OSPreferences::GetInstance()->GetSystemLocales(xpcomInit.sysLocales());
 
-  LocaleService::GetInstance()->GetAppLocalesAsBCP47(xpcomInit.appLocales());
+  LocaleService::GetInstance()->GetAppLocales(xpcomInit.appLocales());
   LocaleService::GetInstance()->GetRequestedLocales(
       xpcomInit.requestedLocales());
 
@@ -3006,7 +3006,8 @@ bool ContentParent::InitInternal(ProcessPriority aInitialPriority) {
 
   gpm->AddListener(this);
 
-  if (StaticPrefs::media_rdd_process_enabled()) {
+  if (StaticPrefs::media_rdd_process_enabled() &&
+      StaticPrefs::media_rdd_process_eager_launch()) {
     // Ensure the RDD process has been started.
     RDDProcessManager* rdd = RDDProcessManager::Get();
     rdd->LaunchRDDProcess();
@@ -3977,7 +3978,7 @@ ContentParent::Observe(nsISupports* aSubject, const char* aTopic,
     (void)SendNotifyEmptyHTTPCache();
   } else if (!strcmp(aTopic, "intl:app-locales-changed")) {
     nsTArray<nsCString> appLocales;
-    LocaleService::GetInstance()->GetAppLocalesAsBCP47(appLocales);
+    LocaleService::GetInstance()->GetAppLocales(appLocales);
     (void)SendUpdateAppLocales(appLocales);
   } else if (!strcmp(aTopic, "intl:requested-locales-changed")) {
     nsTArray<nsCString> requestedLocales;

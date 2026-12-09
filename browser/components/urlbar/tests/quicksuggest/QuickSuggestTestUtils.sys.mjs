@@ -1119,7 +1119,7 @@ class _QuickSuggestTestUtils {
   } = {}) {
     if (!temperatureUnit) {
       temperatureUnit =
-        Services.locale.regionalPrefsLocales[0] == "en-US" ? "f" : "c";
+        Services.locale.regionalPrefsLocale == "en-US" ? "f" : "c";
     }
 
     if (!titleL10n) {
@@ -1535,7 +1535,7 @@ class _QuickSuggestTestUtils {
       "Region is now " + newRegion
     );
     this.Assert.equal(
-      Services.locale.appLocaleAsBCP47,
+      Services.locale.appLocale,
       newLocale,
       "App locale is now " + newLocale
     );

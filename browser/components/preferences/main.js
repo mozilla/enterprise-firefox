@@ -81,49 +81,11 @@ function canShowAiFeature(featureSetting, defaultSetting) {
 Preferences.addAll([
   // Startup
   { id: "browser.privatebrowsing.autostart", type: "bool" },
-
-  // AI Controls, these pref values can affect settings on the main pane and
-  // have base Settings here
-  { id: "browser.ai.control.default", type: "string" },
-  { id: "browser.ai.control.translations", type: "string" },
-  { id: "browser.ai.control.pdfjsAltText", type: "string" },
-  { id: "browser.ai.control.smartTabGroups", type: "string" },
-  { id: "browser.ai.control.linkPreviewKeyPoints", type: "string" },
-  { id: "browser.ai.control.speechRecognition", type: "string" },
-  { id: "browser.ai.control.generatedWidgets", type: "string" },
-  { id: "browser.ai.control.sidebarChatbot", type: "string" },
-  { id: "browser.ai.control.smartWindow", type: "string" },
-  { id: "browser.ml.chat.provider", type: "string" },
-
-  // Update
-  { id: "browser.preferences.advanced.selectedTabIndex", type: "int" },
-  { id: "browser.search.update", type: "bool" },
-
-  {
-    id: "privacy.userContext.newTabContainerOnLeftClick.enabled",
-    type: "bool",
-  },
 ]);
 
 Preferences.addSetting({
   id: "privateBrowsingAutoStart",
   pref: "browser.privatebrowsing.autostart",
-});
-
-Preferences.addSetting({
-  id: "containersPane",
-  onUserClick(e) {
-    e.preventDefault();
-    gotoPref("paneContainers2");
-  },
-});
-Preferences.addSetting({ id: "containersPlaceholder" });
-Preferences.addSetting({
-  id: "legacyTranslationsVisible",
-  deps: ["aiControlDefault", "aiControlTranslations"],
-  visible: ({ aiControlDefault, aiControlTranslations }) =>
-    !Services.prefs.getBoolPref("browser.settings-redesign.enabled", false) &&
-    canShowAiFeature(aiControlTranslations, aiControlDefault),
 });
 
 Preferences.addSetting({
@@ -134,40 +96,6 @@ Preferences.addSetting({
     l10nId: "extension-controlling-proxy-config-noicon",
     allowControl: true,
   },
-});
-
-// AI Control pref settings
-Preferences.addSetting({
-  id: "aiControlDefault",
-  pref: "browser.ai.control.default",
-});
-Preferences.addSetting({
-  id: "aiControlTranslations",
-  pref: "browser.ai.control.translations",
-});
-Preferences.addSetting({
-  id: "aiControlPdfjsAltText",
-  pref: "browser.ai.control.pdfjsAltText",
-});
-Preferences.addSetting({
-  id: "aiControlSmartTabGroups",
-  pref: "browser.ai.control.smartTabGroups",
-});
-Preferences.addSetting({
-  id: "aiControlLinkPreviews",
-  pref: "browser.ai.control.linkPreviewKeyPoints",
-});
-Preferences.addSetting({
-  id: "aiControlSidebarChatbot",
-  pref: "browser.ai.control.sidebarChatbot",
-});
-Preferences.addSetting({
-  id: "aiControlSmartWindow",
-  pref: "browser.ai.control.smartWindow",
-});
-Preferences.addSetting({
-  id: "chatbotProvider",
-  pref: "browser.ml.chat.provider",
 });
 
 /**
@@ -359,9 +287,6 @@ var gMainPane = {
    * Initialize the translations view.
    */
   async initTranslations() {
-    let legacyTranslationsVisible = Preferences.getSetting(
-      "legacyTranslationsVisible"
-    );
     /**
      * Which phase a language download is in.
      *
@@ -372,21 +297,12 @@ var gMainPane = {
     let setTranslationsGroupVisbility = () => {
       // Immediately show the group so that the async load of the component does
       // not cause the layout to jump. The group will be empty initially.
-      translationsGroup.hidden = !legacyTranslationsVisible.visible;
       translationsGroup.classList.toggle(
         "setting-hidden",
         translationsGroup.hidden
       );
     };
     setTranslationsGroupVisbility();
-
-    legacyTranslationsVisible.on("change", setTranslationsGroupVisbility);
-    window.addEventListener(
-      "unload",
-      () =>
-        legacyTranslationsVisible.off("change", setTranslationsGroupVisbility),
-      { once: true }
-    );
 
     class TranslationsState {
       /**
@@ -792,7 +708,7 @@ var gMainPane = {
       gMainPane.onPrimaryBrowserLanguageMenuChange(event);
     });
 
-    gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocaleAsBCP47);
+    gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocale);
   },
 
   /**
@@ -918,7 +834,7 @@ var gMainPane = {
     if (locale == "search") {
       gMainPane.showBrowserLanguagesSubDialog({ search: true });
       return;
-    } else if (locale == Services.locale.appLocaleAsBCP47) {
+    } else if (locale == Services.locale.appLocale) {
       this.hideConfirmLanguageChangeMessageBar();
       return;
     }
@@ -937,16 +853,12 @@ var gMainPane = {
         break;
       case Multilingual.TransitionType.LiveReload:
         Services.locale.requestedLocales = newLocales;
-        gMainPane.updatePrimaryBrowserLanguageUI(
-          Services.locale.appLocaleAsBCP47
-        );
+        gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocale);
         gMainPane.hideConfirmLanguageChangeMessageBar();
         break;
       case Multilingual.TransitionType.LocalesMatch:
         // They matched, so we can reset the UI.
-        gMainPane.updatePrimaryBrowserLanguageUI(
-          Services.locale.appLocaleAsBCP47
-        );
+        gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocale);
         gMainPane.hideConfirmLanguageChangeMessageBar();
         break;
       default:
@@ -1023,16 +935,12 @@ var gMainPane = {
       case Multilingual.TransitionType.LiveReload:
         Services.locale.requestedLocales = selected;
 
-        gMainPane.updatePrimaryBrowserLanguageUI(
-          Services.locale.appLocaleAsBCP47
-        );
+        gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocale);
         gMainPane.hideConfirmLanguageChangeMessageBar();
         break;
       case Multilingual.TransitionType.LocalesMatch:
         // They matched, so we can reset the UI.
-        gMainPane.updatePrimaryBrowserLanguageUI(
-          Services.locale.appLocaleAsBCP47
-        );
+        gMainPane.updatePrimaryBrowserLanguageUI(Services.locale.appLocale);
         gMainPane.hideConfirmLanguageChangeMessageBar();
         break;
       default:
@@ -1041,12 +949,8 @@ var gMainPane = {
   },
 
   displayUseSystemLocale() {
-    let appLocale = Services.locale.appLocaleAsBCP47;
-    let regionalPrefsLocales = Services.locale.regionalPrefsLocales;
-    if (!regionalPrefsLocales.length) {
-      return;
-    }
-    let systemLocale = regionalPrefsLocales[0];
+    let appLocale = Services.locale.appLocale;
+    let systemLocale = Services.locale.regionalPrefsLocale;
     let localeDisplayname = Services.intl.getLocaleDisplayNames(
       undefined,
       [systemLocale],

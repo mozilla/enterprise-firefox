@@ -72,7 +72,7 @@ import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.Toolbar
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.AppStore
-import org.mozilla.fenix.components.appstate.AppAction.URLCopiedToClipboard
+import org.mozilla.fenix.components.appstate.AppAction.UrlCopiedToClipboard
 import org.mozilla.fenix.components.menu.MenuAccessPoint
 import org.mozilla.fenix.components.toolbar.CustomTabBrowserToolbarMiddleware.Companion.DisplayActions.MenuClicked
 import org.mozilla.fenix.components.toolbar.CustomTabBrowserToolbarMiddleware.Companion.DisplayActions.ShareClicked
@@ -154,7 +154,12 @@ class CustomTabBrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN the custom tab is configured to show a custom close button WHEN initializing the toolbar THEN add a close button with a custom icon`() {
         every { customTab.config.showCloseButton } returns true
-        val closeButtonIcon: Bitmap = testContext.getDrawable(iconsR.drawable.mozac_ic_back_24)!!.toBitmap(10, 10)
+        val closeButtonIcon: Bitmap =
+            AppCompatResources.getDrawable(
+                    testContext,
+                    iconsR.drawable.mozac_ic_back_24,
+                )!!
+                .toBitmap(10, 10)
         every { customTab.config.closeButtonIcon } returns closeButtonIcon
         val expectedCloseButton =
             ActionButton(
@@ -188,7 +193,7 @@ class CustomTabBrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN the custom tab is configured to show a custom button WHEN initializing the toolbar THEN add a custom button with a custom icon`() {
         val customButtonIcon: Bitmap =
-            testContext.getDrawable(iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
+            AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
         every { customTab.config.actionButtonConfig?.icon } returns customButtonIcon
         every { customTab.config.actionButtonConfig?.description } returns "test"
         val expectedCustomButton =
@@ -214,7 +219,7 @@ class CustomTabBrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN a private custom tab is configured to show a custom button WHEN initializing the toolbar THEN add a custom button with a custom icon`() {
         val customButtonIcon: Bitmap =
-            testContext.getDrawable(iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
+            AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
         every { customTab.config.actionButtonConfig?.icon } returns customButtonIcon
         every { customTab.config.actionButtonConfig?.description } returns "test"
         every { customTab.content.private } returns true
@@ -241,7 +246,7 @@ class CustomTabBrowserToolbarMiddlewareTest {
     @Test
     fun `GIVEN a normal custom tab is configured to show a tinted custom button WHEN initializing the toolbar THEN add a custom button with a custom icon`() {
         val customButtonIcon: Bitmap =
-            testContext.getDrawable(iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
+            AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_logo_firefox_24)!!.toBitmap(10, 10)
         every { customTab.config.actionButtonConfig?.icon } returns customButtonIcon
         every { customTab.config.actionButtonConfig?.description } returns "test"
         every { customTab.config.actionButtonConfig?.tint } returns true
@@ -900,7 +905,7 @@ class CustomTabBrowserToolbarMiddlewareTest {
         toolbarStore.dispatch(CopyToClipboardClicked)
 
         assertEquals(customTab.content.url, clipboard.text)
-        verify { appStore.dispatch(URLCopiedToClipboard) }
+        verify { appStore.dispatch(UrlCopiedToClipboard) }
         assertNotNull(Events.copyUrlTapped.testGetValue())
     }
 
@@ -916,7 +921,7 @@ class CustomTabBrowserToolbarMiddlewareTest {
         toolbarStore.dispatch(CopyToClipboardClicked)
 
         assertEquals(customTab.content.url, clipboard.text)
-        verify(exactly = 0) { appStore.dispatch(URLCopiedToClipboard) }
+        verify(exactly = 0) { appStore.dispatch(UrlCopiedToClipboard) }
         assertNotNull(Events.copyUrlTapped.testGetValue())
     }
 

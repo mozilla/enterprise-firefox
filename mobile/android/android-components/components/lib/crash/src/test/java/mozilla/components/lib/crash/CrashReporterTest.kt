@@ -4,6 +4,7 @@
 
 package mozilla.components.lib.crash
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Intent
@@ -909,8 +910,9 @@ class CrashReporterTest {
     fun `CrashReporter invokes PendingIntent if provided for foreground child process crashes`() = runTest {
         val context = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-        val intent = Intent("action")
-        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, 0))
+        val intent = Intent(context, Activity::class.java)
+        // Mutable because CrashReporter fills the crash into it before sending.
+        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_MUTABLE))
 
         val reporter =
             CrashReporter(
@@ -952,8 +954,8 @@ class CrashReporterTest {
     fun `CrashReporter does not invoke PendingIntent if provided for main process crashes`() = runTest {
         val context = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-        val intent = Intent("action")
-        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, 0))
+        val intent = Intent(context, Activity::class.java)
+        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_MUTABLE))
 
         val reporter =
             CrashReporter(
@@ -983,8 +985,8 @@ class CrashReporterTest {
     fun `CrashReporter does not invoke PendingIntent if provided for background child process crashes`() = runTest {
         val context = Robolectric.buildActivity(Activity::class.java).setup().get()
 
-        val intent = Intent("action")
-        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, 0))
+        val intent = Intent(context, Activity::class.java)
+        val pendingIntent = spy(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_MUTABLE))
 
         val reporter =
             CrashReporter(
@@ -1455,6 +1457,8 @@ class CrashReporterTest {
     }
 
     @Test
+    // Fixture path, never touched on disk.
+    @SuppressLint("SdCardPath")
     fun `GIVEN the crash reporter has unsent crashes WHEN calling findCrashReports WITH specific crashID that do not exists THEN return empty list`() =
         runTest {
             val crashReporter =
@@ -1509,6 +1513,8 @@ class CrashReporterTest {
         }
 
     @Test
+    // Fixture path, never touched on disk.
+    @SuppressLint("SdCardPath")
     fun `GIVEN the crash reporter has unsent crashes WHEN calling findCrashReports WITH specific crashID THEN return list of this crash`() =
         runTest {
             val crashReporter =
@@ -1568,6 +1574,8 @@ class CrashReporterTest {
         }
 
     @Test
+    // Fixture path, never touched on disk.
+    @SuppressLint("SdCardPath")
     fun `GIVEN the crash reporter has unsent crashes WHEN calling findCrashReports WITH specific crashID THEN return list of those crashes`() =
         runTest {
             val crashReporter =

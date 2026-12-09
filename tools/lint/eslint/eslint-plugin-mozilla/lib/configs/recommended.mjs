@@ -85,6 +85,7 @@ export default [
       "max-nested-callbacks": ["error", 10],
 
       "mozilla/avoid-removeChild": "error",
+      "mozilla/console-prefix-requires-log-module": "error",
       "mozilla/import-browser-window-globals": "error",
       "mozilla/import-globals": "error",
       "mozilla/no-compare-against-boolean-literals": "error",
@@ -113,6 +114,7 @@ export default [
       "mozilla/use-returnValue": "error",
       "mozilla/use-services": "error",
       "mozilla/valid-lazy": "error",
+      "mozilla/valid-log-module": "error",
       "mozilla/valid-services": "error",
 
       // Use [] instead of Array()

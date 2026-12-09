@@ -1659,7 +1659,7 @@ void nsImageFrame::Reflow(nsPresContext* aPresContext, ReflowOutput& aMetrics,
       MaybeDecodeForPredictedSize();
     }
   }
-  FinishAndStoreOverflow(&aMetrics, aReflowInput.mStyleDisplay);
+  FinishAndStoreOverflow(&aMetrics);
 
   // Reflow the child frames. Our children can't affect our size in any way.
   ReflowChildren(aPresContext, aReflowInput, aMetrics.Size(GetWritingMode()));
@@ -2256,7 +2256,8 @@ ImgDrawResult nsImageFrame::DisplayAltFeedbackWithoutLayer(
   // Draw text
   if (!inner.IsEmpty()) {
     auto textDrawer = MakeRefPtr<TextDrawTarget>(
-        aBuilder, aResources, aSc, aManager, aItem, inner,
+        aBuilder, aResources, aSc, aManager, aItem->Frame(),
+        aItem->BackfaceIsHidden(), inner,
         /* aCallerDoesSaveRestore = */ true);
     MOZ_ASSERT(textDrawer->IsValid());
     if (textDrawer->IsValid()) {
@@ -2647,7 +2648,7 @@ void nsImageFrame::BuildDisplayList(nsDisplayListBuilder* aBuilder,
   }
 
   DisplayListClipState::AutoSaveRestore clipState(aBuilder);
-  auto clipAxes = ShouldApplyOverflowClipping(StyleDisplay());
+  auto clipAxes = ShouldApplyOverflowClipping();
   if (!clipAxes.isEmpty()) {
     nsRect clipRect;
     nsRectCornerRadii radii;

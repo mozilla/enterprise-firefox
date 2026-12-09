@@ -48,27 +48,31 @@ open class NimbusMessagingController(
         messagingStorage.updateMetadata(updatedMetadata)
     }
 
-    override fun getIntentForMessage(message: Message) =
-        Intent(
-            Intent.ACTION_VIEW,
-            processMessageActionToUri(message),
-        )
+    override fun getIntentForMessageAction(messageId: String, actionName: String, messageAction: MessageAction) =
+        processMessageActionToUri(messageId, actionName, messageAction)?.let { Intent(Intent.ACTION_VIEW, it) }
 
     override suspend fun getMessage(id: String): Message? {
         return messagingStorage.getMessage(id)
     }
 
     /**
-     * The [message] action needs to be examined for string substitutions and any `uuid` needs to be recorded in the
+     * The [messageAction] needs to be examined for string substitutions and any `uuid` needs to be recorded in the
      * Glean event.
      *
      * We call this `process` as it has a side effect of logging a Glean event while it creates a URI string for the
      * message action.
+     *
+     * If the action of the [messageAction] is unknown, this reports the message as malformed and returns null.
      */
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
-    fun processMessageActionToUri(message: Message): Uri {
-        val (uuid, action) = messagingStorage.generateUuidAndFormatMessage(message)
-        sendClickedMessageTelemetry(message.id, uuid)
+    fun processMessageActionToUri(messageId: String, actionName: String, messageAction: MessageAction): Uri? {
+        val (uuid, action) =
+            messagingStorage.generateUuidAndFormatAction(messageAction)
+                ?: run {
+                    messagingStorage.reportMalformedMessage(messageId)
+                    return null
+                }
+        sendClickedMessageTelemetry(messageId, actionName, uuid)
 
         return convertActionIntoDeepLinkSchemeUri(action)
     }
@@ -85,9 +89,9 @@ open class NimbusMessagingController(
         GleanMessaging.messageExpired.record(GleanMessaging.MessageExpiredExtra(messageId))
     }
 
-    private fun sendClickedMessageTelemetry(messageId: String, uuid: String?) {
+    private fun sendClickedMessageTelemetry(messageId: String, actionName: String, uuid: String?) {
         GleanMessaging.messageClicked.record(
-            GleanMessaging.MessageClickedExtra(messageKey = messageId, actionUuid = uuid)
+            GleanMessaging.MessageClickedExtra(messageKey = messageId, actionName = actionName, actionUuid = uuid)
         )
     }
 

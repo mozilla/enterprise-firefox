@@ -579,7 +579,7 @@ void nsMenuPopupFrame::Reflow(nsPresContext* aPresContext,
 
   aDesiredSize.SetBlockStartAscent(aDesiredSize.BSize(wm));
   aDesiredSize.SetOverflowAreasToDesiredBounds();
-  FinishAndStoreOverflow(&aDesiredSize, aReflowInput.mStyleDisplay);
+  FinishAndStoreOverflow(&aDesiredSize);
 }
 
 void nsMenuPopupFrame::EnsureActiveMenuListItemIsVisible() {
@@ -2117,10 +2117,23 @@ XULButtonElement* nsMenuPopupFrame::FindMenuWithShortcut(
 
   sLastKeyTime = keyTime;
 
-  auto* item =
-      PopupElement().FindMenuWithShortcut(incrementalString, aDoAction);
+  auto* item = PopupElement().FindMenuWithShortcut(
+      incrementalString, aDoAction,
+      dom::XULMenuParentElement::FindIn::AccessKeyOrLabelOrValue);
   if (item) {
     return item;
+  }
+
+  if (isMenu) {
+    if (const char16_t asciiKey =
+            dom::XULMenuParentElement::GetAlternativeASCIIAccessKeyForMnemonic(
+                aKeyEvent)) {
+      if ((item = PopupElement().FindMenuWithShortcut(
+               nsDependentSubstring(&asciiKey, 1), aDoAction,
+               dom::XULMenuParentElement::FindIn::AccessKey))) {
+        return item;
+      }
+    }
   }
 
   // If we don't match anything, rollback the last typing

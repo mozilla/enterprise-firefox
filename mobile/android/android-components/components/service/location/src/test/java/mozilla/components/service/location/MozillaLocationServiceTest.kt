@@ -4,6 +4,7 @@
 
 package mozilla.components.service.location
 
+import android.annotation.SuppressLint
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -19,7 +20,7 @@ import mozilla.components.concept.fetch.Client
 import mozilla.components.concept.fetch.MutableHeaders
 import mozilla.components.concept.fetch.Request
 import mozilla.components.concept.fetch.Response
-import mozilla.components.lib.fetch.httpurlconnection.HttpURLConnectionClient
+import mozilla.components.lib.fetch.httpurlconnection.HttpUrlConnectionClient
 import mozilla.components.support.test.any
 import mozilla.components.support.test.argumentCaptor
 import mozilla.components.support.test.fakes.FakeClock
@@ -39,6 +40,8 @@ import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 
 @RunWith(AndroidJUnit4::class)
+// Lint reads the stubs and verifications on mocks below as real calls.
+@SuppressLint("FetchResponseClose")
 class MozillaLocationServiceTest {
     @Before
     @After
@@ -57,7 +60,7 @@ class MozillaLocationServiceTest {
             val service =
                 MozillaLocationService(
                     testContext,
-                    HttpURLConnectionClient(),
+                    HttpUrlConnectionClient(),
                     apiKey = "test",
                     serviceUrl = server.url("/").toString(),
                 )

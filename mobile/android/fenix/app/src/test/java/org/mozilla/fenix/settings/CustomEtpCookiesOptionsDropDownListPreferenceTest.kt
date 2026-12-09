@@ -4,6 +4,8 @@
 
 package org.mozilla.fenix.settings
 
+import android.annotation.SuppressLint
+import androidx.core.content.edit
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
 import mozilla.components.support.test.robolectric.testContext
@@ -69,11 +71,10 @@ class CustomEtpCookiesOptionsDropDownListPreferenceTest {
     private fun attachPreference(value: String): CustomEtpCookiesOptionsDropDownListPreference {
         val preference = CustomEtpCookiesOptionsDropDownListPreference(testContext)
         preference.key = "test_cookie_behavior"
-        PreferenceManager.getDefaultSharedPreferences(testContext)
-            .edit()
-            .putString("test_cookie_behavior", value)
-            .apply()
-        PreferenceManager(testContext).createPreferenceScreen(testContext).addPreference(preference)
+        PreferenceManager.getDefaultSharedPreferences(testContext).edit { putString("test_cookie_behavior", value) }
+        // No public API attaches a Preference to a PreferenceManager outside a PreferenceFragmentCompat.
+        @SuppressLint("RestrictedApi") val screen = PreferenceManager(testContext).createPreferenceScreen(testContext)
+        screen.addPreference(preference)
         return preference
     }
 

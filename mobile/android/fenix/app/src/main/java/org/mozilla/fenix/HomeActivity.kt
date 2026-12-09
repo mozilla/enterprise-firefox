@@ -180,6 +180,7 @@ import org.mozilla.fenix.home.intent.StartSearchIntentProcessor
 import org.mozilla.fenix.home.topsites.DefaultPinnedSitesBinding
 import org.mozilla.fenix.ipprotection.store.IPProtectionInfoPrompter
 import org.mozilla.fenix.messaging.FenixMessageSurfaceId
+import org.mozilla.fenix.messaging.MessageController
 import org.mozilla.fenix.messaging.MessageNotificationWorker
 import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.onboarding.ensureMarketingChannelExists
@@ -1853,8 +1854,11 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
             )
 
         researchSurfaceDialogFragment.onAccept = {
-            processIntent(messaging.getIntentForMessage(nextMessage))
-            components.appStore.dispatch(AppAction.MessagingAction.MessageClicked(nextMessage.id))
+            val actionName = MessageController.ActionName.PRIMARY_BUTTON.value
+            messaging.getIntentForMessageAction(nextMessage.id, actionName, nextMessage.messageAction)?.let {
+                processIntent(it)
+            }
+            components.appStore.dispatch(AppAction.MessagingAction.MessageClicked(nextMessage.id, actionName))
         }
 
         researchSurfaceDialogFragment.onDismiss = {

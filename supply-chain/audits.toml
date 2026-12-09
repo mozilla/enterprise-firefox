@@ -5489,6 +5489,16 @@ who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
 delta = "0.6.3 -> 0.6.5"
 
+[[audits.objc2-av-foundation]]
+who = "Paul Adenot <padenot@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "0.3.2"
+notes = """
+Generated Apple AVFoundation bindings from the objc2 project. The existing
+objc2 audit covers the generator. Reviewed the crate configuration, handwritten
+code, and the microphone authorization bindings used by Firefox.
+"""
+
 [[audits.objc2-core-foundation]]
 who = "Andy Leiserson <aleiserson@mozilla.com>"
 criteria = "safe-to-deploy"
@@ -8501,6 +8511,18 @@ criteria = "safe-to-deploy"
 delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
+[[audits.wgpu-core-deps-linux-android-bsd]]
+who = "Andy Leiserson <aleiserson@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
+importable = false
+
+[[audits.wgpu-core-deps-windows]]
+who = "Andy Leiserson <aleiserson@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
+importable = false
+
 [[audits.wgpu-core-deps-windows-linux-android]]
 who = "Erich Gubler <erichdongubler@gmail.com>"
 criteria = "safe-to-deploy"
@@ -8554,6 +8576,24 @@ delta = "29.0.0 -> 30.0.0"
 who = "Teodor Tanasoaia <ttanasoaia@mozilla.com>"
 criteria = "safe-to-deploy"
 delta = "30.0.0 -> 30.0.0@git:93e00976015c937fc86f02bd9efcf343c6ce5e5d"
+importable = false
+
+[[audits.wgpu-core-remote]]
+who = [
+    "Andy Leiserson <aleiserson@mozilla.com>",
+    "Teodor Tanasoaia <ttanasoaia@mozilla.com>",
+]
+criteria = "safe-to-deploy"
+version = "30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
+importable = false
+
+[[audits.wgpu-core-remote-types]]
+who = [
+    "Andy Leiserson <aleiserson@mozilla.com>",
+    "Teodor Tanasoaia <ttanasoaia@mozilla.com>",
+]
+criteria = "safe-to-deploy"
+version = "30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-hal]]
@@ -8722,6 +8762,12 @@ who = [
 ]
 criteria = "safe-to-deploy"
 delta = "30.0.0 -> 30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
+importable = false
+
+[[audits.wgpu-sync]]
+who = "Andy Leiserson <aleiserson@mozilla.com>"
+criteria = "safe-to-deploy"
+version = "30.0.0@git:bce463b5194ae1b28e05c1b7afc90af586df9210"
 importable = false
 
 [[audits.wgpu-types]]
@@ -9255,6 +9301,34 @@ criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
 start = "2022-04-15"
 end = "2025-08-21"
+
+[[trusted.cubeb]]
+criteria = "safe-to-deploy"
+user-id = 1258 # Paul Adenot (padenot)
+start = "2026-12-08"
+end = "2027-12-07"
+notes = "Mozilla-developed package."
+
+[[trusted.cubeb-backend]]
+criteria = "safe-to-deploy"
+user-id = 1258 # Paul Adenot (padenot)
+start = "2026-12-08"
+end = "2027-12-07"
+notes = "Mozilla-developed package."
+
+[[trusted.cubeb-core]]
+criteria = "safe-to-deploy"
+user-id = 1258 # Paul Adenot (padenot)
+start = "2026-12-08"
+end = "2027-12-07"
+notes = "Mozilla-developed package."
+
+[[trusted.cubeb-sys]]
+criteria = "safe-to-deploy"
+user-id = 1258 # Paul Adenot (padenot)
+start = "2026-12-08"
+end = "2027-12-07"
+notes = "Mozilla-developed package."
 
 [[trusted.derive_arbitrary]]
 criteria = "safe-to-deploy"

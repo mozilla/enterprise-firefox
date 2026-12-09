@@ -6923,6 +6923,9 @@ void JitRuntime::generateIonGenericCallStub(MacroAssembler& masm,
 #ifdef JS_USE_LINK_REGISTER
     masm.popReturnAddress();
 #endif
+#ifdef JS_CODEGEN_ARM64
+    masm.syncStackPtr();
+#endif
   } else {
     // Construct the JitFrameLayout.
     masm.PushCalleeToken(calleeReg, isConstructing);
@@ -11091,10 +11094,6 @@ void CodeGenerator::visitWasmPrepareResume(LWasmPrepareResume* lir) {
   MWasmPrepareResume* mir = lir->mir();
   Register cont = ToRegister(lir->cont());
   Register output = ToRegister(lir->output());
-  Register scratch1 = ToRegister(lir->temp0());
-  Register scratch2 = ToRegister(lir->temp1());
-  uint32_t resumeParamsAreaBase =
-      mir->resumeParamsArea()->toWasmStackResultArea()->base();
   wasm::TrapSiteDesc trapSiteDesc = mir->trapSiteDesc();
 
   auto* ool = new (alloc())
@@ -11103,8 +11102,7 @@ void CodeGenerator::visitWasmPrepareResume(LWasmPrepareResume* lir) {
       });
   addOutOfLineCode(ool, (const BytecodeSite*)nullptr);
 
-  wasm::EmitPrepareResume(masm, cont, resumeParamsAreaBase, output, scratch1,
-                          scratch2, ool->entry());
+  wasm::EmitPrepareResume(masm, cont, output, ool->entry());
 }
 
 void CodeGenerator::visitWasmResume(LWasmResume* lir) {
@@ -11173,6 +11171,12 @@ void CodeGenerator::visitWasmResume(LWasmResume* lir) {
 
   // Jump to the fallthrough block
   jumpToBlock(mir->fallthroughBlock());
+}
+
+void CodeGenerator::visitWasmFinishContBind(LWasmFinishContBind* lir) {
+  wasm::EmitFinishContBind(masm, ToRegister(lir->inputCont()),
+                           ToRegister(lir->outputCont()),
+                           ToRegister(lir->temp0()), lir->mir()->boundBytes());
 }
 #endif  // ENABLE_WASM_JSPI
 

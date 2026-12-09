@@ -318,8 +318,6 @@ sticky_pref("browser.touchmode.auto", false);
 // otherwise take up more than 5% of the window's vertical space, or the
 // collapsed sidebar would take up more than 5% of horizontal space.
 pref("browser.compactmode.auto.threshold", "0.05");
-// Whether Firefox will show the Compact Mode UIDensity option.
-pref("browser.compactmode.show", false);
 
 // At startup, check if we're the default browser and prompt user if not.
 pref("browser.shell.checkDefaultBrowser", true);
@@ -1265,6 +1263,7 @@ pref("browser.tabs.hoverPreview.enabled", true);
 pref("browser.tabs.hoverPreview.showThumbnails", true);
 
 pref("browser.tabs.groups.enabled", true);
+pref("browser.tabs.groups.animation.enabled", false);
 pref("browser.tabs.groups.hoverPreview.enabled", true);
 pref("browser.tabs.groups.alternateMenu", true);
 // Number of times the "Tab group saved" confirmation hint has been shown
@@ -2621,6 +2620,9 @@ pref("browser.smartwindow.sidebar.emptyCloseCount", 0);
 pref("browser.smartwindow.hideTopSites", false);
 pref("browser.smartwindow.isDefaultWindow", false);
 pref("browser.smartwindow.firstrun.explainerURL", "https://www.firefox.com/smart-window/?v=product");
+// Chat turns allowed in a single conversation before it is cut off. Zero
+// disables the limit.
+pref("browser.smartwindow.chat.maxTurns", 50);
 pref("places.semanticHistory.smartwindow.featureGate", false);
 
 // Semantic distance threshold for Smart Window history search only.

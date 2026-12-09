@@ -4,10 +4,11 @@
 
 package mozilla.components.ui.tabcounter
 
+import android.annotation.SuppressLint
 import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
-import androidx.core.content.ContextCompat
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.isVisible
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -35,8 +36,10 @@ class TabCounterTest {
     }
 
     @Test
+    // The test thread runs both the UI work and the @WorkerThread bitmap work.
+    @SuppressLint("ThreadConstraint")
     fun `Default tab count is set to zero`() {
-        val expectedIcon = ContextCompat.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
+        val expectedIcon = AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
         val actualIcon = binding.counterBox.background.toBitmap()
 
         assertTrue(actualIcon.sameAs(expectedIcon))
@@ -45,9 +48,11 @@ class TabCounterTest {
     }
 
     @Test
+    // The test thread runs both the UI work and the @WorkerThread bitmap work.
+    @SuppressLint("ThreadConstraint")
     fun `Set tab count as single digit value shows count`() {
         tabCounter.setCount(1)
-        val expectedIcon = ContextCompat.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
+        val expectedIcon = AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
         val actualIcon = binding.counterBox.background.toBitmap()
 
         assertTrue(actualIcon.sameAs(expectedIcon))
@@ -56,9 +61,11 @@ class TabCounterTest {
     }
 
     @Test
+    // The test thread runs both the UI work and the @WorkerThread bitmap work.
+    @SuppressLint("ThreadConstraint")
     fun `Set tab count as two digit number shows count`() {
         tabCounter.setCount(99)
-        val expectedIcon = ContextCompat.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
+        val expectedIcon = AppCompatResources.getDrawable(testContext, iconsR.drawable.mozac_ic_tab_24)?.toBitmap()
         val actualIcon = binding.counterBox.background.toBitmap()
 
         assertTrue(actualIcon.sameAs(expectedIcon))
@@ -67,9 +74,16 @@ class TabCounterTest {
     }
 
     @Test
+    // The test thread runs both the UI work and the @WorkerThread bitmap work.
+    @SuppressLint("ThreadConstraint")
     fun `Setting tab count as three digit value shows correct icon`() {
         tabCounter.setCount(100)
-        val expectedIcon = ContextCompat.getDrawable(testContext, iconsR.drawable.mozac_ic_infinite_tabs_24)?.toBitmap()
+        val expectedIcon =
+            AppCompatResources.getDrawable(
+                    testContext,
+                    iconsR.drawable.mozac_ic_infinite_tabs_24,
+                )
+                ?.toBitmap()
         val actualIcon = binding.counterBox.background.toBitmap()
 
         assertTrue(actualIcon.sameAs(expectedIcon))

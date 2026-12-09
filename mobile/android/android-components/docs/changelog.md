@@ -5,12 +5,36 @@ permalink: /changelog/
 ---
 
 # 164.0 (In Development)
+* **ui-icons**
+  * ⚠️ **Breaking change**: Removed the error page illustrations `mozac_error_asleep`, `mozac_error_confused`, `mozac_error_eye_roll`, `mozac_error_hourglass`, `mozac_error_inspect`, `mozac_error_lock`, `mozac_error_no_internet`, `mozac_error_no_internet_connection`, `mozac_error_question_file`, `mozac_error_shred_file`, `mozac_error_surprised` and `mozac_error_unplugged`, both their string resources and their SVG assets. A custom `ErrorStringsProvider` using them should switch to the new illustrations. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
+  * 🆕 Added the Kit error page illustrations `mozac_error_kit_head_tilt`, `mozac_error_kit_peek` and `mozac_error_kit_plug`, as string resources naming their SVG assets. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
+* **browser-errorpages**
+  * `DefaultErrorStringsProvider` now uses the Kit illustrations: `mozac_error_kit_plug` for connectivity errors (including `ERROR_LOCAL_NETWORK_ACCESS_DENIED`, but not the two proxy errors), `mozac_error_kit_peek` for security errors and `mozac_error_kit_head_tilt` for the other errors that have an illustration. `UNKNOWN`, the `ERROR_SAFEBROWSING_*` types and `ERROR_HARMFULADDON_URI` still have no `imageName`. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
+  * `error_style.css` no longer offsets `#errorPageContainer` with `translateY(var(--moz-background-height))` or the extra `padding-top` on tall tablets. The container now fills the viewport (`min-height: 100%` with `box-sizing: border-box`) and centers its content vertically, and the illustration shrinks to at most 96px tall when the viewport is 480px tall or less. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
+  * ⚠️ **Breaking change**: `error_page_js.html` now shows the illustration in an `<img id="errorImage">` instead of an `<iframe>`. Apps that ship their own `error_style.css` for this page should check their `#errorImage` rules, which now apply to an `<img>`. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
 * **compose-base**
   * 🆕 Added an `AcornTheme` overload that takes a `Theme` and applies its colors, color scheme and gradients. [Bug 2101359](https://bugzilla.mozilla.org/show_bug.cgi?id=2101359)
 * **feature-prompts**
     * Added `LoginDelegate.onSelectLogin`, invoked when a login is selected from the select login prompt before it is filled, e.g. to ask the user to authenticate first. [Bug 2081840](https://bugzilla.mozilla.org/show_bug.cgi?id=2081840)
 * **service-nimbus**
-  * ⚠️ **Breaking change**: Removed the `microsurvey` metrics and `NimbusMessagingControllerInterface.onMicrosurveyCompleted`, `onMicrosurveyShown`, `onMicrosurveyPrivacyNoticeTapped`, `onMicrosurveyDismissed`, `onMicrosurveySentConfirmationShown` and `onMicrosurveyStarted`. Apps define and record the microsurvey telemetry themselves, and use `onMessageClicked` and `onMessageDismissed` to record that a microsurvey was completed or dismissed. [Bug XXX](https://bugzilla.mozilla.org/show_bug.cgi?id=XXX)
+  * ⚠️ **Breaking change**: Removed the `microsurvey` metrics and `NimbusMessagingControllerInterface.onMicrosurveyCompleted`, `onMicrosurveyShown`, `onMicrosurveyPrivacyNoticeTapped`, `onMicrosurveyDismissed`, `onMicrosurveySentConfirmationShown` and `onMicrosurveyStarted`. Apps define and record the microsurvey telemetry themselves, and use `onMessageClicked` and `onMessageDismissed` to record that a microsurvey was completed or dismissed. [Bug 2099417](https://bugzilla.mozilla.org/show_bug.cgi?id=2099417)
+  * ⚠️ **Breaking change**: Replaced `getIntentForMessage` with `getIntentForMessageAction` and related changes.  [Bug 2100814](https://bugzilla.mozilla.org/show_bug.cgi?id=2100814)
+  * ⚠️ **Breaking change**: Removed the unused RecyclerView UI for Nimbus experiments and branches: `NimbusExperimentAdapter`, `NimbusExperimentItemViewHolder`, `NimbusExperimentsAdapterDelegate`, `NimbusBranchAdapter`, `NimbusBranchItemViewHolder`, `NimbusBranchesAdapterDelegate` and their layouts. [Bug 2101801](https://bugzilla.mozilla.org/show_bug.cgi?id=2101801)
+* **ui-widgets**
+  * ⚠️ **Breaking change**: Removed `WidgetSiteItemView` with its `mozac_widget_site_item` layout, `mozac_widget_site_item_*` dimens and `Mozac.Widgets.SiteItem.Label` and `Mozac.Widgets.SiteItem.Caption` styles, the `Mozac.Widgets.TestTheme` theme and the `mozac_caption_text_color` attribute. Use the Compose `ListItem` components instead. ui-widgets no longer depends on ui-colors, ui-icons or `androidx.constraintlayout`, so apps that relied on getting them through ui-widgets need to depend on them directly. [Bug 2102558](https://bugzilla.mozilla.org/show_bug.cgi?id=2102558)
+  * ⚠️ **Breaking change**: Removed the unused `Mozac.Widgets.DestructiveButton` and `Mozac.Widgets.PositiveButton` styles, the `mozac_destructive_button_text_color` color, the `mozac_accent` and `mozac_contrast_text` attributes and the `mozac_material_ripple_minimum_interaction_size` drawable. [Bug 2102642](https://bugzilla.mozilla.org/show_bug.cgi?id=2102642)
+* **browser-icons**
+  * ⚠️ **Breaking change**: Renamed `ICOIconDecoder` to `IcoIconDecoder`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+* **compose-browser-toolbar**
+  * ⚠️ **Breaking change**: Renamed `BrowserToolbarCFR` to `BrowserToolbarCfr`, and `BrowserDisplayToolbarAction.ToolbarCFRShown` and `ToolbarCFRDismissed` to `ToolbarCfrShown` and `ToolbarCfrDismissed`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+* **compose-cfr**
+  * ⚠️ **Breaking change**: Renamed `CFRPopup`, `CFRPopupProperties`, `CFRPopupBackground` and `CFRPopupShape` to `CfrPopup`, `CfrPopupProperties`, `CfrPopupBackground` and `CfrPopupShape`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+* **feature-addons**
+  * ⚠️ **Breaking change**: Renamed `AMOAddonsProvider` to `AmoAddonsProvider`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+* **lib-fetch-httpurlconnection**
+  * ⚠️ **Breaking change**: Renamed `HttpURLConnectionClient` to `HttpUrlConnectionClient`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+* **support-utils**
+  * ⚠️ **Breaking change**: Renamed `URLStringUtils`, `WebURLFinder` and `CreditCardIIN` to `UrlStringUtils`, `WebUrlFinder` and `CreditCardIin`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
 
 # 163.0
 * **compose-base**
@@ -27,6 +51,7 @@ permalink: /changelog/
   * 🆕 Added `rememberSyncedTextFieldState`, which remembers a `TextFieldState` kept in sync with a caller-owned string, for moving value-based text fields onto the state-based APIs. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
   * ⚠️ **Breaking change**: Removed the `visualTransformation` parameter from `TextField`. Use `SecureTextField` for password input. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
   * 🆕 Added `SecureTextField`, an outlined text field for password input that masks its text through a `TextObfuscationMode`. [Bug 2094916](https://bugzilla.mozilla.org/show_bug.cgi?id=2094916)
+  * 🆕 Added `Modifier.onImpression`, which calls `onShown` each time an item stays visible for an `ImpressionThreshold` (default: 50% visible for 500 ms) while its window is focused. Unlike `Modifier.onShown`, it requires the item to stay visible for the whole duration and can report repeatedly, so callers de-duplicate. Added `ImpressionThreshold` to configure it. [Bug 2096717](https://bugzilla.mozilla.org/show_bug.cgi?id=2096717)
 * **feature-addons**
   * ⚠️ **Breaking change**: Removed the "Not yet supported" section of the add-ons manager, which is no longer shown since no add-on is marked as unsupported. Removed `UnsupportedAddonsAdapter`, `UnsupportedAddonsAdapterDelegate`, `CustomViewHolder.UnsupportedSectionViewHolder` and `AddonsManagerAdapterDelegate.onNotYetSupportedSectionClicked`. Installed add-ons are now listed in the enabled or disabled section whether or not they are supported. [Bug 2095972](https://bugzilla.mozilla.org/show_bug.cgi?id=2095972)
   * ⚠️ **Breaking change**: Removed `SupportedAddonsChecker` and `DefaultSupportedAddonsChecker`, which registered add-ons disabled as unsupported for updates. Nothing disables add-ons as unsupported any more. Apps that scheduled the checker should cancel the unique work named `mozilla.components.feature.addons.migration.DefaultSupportedAddonsChecker.periodicWork`. [Bug 2095973](https://bugzilla.mozilla.org/show_bug.cgi?id=2095973)
@@ -51,6 +76,8 @@ permalink: /changelog/
   * 🆕 Added `CustomizableMenuItemsAction.AttemptedMoveAsSubItem`, which `EditMenuItemsContent` dispatches when the user lets go of an item inside another one it cannot be inside of, and `CustomizableMenuItemsAction.AttemptedEmptySection`, which it dispatches when the user drags the last item shown in the section to the hidden ones. [Bug 2090979](https://bugzilla.mozilla.org/show_bug.cgi?id=2090979)
   * ⚠️ **Breaking change**: `BannerMenuItem` takes `actionButtonText`, the text of the call to action button it now shows. `MenuBanner` is no longer public and the `mozac_menu_banner_bottom_padding` dimension was removed. [Bug 2098085](https://bugzilla.mozilla.org/show_bug.cgi?id=2098085)
   * 🆕 Added `CustomizableMenuItemsAction.BackPressed`, which a screen hosting `EditMenuItemsContent` dispatches when the user goes back. [Bug 2094049](https://bugzilla.mozilla.org/show_bug.cgi?id=2094049)
+  * 🆕 Added `MenuImpressionEvent`, a `MenuEvent` with an `impressionId` (defaults to the event's class name). `MenuStore` records these in `MenuState.recordedImpressions` and drops repeats, so each impression is dispatched at most once per menu open. [Bug 2096717](https://bugzilla.mozilla.org/show_bug.cgi?id=2096717)
+  * ⚠️ **Breaking change**: `MenuItem.onShownEvent` is now a `MenuImpressionEvent?` instead of a `MenuEvent?`, and is dispatched after the item has been visible for `ImpressionThreshold.Default` rather than as soon as it is shown. [Bug 2096717](https://bugzilla.mozilla.org/show_bug.cgi?id=2096717)
 
 # 162.0
 * **concept-engine**

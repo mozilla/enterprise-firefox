@@ -1,12 +1,8 @@
+# AI Tab generation from the chat, its context menus, sidebar, heading font and telemetry tests.
 [DEFAULT]
-prefs = [
-  # The Create AI Tab menus open a chat in a background tab, which can
-  # otherwise take the preloaded new tab page.
-  "browser.newtab.preload=false",
-]
 support-files = [
   "head.js",
-  "!/browser/components/aiwindow/ui/test/browser/head.js",
+  "../head-common.js",
 ]
 skip-if = [
   "enterprise", # Smart Window is disabled in enterprise builds
@@ -16,11 +12,13 @@ skip-if = [
 
 ["browser_aitab_context_urls.js"]
 
+["browser_aitab_creation_notification.js"]
+
 ["browser_aitab_heading_font.js"]
 
 ["browser_aitab_page_group_menu_triggers.js"]
 support-files = [
-  "!/browser/components/aiwindow/ui/test/browser/test_context_url_page.html",
+  "!/browser/components/aiwindow/ui/test/browser/smartbar/test_context_url_page.html",
 ]
 
 ["browser_aitab_sidebar.js"]
@@ -36,3 +34,7 @@ support-files = [
 ["browser_aitab_telemetry.js"]
 
 ["browser_aitab_thumbnail_recovery.js"]
+
+["browser_smartwindow_aitab_callout.js"]
+
+["browser_smartwindow_nimbus.js"]

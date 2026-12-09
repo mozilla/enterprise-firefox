@@ -4,6 +4,7 @@
 
 package mozilla.components.service.glean.net
 
+import android.annotation.SuppressLint
 import java.io.IOException
 import java.net.CookieHandler
 import java.net.CookieManager
@@ -17,7 +18,7 @@ import mockwebserver3.RecordedRequest
 import mozilla.components.concept.fetch.Client
 import mozilla.components.concept.fetch.Request
 import mozilla.components.concept.fetch.Response
-import mozilla.components.lib.fetch.httpurlconnection.HttpURLConnectionClient
+import mozilla.components.lib.fetch.httpurlconnection.HttpUrlConnectionClient
 import mozilla.components.lib.fetch.okhttp.OkHttpClient
 import mozilla.components.support.test.any
 import mozilla.components.support.test.argumentCaptor
@@ -36,6 +37,8 @@ import org.mockito.Mockito.spy
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
+// Lint reads the stubs and verifications on mocks below as real calls.
+@SuppressLint("FetchResponseClose")
 class ConceptFetchHttpUploaderTest {
     private val testPath: String = "/some/random/path/not/important"
     private val testPing: String = "{ 'ping': 'test' }"
@@ -60,7 +63,7 @@ class ConceptFetchHttpUploaderTest {
 
     @Test
     fun `connection timeouts must be properly set`() {
-        val uploader = spy<ConceptFetchHttpUploader>(ConceptFetchHttpUploader(lazy { HttpURLConnectionClient() }))
+        val uploader = spy<ConceptFetchHttpUploader>(ConceptFetchHttpUploader(lazy { HttpUrlConnectionClient() }))
 
         val uploadRequest = PingUploadRequest(url = testPath, data = testPing.toByteArray(), emptyMap(), emptyList())
         val request = uploader.buildRequest(uploadRequest)
@@ -106,7 +109,7 @@ class ConceptFetchHttpUploaderTest {
 
     @Test
     fun `Cookie policy must be properly set`() {
-        val uploader = spy<ConceptFetchHttpUploader>(ConceptFetchHttpUploader(lazy { HttpURLConnectionClient() }))
+        val uploader = spy<ConceptFetchHttpUploader>(ConceptFetchHttpUploader(lazy { HttpUrlConnectionClient() }))
 
         val uploadRequest = PingUploadRequest(url = testPath, data = testPing.toByteArray(), emptyMap(), emptyList())
         val request = uploader.buildRequest(uploadRequest)
@@ -212,7 +215,7 @@ class ConceptFetchHttpUploaderTest {
     fun `upload() correctly uploads the ping data with default configuration`() {
         val server = getMockWebServer()
 
-        val client = ConceptFetchHttpUploader(lazy { HttpURLConnectionClient() })
+        val client = ConceptFetchHttpUploader(lazy { HttpUrlConnectionClient() })
 
         val submissionUrl = "http://" + server.hostName + ":" + server.port + testPath
         val uploadRequest =
@@ -239,7 +242,7 @@ class ConceptFetchHttpUploaderTest {
     fun `upload() correctly uploads the ping data with httpurlconnection client`() {
         val server = getMockWebServer()
 
-        val client = ConceptFetchHttpUploader(lazy { HttpURLConnectionClient() })
+        val client = ConceptFetchHttpUploader(lazy { HttpUrlConnectionClient() })
 
         val submissionUrl = "http://" + server.hostName + ":" + server.port + testPath
         val uploadRequest =
@@ -324,7 +327,7 @@ class ConceptFetchHttpUploaderTest {
         cookieManager.cookieStore.add(URI("http://localhost:${server.port}/test"), cookie3)
 
         // Trigger the connection.
-        val client = ConceptFetchHttpUploader(lazy { HttpURLConnectionClient() })
+        val client = ConceptFetchHttpUploader(lazy { HttpUrlConnectionClient() })
         val submissionUrl = testConfig.serverEndpoint + testPath
         val uploadRequest =
             CapablePingUploadRequest(

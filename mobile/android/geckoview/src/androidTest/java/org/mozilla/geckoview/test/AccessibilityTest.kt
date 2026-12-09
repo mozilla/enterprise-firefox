@@ -3,6 +3,7 @@ http://creativecommons.org/publicdomain/zero/1.0/ */
 
 package org.mozilla.geckoview.test
 
+import android.annotation.SuppressLint
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +24,7 @@ import android.widget.FrameLayout
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Locale
 import org.hamcrest.Matchers.closeTo
@@ -105,6 +107,8 @@ class AccessibilityTest : BaseSessionTest() {
     }
 
     // Get a child ID by index.
+    // No public API exposes the child node ids.
+    @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
     private fun AccessibilityNodeInfo.getChildId(index: Int): Int {
         try {
             val field = AccessibilityNodeInfo::class.java.getDeclaredField("mChildNodeIds")
@@ -837,6 +841,7 @@ class AccessibilityTest : BaseSessionTest() {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     fun testFieldset() {
         mainSession.loadTestPath(FORMS2_HTML_PATH)
         waitForInitialFocus()

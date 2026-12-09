@@ -65,17 +65,41 @@ nsresult AudioSegment::Resample(nsAutoRef<SpeexResamplerState>& aResampler,
       }
       aResampler.own(state);
       *aResamplerChannelCount = channels;
+#ifdef DEBUG
+    } else {
+      uint32_t inRate, outRate;
+      speex_resampler_get_rate(aResampler, &inRate, &outRate);
+      MOZ_ASSERT(inRate == aInRate && outRate == aOutRate);
+#endif
     }
     output.SetLength(channels);
     bufferPtrs.SetLength(channels);
-    // Round up in 64 bits, and reject a size that will not fit in uint32_t,
-    // which would otherwise silently drop part of the chunk. Clearing keeps
-    // mDuration the sum of the chunk durations.
-    CheckedUint32 outSizeChecked =
-        ((CheckedInt<uint64_t>(c.mDuration) * aOutRate + (aInRate - 1)) /
-         aInRate)
-            .toChecked<uint32_t>();
+    // Rounding up gives the size of the maximum used portion of the buffer.
+    auto outSize64 =
+        (CheckedInt<uint64_t>(c.mDuration) * aOutRate + (aInRate - 1)) /
+        aInRate;
+    // When the speex resampler's advance is limited only by the input buffer
+    // size, it always consumes as many input frames as it can before it would
+    // produce another output frame.
+    //
+    // When downsampling, more than one additional input frame might be required
+    // to advance from one output frame to the next.
+    //
+    // When the output buffer fills, the speex resampler can sometimes stop
+    // consuming input frames even if consuming another input frame would not be
+    // enough to generate another output frame.  The number of input frames
+    // consumed depends on how input buffer sizes align with the resampler's
+    // buffer_size of 160.
+    //
+    // Add one to the maximum output buffer size that might be required so that
+    // the speex resampler consistently consumes all input frames in the chunk.
+    // The last frame of the output buffers will never be used.
+    outSize64++;
+    // Reject a size that will not fit in uint32_t,
+    // which would otherwise silently drop part of the chunk.
+    CheckedUint32 outSizeChecked = outSize64.toChecked<uint32_t>();
     if (!outSizeChecked.isValid()) {
+      // Clearing keeps mDuration equal to the sum of the chunk durations.
       Clear();
       return NS_ERROR_DOM_MEDIA_OVERFLOW_ERR;
     }
@@ -83,15 +107,17 @@ nsresult AudioSegment::Resample(nsAutoRef<SpeexResamplerState>& aResampler,
     for (uint32_t i = 0; i < channels; i++) {
       T* out = output[i].AppendElements(outSize);
       uint32_t outFrames = outSize;
-
-      // Speex overwrites this count, so reset it for each channel: sharing one
-      // variable would resample later channels from fewer frames and leave
-      // their buffers short of the duration the chunk advertises.
       uint32_t inFrames = c.mDuration;
       const T* in = static_cast<const T*>(c.mChannelData[i]);
       dom::WebAudioUtils::SpeexResamplerProcess(aResampler.get(), i, in,
                                                 &inFrames, out, &outFrames);
+      // Speex overwrote this count, but outFrames was chosen so that all
+      // available input frames were consumed.
       MOZ_ASSERT(inFrames == c.mDuration);
+      // The last out frame is never used.
+      MOZ_ASSERT(outFrames < outSize);
+      // Usage of the penultimate out frame depends on the resampler phase.
+      MOZ_ASSERT(outFrames >= outSize - 2);
 
       bufferPtrs[i] = out;
       output[i].SetLength(outFrames);

@@ -11,7 +11,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 
 ChromeUtils.defineLazyGetter(lazy, "console", () =>
-  console.createInstance({ prefix: "SmartWindowAvailability" })
+  console.createInstance({ logModule: "SmartWindowAvailability" })
 );
 
 const REGION_UPDATED_TOPIC = "browser-region-updated";
@@ -114,7 +114,7 @@ export class RegionLocaleAvailability {
   isRegionSupported(key) {
     return this.#getMap(key).matches(
       lazy.Region.home,
-      Services.locale.appLocaleAsBCP47
+      Services.locale.appLocale
     );
   }
 

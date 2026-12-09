@@ -93,11 +93,10 @@ browser.jar:
 # the following files are browser-specific overrides
         content/browser/license.html
 % override chrome://global/content/license.html chrome://browser/content/license.html
+        content/browser/aboutNetErrorAppConfig.mjs    (content/aboutNetErrorAppConfig.mjs)
+% override chrome://global/content/neterror/aboutNetErrorAppConfig.mjs chrome://browser/content/aboutNetErrorAppConfig.mjs
         content/browser/blockedSite.xhtml               (content/blockedSite.xhtml)
         content/browser/blockedSite.js                  (content/blockedSite.js)
         content/browser/spotlight.html                (content/spotlight.html)
         content/browser/spotlight.js                  (content/spotlight.js)
 *       content/browser/default-bookmarks.html        (content/default-bookmarks.html)
-
-# L10n resources and overrides.
-% override chrome://global/locale/appstrings.properties chrome://browser/locale/appstrings.properties

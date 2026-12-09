@@ -9,8 +9,11 @@ package org.mozilla.fenix.perf
 import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Process
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ActivityTestRule
 import java.text.SimpleDateFormat
@@ -35,6 +38,7 @@ import org.mozilla.fenix.ext.getPreferenceKey
 import org.mozilla.fenix.helpers.HomeActivityTestRule
 import org.mozilla.fenix.helpers.MockWebServerHelper
 
+@SdkSuppress(minSdkVersion = Build.VERSION_CODES.R)
 class ApplicationExitInfoMetricsTest {
 
     private val server = MockWebServerHelper.createAlwaysOkMockWebServer()
@@ -56,7 +60,7 @@ class ApplicationExitInfoMetricsTest {
         appContext = InstrumentationRegistry.getInstrumentation().targetContext
         activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
 
-        preferences(appContext).edit().clear().apply()
+        preferences(appContext).edit { clear() }
     }
 
     @Test(timeout = 30000) // adding timeout to make sure process kill does not cause infinite loop

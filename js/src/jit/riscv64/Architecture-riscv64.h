@@ -533,13 +533,26 @@ enum class RVExtension : uint32_t {
   Zicond,
 };
 
-using RVExtensions = mozilla::EnumSet<RVExtension>;
+using RVExtensions = mozilla::EnumSet<RVExtension, uint16_t>;
+
+// Properties of the system, other than extensions, that generated code depends
+// on.
+enum class RVSystemFlag : uint32_t {
+  // No user address can be 2^38 or above, as under Sv39, so that any pointer
+  // fits a sign-extended 39-bit immediate.
+  SmallAddressSpace,
+};
+
+using RVSystemFlags = mozilla::EnumSet<RVSystemFlag, uint16_t>;
 
 class RVFlags final {
   // The override flags parsed from environment variables or from the
   // --riscv-ext js shell argument. They are stable after startup: there is no
   // programmatic way of setting these from JS.
   static inline RVExtensions extensions{};
+
+  // Set by Init.
+  static inline RVSystemFlags systemFlags{};
 
  public:
   RVFlags() = delete;
@@ -552,9 +565,13 @@ class RVFlags final {
     return extensions.contains(RVExtension::Initialized);
   }
 
+  // Includes the system flags, so that cached wasm code using the short li_ptr
+  // is not loaded with a larger address space.
   static uint32_t GetFlags() {
     MOZ_ASSERT(IsInitialized());
-    return extensions.serialize();
+    constexpr uint32_t ExtensionBits = 8 * sizeof(RVExtensions::serializedType);
+    return uint32_t(extensions.serialize()) |
+           (uint32_t(systemFlags.serialize()) << ExtensionBits);
   }
 
   static bool HasZbaExtension() {
@@ -579,6 +596,10 @@ class RVFlags final {
 
   static bool HasZicondExtension() {
     return extensions.contains(RVExtension::Zicond);
+  }
+
+  static bool HasSmallAddressSpace() {
+    return systemFlags.contains(RVSystemFlag::SmallAddressSpace);
   }
 };
 

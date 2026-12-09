@@ -149,7 +149,6 @@ export class AIChatContent extends MozLitElement {
     followUpSuggestions: { type: Array },
     errorObj: { type: Object },
     isSearching: { type: Boolean },
-    isDecidingModel: { type: Boolean },
     tokens: { type: Object },
     seenUrls: { type: Object },
     conversationId: { type: String },
@@ -179,7 +178,6 @@ export class AIChatContent extends MozLitElement {
     this.followUpSuggestions = [];
     this.errorObj = null;
     this.isSearching = false;
-    this.isDecidingModel = false;
 
     // Initialize UI render map
     this.#uiRenderMap = {
@@ -561,7 +559,11 @@ export class AIChatContent extends MozLitElement {
     const distanceFromBottom =
       wrapper.scrollHeight - wrapper.scrollTop - wrapper.clientHeight;
     const threshold = wrapper.clientHeight * 0.5;
-    const show = distanceFromBottom > threshold;
+    // An empty chat's top padding alone can outgrow a viewport still laying
+    // out, which leaves nothing to jump to.
+    const hasContent = !!this.shadowRoot.querySelector(".chat-inner-wrapper")
+      ?.children.length;
+    const show = hasContent && distanceFromBottom > threshold;
     const atBottom = distanceFromBottom < 1;
     if (jumpButton.hasAttribute("visible") !== show) {
       jumpButton.toggleAttribute("visible", show);
@@ -702,7 +704,6 @@ export class AIChatContent extends MozLitElement {
     this.assistantIsLoading = !!event.detail?.isGenerating;
     if (!this.assistantIsLoading) {
       this.isSearching = false;
-      this.isDecidingModel = false;
     }
     this.requestUpdate();
   }
@@ -972,19 +973,14 @@ export class AIChatContent extends MozLitElement {
   }
 
   handleLoadingEvent(event) {
-    const {
-      isSearching = this.isSearching,
-      isDecidingModel = this.isDecidingModel,
-    } = event.detail;
+    const { isSearching = this.isSearching } = event.detail;
     this.#clearAssistantResponseAnnouncement();
     this.isSearching = !!isSearching;
-    this.isDecidingModel = !!isDecidingModel;
     this.requestUpdate();
   }
 
   handleErrorEvent(error) {
     this.isSearching = false;
-    this.isDecidingModel = false;
     this.errorObj = error;
     this.requestUpdate();
   }
@@ -1492,10 +1488,8 @@ export class AIChatContent extends MozLitElement {
         l10nId: "action-log-completed-steps",
         l10nArgs: { count: toolMsgs.length + (modelName ? 1 : 0) },
       };
-    } else if (toolMsgs.length) {
-      summary = toolMsgs.at(-1).pendingLabel;
     } else {
-      summary = { l10nId: "action-log-deciding-model" };
+      summary = toolMsgs.at(-1).pendingLabel;
     }
     return html`
       <ai-action-result
@@ -2108,14 +2102,6 @@ export class AIChatContent extends MozLitElement {
     // or the whole turn completes, so it doesn't keep shimmering through
     // response generation.
     appendPendingAssistantTurn(!this.assistantIsLoading || replyStarted);
-
-    // While the model is picked the action log stands in for the loading indicator.
-    if (
-      this.isDecidingModel &&
-      this.conversationState.findLast(Boolean)?.role === "user"
-    ) {
-      pushActionLog({ msgs: [], isComplete: false });
-    }
 
     return items;
   }

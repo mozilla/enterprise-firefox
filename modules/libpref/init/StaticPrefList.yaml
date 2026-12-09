@@ -7887,6 +7887,8 @@
   type: RelaxedAtomicBool
 #if defined(XP_MACOSX) || defined(XP_WIN)
   value: true
+#elif defined(MOZ_WAYLAND) && defined(NIGHTLY_BUILD)
+  value: true
 #else
   value: false
 #endif
@@ -9044,7 +9046,7 @@
 #if defined(MOZ_WIDGET_ANDROID)
 - name: gfx.video.force-aimage-reader-android
   type: bool
-  value: false
+  value: @IS_NIGHTLY_BUILD@
   mirror: once
 #endif
 
@@ -11580,6 +11582,14 @@
   value: false
   mirror: always
 
+# Is support for intrinsic sizing keywords (min-content, max-content,
+# fit-content) on min-block-size and max-block-size enabled?
+# See https://bugzilla.mozilla.org/show_bug.cgi?id=1672559
+- name: layout.css.intrinsic-min-max-block-size.enabled
+  type: bool
+  value: false
+  mirror: always
+
 # Is eager first-letter processing during intrinsic size computation enabled?
 - name: layout.css.intrinsic-size-first-letter.enabled
   type: bool
@@ -13238,6 +13248,14 @@
 - name: media.rdd-process.startup_timeout_ms
   type: RelaxedAtomicInt32
   value: 5000
+  mirror: always
+
+# Whether the RDD process is eagerly launched on content process startup. This
+# improves latency when we first begin media playback, but at the expense of
+# slower startup and wasted memory if the process is unused.
+- name: media.rdd-process.eager-launch
+  type: bool
+  value: @IS_NOT_ANDROID@
   mirror: always
 
 # Specifies how many times we restart RDD process after crash till we give up.
@@ -15173,6 +15191,16 @@
   value: false
   mirror: always
 
+# When true, WWW-Authenticate / Proxy-Authenticate challenges are parsed
+# following RFC 9110: quoted-pairs are honoured, auth-param names may use any
+# token character, unquoted values end at a comma, and a token68 or bare word
+# ends the parameter list. When false, the previous, more lenient parser is
+# used for HTTP authentication.
+- name: network.auth.use_rfc9110_challenge_parser
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
 # Default to using the SSPI instead of GSSAPI on Windows.
 #if defined(XP_WIN)
 - name: network.auth.use-sspi
@@ -15714,6 +15742,13 @@
   type: RelaxedAtomicBool
   value: true
   mirror: always
+
+# Whether e10s flow control (see network.http.send_window_size) applies to
+# responses without a Content-Length.
+- name: network.http.flow_control_unknown_content_length
+  type: bool
+  value: true
+  mirror: once
 
 # The factor by which to increase the keepalive timeout when the
 # NS_HTTP_LARGE_KEEPALIVE flag is used for a connection
@@ -17999,7 +18034,11 @@
 # rolled out independently of the main Happy Eyeballs pref.
 - name: network.http.happy_eyeballs_upgrade_enabled
   type: RelaxedAtomicBool
+#if defined(ANDROID)
   value: @IS_NIGHTLY_BUILD@
+#else
+  value: true
+#endif
   mirror: always
 
 # When true, Happy Eyeballs establishes the outer connection to a proxy
@@ -19148,28 +19187,10 @@
   value: true
   mirror: always
 
-# Enable the heuristic to allow storage access for windows opened using window.open()
-- name: privacy.restrict3rdpartystorage.heuristic.window_open
-  type: bool
-  value: false
-  mirror: always
-
-# Enable the heuristic to allow storage access for windows opened using window.open()
-- name: privacy.restrict3rdpartystorage.heuristic.redirect
-  type: bool
-  value: false
-  mirror: always
-
 # Enable the heuristic to allow storage access for extended navigations with interaction
 - name: privacy.restrict3rdpartystorage.heuristic.navigation
   type: bool
   value: true
-  mirror: always
-
-# Anti-tracking permission expiration.
-- name: privacy.restrict3rdpartystorage.expiration_redirect
-  type: uint32_t
-  value: 2592000   # 30 days (in seconds)
   mirror: always
 
 # Anti-tracking user-interaction expiration.

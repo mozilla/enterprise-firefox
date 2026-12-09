@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.createBitmap
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -87,7 +88,31 @@ class MediaNotificationTest {
         assertEquals("https://www.mozilla.org", notification.text)
         assertEquals("Mozilla", notification.title)
         assertEquals(R.drawable.mozac_feature_media_playing, notification.iconResource)
+        assertNotNull(notification.contentIntent)
     }
+
+    @Test
+    fun `GIVEN the package manager resolves no launch intent WHEN a media notification is created THEN it is created without a content intent`() =
+        runTest {
+            val packageManager = context.packageManager
+            doReturn(null).`when`(packageManager).getLaunchIntentForPackage(ArgumentMatchers.anyString())
+            val tab =
+                createTab(
+                    "https://www.mozilla.org",
+                    id = "test-tab",
+                    title = "Mozilla",
+                    mediaSessionState =
+                        MediaSessionState(mock(), playbackState = MozMediaSession.PlaybackState.PLAYING),
+                )
+
+            val notification =
+                MediaNotification(context, AbstractMediaSessionService::class.java).create(tab, mediaSession, null)
+
+            assertEquals("https://www.mozilla.org", notification.text)
+            assertEquals("Mozilla", notification.title)
+            assertEquals(1, notification.actions.size)
+            assertNull(notification.contentIntent)
+        }
 
     @Test
     fun `media session notification for paused state`() = runTest {
@@ -232,9 +257,7 @@ class MediaNotificationTest {
         val helper = MediaNotification(context, AbstractMediaSessionService::class.java)
 
         assertNull(helper.create(tab, mediaSession, null).getLargeIcon())
-        assertNotNull(
-            helper.create(tab, mediaSession, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)).getLargeIcon()
-        )
+        assertNotNull(helper.create(tab, mediaSession, createBitmap(1, 1, Bitmap.Config.ARGB_8888)).getLargeIcon())
     }
 
     @Test

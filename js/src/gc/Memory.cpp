@@ -11,7 +11,6 @@
 #include "jit/JitOptions.h"
 #include "js/HeapAPI.h"
 #include "js/Utility.h"
-#include "vm/JSContext.h"
 
 #ifdef MOZ_MEMORY
 #  include "mozmemory_stall.h"
@@ -32,17 +31,16 @@
 #  include <errno.h>
 #  include <unistd.h>
 
-#  ifdef XP_LINUX
-// For SYS_gettid. Older glibc does not provide gettid() wrapper.
-#    include <sys/syscall.h>
-#  endif
-
 #  if !defined(__wasi__)
 #    include <sys/mman.h>
 #    include <sys/resource.h>
 #    include <sys/stat.h>
 #    include <sys/types.h>
 #  endif  // !defined(__wasi__)
+
+#  if defined(XP_LINUX) && defined(__riscv) && !defined(MAP_FIXED_NOREPLACE)
+#    define MAP_FIXED_NOREPLACE 0x100000
+#  endif
 
 #endif  // !XP_WIN
 
@@ -351,6 +349,50 @@ static inline uint64_t GetNumberInRange(uint64_t minNum, uint64_t maxNum) {
 #  ifndef XP_WIN
 static inline uint64_t FindAddressLimitInner(size_t highBit, size_t tries);
 
+#    if defined(XP_LINUX) && defined(__riscv)
+/*
+ * On riscv64 Linux the user address space ends at 2^38, 2^47 or 2^56 (Sv39,
+ * Sv48 or Sv57). Hints cannot tell these apart reliably: some kernels keep a
+ * mapping with a hint below 2^47 under 2^38, and with the bottom-up layout a
+ * hint that cannot be honored falls back to a low address. A fixed mapping
+ * does not depend on either. It fails with ENOMEM exactly when the address is
+ * past the end of the address space.
+ *
+ * Returns 0 if the limit could not be determined this way.
+ */
+static size_t FindAddressLimitByFixedMapping() {
+  // A fixed mapping can also fail with ENOMEM because of RLIMIT_AS or the
+  // mapping count limit, in which case an ordinary mapping fails too.
+  void* region =
+      mmap(nullptr, allocGranularity, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (region == MAP_FAILED) {
+    return 0;
+  }
+  munmap(region, allocGranularity);
+
+  for (size_t bits : {38, 47, 56}) {
+    void* desired = reinterpret_cast<void*>(UINT64_C(1) << bits);
+    region = mmap(desired, allocGranularity, PROT_NONE,
+                  MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+    if (region == MAP_FAILED) {
+      if (errno == ENOMEM) {
+        return bits;
+      }
+      if (errno != EEXIST) {
+        return 0;
+      }
+      continue;
+    }
+    munmap(region, allocGranularity);
+    if (region != desired) {
+      // The kernel predates MAP_FIXED_NOREPLACE and took this as a hint.
+      return 0;
+    }
+  }
+  return 0;
+}
+#    endif
+
 /*
  * The address range available to applications depends on both hardware and
  * kernel configuration. For example, AArch64 on Linux uses addresses with
@@ -366,6 +408,12 @@ static inline uint64_t FindAddressLimitInner(size_t highBit, size_t tries);
  * We return the number of bits of an address that may be set.
  */
 static size_t FindAddressLimit() {
+#    if defined(XP_LINUX) && defined(__riscv)
+  if (size_t bits = FindAddressLimitByFixedMapping()) {
+    return bits;
+  }
+#    endif
+
   // Use 32 bits as a lower bound in case we keep getting nullptr.
   uint64_t low = 31;
   uint64_t highestSeen = (UINT64_C(1) << 32) - allocGranularity - 1;
@@ -475,62 +523,6 @@ void InitMemorySubsystem() {
   }
 
   MOZ_ASSERT(gMappedMemorySizeBytes == 0);
-}
-
-void MapStack(size_t stackSize) {
-  // Main thread only of the main runtime only. Note: these are insufficient
-  // tests. In Firefox, for instance, the ProxyAutoConfig code starts up a
-  // "main" JS runtime on a thread.
-  MOZ_ASSERT(js::CurrentThreadIsMainThread());
-  MOZ_ASSERT(MaybeGetJSContext()->runtime()->isMainRuntime());
-
-#if defined(FUZZING) && defined(XP_LINUX)
-  // Test whether we're *really* on the process's main thread.
-  if (getpid() != (pid_t)syscall(SYS_gettid)) {
-    return;
-  }
-
-  // Allocate the full maximum allowed stack region immediately, to prevent heap
-  // mmaps from grabbing pages from within this region when virtual memory gets
-  // tight.
-  uintptr_t stackTop = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
-  uintptr_t stackBase = stackTop - stackSize;
-  size_t pageSize = js::gc::SystemPageSize();
-  MOZ_ASSERT(pageSize > 0);
-
-  // Back up a page: the stack pointer was grabbed up above (in stackTop),
-  // but it may get decremented before and while calling mmap, and mmapping
-  // the page containing sp and beyond (the live stack) will corrupt it.
-  stackTop -= pageSize;
-
-  stackBase = RoundDown(stackBase, pageSize);
-  stackTop = RoundDown(stackTop, pageSize);
-
-  // It is possible that deeper parts of the stack have already been reserved
-  // (due to an initial stack reservation, or because something ran that used
-  // more of the stack even though it has all been popped off now.) Make space
-  // for a guard page so that the stack is allowed to grow. The rest of the
-  // stack mapping will be clobbered by the mmap below.
-  uintptr_t guardBase = stackBase - pageSize;
-  if (munmap(reinterpret_cast<void*>(guardBase), pageSize) < 0) {
-    MOZ_CRASH("unable to unmap guard page in unused portion of existing stack");
-  }
-
-  int flags =
-      MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS | MAP_GROWSDOWN | MAP_NORESERVE;
-#  ifdef MAP_STACK
-  flags |= MAP_STACK;
-#  endif
-
-  void* result = mmap(reinterpret_cast<void*>(stackBase), stackTop - stackBase,
-                      PROT_READ | PROT_WRITE, flags, -1, 0);
-  if (result == MAP_FAILED) {
-    MOZ_CRASH("mmap of stack failed");
-  }
-  if (result != reinterpret_cast<void*>(stackBase)) {
-    MOZ_CRASH("(old kernel) interfering mapping exists");
-  }
-#endif
 }
 
 void* MapAlignedPagesAsStack(size_t length, size_t alignment,

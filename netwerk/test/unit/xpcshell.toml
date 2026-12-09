@@ -662,6 +662,8 @@ skip-if = [
 
 ["test_dictionary_compression_dcb.js"]
 
+["test_dictionary_match_dest.js"]
+
 ["test_dictionary_oa_isolation.js"]
 
 ["test_dictionary_replacement.js"]
@@ -1355,6 +1357,8 @@ skip-if = [
 ["test_httpResponseTimeout.js"]
 
 ["test_http_408_retry.js"]
+
+["test_http_challenge_parser.js"]
 
 ["test_http_headers.js"]
 
@@ -2119,6 +2123,8 @@ skip-if = [
 ["test_websocket_fails_2.js"]
 
 ["test_websocket_offline.js"]
+
+["test_websocket_pmce_window_bits.js"]
 
 ["test_websocket_protocol_handler.js"]
 

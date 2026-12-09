@@ -2858,9 +2858,7 @@ static nsresult ProfileMissingDialog(nsINativeAppSupport* aNative) {
 #  endif  // MOZ_BACKGROUNDTASKS
 
   if (gfxPlatform::IsHeadless()) {
-    // Nothing can dismiss a modal dialog in headless mode, so report the
-    // failure on stderr and exit instead of spinning in the event loop.
-    Output(true, "Could not find profile folder.\n");
+    printf_stderr("Could not find profile folder.\n");
     return NS_ERROR_ABORT;
   }
 
@@ -2931,8 +2929,7 @@ static nsresult ProfileEncryptionMismatchDialog(const char* aMsgKey,
 #  endif  // MOZ_BACKGROUNDTASKS
 
   if (gfxPlatform::IsHeadless()) {
-    // Nothing can dismiss a modal dialog in headless mode.
-    Output(true, "Profile encryption state does not match launching build.\n");
+    printf_stderr("Profile encryption state does not match launching build.\n");
     return NS_ERROR_ABORT;
   }
 
@@ -3326,8 +3323,7 @@ static ReturnAbortOnError ProfileLockedDialog(
 #endif
 
     if (gfxPlatform::IsHeadless()) {
-      // TODO: make a way to turn off all dialogs when headless.
-      Output(true, "%s\n", NS_LossyConvertUTF16toASCII(killMessage).get());
+      printf_stderr("%s\n", NS_LossyConvertUTF16toASCII(killMessage).get());
       return NS_ERROR_FAILURE;
     }
 
@@ -4320,10 +4316,9 @@ static ReturnAbortOnError HandleDetectedDowngrade(
 
   {
     if (gfxPlatform::IsHeadless()) {
-      // TODO: make a way to turn off all dialogs when headless.
-      Output(true,
-             "This profile was last used with a newer version of this "
-             "application. Please create a new profile.\n");
+      printf_stderr(
+          "This profile was last used with a newer version of this "
+          "application. Please create a new profile.\n");
       return NS_ERROR_ABORT;
     }
 
@@ -7376,7 +7371,7 @@ nsresult XREMain::XRE_mainRun() {
     mozilla::FilePreferences::InitPrefs();
 
     nsCString userAgentLocale;
-    LocaleService::GetInstance()->GetAppLocaleAsBCP47(userAgentLocale);
+    LocaleService::GetInstance()->GetAppLocale(userAgentLocale);
     CrashReporter::RecordAnnotationNSCString(
         CrashReporter::Annotation::useragent_locale, userAgentLocale);
 
