@@ -6,12 +6,24 @@ support-files = [
 ]
 
 ["browser_smartwindow_client_error_telemetry.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_metrics_telemetry.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_switcher_telemetry.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_uitool_telemetry.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_telemetry_memories.js"]
 

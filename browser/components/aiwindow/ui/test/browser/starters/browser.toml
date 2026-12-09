@@ -6,6 +6,9 @@ support-files = [
 ]
 
 ["browser_smartwindow_topsites.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_starters_click.js"]
 

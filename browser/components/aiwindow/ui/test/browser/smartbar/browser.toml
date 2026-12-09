@@ -8,30 +8,66 @@ support-files = [
 ]
 
 ["browser_aiwindow_smartbar.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_ask.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_chat_active_navigate.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_command_palette.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_focus.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_focus_contrast.js"]
 
 ["browser_aiwindow_smartbar_input_cta.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_interactions.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_placeholder.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_shortcuts.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_tab_switch.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_smartbar_tabgroups.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_memories_icon_button.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 support-files = [
   "test_memories_icon_button_page.html",
   "test_memories_icon_button.mjs",
@@ -56,15 +92,30 @@ support-files = [
 ["browser_smartbar_telemetry_sidebar.js"]
 
 ["browser_smartwindow_chip_overflow.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 support-files = [
   "test_chip_overflow_page.html",
   "test_chip_overflow.mjs",
 ]
 
 ["browser_smartwindow_smartbar_contextmenu_autofill_dismiss.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_smartbar_glow.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_smartbar_mentions_filter.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_smartbar_tab_state.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]

@@ -6,8 +6,14 @@ support-files = [
 ]
 
 ["browser_aiwindow_ask_button.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_sidebar_aiwindow.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_sidebar_close_across_tab_switch.js"]
 
@@ -20,9 +26,18 @@ support-files = [
 ["browser_sidebar_tab_switching_starters.js"]
 
 ["browser_smartwindow_sidebar.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_sidebar_auto_open_pref_prompt.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_sidebar_prefs.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_smartwindow_sidebar_slide.js"]

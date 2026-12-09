@@ -5,6 +5,9 @@ support-files = [
   "../head-common.js",
   "test_applied_memories_page.html",
 ]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_applied_memories_button.js"]
 

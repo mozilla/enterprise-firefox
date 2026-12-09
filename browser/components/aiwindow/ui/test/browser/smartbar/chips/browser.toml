@@ -4,6 +4,9 @@ support-files = [
   "head.js",
   "../../head-common.js",
 ]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 
 ["browser_aiwindow_grouped_chips.js"]
 

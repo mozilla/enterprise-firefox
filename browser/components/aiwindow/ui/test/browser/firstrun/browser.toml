@@ -12,6 +12,9 @@ support-files = [
 ["browser_firstrun_window.js"]
 
 ["browser_smartwindow_onboarding.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
 support-files = [
   "test_smartwindow_onboarding_page.html",
   "test_smartwindow_onboarding.mjs",
