@@ -956,10 +956,6 @@ export const NET_ERRORS = [
       titleL10nId: "fp-neterror-access-connector-error-title",
       whatCanYouDoL10nId: "fp-neterror-access-connector-error-contact-admin",
     },
-    image: {
-      src: "chrome://global/skin/enterprise/access-connector-neterror.svg",
-      className: "access-connector-error",
-    },
     hasNoUserFix: false,
   },
   {

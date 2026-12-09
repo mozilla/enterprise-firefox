@@ -14,105 +14,114 @@ registerCleanupFunction(() => {
   Services.io.offline = false;
 });
 
-add_task(async function test_noConnection_illustration() {
-  let browser, tab;
-  await BrowserTestUtils.openNewForegroundTab(
-    gBrowser,
-    () => {
-      gBrowser.selectedTab = BrowserTestUtils.addTab(
-        gBrowser,
-        SERVER_ERROR_PAGE
+add_task(
+  { skip_if: () => AppConstants.MOZ_ENTERPRISE },
+  async function test_noConnection_illustration() {
+    let browser, tab;
+    await BrowserTestUtils.openNewForegroundTab(
+      gBrowser,
+      () => {
+        gBrowser.selectedTab = BrowserTestUtils.addTab(
+          gBrowser,
+          SERVER_ERROR_PAGE
+        );
+        browser = gBrowser.selectedBrowser;
+        tab = gBrowser.selectedTab;
+      },
+      false
+    );
+    await BrowserTestUtils.waitForErrorPage(browser);
+
+    await SpecialPowers.spawn(browser, [], async () => {
+      const netErrorCard = content.document.querySelector("net-error-card");
+      await netErrorCard.wrappedJSObject.getUpdateComplete();
+      const img = netErrorCard.shadowRoot.querySelector("img");
+      Assert.ok(img, "illustration img element exists");
+      Assert.equal(
+        img.getAttribute("src"),
+        "resource://content-accessible/illustrations/no-connection.svg",
+        "noConnection illustration src is correct"
       );
-      browser = gBrowser.selectedBrowser;
-      tab = gBrowser.selectedTab;
-    },
-    false
-  );
-  await BrowserTestUtils.waitForErrorPage(browser);
-
-  await SpecialPowers.spawn(browser, [], async () => {
-    const netErrorCard = content.document.querySelector("net-error-card");
-    await netErrorCard.wrappedJSObject.getUpdateComplete();
-    const img = netErrorCard.shadowRoot.querySelector("img");
-    Assert.ok(img, "illustration img element exists");
-    Assert.equal(
-      img.getAttribute("src"),
-      "resource://content-accessible/illustrations/no-connection.svg",
-      "noConnection illustration src is correct"
-    );
-    Assert.equal(
-      img.getAttribute("alt"),
-      "",
-      "noConnection illustration is decorative"
-    );
-  });
-
-  BrowserTestUtils.removeTab(tab);
-});
-
-add_task(async function test_workOffline_showsNoConnectionIllustration() {
-  Services.io.offline = true;
-
-  let browser, tab, errorPageLoaded;
-  await BrowserTestUtils.openNewForegroundTab(
-    gBrowser,
-    () => {
-      gBrowser.selectedTab = BrowserTestUtils.addTab(
-        gBrowser,
-        "https://does-not-exist.test"
+      Assert.equal(
+        img.getAttribute("alt"),
+        "",
+        "noConnection illustration is decorative"
       );
-      browser = gBrowser.selectedBrowser;
-      tab = gBrowser.selectedTab;
-      errorPageLoaded = BrowserTestUtils.waitForErrorPage(browser);
-    },
-    false
-  );
-  await errorPageLoaded;
+    });
 
-  await SpecialPowers.spawn(browser, [], async () => {
-    const netErrorCard = content.document.querySelector("net-error-card");
-    await netErrorCard.wrappedJSObject.getUpdateComplete();
-    const img = netErrorCard.shadowRoot.querySelector("img");
-    Assert.ok(img, "illustration img element exists");
-    Assert.equal(
-      img.getAttribute("src"),
-      "resource://content-accessible/illustrations/no-connection.svg",
-      "work offline illustration src is correct"
+    BrowserTestUtils.removeTab(tab);
+  }
+);
+
+add_task(
+  { skip_if: () => AppConstants.MOZ_ENTERPRISE },
+  async function test_workOffline_showsNoConnectionIllustration() {
+    Services.io.offline = true;
+
+    let browser, tab, errorPageLoaded;
+    await BrowserTestUtils.openNewForegroundTab(
+      gBrowser,
+      () => {
+        gBrowser.selectedTab = BrowserTestUtils.addTab(
+          gBrowser,
+          "https://does-not-exist.test"
+        );
+        browser = gBrowser.selectedBrowser;
+        tab = gBrowser.selectedTab;
+        errorPageLoaded = BrowserTestUtils.waitForErrorPage(browser);
+      },
+      false
     );
-    Assert.equal(
-      img.getAttribute("alt"),
-      "",
-      "work offline illustration is decorative"
-    );
-  });
+    await errorPageLoaded;
 
-  Services.io.offline = false;
-  BrowserTestUtils.removeTab(tab);
-});
+    await SpecialPowers.spawn(browser, [], async () => {
+      const netErrorCard = content.document.querySelector("net-error-card");
+      await netErrorCard.wrappedJSObject.getUpdateComplete();
+      const img = netErrorCard.shadowRoot.querySelector("img");
+      Assert.ok(img, "illustration img element exists");
+      Assert.equal(
+        img.getAttribute("src"),
+        "resource://content-accessible/illustrations/no-connection.svg",
+        "work offline illustration src is correct"
+      );
+      Assert.equal(
+        img.getAttribute("alt"),
+        "",
+        "work offline illustration is decorative"
+      );
+    });
 
-add_task(async function test_securityError_illustration() {
-  const tab = await openErrorPage("https://expired.example.com/");
-  const browser = tab.linkedBrowser;
+    Services.io.offline = false;
+    BrowserTestUtils.removeTab(tab);
+  }
+);
 
-  await SpecialPowers.spawn(browser, [], async () => {
-    const netErrorCard = content.document.querySelector("net-error-card");
-    await netErrorCard.wrappedJSObject.getUpdateComplete();
-    const img = netErrorCard.shadowRoot.querySelector("img");
-    Assert.ok(img, "illustration img element exists");
-    Assert.equal(
-      img.getAttribute("src"),
-      "resource://content-accessible/illustrations/security-error.svg",
-      "securityError illustration src is correct"
-    );
-    Assert.equal(
-      img.getAttribute("alt"),
-      "",
-      "securityError illustration is decorative"
-    );
-  });
+add_task(
+  { skip_if: () => AppConstants.MOZ_ENTERPRISE },
+  async function test_securityError_illustration() {
+    const tab = await openErrorPage("https://expired.example.com/");
+    const browser = tab.linkedBrowser;
 
-  BrowserTestUtils.removeTab(tab);
-});
+    await SpecialPowers.spawn(browser, [], async () => {
+      const netErrorCard = content.document.querySelector("net-error-card");
+      await netErrorCard.wrappedJSObject.getUpdateComplete();
+      const img = netErrorCard.shadowRoot.querySelector("img");
+      Assert.ok(img, "illustration img element exists");
+      Assert.equal(
+        img.getAttribute("src"),
+        "resource://content-accessible/illustrations/security-error.svg",
+        "securityError illustration src is correct"
+      );
+      Assert.equal(
+        img.getAttribute("alt"),
+        "",
+        "securityError illustration is decorative"
+      );
+    });
+
+    BrowserTestUtils.removeTab(tab);
+  }
+);
 
 add_task(async function test_illustrationPrefOff_securityError() {
   await SpecialPowers.pushPrefEnv({
