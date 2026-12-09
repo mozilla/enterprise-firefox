@@ -2,8 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+@file:OptIn(UnstableApi::class)
+
 package mozilla.components.feature.listentopage.playback
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.NotificationManager
@@ -76,7 +79,6 @@ class ListenMediaSessionServiceTest {
     }
 
     //  Test to cover scenario where Listen to page is opened from a shortcut - bug 2086312
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that removing a task excluded from recents leaves the reading playing`() {
         val service = startReading()
@@ -166,7 +168,6 @@ class ListenMediaSessionServiceTest {
     }
 
     // Bug 2084728
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that the notification is not granted the stop command`() {
         val session = startSession()
@@ -180,7 +181,6 @@ class ListenMediaSessionServiceTest {
     }
 
     // Bug 2084728
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that a controller other than the notification is still granted the stop command`() {
         val session = startSession()
@@ -201,8 +201,9 @@ class ListenMediaSessionServiceTest {
         assertFalse(shadowOf(service).isStoppedBySelf)
     }
 
-    @OptIn(UnstableApi::class)
     @Test
+    // Posts a notification directly to stand in for the one the service must take away.
+    @SuppressLint("NotifyUsage")
     fun `test that a notification update landing after the playback ended takes the notification away`() {
         val service = startService()
         val session = checkNotNull(service.onGetSession(mock()))
@@ -219,7 +220,6 @@ class ListenMediaSessionServiceTest {
         assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
     }
 
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that the notification takes the user to the tab being read`() {
         val session = startSession()
@@ -263,7 +263,6 @@ class ListenMediaSessionServiceTest {
         assertEquals(CommandButton.ICON_SKIP_FORWARD_30, controls[1].icon)
     }
 
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that the speed control sits right of the forward control`() {
         val speed = notificationControls(testContext.resources, PlaybackSpeed.Default).last()
@@ -315,7 +314,6 @@ class ListenMediaSessionServiceTest {
         assertEquals(PlaybackSpeed.entries.size, said.toSet().size)
     }
 
-    @OptIn(UnstableApi::class)
     @Test
     fun `test that the speed control shows a speed set from outside the notification`() {
         val session = startSession()
@@ -348,7 +346,6 @@ class ListenMediaSessionServiceTest {
      * controller binding to the service adds it, and the player is held buffering a seek so that it counts as playing
      * without any audio to load.
      */
-    @OptIn(UnstableApi::class)
     private fun startReading(): ListenMediaSessionService {
         val service = startService()
         val session = checkNotNull(service.onGetSession(mock()))
@@ -420,7 +417,6 @@ class ListenMediaSessionServiceTest {
             PendingIntent.FLAG_IMMUTABLE,
         )
 
-    @OptIn(UnstableApi::class)
     private fun controllerFrom(
         packageName: String,
         connectionHints: Bundle = Bundle.EMPTY,
@@ -437,7 +433,6 @@ class ListenMediaSessionServiceTest {
         )
 
     // The controller media3 connects to the session to drive the media notification with.
-    @OptIn(UnstableApi::class)
     private fun notificationController(): MediaSession.ControllerInfo =
         controllerFrom(
             testContext.packageName,

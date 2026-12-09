@@ -552,16 +552,14 @@
 #tabbrowser-tabpanels[splitview] .split-view-panel > .browserContainer {
   border-radius: var(--border-radius-medium);
 
+  /* Maintain border around panels to avoid content box changing when activated */
+  border: var(--border-width) solid var(--chrome-content-separator-color);
+
   @media (-moz-platform: macos) {
     --content-scrollbar-inset-block: var(--border-radius-medium);
     --content-scrollbar-inset-inline-start: var(--border-radius-medium);
     --content-scrollbar-inset-inline-end: var(--border-radius-medium);
   }
-}
-
-/* Maintain border around panels to avoid content box changing when activated */
-#tabbrowser-tabpanels[splitview] .split-view-panel > .browserContainer {
-  border: var(--border-width) solid var(--chrome-content-separator-color);
 }
 
 /* Set active panel border color to match the focus outline, and pull the
@@ -1185,6 +1183,7 @@ address-footer {
 .dialogStack {
   z-index: var(--browser-stack-z-index-dialog-stack);
   position: absolute;
+  overflow-x: clip;
 
   /* --browser-with-dialog set on browser[tabDialogShowing], we want to position the overlay
      only on the top of the <browser> element so it doesn't overlap the DevTools toolbox */

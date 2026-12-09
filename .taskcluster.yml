@@ -443,6 +443,9 @@ tasks:
                                   $if: '(tasks_for == "action" || eventType in ["cron", "push"]) && repoType == "prod"'
                                   then: 3
                                   else: 1
+                              # Index namespaces can't contain "/", quote it like
+                              # get_head_ref_index does for the other routes.
+                              indexRef: {$eval: 'join(split(shortRef, "/"), "%2F")'}
                           in:
                               taskId: {$if: 'eventType != "action"', then: '${ownTaskId}'}
                               taskGroupId: {$if: 'eventType == "action"', then: '${action.taskGroupId}', else: '${ownTaskId}'}
@@ -502,7 +505,7 @@ tasks:
                                                 - $switch:
                                                       'project == "enterprise-firefox"': "tc-treeherder.v2.${shortRef}.${headRev}"
                                                       $default: "tc-treeherder.v2.${project}.${headRev}"
-                                                - "index.${trustDomain}.v2.${project}.branch.${shortRef}.latest.taskgraph.decision"
+                                                - "index.${trustDomain}.v2.${project}.branch.${indexRef}.latest.taskgraph.decision"
                                                 - "index.${trustDomain}.v2.${project}.revision.${headRev}.taskgraph.decision"
                                             'tasks_for == "action"':
                                                 - $switch:
@@ -516,7 +519,7 @@ tasks:
                                                 - $switch:
                                                       'project == "enterprise-firefox"': "tc-treeherder.v2.${shortRef}.${headRev}"
                                                       $default: "tc-treeherder.v2.${project}.${headRev}"
-                                                - "index.${trustDomain}.v2.${project}.branch.${shortRef}.latest.taskgraph.decision-${cron.job_name}"
+                                                - "index.${trustDomain}.v2.${project}.branch.${indexRef}.latest.taskgraph.decision-${cron.job_name}"
                                                 - "index.${trustDomain}.v2.${project}.revision.${headRev}.taskgraph.decision-${cron.job_name}"
                                                 # list each cron task on this revision, so actions can find them
                                                 - 'index.${trustDomain}.v2.${project}.revision.${headRev}.cron.${ownTaskId}'
@@ -766,7 +769,7 @@ tasks:
                               'baseRef == "enterprise-beta" || baseRef == "refs/heads/enterprise-beta"': "refs/heads/beta"
                               'baseRef == "enterprise-release" || baseRef == "refs/heads/enterprise-release"': "refs/heads/release"
                               $default: "master"
-                  commBaseRev: e944b8173d245470cd138dacc07930073d8d8d2a
+                  commBaseRev: ec57d30632bf3f5491757d81c39cacc63c521fee
                   commHeadRepoUrl: https://github.com/thunderbird/thunderbird-desktop
                   commHeadRef:
                       $if: 'project == "enterprise-firefox-try"'
@@ -777,7 +780,7 @@ tasks:
                               'baseRef == "enterprise-beta" || baseRef == "refs/heads/enterprise-beta"': "refs/heads/beta"
                               'baseRef == "enterprise-release" || baseRef == "refs/heads/enterprise-release"': "refs/heads/release"
                               $default: "master"
-                  commHeadRev: e944b8173d245470cd138dacc07930073d8d8d2a
+                  commHeadRev: ec57d30632bf3f5491757d81c39cacc63c521fee
                   shortRef:
                       $if: 'ref[:11] == "refs/heads/"'
                       then: {$eval: 'ref[11:]'}

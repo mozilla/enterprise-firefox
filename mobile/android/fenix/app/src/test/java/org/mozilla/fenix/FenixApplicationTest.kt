@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
+import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import io.mockk.Runs
@@ -136,10 +137,10 @@ class FenixApplicationTest {
         every { settings.adjustCreative } returns "creative"
         every { settings.adjustNetwork } returns "network"
         // Testing [settings.migrateSearchWidgetInstalledPrefIfNeeded]
-        settings.preferences.edit().putInt("pref_key_search_widget_installed", 5).apply()
+        settings.preferences.edit { putInt("pref_key_search_widget_installed", 5) }
         shadowOf(AppWidgetManager.getInstance(testContext))
             .bindAppWidgetId(1, ComponentName(testContext, SearchWidgetProvider::class.java))
-        settings.preferences.edit().putString("pref_key_current_wallpaper", "default").apply()
+        settings.preferences.edit { putString("pref_key_current_wallpaper", "default") }
         every { settings.openTabsCount } returns 1
         every { settings.topSitesSize } returns 2
         every { settings.installedAddonsCount } returns 3
@@ -167,6 +168,7 @@ class FenixApplicationTest {
         every { settings.shouldShowSearchSuggestionsInPrivate } returns true
         every { settings.shouldShowVoiceSearch } returns true
         every { settings.openLinksInExternalApp } returns "never"
+        every { settings.openLinksInVideoSharing } returns "always"
         every { settings.shouldUseFixedTopToolbar } returns true
         every { settings.useStandardTrackingProtection } returns true
         every { settings.switchServiceIsEnabled } returns true
@@ -232,6 +234,7 @@ class FenixApplicationTest {
         assertEquals(true, Preferences.clipboardSuggestionsEnabled.testGetValue())
         assertEquals(true, Preferences.voiceSearchEnabled.testGetValue())
         assertEquals("never", Preferences.openLinksInAppEnabled.testGetValue())
+        assertEquals("always", Preferences.openLinksInVideoSharing.testGetValue())
         assertEquals(true, Preferences.signedInSync.testGetValue())
         assertEquals(emptyList<String>(), Preferences.syncItems.testGetValue())
         assertEquals("fixed_top", Preferences.toolbarPositionSetting.testGetValue())

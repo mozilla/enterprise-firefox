@@ -10,9 +10,11 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 import mozilla.components.concept.engine.EngineSession
+import mozilla.components.support.ktx.android.content.pixelSizeFor
 import mozilla.components.support.test.any
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.test.whenever
@@ -120,7 +122,7 @@ class CertificateDetailsPanelTest {
         val panel = createPanel(qwac = null)
 
         assertEquals(
-            panel.context.resources.getDimensionPixelSize(R.dimen.certificate_details_section_spacing),
+            panel.context.pixelSizeFor(R.dimen.certificate_details_section_spacing),
             panel.topMargin(R.id.verified_by),
         )
     }
@@ -178,12 +180,12 @@ class CertificateDetailsPanelTest {
 
     private fun CertificateDetailsPanel.text(id: Int) = findViewById<TextView>(id)!!.text.toString()
 
-    private fun CertificateDetailsPanel.isShown(id: Int) = findViewById<View>(id)!!.visibility == View.VISIBLE
+    private fun CertificateDetailsPanel.isShown(id: Int) = findViewById<View>(id)!!.isVisible
 
     private fun CertificateDetailsPanel.topMargin(id: Int) =
         (findViewById<View>(id)!!.layoutParams as ViewGroup.MarginLayoutParams).topMargin
 
-    private fun CertificateDetailsPanel.dimension(id: Int) = context.resources.getDimensionPixelSize(id)
+    private fun CertificateDetailsPanel.dimension(id: Int) = context.pixelSizeFor(id)
 
     private fun CertificateDetailsPanel.dragHandleBottomMargin() =
         (findViewById<View>(R.id.drag_handle_bar)!!.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin

@@ -255,7 +255,7 @@ libdmg-hfsplus:
     fetch:
         type: git
         repo: https://github.com/mozilla/libdmg-hfsplus/
-        revision: e18579b391950589b9ed16ee630c54ce4319bb29
+        revision: fa1f1561cad074f5bd75811d3914a4d6191679e1
 
 hfsplus-tools:
     description: hfstools-plus source code
@@ -318,8 +318,8 @@ sccache:
     fetch:
         type: git
         repo: https://github.com/mozilla/sccache
-        # 0.20.0 release
-        revision: 62773e73fd071fd94cc15a8a1b8bc837953f6559
+        # 0.21.0 release
+        revision: 3d067ceb5b50bdfdc4a9f3151fea852965d8fe20
 
 fxc2:
     description: fxc2 source code

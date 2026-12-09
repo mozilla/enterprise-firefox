@@ -93,7 +93,7 @@ import mozilla.components.support.ktx.kotlin.applyRegistrableDomainSpan
 import mozilla.components.support.ktx.kotlin.getOrigin
 import mozilla.components.support.ktx.kotlin.isContentUrl
 import mozilla.components.support.ktx.kotlin.isUrl
-import mozilla.components.support.ktx.util.URLStringUtils
+import mozilla.components.support.ktx.util.UrlStringUtils
 import mozilla.components.support.utils.ClipboardHandler
 import mozilla.components.ui.icons.R as iconsR
 import mozilla.components.ui.tabcounter.R as tabcounterR
@@ -120,7 +120,7 @@ import org.mozilla.fenix.components.appstate.AppAction.CurrentTabClosed
 import org.mozilla.fenix.components.appstate.AppAction.SearchAction.SearchEnded
 import org.mozilla.fenix.components.appstate.AppAction.SearchAction.SearchStarted
 import org.mozilla.fenix.components.appstate.AppAction.SnackbarAction.SnackbarDismissed
-import org.mozilla.fenix.components.appstate.AppAction.URLCopiedToClipboard
+import org.mozilla.fenix.components.appstate.AppAction.UrlCopiedToClipboard
 import org.mozilla.fenix.components.appstate.snackbar.SnackbarState
 import org.mozilla.fenix.components.menu.MenuAccessPoint
 import org.mozilla.fenix.components.menu.MenuCustomizationRepository
@@ -477,7 +477,7 @@ class BrowserToolbarMiddleware(
                 // See
                 // https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#duplicate-notifications).
                 if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-                    appStore.dispatch(URLCopiedToClipboard)
+                    appStore.dispatch(UrlCopiedToClipboard)
                 }
             }
             is PasteFromClipboardClicked -> {
@@ -1092,7 +1092,7 @@ class BrowserToolbarMiddleware(
             } else if (searchTerms.isNotBlank()) {
                 searchTerms
             } else {
-                URLStringUtils.toDisplayUrl(originalUrl)
+                UrlStringUtils.toDisplayUrl(originalUrl)
             }
         }
         val displayUrl =

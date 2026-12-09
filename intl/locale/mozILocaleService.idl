@@ -65,29 +65,28 @@ interface mozILocaleService : nsISupports
    *
    * This API always returns at least one locale.
    *
-   * When retrieving the locales for language negotiation and matching
-   * to language resources, use the language tag form.
-   * When retrieving the locales for Intl API or ICU locale settings,
-   * use the BCP47 form.
-   *
    * Example: ["en-US", "de", "pl", "sr-Cyrl", "zh-Hans-HK"]
    */
-  readonly attribute Array<ACString> appLocalesAsLangTags;
-  readonly attribute Array<ACString> appLocalesAsBCP47;
+  readonly attribute Array<ACString> appLocales;
 
   /**
-   * Returns a list of locales to use for any regional specific operations
+   * Returns a valid locale ID to use for any regional specific operations
    * like date formatting, calendars, unit formatting etc.
+   */
+  readonly attribute ACString regionalPrefsLocale;
+
+  /**
+   * Returns a list of locales that web content would know, composed of the
+   * user's regional preferences locale and app locales.
    *
-   * The result is a ordered list of valid locale IDs and it should be
-   * used for all APIs that accept list of locales, like ECMA402 and L10n APIs.
+   * One fingerprinting technique is to recognize users from their locales
+   * exposed to web content. If the pref is set to spoof locale setting, this
+   * function will return the spoofed locale.
    *
    * This API always returns at least one locale.
    *
-   * Example: ["en-US", "de", "pl", "sr-Cyrl", "zh-Hans-HK"]
+   * Example: ["en-DE", "en-US"]
    */
-  readonly attribute Array<ACString> regionalPrefsLocales;
-
   readonly attribute Array<ACString> webExposedLocales;
 
   /**
@@ -118,23 +117,16 @@ interface mozILocaleService : nsISupports
   /**
    * Returns the best locale that the application should be localized to.
    *
-   * The result is a valid locale ID and it should be
-   * used for all APIs that do not handle language negotiation.
+   * The result is a valid locale ID.
    *
-   * When retrieving the locales for language negotiation and matching
-   * to language resources, use the language tag form.
-   * When retrieving the locales for Intl API or ICU locale settings,
-   * use the BCP47 form.
-   *
-   * Where possible, appLocales* should be preferred over this API and
+   * Where possible, appLocales should be preferred over this API and
    * all callsites should handle some form of "best effort" language
    * negotiation to respect user preferences in case the use case does
    * not have data for the first locale in the list.
    *
    * Example: "zh-Hans-HK"
    */
-  readonly attribute ACString appLocaleAsLangTag;
-  readonly attribute ACString appLocaleAsBCP47;
+  readonly attribute ACString appLocale;
 
   /**
    * Returns a list of locales that the user requested the app to be

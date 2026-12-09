@@ -3,9 +3,9 @@
 
 "use strict";
 
-/* import-globals-from ../head.js */
+/* import-globals-from ../head-common.js */
 Services.scriptloader.loadSubScript(
-  new URL("../head.js", getRootDirectory(gTestPath)).href,
+  new URL("head-common.js", getRootDirectory(gTestPath)).href,
   this
 );
 
@@ -47,11 +47,13 @@ function expectedResumeToolUIData(memoryId) {
  *   its first rendered card.
  */
 async function waitForResumeCard(aiWindow) {
-  const section = await TestUtils.waitForCondition(
+  const section = await waitForChange(
+    aiWindow.shadowRoot,
     () => aiWindow.shadowRoot.querySelector("smartwindow-resume-section"),
     "Wait for smartwindow-resume-section element"
   );
-  const card = await TestUtils.waitForCondition(
+  const card = await waitForChange(
+    section.shadowRoot,
     () => section.shadowRoot.querySelector("smartwindow-resume-card"),
     "Wait for a resume card to render"
   );

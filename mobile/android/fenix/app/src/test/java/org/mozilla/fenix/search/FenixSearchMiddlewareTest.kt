@@ -43,7 +43,7 @@ import mozilla.components.concept.engine.Engine
 import mozilla.components.concept.engine.EngineSession.LoadUrlFlags
 import mozilla.components.feature.session.SessionUseCases
 import mozilla.components.feature.tabs.TabsUseCases
-import mozilla.components.support.ktx.util.URLStringUtils
+import mozilla.components.support.ktx.util.UrlStringUtils
 import mozilla.components.support.test.middleware.CaptureActionsMiddleware
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.utils.ClipboardHandler
@@ -56,6 +56,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.experiments.nimbus.NimbusEventStore
+import org.mozilla.fenix.GleanMetrics.Awesomebar
 import org.mozilla.fenix.GleanMetrics.BookmarksManagement
 import org.mozilla.fenix.GleanMetrics.Events
 import org.mozilla.fenix.GleanMetrics.History
@@ -69,7 +70,7 @@ import org.mozilla.fenix.components.NimbusComponents
 import org.mozilla.fenix.components.UseCases
 import org.mozilla.fenix.components.appstate.AppAction
 import org.mozilla.fenix.components.appstate.AppAction.SearchAction.SearchEngineSelected
-import org.mozilla.fenix.components.appstate.AppAction.URLCopiedToClipboard
+import org.mozilla.fenix.components.appstate.AppAction.UrlCopiedToClipboard
 import org.mozilla.fenix.components.appstate.AppState
 import org.mozilla.fenix.components.appstate.search.SearchState as AppSearchState
 import org.mozilla.fenix.components.appstate.search.SelectedSearchEngine
@@ -693,6 +694,24 @@ class FenixSearchMiddlewareTest {
     }
 
     @Test
+    fun `WHEN a search suggestion is selected for edit THEN record telemetry`() {
+        val (_, store) = buildMiddlewareAndAddToSearchStore()
+
+        store.dispatch(SuggestionSelected(Suggestion(provider = mockk(), editSuggestion = "test")))
+
+        assertNotNull(Awesomebar.suggestionAutocompleted.testGetValue())
+    }
+
+    @Test
+    fun `WHEN a null search suggestion is selected for edit THEN do not record telemetry`() {
+        val (_, store) = buildMiddlewareAndAddToSearchStore()
+
+        store.dispatch(SuggestionSelected(Suggestion(provider = mockk(), editSuggestion = null)))
+
+        assertNull(Awesomebar.suggestionAutocompleted.testGetValue())
+    }
+
+    @Test
     fun `WHEN a search or clipboard suggestion is selected for edit THEN keep its text literal`() {
         val text = "https://example.com/%D1%82%20file?q=%2520"
         val (_, store) = buildMiddlewareAndAddToSearchStore()
@@ -815,7 +834,7 @@ class FenixSearchMiddlewareTest {
 
         store.dispatch(CopyCurrentWebsiteDetailsClicked)
 
-        verify { appStore.dispatch(URLCopiedToClipboard) }
+        verify { appStore.dispatch(UrlCopiedToClipboard) }
     }
 
     @Test
@@ -827,7 +846,7 @@ class FenixSearchMiddlewareTest {
 
         store.dispatch(CopyCurrentWebsiteDetailsClicked)
 
-        verify(exactly = 0) { appStore.dispatch(URLCopiedToClipboard) }
+        verify(exactly = 0) { appStore.dispatch(UrlCopiedToClipboard) }
     }
 
     @Test
@@ -854,7 +873,7 @@ class FenixSearchMiddlewareTest {
         val url = "https://example.com/a%20b?token=secret%20value"
         val store =
             buildStore(initialState = buildEmptySearchState().copy(currentTabData = CurrentTabData("", url, null)))
-        store.dispatch(SearchFragmentAction.UpdateQuery(URLStringUtils.toLosslessEditableUrl(url)))
+        store.dispatch(SearchFragmentAction.UpdateQuery(UrlStringUtils.toLosslessEditableUrl(url)))
         assertFalse(store.state.shouldShowSearchSuggestions)
         assertFalse(store.state.showSearchSuggestionsHint)
     }

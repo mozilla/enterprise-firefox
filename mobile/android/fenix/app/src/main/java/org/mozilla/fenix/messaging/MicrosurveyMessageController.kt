@@ -4,7 +4,7 @@
 
 package org.mozilla.fenix.messaging
 
-import mozilla.components.service.nimbus.messaging.Message
+import mozilla.components.service.nimbus.messaging.MessageAction
 import org.mozilla.fenix.GleanMetrics.Microsurvey
 import org.mozilla.fenix.components.AppStore
 import org.mozilla.fenix.components.appstate.AppAction.MessagingAction.MessageClicked
@@ -31,8 +31,8 @@ class MicrosurveyMessageController(
         appStore.dispatch(MessageDisplayed(id))
     }
 
-    override fun onMessagePressed(message: Message) {
-        appStore.dispatch(MessageClicked(message.id))
+    override fun onMessagePressed(id: String, actionName: MessageController.ActionName, messageAction: MessageAction) {
+        appStore.dispatch(MessageClicked(id, actionName.value))
     }
 
     override fun onMessageDismissed(id: String) {
@@ -89,6 +89,6 @@ class MicrosurveyMessageController(
         Microsurvey.submitButtonTapped.record(
             Microsurvey.SubmitButtonTappedExtra(surveyId = id, userSelection = answer)
         )
-        appStore.dispatch(MessageClicked(id))
+        appStore.dispatch(MessageClicked(id, MessageController.ActionName.PRIMARY_BUTTON.value))
     }
 }

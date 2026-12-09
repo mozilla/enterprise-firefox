@@ -421,7 +421,7 @@ def repackage_msix(
 
     first = next(values)
     if not displayname:
-        displayname = first
+        displayname = f"Mozilla {first}"
 
         # Release (official) and Beta share branding.  Differentiate Beta a little bit.
         if channel == "beta":

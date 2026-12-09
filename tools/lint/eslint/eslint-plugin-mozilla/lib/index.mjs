@@ -44,6 +44,9 @@ let plugin = {
       .default,
     "balanced-observers": (await import("./rules/balanced-observers.mjs"))
       .default,
+    "console-prefix-requires-log-module": (
+      await import("./rules/console-prefix-requires-log-module.mjs")
+    ).default,
     "import-browser-window-globals": (
       await import("./rules/import-browser-window-globals.mjs")
     ).default,
@@ -164,6 +167,7 @@ let plugin = {
       .default,
     "valid-ci-uses": (await import("./rules/valid-ci-uses.mjs")).default,
     "valid-lazy": (await import("./rules/valid-lazy.mjs")).default,
+    "valid-log-module": (await import("./rules/valid-log-module.mjs")).default,
     "valid-services": (await import("./rules/valid-services.mjs")).default,
     "valid-services-property": (
       await import("./rules/valid-services-property.mjs")

@@ -13,68 +13,59 @@ const tabUrl = index => `https://example.com/?tab=${index}`;
 
 describe("when selecting URLs to build an AITab", () => {
   describe("when the user chooses more tabs than the limit", () => {
-    let gWin;
-    let gMockEngineManager;
-    let gCleanup;
+    const page = useSharedAITabWindow({ engine: true });
     let gUrlsOldestFirst;
     let gUrlsNewestFirst;
 
     async function createAITabFromAllTabs() {
-      const { selectedTab } = gWin.gBrowser;
-      const selectMenu = await openTabContextMenu(gWin, selectedTab);
+      const { selectedTab } = page.win.gBrowser;
+      const selectMenu = await openTabContextMenu(page.win, selectedTab);
       await activateItemAndWait(
         selectMenu,
-        gWin.document.getElementById("context_selectAllTabs")
+        page.win.document.getElementById("context_selectAllTabs")
       );
-      const createMenu = await openTabContextMenu(gWin, selectedTab);
-      return activateAndWaitForAITab(gWin, () =>
+      const createMenu = await openTabContextMenu(page.win, selectedTab);
+      return activateAndWaitForAITabCreation(page.win, () =>
         activateItemAndWait(
           createMenu,
-          gWin.document.getElementById("context_createAITab")
+          page.win.document.getElementById("context_createAITab")
         )
       );
     }
 
     beforeEach(async () => {
-      ({
-        win: gWin,
-        mockEngineManager: gMockEngineManager,
-        cleanup: gCleanup,
-      } = await openAITabTestWindow());
       gUrlsOldestFirst = Array.from(
         { length: MORE_THAN_LIMIT_TAB_COUNT },
         (_, i) => tabUrl(i)
       );
       gUrlsNewestFirst = gUrlsOldestFirst.toReversed();
-      await openTabsOldestFirst(gWin, gUrlsOldestFirst);
-    });
-
-    afterEach(async () => {
-      await gCleanup?.();
-      gCleanup = null;
+      await openTabsOldestFirst(page.win, gUrlsOldestFirst);
     });
 
     it("should keep only the most recently accessed tabs, up to the limit", async () => {
-      const aiTab = await createAITabFromAllTabs();
-      await assertAITabCreationPrompt(
-        aiTab,
+      const tab = await createAITabFromAllTabs();
+      await assertAITabCreatedFrom(
+        tab,
         gUrlsNewestFirst.slice(0, MAX_AITAB_CONTEXT_TABS),
-        gMockEngineManager
+        page.engine
       );
     });
 
     it("should keep an open AITab page that was accessed most recently", async () => {
       const smartPageUrl = "about:smartpage?page=some_page";
-      await BrowserTestUtils.openNewForegroundTab(gWin.gBrowser, smartPageUrl);
+      await BrowserTestUtils.openNewForegroundTab(
+        page.win.gBrowser,
+        smartPageUrl
+      );
 
-      const aiTab = await createAITabFromAllTabs();
-      await assertAITabCreationPrompt(
-        aiTab,
+      const tab = await createAITabFromAllTabs();
+      await assertAITabCreatedFrom(
+        tab,
         [
           smartPageUrl,
           ...gUrlsNewestFirst.slice(0, MAX_AITAB_CONTEXT_TABS - 1),
         ],
-        gMockEngineManager
+        page.engine
       );
     });
   });

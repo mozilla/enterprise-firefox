@@ -340,12 +340,19 @@ class NotificationClickedReceiverActivity : ComponentActivity() {
                 }
 
                 // Create the intent.
-                val intent = messaging.getIntentForMessage(message)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                val intent =
+                    messaging.getIntentForMessageAction(
+                        message.id,
+                        MessageController.ActionName.PRIMARY_BUTTON.value,
+                        message.messageAction,
+                    )
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
-                // Start the message intent.
-                startActivity(intent)
+                    // Start the message intent.
+                    startActivity(intent)
+                }
             }
         }
 

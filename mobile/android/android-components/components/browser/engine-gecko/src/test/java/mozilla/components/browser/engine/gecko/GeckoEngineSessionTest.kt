@@ -2,8 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+@file:OptIn(ExperimentalGeckoViewApi::class)
+
 package mozilla.components.browser.engine.gecko
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.os.Handler
@@ -138,6 +141,8 @@ class GeckoEngineSessionTest {
     @Suppress("DEPRECATION")
     // Deprecation will be handled in https://github.com/mozilla-mobile/android-components/issues/8514
     @Before
+    // Test-only handler that is kept for the whole test process.
+    @SuppressLint("HandlerLeak")
     fun setup() {
         ThreadUtils.setHandlerForTest(
             object : Handler() {
@@ -672,7 +677,8 @@ class GeckoEngineSessionTest {
         verify(geckoSession).load(GeckoSession.Loader().uri("http://mozilla.org"))
 
         engineSession.loadUrl("http://www.mozilla.org", flags = LoadUrlFlags.select(EXTERNAL))
-        verify(geckoSession).load(GeckoSession.Loader().uri("http://www.mozilla.org").flags(EXTERNAL))
+        verify(geckoSession)
+            .load(GeckoSession.Loader().uri("http://www.mozilla.org").flags(GeckoSession.LOAD_FLAGS_EXTERNAL))
 
         engineSession.loadUrl("http://www.mozilla.org", parent = parentEngineSession)
         verify(geckoSession)
@@ -1236,7 +1242,7 @@ class GeckoEngineSessionTest {
                 geckoSession,
                 emptyPageUrl,
                 null,
-                9,
+                GeckoSession.HistoryDelegate.VISIT_TOP_LEVEL or GeckoSession.HistoryDelegate.VISIT_REDIRECT_SOURCE,
             )
 
             verify(historyTrackingDelegate, never()).onVisited(eq(emptyPageUrl), any())
@@ -1721,7 +1727,7 @@ class GeckoEngineSessionTest {
 
         contentBlockingDelegate.value.onContentBlocked(
             geckoSession,
-            ContentBlocking.BlockEvent("tracker1", geckoCategories, 0, 0, false),
+            ContentBlocking.BlockEvent("tracker1", geckoCategories, 0, GeckoCookieBehavior.ACCEPT_ALL, false),
         )
 
         assertEquals("tracker1", trackerBlocked!!.url)
@@ -2188,7 +2194,9 @@ class GeckoEngineSessionTest {
         assertEquals("sample:about", interceptorCalledWithUri)
         verify(geckoSession)
             .load(
-                GeckoSession.Loader().uri("https://mozilla.org").flags(EXTERNAL + LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE)
+                GeckoSession.Loader()
+                    .uri("https://mozilla.org")
+                    .flags(GeckoSession.LOAD_FLAGS_EXTERNAL or GeckoSession.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE)
             )
     }
 
@@ -2305,8 +2313,8 @@ class GeckoEngineSessionTest {
                 geckoSession,
                 "",
                 WebRequestError(
-                    ERROR_CATEGORY_UNKNOWN,
                     ERROR_UNKNOWN,
+                    ERROR_CATEGORY_UNKNOWN,
                 ),
             )
         verify(requestInterceptor, never()).onErrorRequest(engineSession, ErrorType.UNKNOWN, "")
@@ -2333,8 +2341,8 @@ class GeckoEngineSessionTest {
                 geckoSession,
                 "",
                 WebRequestError(
-                    ERROR_CATEGORY_UNKNOWN,
                     ERROR_UNKNOWN,
+                    ERROR_CATEGORY_UNKNOWN,
                 ),
             )
 
@@ -2371,8 +2379,8 @@ class GeckoEngineSessionTest {
                 geckoSession,
                 "about:failed",
                 WebRequestError(
-                    ERROR_CATEGORY_UNKNOWN,
                     ERROR_UNKNOWN,
+                    ERROR_CATEGORY_UNKNOWN,
                 ),
             )
 
@@ -2889,7 +2897,7 @@ class GeckoEngineSessionTest {
         navigationDelegate.value.onLocationChange(geckoSession, redirectedUrl, emptyList(), false)
 
         engineSession.toggleDesktopMode(true, reload = true)
-        verify(geckoSession).load(GeckoSession.Loader().uri(initialUrl).flags(LoadUrlFlags.LOAD_FLAGS_REPLACE_HISTORY))
+        verify(geckoSession).load(GeckoSession.Loader().uri(initialUrl).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY))
     }
 
     @Test
@@ -2904,7 +2912,7 @@ class GeckoEngineSessionTest {
         navigationDelegate.value.onLocationChange(geckoSession, redirectedUrl, emptyList(), true)
 
         engineSession.toggleDesktopMode(true, reload = true)
-        verify(geckoSession).reload(LoadUrlFlags.NONE)
+        verify(geckoSession).reload(GeckoSession.LOAD_FLAGS_NONE)
         verify(geckoSession, never()).load(any())
     }
 
@@ -5423,7 +5431,6 @@ class GeckoEngineSessionTest {
 
     private val pictureInPictureSettings = DefaultSettings(pictureInPictureWindowAvailable = true)
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `notifies observers when a video becomes available for picture-in-picture`() {
         mockSessionPictureInPicture()
@@ -5448,7 +5455,6 @@ class GeckoEngineSessionTest {
         assertTrue(notified)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `source session is kept active while its picture-in-picture window is open`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5465,7 +5471,6 @@ class GeckoEngineSessionTest {
         verify(geckoSession, never()).setActive(anyBoolean())
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `source session the view stopped showing is deactivated once Gecko closes its picture-in-picture window`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5484,7 +5489,6 @@ class GeckoEngineSessionTest {
         verify(geckoSession).setActive(false)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `source session the view still shows stays active once Gecko closes its picture-in-picture window`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5503,7 +5507,6 @@ class GeckoEngineSessionTest {
         verify(geckoSession, never()).setActive(anyBoolean())
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `source session the view stopped showing is deactivated once the application closes its picture-in-picture window`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5524,7 +5527,6 @@ class GeckoEngineSessionTest {
         verify(geckoSession).setActive(false)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `source session the view still shows stays active once the application closes its picture-in-picture window`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5545,7 +5547,6 @@ class GeckoEngineSessionTest {
         verify(geckoSession, never()).setActive(anyBoolean())
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `picture-in-picture request is reported finished once Gecko completes it`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5575,7 +5576,6 @@ class GeckoEngineSessionTest {
         assertTrue(isFinished)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `picture-in-picture request is reported finished once Gecko fails it`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5603,7 +5603,6 @@ class GeckoEngineSessionTest {
         assertTrue(isFinished)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `picture-in-picture session from Gecko is passed on to observers loading a blank page`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5620,7 +5619,6 @@ class GeckoEngineSessionTest {
         verify(sessionPictureInPicture).setKeepActive(true)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `picture-in-picture request from Gecko without a placement token is ignored`() {
         val sessionPictureInPicture = mockSessionPictureInPicture()
@@ -5655,7 +5653,6 @@ class GeckoEngineSessionTest {
         assertEquals("1", settings.contextId)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     @Test
     fun `picture-in-picture video details from Gecko are passed on to observers`() {
         mockSessionPictureInPicture()
@@ -5686,7 +5683,6 @@ class GeckoEngineSessionTest {
         assertEquals(PictureInPictureVideoDetails(videoWidth = 360, videoHeight = 640), observedDetails)
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     private fun enterPictureInPicture(engineSession: GeckoEngineSession, placementToken: String): EngineSession? {
         val delegate = capturePictureInPictureDelegate()
         var enteredSession: EngineSession? = null
@@ -5704,7 +5700,6 @@ class GeckoEngineSessionTest {
         return enteredSession
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     private fun mockSessionPictureInPicture(): PictureInPictureController.SessionPictureInPicture {
         val sessionPictureInPicture = mock<PictureInPictureController.SessionPictureInPicture>()
         whenever(geckoSession.sessionPictureInPicture).thenReturn(sessionPictureInPicture)
@@ -5712,7 +5707,6 @@ class GeckoEngineSessionTest {
         return sessionPictureInPicture
     }
 
-    @OptIn(ExperimentalGeckoViewApi::class)
     private fun capturePictureInPictureDelegate(): PictureInPictureController.SessionPictureInPicture.Delegate {
         val captor = argumentCaptor<PictureInPictureController.SessionPictureInPicture.Delegate>()
         verify(geckoSession).pictureInPictureDelegate = captor.capture()

@@ -447,7 +447,7 @@ export class UrlbarProviderInterventions extends UrlbarProvider {
       !queryContext.searchString ||
       queryContext.searchString.length > UrlbarShared.MAX_TEXT_LENGTH ||
       lazy.UrlUtils.REGEXP_LIKE_PROTOCOL.test(queryContext.searchString) ||
-      !EN_LOCALE_MATCH.test(Services.locale.appLocaleAsBCP47) ||
+      !EN_LOCALE_MATCH.test(Services.locale.appLocale) ||
       // Urlbar interventions are disabled on Firefox Enterprise.
       AppConstants.MOZ_ENTERPRISE ||
       !Services.policies.isAllowed("urlbarinterventions") ||

@@ -8,8 +8,10 @@ import android.Manifest
 import android.content.Context
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.os.Build
 import androidx.compose.ui.test.junit4.v2.AndroidComposeTestRule as AndroidComposeTestRuleV2
 import androidx.core.net.toUri
+import androidx.test.filters.SdkSuppress
 import androidx.test.rule.GrantPermissionRule
 import mozilla.components.support.ktx.util.PromptAbuserDetector
 import org.junit.After
@@ -79,6 +81,7 @@ class SitePermissionsTest {
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2334294
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun blockAudioVideoPermissionRememberingTheDecisionTest() {
         assumeTrue(cameraManager.cameraIdList.isNotEmpty())
         assumeTrue(micManager.microphones.isNotEmpty())
@@ -106,6 +109,7 @@ class SitePermissionsTest {
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/251388
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun allowAudioVideoPermissionRememberingTheDecisionTest() {
         assumeTrue(cameraManager.cameraIdList.isNotEmpty())
         assumeTrue(micManager.microphones.isNotEmpty())
@@ -133,6 +137,7 @@ class SitePermissionsTest {
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2334189
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun microphonePermissionWithoutRememberingTheDecisionTest() {
         assumeTrue(micManager.microphones.isNotEmpty())
 
@@ -154,6 +159,7 @@ class SitePermissionsTest {
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2334190
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun blockMicrophonePermissionRememberingTheDecisionTest() {
         assumeTrue(micManager.microphones.isNotEmpty())
 
@@ -180,6 +186,7 @@ class SitePermissionsTest {
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/251387
     @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
     fun allowMicrophonePermissionRememberingTheDecisionTest() {
         assumeTrue(micManager.microphones.isNotEmpty())
 
@@ -313,46 +320,6 @@ class SitePermissionsTest {
             }
             .clickPagePermissionButton(true) {
                 verifyPageContent("Notifications allowed")
-            }
-    }
-
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/251385
-    @Converted(
-        replacedBy = ["org.mozilla.fenix.ui.efficiency.tests.SitePermissionsTest#allowLocationPermissionsTest"],
-        bug = 2064815,
-        since = "2026-08",
-    )
-    @SmokeTest
-    @Test
-    fun allowLocationPermissionsTest() {
-        mockLocationUpdatesRule.setMockLocation()
-
-        navigationToolbar(composeTestRule) {}
-            .enterURLAndEnterToBrowser(testPage.toUri()) {}
-            .clickGetLocationButton {
-                verifyLocationPermissionPrompt(testPageHost)
-            }
-            .clickPagePermissionButton(true) {
-                verifyPageContent("${mockLocationUpdatesRule.latitude}")
-                verifyPageContent("${mockLocationUpdatesRule.longitude}")
-            }
-    }
-
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2334075
-    @Converted(
-        replacedBy = ["org.mozilla.fenix.ui.efficiency.tests.SitePermissionsTest#blockLocationPermissionsTest"],
-        bug = 2095574,
-        since = "2026-11",
-    )
-    @Test
-    fun blockLocationPermissionsTest() {
-        navigationToolbar(composeTestRule) {}
-            .enterURLAndEnterToBrowser(testPage.toUri()) {}
-            .clickGetLocationButton {
-                verifyLocationPermissionPrompt(testPageHost)
-            }
-            .clickPagePermissionButton(false) {
-                verifyPageContent("User denied geolocation prompt")
             }
     }
 

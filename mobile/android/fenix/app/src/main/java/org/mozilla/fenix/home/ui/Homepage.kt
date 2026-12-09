@@ -119,6 +119,7 @@ import org.mozilla.fenix.home.topsites.ui.AddShortcutBottomSheet
 import org.mozilla.fenix.home.topsites.ui.AddShortcutDialog
 import org.mozilla.fenix.home.topsites.ui.EditShortcutDialog
 import org.mozilla.fenix.home.ui.HomepageTestTag.HOMEPAGE
+import org.mozilla.fenix.messaging.MessageController
 import org.mozilla.fenix.theme.FirefoxTheme
 import org.mozilla.fenix.trackingprotection.TrackersBlockedCard
 import org.mozilla.fenix.utils.isLargeScreenSize
@@ -283,6 +284,7 @@ internal fun Homepage(
                                 SportsWidget(
                                     state = sportsWidgetState,
                                     modifier = Modifier.padding(top = FirefoxTheme.layout.space.static500),
+                                    onFullCalendarClicked = interactor::onSportsWidgetFullCalendarClicked,
                                     onRefresh = interactor::onSportsWidgetRefreshClicked,
                                     onMatchClicked = interactor::onSportsWidgetMatchClicked,
                                     onMatchesAndResults = interactor::onSportsWidgetMatchesAndResultsClicked,
@@ -507,7 +509,13 @@ private fun BannerCardSection(
         MessageCard(
             messageCardState = cardState,
             modifier = Modifier.padding(horizontal = 16.dp),
-            onClick = { messageCardInteractor.onMessageClicked(message) },
+            onClick = {
+                messageCardInteractor.onMessageClicked(
+                    message.id,
+                    MessageController.ActionName.PRIMARY_BUTTON,
+                    message.messageAction,
+                )
+            },
             onCloseButtonClick = { messageCardInteractor.onMessageClosedClicked(message.id) },
         )
     }

@@ -5,6 +5,7 @@
 package mozilla.components.feature.qr
 
 import android.Manifest.permission
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Insets
@@ -31,7 +32,6 @@ import android.view.WindowManager
 import android.view.WindowMetrics
 import android.widget.TextView
 import androidx.appcompat.widget.AppCompatImageButton
-import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.zxing.BarcodeFormat
@@ -75,6 +75,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
+// Lint reads the stubs and verifications on mocks below as real calls.
+@SuppressLint("MissingPermission")
 class QrFragmentTest {
 
     @Test
@@ -319,7 +321,7 @@ class QrFragmentTest {
         verify(camera).close()
 
         camera = mock()
-        qrFragment.stateCallback.onError(camera, 0)
+        qrFragment.stateCallback.onError(camera, CameraDevice.StateCallback.ERROR_CAMERA_DEVICE)
         verify(camera).close()
     }
 
@@ -329,7 +331,8 @@ class QrFragmentTest {
         val qrFragment = spy(QrFragment.newInstance(scanCompleteListener))
 
         val camera: CameraDevice = mock()
-        whenever(camera.createCaptureRequest(anyInt())).thenThrow(CameraAccessException(123))
+        whenever(camera.createCaptureRequest(anyInt()))
+            .thenThrow(CameraAccessException(CameraAccessException.CAMERA_ERROR))
         qrFragment.cameraDevice = camera
 
         val textureView: AutoFitTextureView = mock()
@@ -376,7 +379,7 @@ class QrFragmentTest {
 
         val cameraManager: CameraManager = mock()
         whenever(cameraManager.openCamera(anyString(), any<CameraDevice.StateCallback>(), any()))
-            .thenThrow(CameraAccessException(123))
+            .thenThrow(CameraAccessException(CameraAccessException.CAMERA_ERROR))
 
         val activity: FragmentActivity = mock()
         whenever(activity.getSystemService(Context.CAMERA_SERVICE)).thenReturn(cameraManager)
@@ -751,7 +754,7 @@ class QrFragmentTest {
         val mockWindowInsets: WindowInsets = mock()
         whenever(
                 mockWindowInsets.getInsetsIgnoringVisibility(
-                    WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+                    WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout()
                 )
             )
             .thenReturn(insets)

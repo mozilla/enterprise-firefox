@@ -3965,7 +3965,7 @@ static gfxFloat ComputeTabWidthAppUnits(const nsIFrame* aFrame) {
   gfxFloat spaces = tabSize.number._0;
   MOZ_ASSERT(spaces >= 0);
 
-  const nsIFrame* cb = aFrame->GetContainingBlock(0, aFrame->StyleDisplay());
+  const nsIFrame* cb = aFrame->GetContainingBlock();
   const auto* styleText = cb->StyleText();
 
   // Round the space width when converting to appunits the same way textruns do.
@@ -5382,26 +5382,24 @@ void nsTextFrame::BuildDisplayList(nsDisplayListBuilder* aBuilder,
 
   DO_GLOBAL_REFLOW_COUNT_DSP("nsTextFrame");
 
+  if (aBuilder->IsForPainting() && PaintsNothing()) {
+    if (auto* currentPresContext = aBuilder->CurrentPresContext()) {
+      currentPresContext->SetBuiltInvisibleText();
+    }
+    return;
+  }
+
+  aLists.Content()->AppendNewToTop<nsDisplayText>(aBuilder, this);
+}
+
+bool nsTextFrame::PaintsNothing() {
   const nsStyleText* st = StyleText();
   bool isTextTransparent =
       NS_GET_A(st->mWebkitTextFillColor.CalcColor(this)) == 0 &&
       NS_GET_A(st->mWebkitTextStrokeColor.CalcColor(this)) == 0;
-  if ((HasAnyStateBits(TEXT_NO_RENDERED_GLYPHS) ||
-       (isTextTransparent && !StyleText()->HasTextShadow())) &&
-      aBuilder->IsForPainting() && !IsInSVGTextSubtree()) {
-    if (!IsSelected()) {
-      TextDecorations textDecs;
-      GetTextDecorations(PresContext(), eResolvedColors, textDecs);
-      if (!textDecs.HasDecorationLines()) {
-        if (auto* currentPresContext = aBuilder->CurrentPresContext()) {
-          currentPresContext->SetBuiltInvisibleText();
-        }
-        return;
-      }
-    }
-  }
-
-  aLists.Content()->AppendNewToTop<nsDisplayText>(aBuilder, this);
+  return (HasAnyStateBits(TEXT_NO_RENDERED_GLYPHS) ||
+          (isTextTransparent && !st->HasTextShadow())) &&
+         !IsInSVGTextSubtree() && !IsSelected() && !HasDecorationLines();
 }
 
 UniquePtr<SelectionDetails> nsTextFrame::GetSelectionDetails() {
@@ -8476,6 +8474,25 @@ int16_t nsTextFrame::GetSelectionStatus(int16_t* aSelectionFlags) {
   int16_t selectionValue = nsISelectionController::SELECTION_OFF;
   selCon->GetDisplaySelection(&selectionValue);
   return selectionValue;
+}
+
+bool nsTextFrame::CanPaintWithOpacity() {
+  if (IsSelected()) {
+    return false;
+  }
+
+  const nsStyleText* textStyle = StyleText();
+  if (textStyle->HasTextShadow()) {
+    return false;
+  }
+
+  return !HasDecorationLines();
+}
+
+bool nsTextFrame::HasDecorationLines() {
+  TextDecorations decorations;
+  GetTextDecorations(PresContext(), eResolvedColors, decorations);
+  return decorations.HasDecorationLines();
 }
 
 bool nsTextFrame::IsEntirelyWhitespace() const {

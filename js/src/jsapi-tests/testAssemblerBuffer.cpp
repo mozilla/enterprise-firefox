@@ -2049,6 +2049,37 @@ BEGIN_TEST(testAssemblerBuffer_ARM64_PoolDataAlignment) {
                   ->InstructionBits(),
               poolheader(1 + 2));
 
+  // A 16-byte entry is aligned to 16 bytes, whatever the fill that takes.
+  for (int extraNops = 0; extraNops < 4; extraNops++) {
+    for (int i = 0; i < extraNops; i++) {
+      masm.nop();
+    }
+    uint8_t v128[16];
+    for (size_t i = 0; i < sizeof(v128); i++) {
+      v128[i] = 16 * extraNops + i;
+    }
+    const uint64_t i64 = 0x0123456789abcdef + extraNops;
+    BufferOffset f32Load = masm.fImmPool32(vixl::s0, 1.5f);
+    BufferOffset v128Load = masm.fImmPool128(vixl::q1, v128);
+    BufferOffset i64Load =
+        masm.immPool64(vixl::x0, i64, PoolEntryKind::Unshared);
+    BufferOffset guard(masm.currentOffset());
+    masm.flush();
+    CHECK(!masm.oom());
+
+    size_t dataStart = target(f32Load).getOffset();
+    size_t fill = dataStart - (guard.getOffset() + 8);
+    CHECK_EQUAL(dataStart % 16, size_t(0));
+    CHECK(fill < 16);
+    CHECK_EQUAL(size_t(target(v128Load).getOffset()), dataStart + 16);
+    CHECK_EQUAL(size_t(target(i64Load).getOffset()), dataStart + 32);
+    CHECK_EQUAL(masm.getInstructionAt(BufferOffset(guard.getOffset() + 4))
+                    ->InstructionBits(),
+                poolheader(1 + fill / 4 + 10));
+    CHECK(memcmp(masm.getInstructionAt(target(v128Load)), v128, sizeof(v128)) ==
+          0);
+  }
+
   return true;
 }
 END_TEST(testAssemblerBuffer_ARM64_PoolDataAlignment)
@@ -2503,19 +2534,23 @@ BEGIN_TEST(testAssemblerBuffer_RISCV64_PatchableWord) {
   AutoCreatedBy acb(masm, __func__);
 
   // A patchable word that fits in 48 bits, as pointers and the -1 placeholder
-  // do, is loaded with the six instructions of li_ptr, any other with the
+  // do, is loaded with the six instructions of li_ptr, or with the four of
+  // li_ptr_short when the address space is small. Any other is loaded with the
   // eight of li_constant.
+  bool small = RVFlags::HasSmallAddressSpace();
   CodeOffset placeholder = masm.movWithPatch(ImmWord(uintptr_t(-1)), a0);
   CodeOffset value = masm.movWithPatch(ImmWord(0xfffe'0000'1234'5678), a1);
   CodeOffset end(masm.currentOffset());
   CHECK(!masm.oom());
-  CHECK_EQUAL(value.offset() - placeholder.offset(), size_t(6 * kInstrSize));
+  CHECK_EQUAL(value.offset() - placeholder.offset(),
+              size_t((small ? 4 : 6) * kInstrSize));
   CHECK_EQUAL(end.offset() - value.offset(), size_t(8 * kInstrSize));
 
+  uint64_t pointer = small ? 0x3f'1234'5678 : 0x7fff'1234'5678;
   Instruction* inst = masm.getInstructionAt(BufferOffset(placeholder.offset()));
   CHECK_EQUAL(Assembler::ExtractLoad64Value(inst), uint64_t(-1));
-  Assembler::UpdateLoad64Value(inst, 0x7fff'1234'5678);
-  CHECK_EQUAL(Assembler::ExtractLoad64Value(inst), uint64_t(0x7fff'1234'5678));
+  Assembler::UpdateLoad64Value(inst, pointer);
+  CHECK_EQUAL(Assembler::ExtractLoad64Value(inst), pointer);
   Assembler::UpdateLoad64Value(inst, uint64_t(-1));
   CHECK_EQUAL(Assembler::ExtractLoad64Value(inst), uint64_t(-1));
 

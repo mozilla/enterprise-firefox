@@ -2048,7 +2048,7 @@ bool BaseCompiler::pushStackResultsForWasmCall(const ResultType& type,
 
   *loc = StackResultsLoc(bytes, count, height);
 
-  return true;
+  return checkStackHeight();
 }
 
 // After a call, some results may be written to the stack result locations that
@@ -4209,7 +4209,9 @@ bool BaseCompiler::endBlock(ResultType type) {
 
   if (deadCode_) {
     // Block does not fall through; reset stack.
-    fr.resetStackHeight(block.stackHeight, type);
+    if (!resetStackHeight(block.stackHeight, type)) {
+      return false;
+    }
     popValueStackTo(block.stackSize);
   } else {
     // If the block label is used, we have a control join, so we need to shuffle
@@ -4344,7 +4346,9 @@ bool BaseCompiler::endIfThen(ResultType type) {
 
   if (deadCode_) {
     // "then" arm does not fall through; reset stack.
-    fr.resetStackHeight(ifThen.stackHeight, type);
+    if (!resetStackHeight(ifThen.stackHeight, type)) {
+      return false;
+    }
     popValueStackTo(ifThen.stackSize);
     if (!ifThen.deadOnArrival) {
       captureResultRegisters(type);
@@ -4398,7 +4402,9 @@ bool BaseCompiler::emitElse() {
   ifThenElse.deadThenBranch = deadCode_;
 
   if (deadCode_) {
-    fr.resetStackHeight(ifThenElse.stackHeight, results);
+    if (!resetStackHeight(ifThenElse.stackHeight, results)) {
+      return false;
+    }
     popValueStackTo(ifThenElse.stackSize);
   } else {
     MOZ_ASSERT(stk_.length() == ifThenElse.stackSize + results.length());
@@ -4424,7 +4430,9 @@ bool BaseCompiler::emitElse() {
   deadCode_ = ifThenElse.deadOnArrival;
   bceSafe_ = ifThenElse.bceSafeOnEntry;
 
-  fr.resetStackHeight(ifThenElse.stackHeight, params);
+  if (!resetStackHeight(ifThenElse.stackHeight, params)) {
+    return false;
+  }
 
   if (!deadCode_) {
     captureResultRegisters(params);
@@ -4447,7 +4455,9 @@ bool BaseCompiler::endIfThenElse(ResultType type) {
 
   if (deadCode_) {
     // "then" arm does not fall through; reset stack.
-    fr.resetStackHeight(ifThenElse.stackHeight, type);
+    if (!resetStackHeight(ifThenElse.stackHeight, type)) {
+      return false;
+    }
     popValueStackTo(ifThenElse.stackSize);
   } else {
     MOZ_ASSERT(stk_.length() == ifThenElse.stackSize + type.length());
@@ -4861,7 +4871,7 @@ bool BaseCompiler::emitTryTable() {
   MOZ_ASSERT(stk_.length() == controlItem().stackSize);
 
   // Emit a landing pad that exceptions will jump into. Jump over it for now.
-  Label skipLandingPad;
+  NonAssertingLabel skipLandingPad;
   masm.jump(&skipLandingPad);
 
   StackHeight prePadHeight = fr.stackHeight();
@@ -4924,7 +4934,7 @@ bool BaseCompiler::emitTryTable() {
 
     // Load the tag for this catch and compare it against the exception's tag.
     // If they don't match, skip to the next catch handler.
-    Label skipCatch;
+    NonAssertingLabel skipCatch;
     loadTag(instance, tryTableCatch.tagIndex, catchTag);
     masm.branchPtr(Assembler::NotEqual, exnTag, catchTag, &skipCatch);
 
@@ -4998,6 +5008,10 @@ bool BaseCompiler::emitTryTable() {
     // The exception data pointer is no longer live after unpacking the
     // exception
     freePtr(data);
+
+    if (!checkStackHeight()) {
+      return false;
+    }
 
     // Capture the exnref if it has been requested, or else free it.
     if (tryTableCatch.captureExnRef) {
@@ -5074,11 +5088,13 @@ bool BaseCompiler::emitTryTable() {
   return true;
 }
 
-void BaseCompiler::emitCatchSetup(LabelKind kind, Control& tryCatch,
+bool BaseCompiler::emitCatchSetup(LabelKind kind, Control& tryCatch,
                                   const ResultType& resultType) {
   // Catch ends the try or last catch, so we finish this like endIfThen.
   if (deadCode_) {
-    fr.resetStackHeight(tryCatch.stackHeight, resultType);
+    if (!resetStackHeight(tryCatch.stackHeight, resultType)) {
+      return false;
+    }
     popValueStackTo(tryCatch.stackSize);
   } else {
     // If the previous block is a catch, we need to handle the extra exception
@@ -5101,10 +5117,12 @@ void BaseCompiler::emitCatchSetup(LabelKind kind, Control& tryCatch,
 
   // We use the empty result type here because catch does *not* take the
   // try-catch block parameters.
-  fr.resetStackHeight(tryCatch.stackHeight, ResultType::Empty());
+  if (!resetStackHeight(tryCatch.stackHeight, ResultType::Empty())) {
+    return false;
+  }
 
   if (deadCode_) {
-    return;
+    return true;
   }
 
   bceSafe_ = 0;
@@ -5117,6 +5135,8 @@ void BaseCompiler::emitCatchSetup(LabelKind kind, Control& tryCatch,
   if (kind == LabelKind::Try) {
     finishTryNote(controlItem().tryNoteIndex);
   }
+
+  return true;
 }
 
 bool BaseCompiler::emitCatch() {
@@ -5132,7 +5152,9 @@ bool BaseCompiler::emitCatch() {
 
   Control& tryCatch = controlItem();
 
-  emitCatchSetup(kind, tryCatch, resultType);
+  if (!emitCatchSetup(kind, tryCatch, resultType)) {
+    return false;
+  }
 
   if (deadCode_) {
     return true;
@@ -5223,7 +5245,7 @@ bool BaseCompiler::emitCatch() {
   }
   freePtr(data);
 
-  return true;
+  return checkStackHeight();
 }
 
 bool BaseCompiler::emitCatchAll() {
@@ -5237,7 +5259,9 @@ bool BaseCompiler::emitCatchAll() {
 
   Control& tryCatch = controlItem();
 
-  emitCatchSetup(kind, tryCatch, resultType);
+  if (!emitCatchSetup(kind, tryCatch, resultType)) {
+    return false;
+  }
 
   if (deadCode_) {
     return true;
@@ -5313,7 +5337,9 @@ bool BaseCompiler::endTryCatch(ResultType type) {
   LabelKind tryKind = controlKind(0);
 
   if (deadCode_) {
-    fr.resetStackHeight(tryCatch.stackHeight, type);
+    if (!resetStackHeight(tryCatch.stackHeight, type)) {
+      return false;
+    }
     popValueStackTo(tryCatch.stackSize);
   } else {
     // If the previous block is a catch, we must handle the extra exception
@@ -12935,6 +12961,8 @@ void BaseCompiler::performRegisterLeakCheck() {
 }
 
 void BaseCompiler::assertStackInvariants() const {
+  MOZ_ASSERT(fr.maxFramePushed() <= MaxUncheckedFramePushed);
+
   if (deadCode_) {
     // Nonlocal control flow can pass values in stack locations in a way that
     // isn't accounted for by the value stack.  In dead code, which occurs

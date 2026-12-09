@@ -286,6 +286,8 @@ Result<Ok, nsresult> DecoderTemplate<DecoderType>::ResetInternal(
   mState = CodecState::Unconfigured;
   mDecodeCounter = 0;
   mFlushCounter = 0;
+  mResetGeneration++;
+  mAsyncDurationTracker.Clear();
 
   CancelPendingControlMessagesAndFlushPromises(aResult);
   DestroyDecoderAgentIfAny();
@@ -347,8 +349,16 @@ void DecoderTemplate<DecoderType>::ReportError(const nsresult& aResult) {
 template <typename DecoderType>
 void DecoderTemplate<DecoderType>::OutputDecodedData(
     const nsTArray<RefPtr<MediaData>>&& aData,
-    const ConfigTypeInternal& aConfig) {
+    const ConfigTypeInternal& aConfig, uint64_t aResetGeneration) {
   AssertIsOnOwningThread();
+
+  // A reset after the output was scheduled drops it, even if the decoder has
+  // been configured again since.
+  if (aResetGeneration != mResetGeneration) {
+    LOG("{} {} drops decoded data scheduled before a reset",
+        DecoderType::Name.get(), fmt::ptr(this));
+    return;
+  }
   MOZ_ASSERT(mState == CodecState::Configured);
 
   if (!GetParentObject()) {
@@ -361,6 +371,12 @@ void DecoderTemplate<DecoderType>::OutputDecodedData(
       DecodedDataToOutputType(GetParentObject(), std::move(aData), aConfig);
   RefPtr<OutputCallbackType> cb(mOutputCallback);
   for (RefPtr<OutputType>& frame : frames) {
+    // The output callback can reset the decoder (and configure it again).
+    if (aResetGeneration != mResetGeneration) {
+      LOG("{} {} drops the rest of the decoded data after a reset",
+          DecoderType::Name.get(), fmt::ptr(this));
+      break;
+    }
     LOGV("Outputting decoded data: {}", frame->ToString().get());
     RefPtr<OutputType> f = frame;
     mAsyncDurationTracker.End(f->Timestamp());
@@ -471,8 +487,6 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessConfigureMessage(
   MOZ_ASSERT(mState == CodecState::Configured);
   MOZ_ASSERT(aMessage->AsConfigureMessage());
 
-  AUTO_DECODER_MARKER(marker, ".configure");
-
   if (mProcessingMessage) {
     LOG("{} {} is processing {}. Defer {}", DecoderType::Name.get(),
         fmt::ptr(this), mProcessingMessage->ToString().get(),
@@ -487,9 +501,86 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessConfigureMessage(
   LOG("{} {} starts processing {}", DecoderType::Name.get(), fmt::ptr(this),
       msg->ToString().get());
 
-  DestroyDecoderAgentIfAny();
-
   mMessageQueueBlocked = true;
+
+  if (!mAgent) {
+    ConfigureDecoderAgent();
+    return MessageProcessedResult::Processed;
+  }
+
+  // Output the frames that the current DecoderAgent still holds for the chunks
+  // decoded so far, before replacing it.
+  AUTO_DECODER_MARKER(marker, ".configure-drain");
+  mAgent->DrainAndFlush()
+      ->Then(GetCurrentSerialEventTarget(), __func__,
+             [self = RefPtr{this}, id = mAgent->mId, m = std::move(marker)](
+                 DecoderAgent::DecodePromise::ResolveOrRejectValue&&
+                     aResult) mutable {
+               MOZ_ASSERT(self->mProcessingMessage);
+               MOZ_ASSERT(self->mProcessingMessage->AsConfigureMessage());
+               MOZ_ASSERT(self->mState == CodecState::Configured);
+               MOZ_ASSERT(self->mAgent);
+               MOZ_ASSERT(id == self->mAgent->mId);
+               MOZ_ASSERT(self->mActiveConfig);
+
+               self->mProcessingMessage->AsConfigureMessage()
+                   ->DrainRequest()
+                   .Complete();
+
+               if (aResult.IsReject()) {
+                 const MediaResult& error = aResult.RejectValue();
+                 LOGE(
+                     "{} {}, DecoderAgent #{} failed to drain before "
+                     "reconfiguring: {}",
+                     DecoderType::Name.get(), fmt::ptr(self.get()), id,
+                     error.Description().get());
+                 self->mProcessingMessage.reset();
+                 self->QueueATask(
+                     "Error during configure drain",
+                     [self = RefPtr{self}]() MOZ_CAN_RUN_SCRIPT_BOUNDARY {
+                       self->CloseInternal(
+                           NS_ERROR_DOM_ENCODING_NOT_SUPPORTED_ERR);
+                     });
+                 return;
+               }
+
+               nsTArray<RefPtr<MediaData>> data =
+                   std::move(aResult.ResolveValue());
+               m.End();
+               if (!data.IsEmpty()) {
+                 LOG("{} {}, schedule {} decoded data output before "
+                     "reconfiguring",
+                     DecoderType::Name.get(), fmt::ptr(self.get()),
+                     data.Length());
+                 AUTO_DECODER_MARKER(outMarker, ".configure-drain-output");
+                 self->QueueATask("Configure: output drained data",
+                                  [self = RefPtr{self}, data = std::move(data),
+                                   config = RefPtr{self->mActiveConfig},
+                                   gen = self->mResetGeneration,
+                                   om = std::move(outMarker)]()
+                                      MOZ_CAN_RUN_SCRIPT_BOUNDARY mutable {
+                                        self->OutputDecodedData(std::move(data),
+                                                                *config, gen);
+                                      });
+               }
+               self->ConfigureDecoderAgent();
+             })
+      ->Track(msg->DrainRequest());
+
+  return MessageProcessedResult::Processed;
+}
+
+template <typename DecoderType>
+void DecoderTemplate<DecoderType>::ConfigureDecoderAgent() {
+  AssertIsOnOwningThread();
+  MOZ_ASSERT(mProcessingMessage);
+  MOZ_ASSERT(mProcessingMessage->AsConfigureMessage());
+
+  AUTO_DECODER_MARKER(marker, ".configure");
+
+  ConfigureMessage* msg = mProcessingMessage->AsConfigureMessage();
+
+  DestroyDecoderAgentIfAny();
 
   nsAutoCString errorMessage;
   auto i = DecoderType::CreateTrackInfo(msg->Config());
@@ -512,7 +603,7 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessConfigureMessage(
                [self = RefPtr{this}]() MOZ_CAN_RUN_SCRIPT_BOUNDARY {
                  self->CloseInternal(NS_ERROR_DOM_NOT_SUPPORTED_ERR);
                });
-    return MessageProcessedResult::Processed;
+    return;
   }
 
   MOZ_ASSERT(mAgent);
@@ -574,8 +665,6 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessConfigureMessage(
                self->ProcessControlMessageQueue();
              })
       ->Track(msg->Request());
-
-  return MessageProcessedResult::Processed;
 }
 
 template <typename DecoderType>
@@ -682,14 +771,15 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessDecodeMessage(
                  m.End();
                  AUTO_DECODER_MARKER(outMarker, ".decode-output");
 
-                 self->QueueATask("Output Decoded Data",
-                                  [self = RefPtr{self}, data = std::move(data),
-                                   config = RefPtr{self->mActiveConfig},
-                                   om = std::move(outMarker)]()
-                                      MOZ_CAN_RUN_SCRIPT_BOUNDARY mutable {
-                                        self->OutputDecodedData(std::move(data),
-                                                                *config);
-                                      });
+                 self->QueueATask(
+                     "Output Decoded Data",
+                     [self = RefPtr{self}, data = std::move(data),
+                      config = RefPtr{self->mActiveConfig},
+                      gen = self->mResetGeneration, om = std::move(outMarker)]()
+                         MOZ_CAN_RUN_SCRIPT_BOUNDARY mutable {
+                           self->OutputDecodedData(std::move(data), *config,
+                                                   gen);
+                         });
                }
                self->ProcessControlMessageQueue();
              })
@@ -799,9 +889,10 @@ MessageProcessedResult DecoderTemplate<DecoderType>::ProcessFlushMessage(
                 "Flush: output decoding data task",
                 [self = RefPtr{self}, data = std::move(data),
                  config = RefPtr{self->mActiveConfig}, flushPromiseId,
+                 gen = self->mResetGeneration,
                  om = std::move(
                      outMarker)]() MOZ_CAN_RUN_SCRIPT_BOUNDARY mutable {
-                  self->OutputDecodedData(std::move(data), *config);
+                  self->OutputDecodedData(std::move(data), *config, gen);
                   // If Reset() was invoked before this task executes, or
                   // during the output callback above in the execution of
                   // this task, the promise in mPendingFlushPromises is

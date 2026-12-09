@@ -4,6 +4,7 @@
 
 package org.mozilla.fenix.ui.efficiency.logging
 
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -12,6 +13,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -214,6 +216,7 @@ internal class MediaStoreProviderEvidenceStorage(private val context: Context) :
         if (file is MediaStoreEvidenceFile) file.publish()
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun createMediaStoreFile(
         key: ProviderAttemptKey,
         name: String,
@@ -257,7 +260,8 @@ internal class MediaStoreProviderEvidenceStorage(private val context: Context) :
     companion object {
         const val ROOT_DIRECTORY = "efficiency-harness"
         const val PATH_SCHEMA_VERSION = 1
-        const val PROVIDER_PULL_DIRECTORY = "/sdcard/Download/$ROOT_DIRECTORY"
+        // Device path for pulling the spool off the device; this class never opens it.
+        @SuppressLint("SdCardPath") const val PROVIDER_PULL_DIRECTORY = "/sdcard/Download/$ROOT_DIRECTORY"
         private const val EVENTS_FILE = "events.jsonl"
         private const val MANIFEST_FILE = "manifest.json"
     }

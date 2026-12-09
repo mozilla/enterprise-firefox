@@ -2597,6 +2597,8 @@ declare enum nsIContentPolicy_nsContentPolicyType {
   TYPE_INTERNAL_TEXT_PRELOAD = 66,
   /** <!-- binding_to(idl, const, XPIDL_nsIContentPolicy_nsContentPolicyType_TYPE_INTERNAL_SPECULATION_RULES) --> */
   TYPE_INTERNAL_SPECULATION_RULES = 67,
+  /** <!-- binding_to(idl, const, XPIDL_nsIContentPolicy_nsContentPolicyType_TYPE_INTERNAL_IMAGESET_PRELOAD) --> */
+  TYPE_INTERNAL_IMAGESET_PRELOAD = 68,
 }
 
 declare global {
@@ -8162,20 +8164,16 @@ interface mozILocaleService extends nsISupports {
   readonly defaultLocale: string;
   /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_lastFallbackLocale) --> */
   readonly lastFallbackLocale: string;
-  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocalesAsLangTags) --> */
-  readonly appLocalesAsLangTags: string[];
-  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocalesAsBCP47) --> */
-  readonly appLocalesAsBCP47: string[];
-  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_regionalPrefsLocales) --> */
-  readonly regionalPrefsLocales: string[];
+  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocales) --> */
+  readonly appLocales: string[];
+  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_regionalPrefsLocale) --> */
+  readonly regionalPrefsLocale: string;
   /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_webExposedLocales) --> */
   readonly webExposedLocales: string[];
   /** <!-- binding_to(idl, method, XPIDL_mozILocaleService_negotiateLanguages) --> */
   negotiateLanguages(aRequested: string[], aAvailable: string[], aDefaultLocale?: string, langNegStrategy?: i32): string[];
-  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocaleAsLangTag) --> */
-  readonly appLocaleAsLangTag: string;
-  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocaleAsBCP47) --> */
-  readonly appLocaleAsBCP47: string;
+  /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_appLocale) --> */
+  readonly appLocale: string;
   /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_requestedLocales) --> */
   requestedLocales: string[];
   /** <!-- binding_to(idl, attribute, XPIDL_mozILocaleService_requestedLocale) --> */
@@ -10873,10 +10871,6 @@ interface nsILoadInfo extends nsISupports, Enums<typeof nsILoadInfo_StoragePermi
   channelCreationOriginalURI: nsIURI;
   /** <!-- binding_to(idl, attribute, XPIDL_nsILoadInfo_documentHasUserInteracted) --> */
   documentHasUserInteracted: boolean;
-  /** <!-- binding_to(idl, attribute, XPIDL_nsILoadInfo_allowListFutureDocumentsCreatedFromThisRedirectChain) --> */
-  allowListFutureDocumentsCreatedFromThisRedirectChain: boolean;
-  /** <!-- binding_to(idl, attribute, XPIDL_nsILoadInfo_needForCheckingAntiTrackingHeuristic) --> */
-  needForCheckingAntiTrackingHeuristic: boolean;
   /** <!-- binding_to(idl, attribute, XPIDL_nsILoadInfo_cspNonce) --> */
   cspNonce: string;
   /** <!-- binding_to(idl, attribute, XPIDL_nsILoadInfo_integrityMetadata) --> */
@@ -21329,6 +21323,8 @@ interface nsITelemetry extends nsISupports {
 
 /** <!-- binding_to(idl, interface_name, XPIDL_nsITerminatorTest) --> */
 interface nsITerminatorTest extends nsISupports {
+  /** <!-- binding_to(idl, method, XPIDL_nsITerminatorTest_advancePhaseForTest) --> */
+  advancePhaseForTest(aPhaseName: string): void;
   /** <!-- binding_to(idl, method, XPIDL_nsITerminatorTest_getTicksForShutdownPhases) --> */
   getTicksForShutdownPhases(): any;
   /** <!-- binding_to(idl, method, XPIDL_nsITerminatorTest_setTicksBeforeCrash) --> */

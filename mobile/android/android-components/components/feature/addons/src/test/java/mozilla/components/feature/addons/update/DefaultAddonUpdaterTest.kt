@@ -4,12 +4,15 @@
 
 package mozilla.components.feature.addons.update
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.concurrent.futures.await
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -34,6 +37,7 @@ import mozilla.components.support.base.worker.Frequency
 import mozilla.components.support.test.mock
 import mozilla.components.support.test.robolectric.testContext
 import mozilla.components.support.test.whenever
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +58,11 @@ class DefaultAddonUpdaterTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(testContext, configuration)
 
         store = BrowserStore(BrowserState())
+    }
+
+    @After
+    fun tearDown() {
+        WorkManagerTestInitHelper.closeWorkDatabase()
     }
 
     @Test
@@ -219,6 +228,8 @@ class DefaultAddonUpdaterTest {
         }
 
     @Test
+    // The file is checked on disk right after, so the write must be synchronous.
+    @SuppressLint("ApplySharedPref")
     fun `init - deletes the notification channel and preferences of older versions`() =
         runTest(testDispatcher) {
             val notificationManager = NotificationManagerCompat.from(testContext)
@@ -235,9 +246,7 @@ class DefaultAddonUpdaterTest {
             )
             testContext
                 .getSharedPreferences(DefaultAddonUpdater.LEGACY_STATUS_PREFERENCE_FILE, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean("key", true)
-                .commit()
+                .edit(commit = true) { putBoolean("key", true) }
             val preferenceFile =
                 File(testContext.dataDir, "shared_prefs/${DefaultAddonUpdater.LEGACY_STATUS_PREFERENCE_FILE}.xml")
             assertTrue(preferenceFile.exists())
@@ -262,9 +271,13 @@ class DefaultAddonUpdaterTest {
         assertTrue(workRequest.tags.contains(workId))
         assertTrue(workRequest.tags.contains(WORK_TAG_PERIODIC))
 
-        assertEquals(updater.getWorkerConstraints(), workRequest.workSpec.constraints)
+        val workManager = WorkManager.getInstance(testContext)
+        workManager.enqueueUniquePeriodicWork(workId, ExistingPeriodicWorkPolicy.KEEP, workRequest).result.get()
+        assertEquals(updater.getWorkerConstraints(), workManager.getWorkInfoById(workRequest.id).get()!!.constraints)
 
-        assertEquals(addonId, workRequest.workSpec.input.getString(KEY_DATA_EXTENSIONS_ID))
+        // No public API exposes a WorkRequest's input data.
+        @SuppressLint("RestrictedApi") val input = workRequest.workSpec.input
+        assertEquals(addonId, input.getString(KEY_DATA_EXTENSIONS_ID))
     }
 
     @Test
