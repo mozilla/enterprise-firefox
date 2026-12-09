@@ -35,6 +35,7 @@ const WATERMARK_ACTOR_NAME = "WatermarkPolicy";
 // site patterns; WatermarkChild then matches the wrapped URL before drawing.
 const READER_MATCH_PATTERN = "about:reader?url=*";
 const VIEW_SOURCE_MATCH_PATTERN = "view-source:*";
+const PIP_PLAYER_MATCH_PATTERN = "about:blank";
 
 const LIST_LENGTH_LIMIT = 1000; // Same limit as in WebsiteFilter.
 const DEFAULT_COLOR = "rgba(200, 0, 0, 0.5)";
@@ -130,9 +131,9 @@ export let WatermarkPolicy = {
       config = await sanitizeConfig(params);
     } catch (e) {
       lazy.log.error("Watermark policy has no valid matches; not applying.");
-      this._unregisterActor();
       currentConfig = null;
       this._refreshOpenTabs(null);
+      this._unregisterActor();
       return;
     }
 
@@ -147,11 +148,10 @@ export let WatermarkPolicy = {
    * Removes the watermark from all open tabs and unregisters the actor.
    */
   cleanup() {
-    this._unregisterActor();
-
     currentConfig = null;
 
     this._refreshOpenTabs(null);
+    this._unregisterActor();
   },
 
   /**
@@ -175,8 +175,13 @@ export let WatermarkPolicy = {
           pageshow: {},
         },
       },
-      matches: [...matches, READER_MATCH_PATTERN, VIEW_SOURCE_MATCH_PATTERN],
-      messageManagerGroups: ["browsers"],
+      matches: [
+        ...matches,
+        READER_MATCH_PATTERN,
+        VIEW_SOURCE_MATCH_PATTERN,
+        PIP_PLAYER_MATCH_PATTERN,
+      ],
+      messageManagerGroups: ["browsers", "pip-player"],
       safeForUntrustedWebProcess: true,
     });
   },
