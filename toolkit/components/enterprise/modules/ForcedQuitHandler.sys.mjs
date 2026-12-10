@@ -11,7 +11,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "ForcedQuitHandler",
+    logModule: "Enterprise.ForcedQuitHandler",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

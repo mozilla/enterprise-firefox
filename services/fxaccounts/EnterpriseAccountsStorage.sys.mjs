@@ -13,7 +13,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "EnterpriseAccountStorage",
+    logModule: "Enterprise.EnterpriseAccountsStorage",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

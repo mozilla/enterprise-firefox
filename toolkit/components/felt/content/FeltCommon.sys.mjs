@@ -8,7 +8,7 @@ const lazy = {};
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltCommon",
+    logModule: "Felt.FeltCommon",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

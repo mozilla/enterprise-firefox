@@ -10,7 +10,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltContextMenuChild",
+    logModule: "Felt.ContextMenuChild",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

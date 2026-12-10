@@ -11,7 +11,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "StartupPolicies",
+    logModule: "Enterprise.StartupPolicies",
     maxLogLevelPref: "enterprise.log_level",
   });
 });
