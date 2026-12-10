@@ -6,7 +6,7 @@ const lazy = {};
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltErrorWindowChild",
+    logModule: "Felt.FeltErrorWindowChild",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

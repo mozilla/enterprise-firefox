@@ -27,7 +27,7 @@ if (lazy.isBuildAppBrowser()) {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltLocking",
+    logModule: "Felt.FeltLocking",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

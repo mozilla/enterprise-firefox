@@ -11,7 +11,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltWindowParent",
+    logModule: "Felt.FeltWindowParent",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

@@ -98,7 +98,7 @@ const DEFAULT_POSTURE_POLL_MS = 60000;
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "DevicePosture",
+    logModule: "Enterprise.DevicePosture",
     maxLogLevelPref: "enterprise.log_level",
   });
 });

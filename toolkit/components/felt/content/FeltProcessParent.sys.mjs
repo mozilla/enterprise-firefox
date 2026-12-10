@@ -50,14 +50,14 @@ if (lazy.isBuildAppBrowser()) {
 
 ChromeUtils.defineLazyGetter(lazy, "log", () => {
   return console.createInstance({
-    logModule: "FeltProcessParent",
+    logModule: "Felt.FeltProcessParent",
     maxLogLevelPref: "enterprise.log_level",
   });
 });
 
 ChromeUtils.defineLazyGetter(lazy, "logProcess", () => {
   return console.createInstance({
-    logModule: "FeltBrowser",
+    logModule: "Felt.Browser",
     maxLogLevelPref: "enterprise.log_level",
   });
 });
