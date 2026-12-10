@@ -5577,6 +5577,7 @@ already_AddRefed<nsIFile> PreferencesImpl::ReadSavedPrefs() {
 }
 
 void PreferencesImpl::ReadUserOverridePrefs() {
+#ifdef MOZ_ENABLE_USER_JS
   nsCOMPtr<nsIFile> aFile;
   nsresult rv =
       NS_GetSpecialDirectory(NS_APP_PREFS_50_DIR, getter_AddRefs(aFile));
@@ -5586,6 +5587,7 @@ void PreferencesImpl::ReadUserOverridePrefs() {
 
   aFile->AppendNative("user.js"_ns);
   rv = openPrefFile(aFile, PrefValueKind::User);
+#endif
 }
 
 nsresult PreferencesImpl::MakeBackupPrefFile(nsIFile* aFile) {

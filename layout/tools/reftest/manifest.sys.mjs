@@ -648,6 +648,7 @@ function BuildConditionSandbox(aURL) {
     !sandbox.ThreadSanitizer;
 
   sandbox.release_or_beta = mozinfo.release_or_beta;
+  sandbox.enterprise = mozinfo.enterprise;
 
   // config specific prefs
   sandbox.appleSilicon = mozinfo.apple_silicon;

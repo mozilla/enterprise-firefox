@@ -3,5 +3,6 @@
 . "$topsrcdir/browser/config/mozconfigs/win64-aarch64/common-opt"
 
 ac_add_options --enable-enterprise
+ac_add_options --enable-user-js
 
 . "$topsrcdir/build/mozconfig.common.override"

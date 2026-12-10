@@ -474,6 +474,9 @@ GlobalStyleSheetCache* GlobalStyleSheetCache::Singleton() {
 }
 
 void GlobalStyleSheetCache::InitFromProfile() {
+#ifdef MOZ_ENTERPRISE
+  return;
+#else
   if (!Preferences::GetBool(PREF_LEGACY_STYLESHEET_CUSTOMIZATION)) {
     return;
   }
@@ -506,6 +509,7 @@ void GlobalStyleSheetCache::InitFromProfile() {
 
   mUserContentSheet = LoadSheetFile(contentFile, StyleOrigin::User);
   mUserChromeSheet = LoadSheetFile(chromeFile, StyleOrigin::User);
+#endif
 }
 
 RefPtr<StyleSheet> GlobalStyleSheetCache::LoadSheetURL(
