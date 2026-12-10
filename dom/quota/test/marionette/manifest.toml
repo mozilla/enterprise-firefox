@@ -7,3 +7,5 @@ support-files = ["quota_test_case.py"]
 skip-if = ["enterprise"] # Bug 2097743: Python sqlite3 cannot read encrypted storage.sqlite
 
 ["test_private_repository_cleanup.py"]
+
+["test_to_be_removed_directory_cleanup.py"]

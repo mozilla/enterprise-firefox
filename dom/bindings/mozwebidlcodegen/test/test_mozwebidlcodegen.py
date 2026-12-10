@@ -2,16 +2,23 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import gc
 import os
+import pickle
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import mozpack.path as mozpath
 from mozfile import NamedTemporaryFile, json, load_source
 from mozunit import MockedOpen, main
-from mozwebidlcodegen import WebIDLCodegenManager, WebIDLCodegenManagerState
+from mozwebidlcodegen import (
+    WebIDLCodegenManager,
+    WebIDLCodegenManagerState,
+    WebIDLPool,
+)
 
 OUR_DIR = mozpath.abspath(mozpath.dirname(__file__))
 TOPSRCDIR = mozpath.normpath(mozpath.join(OUR_DIR, "..", "..", "..", ".."))
@@ -158,11 +165,85 @@ class TestWebIDLCodegenManager(unittest.TestCase):
         m1.generate_build_files()
 
         m2 = WebIDLCodegenManager(**args)
-        result = m2.generate_build_files()
+        with mock.patch("mozwebidlcodegen.futures") as futures:
+            result = m2.generate_build_files()
 
         self.assertEqual(len(result.inputs), 0)
         self.assertEqual(len(result.created), 0)
         self.assertEqual(len(result.updated), 0)
+        futures.ProcessPoolExecutor.assert_not_called()
+        futures.ThreadPoolExecutor.assert_not_called()
+
+    def _pool_worker_count(self, start_method, cpus=12, processes=None):
+        get_start_method = mock.patch(
+            "multiprocessing.get_start_method", return_value=start_method
+        )
+        cpu_count = mock.patch("mozwebidlcodegen.cpu_count", return_value=cpus)
+        with mock.patch("mozwebidlcodegen.USE_THREADS", False), get_start_method:
+            with cpu_count, mock.patch("mozwebidlcodegen.futures") as futures:
+                self._get_manager().generate_build_files(processes=processes)
+        if not futures.ProcessPoolExecutor.called:
+            return None
+        return futures.ProcessPoolExecutor.call_args.kwargs["max_workers"]
+
+    def test_spawned_pool_worker_count(self):
+        with mock.patch("mozwebidlcodegen.MIN_INPUTS_FOR_SPAWNED_WORKERS", 0):
+            self.assertEqual(self._pool_worker_count("spawn"), 4)
+            self.assertEqual(self._pool_worker_count("forkserver"), 4)
+            self.assertEqual(self._pool_worker_count("spawn", cpus=2), 2)
+
+    def test_few_changes_no_spawned_pool(self):
+        self.assertIsNone(self._pool_worker_count("spawn"))
+        self.assertIsNone(self._pool_worker_count("forkserver"))
+
+    def test_few_changes_thread_pool(self):
+        with mock.patch("mozwebidlcodegen.USE_THREADS", True):
+            with mock.patch("mozwebidlcodegen.futures") as futures:
+                self._get_manager().generate_build_files()
+        futures.ThreadPoolExecutor.assert_called_once()
+
+    def _read_outputs(self, manager):
+        root = mozpath.dirname(manager._codegen_dir)
+        outputs = {}
+        for d in (manager._exported_header_dir, manager._codegen_dir):
+            for dirpath, _, filenames in os.walk(d):
+                for f in filenames:
+                    path = mozpath.join(dirpath, f)
+                    with open(path) as fh:
+                        outputs[mozpath.relpath(path, root)] = fh.read()
+        return outputs
+
+    def test_spawned_pool_output(self):
+        sequential = self._get_manager()
+        sequential.generate_build_files(processes=1)
+
+        pooled = self._get_manager()
+        get_start_method = mock.patch(
+            "multiprocessing.get_start_method", return_value="spawn"
+        )
+        min_inputs = mock.patch("mozwebidlcodegen.MIN_INPUTS_FOR_SPAWNED_WORKERS", 0)
+        with mock.patch("mozwebidlcodegen.USE_THREADS", False), get_start_method:
+            with min_inputs:
+                result = pooled.generate_build_files()
+
+        self.assertEqual(result.created, pooled.expected_build_output_files())
+        self.assertEqual(self._read_outputs(pooled), self._read_outputs(sequential))
+
+    def test_forked_pool_worker_count(self):
+        self.assertEqual(self._pool_worker_count("fork"), 12)
+
+    def test_explicit_processes_worker_count(self):
+        self.assertEqual(self._pool_worker_count("spawn", processes=8), 8)
+        self.assertEqual(self._pool_worker_count("fork", processes=8), 8)
+
+    def test_pickled_init_disables_gc(self):
+        self.addCleanup(
+            setattr, WebIDLPool, "GeneratorState", WebIDLPool.GeneratorState
+        )
+        self.addCleanup(gc.enable if gc.isenabled() else gc.disable)
+        gc.enable()
+        WebIDLPool._init_pickled(pickle.dumps(None))
+        self.assertFalse(gc.isenabled())
 
     def test_output_file_regenerated(self):
         """If an output file disappears, it is regenerated."""
@@ -200,10 +281,13 @@ class TestWebIDLCodegenManager(unittest.TestCase):
 
         with MockedOpen({child_path: child_content + "\n/* */"}):
             m2 = WebIDLCodegenManager(**args)
-            result = m2.generate_build_files()
+            with mock.patch("mozwebidlcodegen.futures") as futures:
+                result = m2.generate_build_files()
             self.assertEqual(result.inputs, set([child_path]))
             self.assertEqual(len(result.updated), 0)
             self.assertEqual(len(result.created), 0)
+            futures.ProcessPoolExecutor.assert_not_called()
+            futures.ThreadPoolExecutor.assert_not_called()
 
     def test_rebuild_dependencies(self):
         """Ensure an input file used by others results in others rebuilding."""

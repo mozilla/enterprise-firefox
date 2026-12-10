@@ -13,8 +13,7 @@
 #include "mozilla/AlreadyAddRefed.h"
 #include "mozilla/Assertions.h"  // for MOZ_ASSERT_HELPER2
 #include "mozilla/Atomics.h"
-#include "mozilla/DataMutex.h"  // for DataMutex
-#include "mozilla/EnumeratedArray.h"
+#include "mozilla/DataMutex.h"       // for DataMutex
 #include "mozilla/Mutex.h"           // for Mutex
 #include "mozilla/RecursiveMutex.h"  // for RecursiveMutex, etc
 #include "mozilla/ThreadSafeWeakPtr.h"
@@ -63,7 +62,6 @@ class KnowsCompositor;
 class NVImage;
 class MemoryOrShmem;
 #ifdef XP_WIN
-class D3D11RecycleAllocator;
 class D3D11YCbCrRecycleAllocator;
 #endif
 #ifdef XP_DARWIN
@@ -71,13 +69,6 @@ class MacIOSurfaceRecycleAllocator;
 #endif
 class SurfaceDescriptorBuffer;
 enum class VideoBridgeSource : uint8_t;
-
-struct ImageBackendData {
-  virtual ~ImageBackendData() = default;
-
- protected:
-  ImageBackendData() = default;
-};
 
 /* Forward declarations for Image derivatives. */
 class GLImage;
@@ -110,7 +101,6 @@ class Image {
 
  public:
   ImageFormat GetFormat() const { return mFormat; }
-  void* GetImplData() const { return mImplData; }
 
   virtual gfx::IntSize GetSize() const = 0;
   virtual gfx::IntPoint GetOrigin() const { return gfx::IntPoint(0, 0); }
@@ -124,13 +114,6 @@ class Image {
   virtual Maybe<gfx::IntSize> GetAddressableSize() const;
   virtual gfx::ColorDepth GetColorDepth() const {
     return gfx::ColorDepth::COLOR_8;
-  }
-
-  ImageBackendData* GetBackendData(LayersBackend aBackend) {
-    return mBackendData[aBackend].get();
-  }
-  void SetBackendData(LayersBackend aBackend, ImageBackendData* aData) {
-    mBackendData[aBackend] = mozilla::WrapUnique(aData);
   }
 
   int32_t GetSerial() const { return mSerial; }
@@ -204,21 +187,12 @@ class Image {
   Maybe<SurfaceDescriptor> GetDescFromTexClient(
       TextureClient* tcOverride = nullptr);
 
-  Image(void* aImplData, ImageFormat aFormat)
-      : mImplData(aImplData),
-        mSerial(++sSerialCounter),
-        mFormat(aFormat),
-        mIsDRM(false) {}
+  explicit Image(ImageFormat aFormat)
+      : mSerial(++sSerialCounter), mFormat(aFormat), mIsDRM(false) {}
 
   // Protected destructor, to discourage deletion outside of Release():
   virtual ~Image() = default;
 
-  mozilla::EnumeratedArray<mozilla::layers::LayersBackend,
-                           UniquePtr<ImageBackendData>,
-                           size_t(mozilla::layers::LayersBackend::LAYERS_LAST)>
-      mBackendData;
-
-  void* mImplData;
   int32_t mSerial;
   ImageFormat mFormat;
   bool mIsDRM;
@@ -304,34 +278,6 @@ class BufferRecycleBin final {
       MOZ_GUARDED_BY(mLock);
   // This is only valid if mRecycledBuffers is non-empty
   uint32_t mRecycledBufferSize MOZ_GUARDED_BY(mLock);
-};
-
-/**
- * A class that manages Image creation for a LayerManager. The only reason
- * we need a separate class here is that LayerManagers aren't threadsafe
- * (because layers can only be used on the main thread) and we want to
- * be able to create images from any thread, to facilitate video playback
- * without involving the main thread, for example.
- * Different layer managers can implement child classes of this making it
- * possible to create layer manager specific images.
- * This class is not meant to be used directly but rather can be set on an
- * image container. This is usually done by the layer system internally and
- * not explicitly by users. For PlanarYCbCr or Cairo images the default
- * implementation will creates images whose data lives in system memory, for
- * MacIOSurfaces the default implementation will be a simple MacIOSurface
- * wrapper.
- */
-
-class ImageFactory {
-  NS_INLINE_DECL_THREADSAFE_REFCOUNTING(ImageFactory)
- protected:
-  friend class ImageContainer;
-
-  ImageFactory() = default;
-  virtual ~ImageFactory() = default;
-
-  virtual RefPtr<PlanarYCbCrImage> CreatePlanarYCbCrImage(
-      const gfx::IntSize& aScaleHint, BufferRecycleBin* aRecycleBin);
 };
 
 // Used to notify ImageContainer::NotifyComposite()
@@ -565,26 +511,6 @@ class ImageContainer final : public SupportsThreadSafeWeakPtr<ImageContainer> {
    * Can be called on any thread. This method takes mRecursiveMutex
    * when accessing thread-shared state.
    */
-  void SetScaleHint(const gfx::IntSize& aScaleHint) {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    mScaleHint = aScaleHint;
-  }
-
-  const gfx::IntSize GetScaleHint() const {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    return mScaleHint;
-  }
-
-  void SetTransformHint(const gfx::Matrix& aTransformHint) {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    mTransformHint = aTransformHint;
-  }
-
-  const gfx::Matrix GetTransformHint() const {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    return mTransformHint;
-  }
-
   void SetRotation(VideoRotation aRotation) {
     MOZ_ASSERT(NS_IsMainThread());
     mRotation = aRotation;
@@ -595,21 +521,9 @@ class ImageContainer final : public SupportsThreadSafeWeakPtr<ImageContainer> {
     return mRotation;
   }
 
-  void SetImageFactory(ImageFactory* aFactory) {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    mImageFactory = aFactory ? aFactory : new ImageFactory();
-  }
-
-  already_AddRefed<ImageFactory> GetImageFactory() const {
-    RecursiveMutexAutoLock lock(mRecursiveMutex);
-    return do_AddRef(mImageFactory);
-  }
-
   void EnsureRecycleAllocatorForRDD(KnowsCompositor* aKnowsCompositor);
 
 #ifdef XP_WIN
-  already_AddRefed<D3D11RecycleAllocator> GetD3D11RecycleAllocator(
-      KnowsCompositor* aKnowsCompositor, gfx::SurfaceFormat aPreferredFormat);
   already_AddRefed<D3D11YCbCrRecycleAllocator> GetD3D11YCbCrRecycleAllocator(
       KnowsCompositor* aKnowsCompositor);
 #endif
@@ -678,12 +592,6 @@ class ImageContainer final : public SupportsThreadSafeWeakPtr<ImageContainer> {
 
   void SetCurrentImageInternal(const nsTArray<NonOwningImage>& aImages);
 
-  // This is called to ensure we have an active image, this may not be true
-  // when we're storing image information in a RemoteImageData structure.
-  // NOTE: If we have remote data mRemoteDataMutex should be locked when
-  // calling this function!
-  void EnsureActiveImage();
-
   void EnsureImageClient() MOZ_REQUIRES(mRecursiveMutex);
 
   bool HasImageClient() const {
@@ -699,9 +607,6 @@ class ImageContainer final : public SupportsThreadSafeWeakPtr<ImageContainer> {
       MOZ_GUARDED_BY(mRecursiveMutex);
 
 #ifdef XP_WIN
-  RefPtr<D3D11RecycleAllocator> mD3D11RecycleAllocator
-      MOZ_GUARDED_BY(mRecursiveMutex);
-
   RefPtr<D3D11YCbCrRecycleAllocator> mD3D11YCbCrRecycleAllocator
       MOZ_GUARDED_BY(mRecursiveMutex);
 #endif
@@ -725,15 +630,6 @@ class ImageContainer final : public SupportsThreadSafeWeakPtr<ImageContainer> {
 
   // See GetDroppedImageCount.
   mozilla::Atomic<uint32_t> mDroppedImageCount;
-
-  // This is the image factory used by this container, layer managers using
-  // this container can set an alternative image factory that will be used to
-  // create images for this container.
-  RefPtr<ImageFactory> mImageFactory MOZ_GUARDED_BY(mRecursiveMutex);
-
-  gfx::IntSize mScaleHint MOZ_GUARDED_BY(mRecursiveMutex);
-
-  gfx::Matrix mTransformHint MOZ_GUARDED_BY(mRecursiveMutex);
 
   // Main thread only.
   VideoRotation mRotation;

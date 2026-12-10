@@ -104,6 +104,8 @@ class Perftest(metaclass=ABCMeta):
         conditioned_profile=None,
         test_bytecode_cache=False,
         chimera=False,
+        detect_mode=None,
+        base_binary=None,
         extra_prefs={},
         environment={},
         project="mozilla-central",
@@ -162,6 +164,8 @@ class Perftest(metaclass=ABCMeta):
             "conditioned_profile": conditioned_profile,
             "test_bytecode_cache": test_bytecode_cache,
             "chimera": chimera,
+            "detect_mode": detect_mode,
+            "base_binary": base_binary,
             "extra_prefs": extra_prefs,
             "environment": environment,
             "project": project,
@@ -518,7 +522,7 @@ class Perftest(metaclass=ABCMeta):
 
     @property
     def artifact_dir(self):
-        artifact_dir = os.getcwd()
+        artifact_dir = str(Path.cwd())
         if self.config.get("run_local", False):
             if "MOZ_DEVELOPER_REPO_DIR" in os.environ:
                 artifact_dir = str(

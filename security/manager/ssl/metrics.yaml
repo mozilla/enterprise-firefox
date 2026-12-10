@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 # Adding a new metric? We have docs for that!
-# https://firefox-source-docs.mozilla.org/toolkit/components/glean/user/new_definitions_file.html
+# https://source.firefox.dev/docs/toolkit/components/glean/user/new_definitions_file.html
 
 ---
 $schema: moz://mozilla.org/schemas/glean/metrics/2-0-0
@@ -240,6 +240,52 @@ tls:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2050189
     notification_emails:
       - seceng-telemetry@mozilla.com
+    expires: never
+
+  signature_scheme:
+    type: dual_labeled_counter
+    description: >
+      Signature scheme used to authenticate full TLS handshakes over TCP and
+      full QUIC handshakes.
+    data_sensitivity:
+      - technical
+    dual_labels:
+      key:
+        description: >
+          The negotiated TLS version of a TCP handshake, or "quic" for a QUIC
+          handshake (always TLS 1.3)
+        labels:
+          - "tls1.0"
+          - "tls1.1"
+          - "tls1.2"
+          - "tls1.3"
+          - "quic"
+      category:
+        description: The signature scheme
+        labels:
+          - none
+          - "RSA-PKCS1-SHA1MD5"
+          - "ML-DSA-44"
+          - "ML-DSA-65"
+          - "ML-DSA-87"
+          - "ECDSA-P256-SHA256"
+          - "ECDSA-P384-SHA384"
+          - "ECDSA-P521-SHA512"
+          - "RSA-PSS-SHA256"
+          - "RSA-PSS-SHA384"
+          - "RSA-PSS-SHA512"
+          - "RSA-PKCS1-SHA256"
+          - "RSA-PKCS1-SHA384"
+          - "RSA-PKCS1-SHA512"
+          - "ECDSA-SHA1"
+          - "RSA-PKCS1-SHA1"
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2054587
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2054587
+    notification_emails:
+      - seceng-telemetry@mozilla.com
+      - dkeeler@mozilla.com
     expires: never
 
 cert_compression:

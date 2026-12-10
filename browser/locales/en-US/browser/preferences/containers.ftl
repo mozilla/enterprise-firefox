@@ -29,6 +29,8 @@ containers-dialog2 =
 
 containers-site-window =
     .title = Add Website
+containers-site-window-edit =
+    .title = Edit Website
 
 containers-site-label =
     .label = Website
@@ -36,6 +38,10 @@ containers-site-label =
 
 containers-site-container-label =
     .label = Container
+
+containers-site-include-subdomains =
+    .label = Include subdomains
+    .description = Example: blog.mozilla.org
 
 containers-site-dialog =
     .buttonlabelaccept = Save

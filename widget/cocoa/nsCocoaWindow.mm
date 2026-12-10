@@ -596,6 +596,22 @@ void nsCocoaWindow::DispatchDirectTouchInput(MultiTouchInput& aInput) {
   DispatchTouchInput(aInput);
 }
 
+static uint32_t sActiveDirectTouchCount = 0;
+static NSString* const kCancelDirectTouchesNotification =
+    @"MOZCancelDirectTouches";
+
+// static
+bool nsCocoaWindow::IsDirectTouchActive() {
+  return sActiveDirectTouchCount > 0;
+}
+
+// static
+void nsCocoaWindow::CancelDirectTouches() {
+  [NSNotificationCenter.defaultCenter
+      postNotificationName:kCancelDirectTouchesNotification
+                    object:nil];
+}
+
 nsresult nsCocoaWindow::SynthesizeNativeTouchPoint(
     uint32_t aPointerId, TouchPointerState aPointerState,
     mozilla::LayoutDeviceIntPoint aPoint, double aPointerPressure,
@@ -1782,6 +1798,10 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
 
 @end
 
+// The direct touch gesture recognizer whose touch started a touch drag, while
+// that touch is down.
+NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
+
 // Forwards direct touches (a touch display, or an iPad through Sidecar) to
 // Gecko's touch pipeline. Windows without APZ get emulated mouse events for
 // their first touch instead.
@@ -1794,6 +1814,54 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
 }
 @end
 
+// Runs the titlebar double-click action for a double tap outside of the
+// window's non-draggable region, like mouseUp: does for a double click.
+@interface MOZTitlebarDoubleTapRecognizer : NSClickGestureRecognizer
+@end
+
+@implementation MOZTitlebarDoubleTapRecognizer
+
+- (instancetype)init {
+  self = [super initWithTarget:nil action:nil];
+  if (self) {
+    self.target = self;
+    self.action = @selector(handleDoubleTap:);
+    self.numberOfClicksRequired = 2;
+    self.allowedTouchTypes = NSTouchTypeMaskDirect;
+    // Only recognize touches. mouseUp: handles double clicks.
+    self.buttonMask = 0;
+  }
+  return self;
+}
+
+// MOZDirectTouchGestureRecognizer handles the same touches, so neither may
+// stop the other.
+- (BOOL)canBePreventedByGestureRecognizer:(NSGestureRecognizer*)aOther {
+  return NO;
+}
+
+- (BOOL)canPreventGestureRecognizer:(NSGestureRecognizer*)aOther {
+  return NO;
+}
+
+- (void)handleDoubleTap:(id)aSender {
+  if (self.state != NSGestureRecognizerStateEnded) {
+    return;
+  }
+  ChildView* view = (ChildView*)self.view;
+  RefPtr<nsCocoaWindow> widget = static_cast<nsCocoaWindow*>([view widget]);
+  if (!widget) {
+    return;
+  }
+  LayoutDeviceIntPoint point =
+      [view convertWindowCoordinates:[self locationInView:nil]];
+  if (!widget->GetNonDraggableRegion().Contains(point.x, point.y)) {
+    nsCocoaUtils::PerformTitlebarDoubleClickAction(view.window);
+  }
+}
+
+@end
+
 @implementation MOZDirectTouchGestureRecognizer
 
 - (instancetype)init {
@@ -1801,11 +1869,21 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
   if (self) {
     self.allowedTouchTypes = NSTouchTypeMaskDirect;
     mTouchIds = [[NSMutableDictionary alloc] init];
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(cancelTouches:)
+               name:kCancelDirectTouchesNotification
+             object:nil];
   }
   return self;
 }
 
 - (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  sActiveDirectTouchCount -= mTouchIds.count;
+  if (gLastDragGesture == self) {
+    gLastDragGesture = nil;
+  }
   [mTouchIds release];
   [mMouseEmulationTouch release];
   [super dealloc];
@@ -1813,7 +1891,22 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
 
 - (void)reset {
   [super reset];
+  if (gLastDragGesture == self) {
+    gLastDragGesture = nil;
+  }
+  // AppKit cancels the gesture when a native drag starts from it, and APZ
+  // needs to know that the touches that are still down are gone.
+  RefPtr<nsCocoaWindow> widget =
+      static_cast<nsCocoaWindow*>([(ChildView*)self.view widget]);
+  if (widget && widget->AsyncPanZoomEnabled() &&
+      !mTouchState.mTouches.IsEmpty()) {
+    MultiTouchInput input(mTouchState);
+    input.mType = MultiTouchInput::MULTITOUCH_CANCEL;
+    input.mTimeStamp = TimeStamp::Now();
+    widget->DispatchDirectTouchInput(input);
+  }
   mTouchState.mTouches.Clear();
+  sActiveDirectTouchCount -= mTouchIds.count;
   [mTouchIds removeAllObjects];
   [mMouseEmulationTouch release];
   mMouseEmulationTouch = nil;
@@ -1824,6 +1917,42 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
     return NSZeroPoint;
   }
   return [self.view convertPoint:mLastLocation toView:aView];
+}
+
+- (void)cancelTouches:(NSNotification*)aNotification {
+  if (!mTouchIds.count) {
+    return;
+  }
+  RefPtr<nsCocoaWindow> widget =
+      static_cast<nsCocoaWindow*>([(ChildView*)self.view widget]);
+  if (widget && widget->AsyncPanZoomEnabled() &&
+      !mTouchState.mTouches.IsEmpty()) {
+    MultiTouchInput input(mTouchState);
+    input.mType = MultiTouchInput::MULTITOUCH_CANCEL;
+    input.mTimeStamp = TimeStamp::Now();
+    widget->DispatchDirectTouchInput(input);
+  } else if (widget && mMouseEmulationTouch) {
+    ChildView* view = (ChildView*)self.view;
+    NSEvent* mouseUp =
+        [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                           location:[view convertPoint:mLastLocation toView:nil]
+                      modifierFlags:0
+                          timestamp:NSProcessInfo.processInfo.systemUptime
+                       windowNumber:view.window.windowNumber
+                            context:nil
+                        eventNumber:0
+                         clickCount:1
+                           pressure:0.0];
+    [view mouseUp:mouseUp];
+    [mMouseEmulationTouch release];
+    mMouseEmulationTouch = nil;
+  }
+  mTouchState.mTouches.Clear();
+  sActiveDirectTouchCount -= mTouchIds.count;
+  [mTouchIds removeAllObjects];
+  self.state = self.state == NSGestureRecognizerStatePossible
+                   ? NSGestureRecognizerStateFailed
+                   : NSGestureRecognizerStateCancelled;
 }
 
 - (void)mouseDown:(NSEvent*)aEvent {
@@ -1925,6 +2054,12 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
       ("Direct touch event type %d phase %lu with %lu touches%s",
        int(aEvent.type), (unsigned long)aPhase, (unsigned long)touches.count,
        usedAllTouches ? " from allTouches" : ""));
+  NSUInteger directTouchCount =
+      [aEvent.allTouches objectsPassingTest:^BOOL(NSTouch* aTouch,
+                                                  BOOL* aStop) {
+        return aTouch.type == NSTouchTypeDirect &&
+               (aTouch.phase & NSTouchPhaseTouching) != 0;
+      }].count;
   for (NSTouch* touch in touches) {
     if (touch.type != NSTouchTypeDirect) {
       continue;
@@ -1936,27 +2071,44 @@ class WidgetsReleaserRunnable final : public mozilla::Runnable {
       }
       touchId = @(mNextTouchId++);
       mTouchIds[touch.identity] = touchId;
+      sActiveDirectTouchCount++;
     }
     mLastLocation = [touch locationInView:view];
 
     RefPtr<nsCocoaWindow> widget = static_cast<nsCocoaWindow*>([view widget]);
     if (widget && widget->AsyncPanZoomEnabled()) {
+      LayoutDeviceIntPoint point =
+          widget->CocoaPointsToDevPixels(mLastLocation);
       MultiTouchInput input = UpdateSynthesizedTouchState(
           &mTouchState, nsCocoaUtils::GetEventTimeStamp(aEvent.timestamp),
-          touchId.unsignedIntValue, pointerState,
-          widget->CocoaPointsToDevPixels(mLastLocation), 0, 0);
+          touchId.unsignedIntValue, pointerState, point, 0, 0);
       input.modifiers = nsCocoaUtils::ModifiersForEvent(aEvent);
       MOZ_LOG(sCocoaLog, LogLevel::Debug,
               ("Direct touch %u type %d at (%d, %d)", touchId.unsignedIntValue,
                int(input.mType), input.mTouches[0].mScreenPoint.x.value,
                input.mTouches[0].mScreenPoint.y.value));
       widget->DispatchDirectTouchInput(input);
+      if (@available(macOS 27.0, *)) {
+        // nsDragService can only start a native drag from a gesture on
+        // macOS 27 and later.
+        if (aPhase == NSTouchPhaseBegan && directTouchCount == 1 &&
+            widget->TouchDownStartsDragAt(point)) {
+          WidgetMouseEvent dragEvent(true, eMouseTouchDrag, widget,
+                                     WidgetMouseEvent::eReal);
+          dragEvent.mRefPoint = point;
+          dragEvent.mInputSource = MouseEvent_Binding::MOZ_SOURCE_TOUCH;
+          dragEvent.mModifiers = input.modifiers;
+          gLastDragGesture = self;
+          widget->DispatchInputEvent(&dragEvent);
+        }
+      }
     } else if (widget) {
       [self emulateMouseForTouch:touch phase:aPhase event:aEvent inView:view];
     }
 
     if (pointerState != TOUCH_CONTACT) {
       [mTouchIds removeObjectForKey:touch.identity];
+      sActiveDirectTouchCount--;
     }
   }
 
@@ -2088,6 +2240,13 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
       [[MOZDirectTouchGestureRecognizer alloc] init];
   [self addGestureRecognizer:recognizer];
   [recognizer release];
+
+  if (@available(macOS 27.0, *)) {
+    MOZTitlebarDoubleTapRecognizer* doubleTapRecognizer =
+        [[MOZTitlebarDoubleTapRecognizer alloc] init];
+    [self addGestureRecognizer:doubleTapRecognizer];
+    [doubleTapRecognizer release];
+  }
 
   return self;
 

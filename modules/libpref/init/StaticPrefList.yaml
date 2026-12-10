@@ -3325,6 +3325,14 @@
   value: 256
   mirror: always
 
+# How long a fetch cancelled by its document navigating away is kept pending
+# before its promise is rejected, if the document is still alive by then.
+# XXX sfarre: Remove when bug 2080633 lands and becomes default.
+- name: dom.fetch.navigation_abort_settle_timeout_ms
+  type: uint32_t
+  value: 2500
+  mirror: always
+
 - name: dom.fetch.streaming_upload
   type: RelaxedAtomicBool
   value: true
@@ -4821,14 +4829,14 @@
 #ifdef MOZ_BACKGROUNDTASKS
 # Use a Background Task to delete files at shutdown.
 - name: dom.quotaManager.backgroundTask.enabled
-  type: bool
+  type: RelaxedAtomicBool
 #ifdef XP_MACOSX
 # Needs to figure out how to prevent bug 1827486.
   value: false
 #else
   value: true
 #endif
-  mirror: never
+  mirror: always
 #endif
 
 # A pref that specifies one or more failure categories to trigger artificial
@@ -9089,6 +9097,14 @@
   value: true
   mirror: always
 
+# Use WebRender to render SVG paths that only have a solid color stroke, with
+# WebRender stroke clips instead of blob images. Requires gfx.webrender.paths
+# (or gfx.webrender.paths.swgl).
+- name: gfx.webrender.path-stroke
+  type: bool
+  value: true
+  mirror: always
+
 # When gl debug message is a high severity message, forwward it to gfx critical
 # note.
 - name: gfx.webrender.gl-debug-message-critical-note
@@ -10300,6 +10316,13 @@
   mirror: always
   set_spidermonkey_pref: startup
   fuzzing_safe: false
+
+  # Experimental support for the JSON.parse options argument in JavaScript.
+- name: javascript.options.experimental.json_parse_options
+  type: bool
+  value: false
+  mirror: always
+  set_spidermonkey_pref: startup
 #endif  // NIGHTLY_BUILD
 
   # Experimental support for RegExp Buffer Boundaries in JavaScript.
@@ -13203,6 +13226,15 @@
 #endif
   mirror: always
 
+#if defined(XP_WIN)
+# Whether ffvpx D3D11VA decodes each frame into its own texture when the
+# driver supports it, instead of into one texture array.
+- name: media.ffvpx-hw.d3d11-separate-textures
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+#endif
+
 # Provide minimal HW support for codecs that are otherwise unavailable on
 # Android, e.g. H264 and HEVC.
 #if defined(ANDROID)
@@ -14137,7 +14169,7 @@
 # inside it. Used by the MP4 parser and by the MSE track buffer.
 - name: media.mp4.frame-ends-across-fragments.enabled
   type: RelaxedAtomicBool
-  value: true
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
 
 # Error/warning handling, Decoder Doctor.
@@ -14388,6 +14420,12 @@
 - name: media.peerconnection.enabled
   type: RelaxedAtomicBool
   value: true
+  mirror: always
+
+# Enables webrtc-identity support.
+- name: media.peerconnection.identity
+  type: RelaxedAtomicBool
+  value: false
   mirror: always
 
 - name: media.peerconnection.video.use_rtx
@@ -17001,7 +17039,7 @@
 # The base URL of the `Learn more` button for skip reasons
 - name: network.trr_ui.skip_reason_learn_more_url
   type: String
-  value: "https://firefox-source-docs.mozilla.org/networking/dns/trr-skip-reasons.html#"
+  value: "https://source.firefox.dev/docs/networking/dns/trr-skip-reasons.html#"
   mirror: never
 
 # Use Oblivious HTTP when making TRR requests.

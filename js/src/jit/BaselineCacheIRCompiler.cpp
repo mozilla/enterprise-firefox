@@ -287,13 +287,12 @@ JitCode* BaselineCacheIRCompiler::compile() {
   perfSpewer_.endRecording();
 
   Linker linker(masm);
-  JitCode* newStubCode = linker.newCode(cx_, CodeKind::Baseline);
+  JitCode* newStubCode =
+      linker.newCode(cx_, CodeKind::Baseline, localTracingSlots_);
   if (!newStubCode) {
     cx_->recoverFromOutOfMemory();
     return nullptr;
   }
-
-  newStubCode->setLocalTracingSlots(localTracingSlots_);
 
   return newStubCode;
 }
@@ -2355,7 +2354,7 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
       stub->setTrialInliningState(TrialInliningState::Failure);
       // Ensure we stop using the callee's trial inlining ICScript.
       stub->discardStubs(cx->zone(), icEntry, *lock);
-      icScript->removeInlinedChild(stub->pcOffset());
+      icScript->removeInlinedChild(stub->pcOffset(), *lock);
       break;
     case TrialInliningState::Failure:
       break;

@@ -724,8 +724,10 @@ async function StartCurrentTest() {
   g.testLog = [];
   g.currentTestStatus = "PASS";
 
+  const stopOnFailure = g.runUntilFailure && HasUnexpectedResult();
+
   // make sure we don't run tests that are expected to kill the browser
-  while (g.urls.length) {
+  while (g.urls.length && !stopOnFailure) {
     var test = g.urls[0];
     logger.testStart(test.identifier);
     if (test.skip) {
@@ -747,10 +749,7 @@ async function StartCurrentTest() {
     }
   }
 
-  if (
-    (!g.urls.length && g.repeat == 0) ||
-    (g.runUntilFailure && HasUnexpectedResult())
-  ) {
+  if ((!g.urls.length && g.repeat == 0) || stopOnFailure) {
     await RestoreChangedPreferences();
     DoneTests();
   } else if (!g.urls.length && g.repeat > 0) {
@@ -1321,11 +1320,13 @@ function RecordResult(testRunTime, errorMsg, typeSpecificResults) {
             output = outputs[expected].false;
             extra = { status_msg: output.n };
             ++g.testResults[output.n];
-            logger.testEnd(
+            g.currentTestStatus = output.s[0];
+            logger.testStatus(
               g.urls[0].identifier,
+              error.message,
               output.s[0],
               output.s[1],
-              error.message,
+              null,
               null,
               extra
             );
@@ -1344,21 +1345,25 @@ function RecordResult(testRunTime, errorMsg, typeSpecificResults) {
               // (else, we expected a failure but got none!
               // Leave results untouched so we can log them.)
             }
+            if (results.some(result => !result.passed)) {
+              g.currentTestStatus = "FAIL";
+            }
             results.forEach(function (result) {
               output = outputPair[result.passed];
               let extraOpt = { status_msg: output.n };
               ++g.testResults[output.n];
-              logger.testEnd(
+              logger.testStatus(
                 g.urls[0].identifier,
+                result.description,
                 output.s[0],
                 output.s[1],
-                result.description,
+                null,
                 null,
                 extraOpt
               );
             });
           }
-          FinishTestItem(true);
+          FinishTestItem();
         });
         break;
       }
@@ -1797,16 +1802,14 @@ function CleanUpCrashDumpFiles() {
   g.expectingProcessCrash = false;
 }
 
-function FinishTestItem(skipTestEndLogging = false) {
-  if (!skipTestEndLogging) {
-    let expectedStatus = "PASS";
-    if (g.urls[0].expected == EXPECTED_FAIL) {
-      expectedStatus = "FAIL";
-    } else if (g.urls[0].expected == EXPECTED_RANDOM) {
-      expectedStatus = g.currentTestStatus;
-    }
-    logger.testEnd(g.urls[0].identifier, g.currentTestStatus, expectedStatus);
+function FinishTestItem() {
+  let expectedStatus = "PASS";
+  if (g.urls[0].expected == EXPECTED_FAIL) {
+    expectedStatus = "FAIL";
+  } else if (g.urls[0].expected == EXPECTED_RANDOM) {
+    expectedStatus = g.currentTestStatus;
   }
+  logger.testEnd(g.urls[0].identifier, g.currentTestStatus, expectedStatus);
 
   // Replace document with BLANK_URL_FOR_CLEARING in case there are
   // assertions when unloading.

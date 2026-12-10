@@ -27,10 +27,6 @@ mozilla::LazyLogModule gAudioSinkLog("AudioSink");
   MOZ_LOG_FMT(gAudioSinkLog, LogLevel::Verbose, "AudioSink={} " msg, \
               fmt::ptr(this), ##__VA_ARGS__)
 
-// The amount of audio frames that is used to fuzz rounding errors.
-static const int64_t AUDIO_FUZZ_FRAMES = 1;
-static_assert(AudioSink::kMaxHeldGapFrames > AUDIO_FUZZ_FRAMES);
-
 using media::TimeUnit;
 
 AudioSink::AudioSink(AbstractThread* aThread,
@@ -214,6 +210,7 @@ void AudioSink::ReenqueueUnplayedAudioDataIfNeeded() {
   // This is OK: the AudioStream has been shut down. ShutDown guarantees that
   // the audio callback thread won't call back again.
   mProcessedSPSCQueue->ResetConsumerThreadId();
+  DiscardPreSeekSamples();
 
   // construct an AudioData
   int sampleInRingbuffer = mProcessedSPSCQueue->AvailableRead();
@@ -427,21 +424,7 @@ TimeUnit AudioSink::GetEndTime() const {
   return std::min(mLastEndTime, played);
 }
 
-uint32_t AudioSink::PopFrames(AudioDataValue* aBuffer, uint32_t aFrames,
-                              bool aAudioThreadChanged) {
-  // This is safe, because we have the guarantee, by the OS, that audio
-  // callbacks are never called concurrently. Audio thread changes can only
-  // happen when not using cubeb remoting, and often when changing audio device
-  // at the system level.
-  if (aAudioThreadChanged) {
-    mProcessedSPSCQueue->ResetConsumerThreadId();
-  }
-
-  // Drop the stale pre-seek audio still queued when the stream was reused
-  // without stopping, so only post-seek audio plays. The boundary is an
-  // absolute push count; dropping until this thread's own popped count reaches
-  // it is race-free against the concurrent producer (a remaining-count would
-  // not be).
+void AudioSink::DiscardPreSeekSamples() {
   if (int64_t discardUntil = mDiscardUpToSampleCount;
       mTotalSamplesPopped < discardUntil) {
     // Skip without copying: a null destination advances the read index with no
@@ -454,6 +437,18 @@ uint32_t AudioSink::PopFrames(AudioDataValue* aBuffer, uint32_t aFrames,
         "Dropping stale pre-seek audio: requested {}, dropped {} samples",
         toDrop, dropped);
   }
+}
+
+uint32_t AudioSink::PopFrames(AudioDataValue* aBuffer, uint32_t aFrames,
+                              bool aAudioThreadChanged) {
+  // This is safe, because we have the guarantee, by the OS, that audio
+  // callbacks are never called concurrently. Audio thread changes can only
+  // happen when not using cubeb remoting, and often when changing audio device
+  // at the system level.
+  if (aAudioThreadChanged) {
+    mProcessedSPSCQueue->ResetConsumerThreadId();
+  }
+  DiscardPreSeekSamples();
 
   TRACE_COMMENT("AudioSink::PopFrames", "%u frames (ringbuffer: %u/%u)",
                 aFrames, SampleToFrame(mProcessedSPSCQueue->AvailableRead()),
@@ -614,7 +609,7 @@ void AudioSink::NotifyAudioNeeded() {
       return;
     }
 
-    if (missingFrames.value() > AUDIO_FUZZ_FRAMES) {
+    if (missingFrames.value() > kAudioFuzzFrames) {
       // The next audio packet begins some time after the end of the last packet
       // we pushed to the audio hardware. We must push frames into the audio
       // hardware so that the next audio packet begins playback at the correct
@@ -638,19 +633,12 @@ void AudioSink::NotifyAudioNeeded() {
       SINK_LOG("Gap in the audio input, push {} frames of {}", framesToFill,
                holdFirstFrame ? "the next packet's first frame" : "silence");
 
-      AlignedAudioBuffer gapBuffer(framesToFill * data->mChannels);
+      AlignedAudioBuffer gapBuffer =
+          CreateGapBuffer(*data, framesToFill, holdFirstFrame);
       if (!gapBuffer) {
         NS_WARNING("OOM in AudioSink");
         mErrored = true;
         return;
-      }
-      if (holdFirstFrame) {
-        const Span<AudioDataValue> firstFrame =
-            data->Data().To(data->mChannels);
-        for (int64_t i = 0; i < framesToFill; i++) {
-          std::copy_n(firstFrame.Elements(), data->mChannels,
-                      gapBuffer.Data() + i * data->mChannels);
-        }
       }
       if (mConverter->InputConfig() != mConverter->OutputConfig()) {
         gapBuffer = mConverter->Process(AudioSampleBuffer(std::move(gapBuffer)))
@@ -720,6 +708,27 @@ already_AddRefed<AudioData> AudioSink::CreateAudioFromBuffer(
                     mOutputChannels, mOutputRate);
   MOZ_DIAGNOSTIC_ASSERT(duration == data->mDuration, "must be equal");
   return data.forget();
+}
+
+/* static */
+AlignedAudioBuffer AudioSink::CreateGapBuffer(const AudioData& aNextPacket,
+                                              int64_t aFrames,
+                                              bool aHoldFirstFrame) {
+  MOZ_ASSERT(!aHoldFirstFrame || aNextPacket.Frames());
+  const uint32_t channels = aNextPacket.mChannels;
+  const CheckedInt<size_t> samples = CheckedInt<size_t>(aFrames) * channels;
+  if (!samples.isValid()) {
+    return AlignedAudioBuffer();
+  }
+  AlignedAudioBuffer buffer(samples.value());
+  if (buffer && aHoldFirstFrame) {
+    const Span<AudioDataValue> firstFrame = aNextPacket.Data().To(channels);
+    for (int64_t i = 0; i < aFrames; i++) {
+      std::copy_n(firstFrame.Elements(), channels,
+                  buffer.Data() + i * channels);
+    }
+  }
+  return buffer;
 }
 
 uint32_t AudioSink::DrainConverter(uint32_t aMaxFrames) {

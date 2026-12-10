@@ -23,7 +23,6 @@ use smallvec::SmallVec;
 use std::collections::{HashMap, HashSet};
 use std::f32;
 use std::hash::BuildHasherDefault;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{UNIX_EPOCH, SystemTime};
 use peek_poke::PeekPoke;
@@ -587,8 +586,6 @@ pub struct TextureCacheAllocInfo {
 pub enum TextureCacheAllocationKind {
     /// Performs an initial texture allocation.
     Alloc(TextureCacheAllocInfo),
-    /// Reallocates the texture without preserving its contents.
-    Reset(TextureCacheAllocInfo),
     /// Frees the texture and the corresponding cache ID.
     Free,
 }
@@ -617,9 +614,6 @@ pub struct TextureCacheCopy {
 /// important to allow coalescing of certain allocation operations.
 #[derive(Default)]
 pub struct TextureUpdateList {
-    /// Indicates that there was some kind of cleanup clear operation. Used for
-    /// sanity checks.
-    pub clears_shared_cache: bool,
     /// Commands to alloc/realloc/free the textures. Processed first.
     pub allocations: Vec<TextureCacheAllocation>,
     /// Commands to update the contents of the textures. Processed second.
@@ -633,7 +627,6 @@ impl TextureUpdateList {
     /// Mints a new `TextureUpdateList`.
     pub fn new() -> Self {
         TextureUpdateList {
-            clears_shared_cache: false,
             allocations: Vec::new(),
             updates: FastHashMap::default(),
             copies: FastHashMap::default(),
@@ -643,12 +636,6 @@ impl TextureUpdateList {
     /// Returns true if this is a no-op (no updates to be applied).
     pub fn is_nop(&self) -> bool {
         self.allocations.is_empty() && self.updates.is_empty()
-    }
-
-    /// Sets the clears_shared_cache flag for renderer-side sanity checks.
-    #[inline]
-    pub fn note_clear(&mut self) {
-        self.clears_shared_cache = true;
     }
 
     /// Pushes an update operation onto the list.
@@ -691,30 +678,6 @@ impl TextureUpdateList {
         });
     }
 
-    /// Pushes a reallocation operation onto the list, potentially coalescing
-    /// with previous operations.
-    pub fn push_reset(&mut self, id: CacheTextureId, info: TextureCacheAllocInfo) {
-        self.debug_assert_coalesced(id);
-
-        // Drop any unapplied updates to the to-be-freed texture.
-        self.updates.remove(&id);
-
-        // Coallesce this realloc into a previous alloc or realloc, if available.
-        if let Some(cur) = self.allocations.iter_mut().find(|x| x.id == id) {
-            match cur.kind {
-                TextureCacheAllocationKind::Alloc(ref mut i) => *i = info,
-                TextureCacheAllocationKind::Reset(ref mut i) => *i = info,
-                TextureCacheAllocationKind::Free => panic!("Resetting freed texture"),
-            }
-            return
-        }
-
-        self.allocations.push(TextureCacheAllocation {
-            id,
-            kind: TextureCacheAllocationKind::Reset(info),
-        });
-    }
-
     /// Pushes a free operation onto the list, potentially coalescing with
     /// previous operations.
     pub fn push_free(&mut self, id: CacheTextureId) {
@@ -730,7 +693,6 @@ impl TextureUpdateList {
         match removed_kind {
             Some(TextureCacheAllocationKind::Alloc(..)) => { /* no-op! */ },
             Some(TextureCacheAllocationKind::Free) => panic!("Double free"),
-            Some(TextureCacheAllocationKind::Reset(..)) |
             None => {
                 self.allocations.push(TextureCacheAllocation {
                     id,
@@ -799,11 +761,9 @@ pub enum DebugOutput {
     LoadCapture(CaptureConfig, Vec<PlainExternalImage>),
 }
 
-#[allow(dead_code)]
 pub enum ResultMsg {
     DebugCommand(DebugCommand),
     DebugOutput(DebugOutput),
-    RefreshShader(PathBuf),
     UpdateResources {
         resource_updates: ResourceUpdateList,
         memory_pressure: bool,
@@ -818,11 +778,6 @@ pub enum ResultMsg {
         FramePublishId,
         DocumentId,
         PipelineInfo,
-        RenderedDocument,
-        ResourceUpdateList,
-    ),
-    RenderDocumentOffscreen(
-        DocumentId,
         RenderedDocument,
         ResourceUpdateList,
     ),

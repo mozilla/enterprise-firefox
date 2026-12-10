@@ -18067,7 +18067,7 @@ bool CodeGenerator::link(JSContext* cx) {
     }
 
     // Mark the jitcode as having a bytecode map.
-    code->setHasBytecodeMap();
+    code->setHasBytecodeMapUnlocked();
   } else {
     // Add a dumy jitcodeGlobalTable entry.
     auto entry = MakeJitcodeGlobalEntry<DummyEntry>(cx, code, code->raw(),
@@ -18084,16 +18084,16 @@ bool CodeGenerator::link(JSContext* cx) {
     }
 
     // Mark the jitcode as having a bytecode map.
-    code->setHasBytecodeMap();
+    code->setHasBytecodeMapUnlocked();
   }
 
   RootedBuffer<IonScript> ionScript(cx);
   ionScript = IonScript::New(
-      cx, compilationId, graph.localSlotsSize(), argumentSlots, frameDepth_,
-      snapshots_.listSize(), snapshots_.RVATableSize(), recovers_.size(),
-      graph.numConstants(), numNurseryObjects, safepointIndices_.length(),
-      osiIndices_.length(), icList_.length(), runtimeData_.length(),
-      safepoints_.size());
+      cx, script->jitScript(), compilationId, graph.localSlotsSize(),
+      argumentSlots, frameDepth_, snapshots_.listSize(),
+      snapshots_.RVATableSize(), recovers_.size(), graph.numConstants(),
+      numNurseryObjects, safepointIndices_.length(), osiIndices_.length(),
+      icList_.length(), runtimeData_.length(), safepoints_.size());
   if (!ionScript) {
     return false;
   }

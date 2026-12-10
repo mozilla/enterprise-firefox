@@ -2390,9 +2390,6 @@ pref("browser.newtabpage.activity-stream.hideTopSitesWithSearchParam", "mfadid=a
 // Communicates to AboutNewTabChild whether or not it should load the classic scripts or do nothing.
 pref("browser.newtabpage.activity-stream.selfLoading.enabled", true);
 
-// Enables the Nova UI refresh for the new tab page.
-pref("browser.newtabpage.activity-stream.nova.enabled", true, locked);
-
 // Set to true to enable debug logging for AboutNewTabResourceMapping.
 pref("browser.newtabpage.resource-mapping.log", false);
 
@@ -2499,7 +2496,7 @@ pref("sidebar.animation.expand-on-hover.duration-ms", 200);
 pref("sidebar.animation.expand-on-hover.delay-duration-ms", 200);
 
 // This pref is used to store user customized tools in the sidebar launcher and shouldn't be changed.
-// See https://firefox-source-docs.mozilla.org/browser/components/sidebar/docs/index.html for ways
+// See https://source.firefox.dev/docs/browser/components/sidebar/docs/index.html for ways
 // you can introduce a new tool to the sidebar launcher.
 pref("sidebar.main.tools", "");
 pref("sidebar.installed.extensions", "");
@@ -2695,6 +2692,8 @@ pref("browser.smartwindow.agent.expiry.maxAgeDays", 90);
 // Lets "Write it for me" in the monitor create form fill in a generated task
 // name and condition.
 pref("browser.smartwindow.agent.suggestions.enabled", true);
+// Gates the whole research agent, starting with the /research command.
+pref("browser.smartwindow.research.enabled", false);
 
 
 // Smart Window: Exa search endpoint, used by the search_the_web agentic flow (bug 2037948)

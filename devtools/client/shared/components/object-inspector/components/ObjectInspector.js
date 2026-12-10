@@ -80,6 +80,10 @@ const {
 class ObjectInspector extends Component {
   static propTypes = {
     roots: PropTypes.array.isRequired,
+    // The target from which the displayed objects comes from.
+    targetFront: PropTypes.object.isRequired,
+    // If paused, and the displayed object comes from a paused frame.
+    frame: PropTypes.object,
     focusedItem: PropTypes.object,
     activeItem: PropTypes.object,
     rootsChanged: PropTypes.func,
@@ -275,11 +279,13 @@ class ObjectInspector extends Component {
       recordTelemetryEvent,
       setExpanded,
       roots,
+      targetFront,
+      frame,
     } = this.props;
 
     if (expand === true) {
       const actor = getActor(item, roots);
-      nodeExpand(item, actor, this.props);
+      nodeExpand(item, actor, targetFront, frame, this.props);
       if (recordTelemetryEvent) {
         recordTelemetryEvent("object_expanded");
       }

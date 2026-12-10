@@ -19,7 +19,7 @@ from mach.util import get_state_dir
 from mozbuild.base import BinaryNotFoundException, MozbuildObject
 from mozbuild.base import MachCommandConditions as Conditions
 
-HERE = str(Path(os.path.realpath(__file__)).parent)
+HERE = str(Path(__file__).resolve().parent)
 
 ANDROID_BROWSERS = ["geckoview", "refbrow", "fenix", "chrome-m", "cstm-car-m"]
 
@@ -44,7 +44,7 @@ class RaptorRunner(MozbuildObject):
                     f"versions greater than {max_py_major}.{max_py_minor}."
                     f"\n\tYou seem to currently be using Python {sys_maj}.{sys_min}."
                     f"\n\tSee here for a possible solution in debugging your python environment: "
-                    f"https://firefox-source-docs.mozilla.org/testing/perfdocs/"
+                    f"https://source.firefox.dev/docs/testing/perfdocs/"
                     f"debugging.html#debugging-local-python-environment"
                 )
             )
@@ -70,6 +70,7 @@ class RaptorRunner(MozbuildObject):
         self.browsertime_node = kwargs["browsertime_node"]
         self.clean = kwargs["clean"]
         self.screenshot_on_failure = kwargs["screenshot_on_failure"]
+        self.detect_mode = kwargs["detect_mode"]
 
         if Conditions.is_android(self) or kwargs["app"] in ANDROID_BROWSERS:
             self.binary_path = None
@@ -128,6 +129,7 @@ class RaptorRunner(MozbuildObject):
             "mozbuild_path": get_state_dir(),
             "clean": self.clean,
             "screenshot_on_failure": self.screenshot_on_failure,
+            "detect_mode": self.detect_mode,
         }
 
         sys.path.insert(0, str(Path(self.topsrcdir, "tools", "browsertime")))
@@ -254,7 +256,12 @@ class RaptorRunner(MozbuildObject):
 
     def run_mozharness(self):
         sys.path.insert(0, self.mozharness_dir)
-        from mozharness.mozilla.testing.raptor import Raptor
+        if self.detect_mode:
+            from mozharness.mozilla.testing.raptor_multi_build import (
+                RaptorMultiBuild as Raptor,
+            )
+        else:
+            from mozharness.mozilla.testing.raptor import Raptor
 
         raptor_mh = Raptor(
             config=self.args["config"],
@@ -326,7 +333,7 @@ def setup_node(command_context):
         # before installing. Otherwise, it gets installed in the
         # top level of the repo (or the current working directory).
         cur_dir = os.getcwd()
-        os.chdir(cache_path)
+        os.chdir(str(cache_path))
         artifact_toolchain(
             command_context,
             verbose=False,
@@ -373,8 +380,8 @@ def run_raptor(command_context, **kwargs):
     # mozharness changes the working directory, so resolve a relative
     # desktop binary path now.
     binary = kwargs.get("binary")
-    if not is_android and binary and os.path.exists(binary):
-        kwargs["binary"] = os.path.abspath(binary)
+    if not is_android and binary and Path(binary).exists():
+        kwargs["binary"] = str(Path(binary).absolute())
 
     if is_android:
         from mozrunner.devices.android_device import (

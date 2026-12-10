@@ -1121,6 +1121,11 @@ void nsWindow::SetSizeMode(nsSizeMode aMode) {
     return;
   }
 
+  // Gamescope has no window management, so a normal window fills the output.
+  if (aMode == nsSizeMode_Normal && IsGamescopeSession()) {
+    aMode = nsSizeMode_Maximized;
+  }
+
   if (mSizeMode == aMode && mLastSizeModeRequest == aMode) {
     LOG("    already set");
     return;
@@ -6548,6 +6553,28 @@ void nsWindow::DestroyCompositor() {
   CloseNativeLayerRootRemoteWaylandParent();
 #endif
   nsIWidget::DestroyCompositor();
+}
+
+void nsWindow::NotifyCompositorSessionLost(
+    mozilla::layers::CompositorSession* aSession) {
+  nsIWidget::NotifyCompositorSessionLost(aSession);
+
+  if (!mIsMapped) {
+    return;
+  }
+
+  // The new compositor has no display list for this window until the parent
+  // paints it again. Invalidate the window.
+  if (NS_IsMainThread()) {
+    gdk_window_invalidate_rect(mGdkWindow, nullptr, FALSE);
+  } else {
+    NS_DispatchToMainThread(NS_NewRunnableFunction(
+        "gdk_window_invalidate_rect()", [self = RefPtr(this), this]() {
+          if (mIsMapped) {
+            gdk_window_invalidate_rect(mGdkWindow, nullptr, FALSE);
+          }
+        }));
+  }
 }
 
 #ifdef MOZ_WAYLAND

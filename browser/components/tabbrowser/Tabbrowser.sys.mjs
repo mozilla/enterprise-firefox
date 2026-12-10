@@ -1771,6 +1771,13 @@ export class Tabbrowser {
       : "";
   }
 
+  /**
+   * Returns the `TabDialogBox` of the given browser, creating it on first use.
+   * It opens tab-level and content-level dialogs over the browser's content.
+   *
+   * @param {MozBrowser} aBrowser
+   * @throws {Error} If `aBrowser` is missing.
+   */
   getTabDialogBox(aBrowser) {
     // Must not use `this`: ContentDispatchChooser reads this method off
     // window.gBrowser and calls it without a receiver.
@@ -1786,12 +1793,19 @@ export class Tabbrowser {
     return aBrowser.tabDialogBox;
   }
 
-  getTabFromAudioEvent(aEvent) {
+  /**
+   * Returns the tab of the browser that dispatched an audio playback event.
+   *
+   * @param {Event} aEvent
+   * @returns {MozTabbrowserTab|null}
+   *   The tab, or null for an untrusted event.
+   */
+  #getTabFromAudioEvent(aEvent) {
     if (!aEvent.isTrusted) {
       return null;
     }
 
-    var browser = aEvent.originalTarget;
+    var browser = /** @type {MozBrowser} */ (aEvent.originalTarget);
     var tab = this.getTabForBrowser(browser);
     return tab;
   }
@@ -1847,12 +1861,33 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Sets the tab's icon and tells progress listeners through
+   * `onLinkIconAvailable`. Only `chrome:`, `about:`, `resource:` and `data:`
+   * URLs are accepted; anything else is reported to the console and ignored,
+   * so a remote icon has to be fetched first, as `LinkHandlerParent` does.
+   * Dispatches `TabAttrModified` for `image` when the icon changed.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {string|nsIURI|null} [aIconURL]
+   *   The icon. An empty value or null clears it.
+   * @param {string|nsIURI} [aOriginalURL]
+   *   The URL the icon was loaded from, passed on to the progress listeners.
+   * @param {boolean} [aClearImageFirst]
+   *   Whether to remove the old icon before showing the new one. By default
+   *   the icon is replaced in place, which avoids a flicker when a page sets
+   *   its icon repeatedly.
+   */
   setIcon(
     aTab,
     aIconURL = "",
     aOriginalURL = aIconURL,
     aClearImageFirst = false
   ) {
+    /**
+     * @param {string|nsIURI|null} url
+     * @returns {string|null}
+     */
     let makeString = url => (url instanceof Ci.nsIURI ? url.spec : url);
 
     aIconURL = makeString(aIconURL);
@@ -1943,11 +1978,31 @@ export class Tabbrowser {
     return lazy.FaviconUtils.getMozRemoteImageURL(aUrl, options);
   }
 
+  /**
+   * The icon URL last passed to `setIcon`, which can differ from the tab's
+   * `image` attribute.
+   *
+   * @param {MozTabbrowserTab} [aTab]
+   *   Defaults to the selected tab.
+   * @returns {string|null}
+   */
   getIcon(aTab) {
     let browser = aTab ? this.getBrowserForTab(aTab) : this.selectedBrowser;
     return browser.mIconURL;
   }
 
+  /**
+   * Records a page's description and preview image, as read from its meta
+   * tags by `ContentMetaChild`: in the Places history entry for `aURL`, and
+   * the description in the tab's `description` property.
+   *
+   * @param {MozTabbrowserTab} [tab]
+   * @param {string} [aURL]
+   *   The page URL. Without one, history isn't updated.
+   * @param {string} [aDescription]
+   * @param {string} [aPreviewImage]
+   *   The preview image URL.
+   */
   setPageInfo(tab, aURL, aDescription, aPreviewImage) {
     if (aURL) {
       let pageInfo = {
@@ -2080,6 +2135,22 @@ export class Tabbrowser {
     return title;
   }
 
+  /**
+   * The window title to show for a browser: its page title, then the profile
+   * name when there are several profiles, then the brand name, joined with
+   * " — ". In a Taskbar Tab window, the Taskbar Tab's title, which includes
+   * the profile and brand names, follows the page title instead.
+   *
+   * The page title is left out when the tab's label isn't a content title,
+   * when the content-title prefs hide it (in a private window, a separate
+   * pref), and while the window is locked. Extension popup and chromeless
+   * windows prefix it with the page's scheme and host to prevent spoofing.
+   * On macOS the brand name shows only without a page title, and a private
+   * window adds a suffix after a page title.
+   *
+   * @param {MozBrowser} browser
+   * @returns {string}
+   */
   getWindowTitleForBrowser(browser) {
     if (!this.#cachedTitleInfo) {
       this.#populateTitleCache();
@@ -2126,6 +2197,9 @@ export class Tabbrowser {
     return parts.filter(p => !!p).join(" — ");
   }
 
+  /**
+   * Updates the window title for the selected tab.
+   */
   updateTitlebar() {
     this.document.title = this.getWindowTitleForBrowser(this.selectedBrowser);
   }
@@ -2832,6 +2906,17 @@ export class Tabbrowser {
   static #nonPrintingRegEx =
     /^[\p{Z}\p{C}\p{M}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}]*$/u;
 
+  /**
+   * Labels a tab from its browser's content title, or in customize mode the
+   * localized customize-mode title. Without a printable title, the label
+   * falls back to the browser's URL, and for a blank page to the empty tab
+   * title. A label set by `setInitialTabTitle` stays until the tab has a
+   * content title.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @returns {boolean}
+   *   Whether the label changed.
+   */
   setTabTitle(aTab) {
     var browser = this.getBrowserForTab(aTab);
     var title = browser.contentTitle;
@@ -2898,10 +2983,18 @@ export class Tabbrowser {
     return this.#setTabLabel(aTab, title, { isContentTitle, isURL });
   }
 
-  // While an auth prompt from a base domain different than the current sites is open, we do not want to show the tab title of the current site,
-  // but of the origin that is requesting authentication.
-  // This is to prevent possible auth spoofing scenarios.
-  // See bug 791594 for reference.
+  /**
+   * Sets a tab's label the way a URL label is set: without its protocol and
+   * leading "www.", clamped in length, and not counted as a content title, so
+   * the window title leaves it out. While a cross-domain auth prompt is open,
+   * `PromptParent` labels the tab with the URL requesting authentication, to
+   * prevent auth spoofing (bug 791594), and restores the old label afterwards.
+   *
+   * @param {MozTabbrowserTab} aTab
+   * @param {string} aLabel
+   * @returns {boolean}
+   *   Whether the label changed.
+   */
   setTabLabelForAuthPrompts(aTab, aLabel) {
     return this.#setTabLabel(aTab, aLabel);
   }
@@ -3865,6 +3958,7 @@ export class Tabbrowser {
     let attributesToRemove = [
       "activemedia-blocked",
       "busy",
+      "is-being-shared",
       "pendingicon",
       "progress",
       "soundplaying",
@@ -7857,6 +7951,10 @@ export class Tabbrowser {
       ourBrowser._sharingState = otherBrowser._sharingState;
       lazy.webrtcUI.swapBrowserForNotification(otherBrowser, ourBrowser);
     }
+    if (aOtherTab.hasAttribute("is-being-shared")) {
+      aOurTab.toggleAttribute("is-being-shared", true);
+      modifiedAttrs.push("is-being-shared");
+    }
     if (aOtherTab.hasAttribute("pictureinpicture")) {
       aOurTab.toggleAttribute("pictureinpicture", true);
       modifiedAttrs.push("pictureinpicture");
@@ -8034,16 +8132,17 @@ export class Tabbrowser {
     // so we need to toggle 'hidden' to make swapping work in this case.
     ourBrowserContainer.hidden = otherBrowserContainer.hidden = false;
 
+    // Swap permanentKey properties before the docshells. The docshell swap
+    // notifies observers that read the permanentKey of each new embedder.
+    let ourPermanentKey = ourBrowser.permanentKey;
+    ourBrowser.permanentKey = aOtherBrowser.permanentKey;
+    aOtherBrowser.permanentKey = ourPermanentKey;
+
     // Swap the docshells
     ourBrowser.swapDocShells(aOtherBrowser);
 
     ourBrowserContainer.hidden = ourBrowserContainerWasHidden;
     otherBrowserContainer.hidden = otherBrowserContainerWasHidden;
-
-    // Swap permanentKey properties.
-    let ourPermanentKey = ourBrowser.permanentKey;
-    ourBrowser.permanentKey = aOtherBrowser.permanentKey;
-    aOtherBrowser.permanentKey = ourPermanentKey;
 
     // Restore the progress listener
     tabListener = new TabProgressListener(
@@ -10239,13 +10338,26 @@ export class Tabbrowser {
     return labelArray.join("\n");
   }
 
+  /**
+   * Fills in the tab tooltip from its `popupshowing` event. Over a tab's audio
+   * button, the tooltip names the mute or unmute action. Elsewhere on the tab,
+   * it shows the tab's title and state, unless
+   * `browser.tabs.hoverPreview.enabled` shows the tab preview instead. It
+   * cancels the tooltip when the trigger is not in a tab.
+   *
+   * @param {Event & { target: XULPopupElement }} event
+   */
   createTooltip(event) {
     event.stopPropagation();
-    let tab = event.target.triggerNode?.closest("tab");
+    let triggerNode = /** @type {Element|null} */ (event.target.triggerNode);
+    let tab = /** @type {MozTabbrowserTab|null} */ (
+      triggerNode?.closest("tab")
+    );
     if (!tab) {
-      if (event.target.triggerNode?.getRootNode()?.host?.closest("tab")) {
+      let host = /** @type {ShadowRoot} */ (triggerNode?.getRootNode())?.host;
+      if (host?.closest("tab")) {
         // Check if triggerNode is within shadowRoot of moz-button
-        tab = event.target.triggerNode?.getRootNode().host.closest("tab");
+        tab = /** @type {MozTabbrowserTab} */ (host.closest("tab"));
       } else {
         event.preventDefault();
         return;
@@ -10318,16 +10430,23 @@ export class Tabbrowser {
     }
   }
 
+  /**
+   * Shows the notification that the page in the given browser tried to reload
+   * or redirect itself and was stopped, with a button that lets it go ahead.
+   *
+   * @param {JSWindowActorParent} actor
+   *   The refresh blocker actor, which the button tells to go ahead.
+   * @param {MozBrowser} browser
+   * @param {object} data
+   * @param {string} data.URI
+   *   The URI the page tried to reload or redirect to.
+   * @param {number} data.delay
+   *   The delay in milliseconds before the page would have reloaded or
+   *   redirected.
+   * @param {boolean} data.sameURI
+   *   True for a reload, false for a redirect.
+   */
   refreshBlocked(actor, browser, data) {
-    // The data object is expected to contain the following properties:
-    //  - URI (string)
-    //     The URI that a page is attempting to refresh or redirect to.
-    //  - delay (int)
-    //     The delay (in milliseconds) before the page was going to
-    //     reload or redirect.
-    //  - sameURI (bool)
-    //     true if we're refreshing the page. false if we're redirecting.
-
     let notificationBox = this.getNotificationBox(browser);
     let notification =
       notificationBox.getNotificationWithValue("refresh-blocked");
@@ -10677,7 +10796,7 @@ export class Tabbrowser {
     );
 
     this.addEventListener("DOMAudioPlaybackBlockStarted", event => {
-      var tab = this.getTabFromAudioEvent(event);
+      var tab = this.#getTabFromAudioEvent(event);
       if (!tab) {
         return;
       }
@@ -10689,7 +10808,7 @@ export class Tabbrowser {
     });
 
     this.addEventListener("DOMAudioPlaybackBlockStopped", event => {
-      var tab = this.getTabFromAudioEvent(event);
+      var tab = this.#getTabFromAudioEvent(event);
       if (!tab) {
         return;
       }
@@ -10850,6 +10969,12 @@ export class Tabbrowser {
   }
 
   #tabContextMenuTranslated = false;
+  /**
+   * Localizes the tab context menu, which loads its strings only when it is
+   * first needed. The first `contextmenu`, `mouseover` or `focus` event on the
+   * tab strip calls this, and so does the all tabs menu when it first shows,
+   * since its rows open the same menu.
+   */
   translateTabContextMenu() {
     if (this.#tabContextMenuTranslated) {
       return;
@@ -10948,7 +11073,19 @@ export class Tabbrowser {
 }
 
 /**
- * A web progress listener object definition for a given tab.
+ * Tracks the web progress of each tab's browser, mediated through
+ * `nsBrowserStatusFilter`, and translates updates into tab state: the tab's
+ * `busy` and `progress` attributes, its title and icon, the address bar's
+ * value override, and the tabbrowser's own busy state. It then forwards each
+ * notification to the progress listeners registered on `gBrowser`, and
+ * records the last state flags, status, message and total progress for
+ * `gBrowser.updateCurrentBrowser()` to replay on a tab switch.
+ *
+ * The tabbrowser creates one for each tab that has a browser, and replaces it
+ * when the tab's browser changes remoteness or is swapped with another tab's.
+ * :doc:`Progress listeners
+ * </browser/components/tabbrowser/docs/progress-listeners>` describes what the
+ * registered listeners receive.
  */
 class TabProgressListener {
   // Keyed by tab, because a tab's listener is replaced when its browser
@@ -10956,6 +11093,10 @@ class TabProgressListener {
   static #tabsNotSelectedSinceLoad = new WeakSet();
 
   /**
+   * Records that `tab` was selected after its current load started, which
+   * keeps the `notselectedsinceload` attribute off the tab when that load
+   * finishes.
+   *
    * @param {MozTabbrowserTab} tab
    */
   static onTabSelect(tab) {
@@ -11004,6 +11145,10 @@ class TabProgressListener {
     return this._tab.documentGlobal.gBrowser;
   }
 
+  /**
+   * Drops the listener's references to the tab and its browser once the
+   * tabbrowser stops using it.
+   */
   destroy() {
     delete this._tab;
     delete this._browser;
@@ -11050,6 +11195,19 @@ class TabProgressListener {
     return location == "about:blank";
   }
 
+  /**
+   * Records the total progress for replay. Unless the browser still shows its
+   * initial about:blank document or the request is for an `about:` URI, it
+   * then sets the `progress` attribute on a busy tab and forwards the
+   * notification.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aCurSelfProgress
+   * @param {number} aMaxSelfProgress
+   * @param {number} aCurTotalProgress
+   * @param {number} aMaxTotalProgress
+   */
   onProgressChange(
     aWebProgress,
     aRequest,
@@ -11081,6 +11239,17 @@ class TabProgressListener {
     ]);
   }
 
+  /**
+   * Forwards to `onProgressChange`, so listeners receive both as
+   * `onProgressChange`.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aCurSelfProgress
+   * @param {number} aMaxSelfProgress
+   * @param {number} aCurTotalProgress
+   * @param {number} aMaxTotalProgress
+   */
   onProgressChange64(
     aWebProgress,
     aRequest,
@@ -11100,6 +11269,24 @@ class TabProgressListener {
   }
 
   /* eslint-disable complexity */
+  /**
+   * At a network `STATE_START` it marks the tab busy if the load is
+   * top-level and shows progress, as `onProgressChange` decides, and, for a
+   * tab's first load where it is safe to, shows the destination URL as the
+   * tab's title early. At a network `STATE_STOP` it clears the tab's `busy` and
+   * `progress` attributes, may play the load-finished burst, and settles the
+   * tab's icon and the address bar's value. It then notifies the global
+   * listeners, which receive `onUpdateCurrentBrowser` in place of
+   * `onStateChange` for the initial about:blank document, then the tabs
+   * listeners. It records the state flags and status for replay, and clears
+   * the recorded message and total progress at the start or stop of any
+   * request.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aStateFlags
+   * @param {number} aStatus
+   */
   onStateChange(aWebProgress, aRequest, aStateFlags, aStatus) {
     if (!aRequest) {
       return;
@@ -11107,9 +11294,9 @@ class TabProgressListener {
 
     let location, originalLocation;
     try {
-      aRequest.QueryInterface(Ci.nsIChannel);
-      location = aRequest.URI;
-      originalLocation = aRequest.originalURI;
+      let channel = aRequest.QueryInterface(Ci.nsIChannel);
+      location = channel.URI;
+      originalLocation = channel.originalURI;
     } catch (ex) {}
 
     let ignoreBlank = this._isForInitialAboutBlank(
@@ -11141,32 +11328,29 @@ class TabProgressListener {
         // Need to use originalLocation rather than location because things
         // like about:home and about:privatebrowsing arrive with nsIRequest
         // pointing to their resolved jar: or file: URIs.
-        if (
-          !(
-            originalLocation &&
-            this.#documentGlobal.gInitialPages.includes(
-              originalLocation.spec
-            ) &&
-            originalLocation != "about:blank" &&
-            this._browser.initialPageLoadedFromUserAction !=
-              originalLocation.spec &&
-            this._browser.currentURI &&
-            this._browser.currentURI.spec == "about:blank"
-          )
-        ) {
-          // Indicating that we started a load will allow the location
-          // bar to be cleared when the load finishes.
-          // In order to not overwrite user-typed content, we avoid it
-          // (see if condition above) in a very specific case:
-          // If the load is of an 'initial' page (e.g. about:privatebrowsing,
-          // about:newtab, etc.), was not explicitly typed in the location
-          // bar by the user, is not about:blank (because about:blank can be
-          // loaded by websites under their principal), and the current
-          // page in the browser is about:blank (indicating it is a newly
-          // created or re-created browser, e.g. because it just switched
-          // remoteness or is a new tab/window).
-          this._browser.setLoadStartedSinceUrlbarOverride(true);
+        let isInitialPageLoad =
+          originalLocation &&
+          this.#documentGlobal.gInitialPages.includes(originalLocation.spec) &&
+          this._browser.initialPageLoadedFromUserAction !=
+            originalLocation.spec &&
+          this._browser.currentURI.spec == "about:blank";
 
+        // Indicating that we started a load will allow the location
+        // bar to be cleared when the load finishes.
+        // In order to not overwrite user-typed content, we avoid it
+        // in a very specific case:
+        // If the load is of an 'initial' page (e.g. about:privatebrowsing,
+        // about:newtab, etc.), was not explicitly typed in the location
+        // bar by the user, is not about:blank (because about:blank can be
+        // loaded by websites under their principal), and the current
+        // page in the browser is about:blank (indicating it is a newly
+        // created or re-created browser, e.g. because it just switched
+        // remoteness or is a new tab/window).
+        if (!isInitialPageLoad || originalLocation.spec == "about:blank") {
+          this._browser.setLoadStartedSinceUrlbarOverride(true);
+        }
+
+        if (!isInitialPageLoad) {
           // To improve the user experience and perceived performance when
           // opening links in new tabs, we show the url and tab title sooner,
           // but only if it's safe (from a phishing point of view) to do so,
@@ -11351,6 +11535,21 @@ class TabProgressListener {
   }
   /* eslint-enable complexity */
 
+  /**
+   * For a top-level location change, clears the address bar's value override
+   * where the change calls for it and updates the tab's entry in the address
+   * bar's open tab results. A change to another document also clears the
+   * tab's sound-playing state, closes a Find toolbar opened for quick find
+   * and, unless it is a reload, updates the tab's title. It then forwards the
+   * notification, unless the browser still shows its initial about:blank
+   * document and has no opener, and after a change to another document sends
+   * a simulated `onContentBlockingEvent`.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {nsIURI} aLocation
+   * @param {number} aFlags
+   */
   onLocationChange(aWebProgress, aRequest, aLocation, aFlags) {
     // OnLocationChange is called for both the top-level content
     // and the subframes.
@@ -11419,6 +11618,10 @@ class TabProgressListener {
           if (findBar.findMode != findBar.FIND_NORMAL) {
             findBar.close();
           }
+        }
+
+        if (!isReload) {
+          this._tab.description = undefined;
         }
 
         // Note that we're not updating for same-document loads, despite
@@ -11539,6 +11742,15 @@ class TabProgressListener {
     }
   }
 
+  /**
+   * Forwards the notification and records its message for replay, unless the
+   * browser still shows its initial about:blank document.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aStatus
+   * @param {string} aMessage
+   */
   onStatusChange(aWebProgress, aRequest, aStatus, aMessage) {
     if (this._blank) {
       return;
@@ -11554,6 +11766,13 @@ class TabProgressListener {
     this._message = aMessage;
   }
 
+  /**
+   * Forwards the notification.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aState
+   */
   onSecurityChange(aWebProgress, aRequest, aState) {
     this._callProgressListeners("onSecurityChange", [
       aWebProgress,
@@ -11562,6 +11781,13 @@ class TabProgressListener {
     ]);
   }
 
+  /**
+   * Forwards the notification.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIRequest} aRequest
+   * @param {number} aEvent
+   */
   onContentBlockingEvent(aWebProgress, aRequest, aEvent) {
     this._callProgressListeners("onContentBlockingEvent", [
       aWebProgress,
@@ -11570,6 +11796,16 @@ class TabProgressListener {
     ]);
   }
 
+  /**
+   * Forwards the notification and returns false if any listener returned a
+   * falsy value, which cancels the refresh.
+   *
+   * @param {nsIWebProgress} aWebProgress
+   * @param {nsIURI} aURI
+   * @param {number} aDelay
+   * @param {boolean} aSameURI
+   * @returns {boolean}
+   */
   onRefreshAttempted(aWebProgress, aURI, aDelay, aSameURI) {
     return this._callProgressListeners("onRefreshAttempted", [
       aWebProgress,

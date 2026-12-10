@@ -35,7 +35,6 @@
 #include "domstubs.h"
 #include "gfxPlatform.h"
 #include "imgIContainer.h"
-#include "imgLoader.h"
 #include "imgRequestProxy.h"
 #include "js/TelemetryTimers.h"
 #include "js/Value.h"
@@ -5641,6 +5640,8 @@ Document::InternalCommandData Document::ConvertToInternalCommand(
   Maybe<nsAutoString> compliantStringHolder;
   const nsAString* compliantString = nullptr;
   if (commandData.mCommand == Command::InsertHTML) {
+    // Bug 2072122: Trusted Types readiness experiment only, to be removed.
+    RecordTrustedTypesHTMLSink(aValue->IsTrustedHTML());
     constexpr nsLiteralString sink = u"Document execCommand"_ns;
     compliantString = TrustedTypeUtils::GetTrustedTypesCompliantString(
         *aValue, sink, kTrustedTypesOnlySinkGroup, *this, aSubjectPrincipal,
@@ -8667,10 +8668,6 @@ void Document::SetScriptGlobalObject(
     }
 
     if (GetController().isSome()) {
-      if (imgLoader* loader = nsContentUtils::GetImgLoaderForDocument(this)) {
-        loader->ClearCacheForControlledDocument(this);
-      }
-
       // We may become controlled again if this document comes back out
       // of bfcache.  Clear our state to allow that to happen.  Only
       // clear this flag if we are actually controlled, though, so pages
@@ -13252,10 +13249,11 @@ void Document::OnPageHide(bool aPersisted, EventTarget* aDispatchStartTarget,
 
   PointerLockManager::Unlock("Document::OnPageHide", this);
 
-  if (!mIsBeingUsedAsImage) {
+  // FIXME(emilio): We probably want IsResourceDoc()?
+  const bool fireEvents = !mIsBeingUsedAsImage;
+  if (fireEvents) {
     // Dispatch observer notification to notify observers page is hidden.
-    nsCOMPtr<nsIObserverService> os = mozilla::services::GetObserverService();
-    if (os) {
+    if (nsCOMPtr os = mozilla::services::GetObserverService()) {
       nsIPrincipal* principal = NodePrincipal();
       os->NotifyWhenScriptSafe(ToSupports(this),
                                principal->IsSystemPrincipal()
@@ -13269,11 +13267,9 @@ void Document::OnPageHide(bool aPersisted, EventTarget* aDispatchStartTarget,
     if (!target) {
       target = do_QueryInterface(GetWindow());
     }
-    {
-      PageUnloadingEventTimeStamp timeStamp(this);
-      DispatchPageTransition(target, u"pagehide"_ns, inFrameLoaderSwap,
-                             aPersisted, aOnlySystemGroup);
-    }
+    PageUnloadingEventTimeStamp timeStamp(this);
+    DispatchPageTransition(target, u"pagehide"_ns, inFrameLoaderSwap,
+                           aPersisted, aOnlySystemGroup);
   }
 
   if (!inFrameLoaderSwap) {
@@ -13320,8 +13316,10 @@ void Document::OnPageHide(bool aPersisted, EventTarget* aDispatchStartTarget,
                                                                   element);
   }
 
-  // Perform a microtask checkpoint at the end of this method
-  nsAutoMicroTask mt;
+  if (fireEvents) {
+    // Perform a microtask checkpoint at the end of this method
+    nsAutoMicroTask mt;
+  }
 }
 
 void Document::WillRemoveRoot() {
@@ -15085,12 +15083,6 @@ ContentList* Document::ImageMapList() {
   return mImageMaps;
 }
 
-#define DEPRECATED_OPERATION(_op) #_op "Warning",
-static const char* kDeprecationWarnings[] = {
-#include "nsDeprecatedOperationList.inc"
-    nullptr};
-#undef DEPRECATED_OPERATION
-
 #define DOCUMENT_WARNING(_op) #_op "Warning",
 static const char* kDocumentWarnings[] = {
 #include "nsDocumentWarningList.inc"
@@ -15099,8 +15091,8 @@ static const char* kDocumentWarnings[] = {
 
 static UseCounter OperationToUseCounter(DeprecatedOperations aOperation) {
   switch (aOperation) {
-#define DEPRECATED_OPERATION(_op)    \
-  case DeprecatedOperations::e##_op: \
+#define DEPRECATED_OPERATION(_op, ...) \
+  case DeprecatedOperations::e##_op:   \
     return eUseCounter_##_op;
 #include "nsDeprecatedOperationList.inc"
 #undef DEPRECATED_OPERATION
@@ -15128,17 +15120,13 @@ void Document::WarnOnceAbout(
       asError ? nsIScriptError::errorFlag : nsIScriptError::warningFlag;
   nsAutoCString l10nId;
   AutoTArray<intl::FluentArg, 2> l10nArgs;
-  if (nsContentUtils::GetDeprecationFluentMessage(aOperation, aParams, l10nId,
-                                                  l10nArgs)) {
-    nsContentUtils::ReportToConsole(flags, "DOM Core"_ns, this,
-                                    FluentResourceFile::DOM_DEPRECATIONS,
-                                    l10nId, l10nArgs, aLocation);
+  if (!nsContentUtils::GetDeprecationFluentMessage(aOperation, aParams, l10nId,
+                                                   l10nArgs)) {
     return;
   }
-  nsContentUtils::ReportToConsole(
-      flags, "DOM Core"_ns, this, PropertiesFile::DOM_PROPERTIES,
-      kDeprecationWarnings[static_cast<size_t>(aOperation)], aParams,
-      aLocation);
+  nsContentUtils::ReportToConsole(flags, "DOM Core"_ns, this,
+                                  FluentResourceFile::DOM_DEPRECATIONS, l10nId,
+                                  l10nArgs, aLocation);
 }
 
 void Document::WarnOnceAndReportAbout(

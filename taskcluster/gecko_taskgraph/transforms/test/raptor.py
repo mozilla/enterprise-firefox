@@ -11,7 +11,11 @@ from taskgraph.util.schema import Schema, optionally_keyed_by, resolve_keyed_by
 from taskgraph.util.treeherder import join_symbol, split_symbol
 
 from gecko_taskgraph.transforms.test import TestDescriptionSchema
-from gecko_taskgraph.util.perftest import is_external_browser
+from gecko_taskgraph.util.perftest import (
+    DETECT_TASK_SUFFIX,
+    is_detect_task,
+    is_external_browser,
+)
 
 transforms = TransformSequence()
 task_transforms = TransformSequence()
@@ -22,6 +26,19 @@ SP3_CRITICAL_TESTS = [
     "test-macosx1500-aarch64-shippable/opt-browsertime-benchmark-firefox-speedometer3",
     "test-android-hw-a55-14-0-aarch64-shippable/opt-browsertime-benchmark-speedometer3-mobile-fenix",
 ]
+
+# The detect modes run the tests on two builds, and make the ones that restart
+# the browser run more browser cycles.
+DETECT_MODE_MAX_RUN_TIME = 10800  # seconds
+MULTI_BUILD_SCRIPT = "raptor_multi_build_script.py"
+
+DETECT_TASK_TEST_NAMES = ("browsertime-benchmark-firefox-speedometer3",)
+DETECT_TASK_PLATFORMS = (
+    "linux2404-64-shippable/opt",
+    "macosx1500-aarch64-shippable/opt",
+    "windows11-64-24h2-shippable/opt",
+)
+DETECT_TASK_MODE = "sequence"
 
 # Tests that run on the Speedometer 3 harness, and therefore share its native
 # profiling setup, its power measurements and its longer run times.
@@ -506,7 +523,7 @@ def setup_lull_schedule(config, tasks):
 def setup_autoland_retriggers(config, tasks):
 
     def _allow_task_duplicates(label):
-        if "android" in label:
+        if "android" in label or is_detect_task(label):
             return False
         if any(sp3_test in label for sp3_test in SP3_CRITICAL_TESTS):
             return True
@@ -845,7 +862,7 @@ def handle_native_profiling_symbol(config, tests):
 
 
 @transforms.add
-def mark_ab_profiles_support(config, tests):
+def mark_ab_support(config, tests):
     """Mark the tasks that an AB task can be derived from.
 
     An AB task reuses one of these task definitions to run the test twice on
@@ -867,6 +884,90 @@ def mark_ab_profiles_support(config, tests):
             and uses_speedometer_3_harness(test)
         ):
             test.setdefault("attributes", {})["supports_ab_profiles"] = True
+        yield test
+
+
+@transforms.add
+def add_detect_tasks(config, tests):
+    """Adds a task that runs a test in a detect mode.
+
+    It's a copy of the task that runs the test, so the build being tested is
+    measured the same way by the two. It only runs on autoland.
+    """
+    for test in tests:
+        if (
+            test["test-name"] not in DETECT_TASK_TEST_NAMES
+            or test["test-platform"] not in DETECT_TASK_PLATFORMS
+        ):
+            yield test
+            continue
+
+        detect_test = deepcopy(test)
+        detect_test["test-name"] += DETECT_TASK_SUFFIX
+        detect_test["try-name"] += DETECT_TASK_SUFFIX
+        group, symbol = split_symbol(detect_test["treeherder-symbol"])
+        detect_test["treeherder-symbol"] = join_symbol(
+            group, f"{symbol}{DETECT_TASK_SUFFIX}"
+        )
+        detect_test["mozharness"]["extra-options"].append(
+            f"--detect-mode={DETECT_TASK_MODE}"
+        )
+        detect_test["run-on-projects"] = ["autoland-only"]
+        yield detect_test
+
+        yield test
+
+
+@transforms.add
+def handle_detect_mode(config, tests):
+    """Runs the tasks that use a detect mode with the mozharness script that
+    tests more than one build, and gives them the time that it takes.
+
+    A detect mode is requested for a task with the --detect-mode mozharness
+    option, or for all the tasks of a try push by setting
+    MOZ_RAPTOR_DETECT_MODE in their environment. Only Firefox desktop tasks
+    use them, and not the ones that profile the browser. A task that has the
+    option without being one of those fails the generation of the task graph.
+    """
+    try_config = config.params.get("try_task_config", {})
+    detect_push = bool(try_config.get("env", {}).get("MOZ_RAPTOR_DETECT_MODE"))
+    # The tasks of a try push that uses the Gecko profiler only get the
+    # --gecko-profile option from a transform that runs after this one.
+    profiling_push = bool(try_config.get("gecko-profile"))
+    profiling_args = (
+        "--gecko-profile",
+        "--etw-profile",
+        "--samply-profile",
+        "--perf-profile",
+    )
+
+    for test in tests:
+        extra_options = test.get("mozharness", {}).get("extra-options", [])
+        has_detect_mode = any(
+            option.startswith("--detect-mode") for option in extra_options
+        )
+        can_detect = (
+            test.get("app") == "firefox"
+            and "android" not in test["test-platform"]
+            and not any(arg in extra_options for arg in profiling_args)
+        )
+        # A task that has the option keeps the script that knows it on a push
+        # that profiles, the script is what leaves its detect mode out then.
+        if can_detect and (has_detect_mode or (detect_push and not profiling_push)):
+            test["mozharness"]["script"] = MULTI_BUILD_SCRIPT
+            test["max-run-time"] = max(test["max-run-time"], DETECT_MODE_MAX_RUN_TIME)
+        elif has_detect_mode:
+            raise Exception(
+                f"{test['test-name']} has a detect mode, but it can't use one. "
+                "They are only for the Firefox desktop tasks that don't profile "
+                "the browser."
+            )
+        elif any(option.startswith("--extra-build") for option in extra_options):
+            raise Exception(
+                f"{test['test-name']} has an extra build to test, but it doesn't "
+                "use a detect mode. Only the tasks that use one are run with "
+                f"{MULTI_BUILD_SCRIPT}, which is what installs the extra builds."
+            )
         yield test
 
 
