@@ -15,7 +15,7 @@ use crate::profiler::{add_text_marker};
 use crate::spatial_tree::SpatialNodeIndex;
 use crate::gpu_types::{BorderInstance, UvRectKind, BlurEdgeMode, ClipSpace};
 use crate::internal_types::{CacheTextureId, FastHashMap, TextureSource, Swizzle};
-use crate::svg_filter::{FilterGraphNode, FilterGraphOp, FilterGraphPictureReference, SVGFE_CONVOLVE_VALUES_LIMIT};
+use crate::svg_filter::{get_coverage_needed_svgfe, FilterGraphNode, FilterGraphOp, FilterGraphPictureReference, SVGFE_CONVOLVE_VALUES_LIMIT};
 use crate::picture::ResolvedSurfaceTexture;
 use crate::tile_cache::MAX_SURFACE_SIZE;
 use crate::transform::GpuTransformId;
@@ -125,13 +125,6 @@ pub enum RenderTaskLocation {
 }
 
 impl RenderTaskLocation {
-    /// Returns true if this is a dynamic location.
-    pub fn is_dynamic(&self) -> bool {
-        match *self {
-            RenderTaskLocation::Dynamic { .. } => true,
-            _ => false,
-        }
-    }
 
     pub fn size(&self) -> DeviceIntSize {
         match self {
@@ -275,14 +268,6 @@ pub struct BorderTask {
     pub instances: Vec<BorderInstance>,
 }
 
-#[derive(Debug)]
-#[cfg_attr(feature = "capture", derive(Serialize))]
-#[cfg_attr(feature = "replay", derive(Deserialize))]
-pub struct BlitTask {
-    pub source: RenderTaskId,
-    // Normalized rect within the source task to blit from
-    pub source_rect: DeviceIntRect,
-}
 
 #[derive(Debug)]
 #[cfg_attr(feature = "capture", derive(Serialize))]
@@ -332,7 +317,6 @@ pub enum RenderTaskKind {
     HorizontalBlur(BlurTask),
     Readback(ReadbackTask),
     Scaling(ScalingTask),
-    Blit(BlitTask),
     Border(BorderTask),
     LineDecoration(LineDecorationTask),
     SVGFENode(SVGFEFilterTask),
@@ -359,14 +343,6 @@ impl RenderTaskKind {
         }
     }
 
-    pub fn should_advance_pass(&self) -> bool {
-        match self {
-            &RenderTaskKind::Image(..) => false,
-            &RenderTaskKind::Cached(..) => false,
-            _ => true,
-        }
-    }
-
     pub fn as_str(&self) -> &'static str {
         match *self {
             RenderTaskKind::Image(..) => "Image",
@@ -377,7 +353,6 @@ impl RenderTaskKind {
             RenderTaskKind::HorizontalBlur(..) => "HorizontalBlur",
             RenderTaskKind::Readback(..) => "Readback",
             RenderTaskKind::Scaling(..) => "Scaling",
-            RenderTaskKind::Blit(..) => "Blit",
             RenderTaskKind::Border(..) => "Border",
             RenderTaskKind::LineDecoration(..) => "LineDecoration",
             RenderTaskKind::SVGFENode(..) => "SVGFENode",
@@ -395,7 +370,6 @@ impl RenderTaskKind {
             RenderTaskKind::Readback(..) |
             RenderTaskKind::Border(..) |
             RenderTaskKind::Picture(..) |
-            RenderTaskKind::Blit(..) |
             RenderTaskKind::Prim(..)  => {
                 RenderTargetKind::Color
             }
@@ -597,8 +571,7 @@ impl RenderTaskKind {
             RenderTaskKind::Readback(..) |
             RenderTaskKind::Scaling(..) |
             RenderTaskKind::Border(..) |
-            RenderTaskKind::LineDecoration(..) |
-            RenderTaskKind::Blit(..) => {
+            RenderTaskKind::LineDecoration(..) => {
                 [0.0; 4]
             }
 
@@ -866,28 +839,6 @@ impl RenderTask {
         }
     }
 
-    pub fn new_blit(
-        size: DeviceIntSize,
-        source: RenderTaskId,
-        source_rect: DeviceIntRect,
-        rg_builder: &mut RenderTaskGraphBuilder,
-    ) -> RenderTaskId {
-        // If this blit uses a render task as a source,
-        // ensure it's added as a child task. This will
-        // ensure it gets allocated in the correct pass
-        // and made available as an input when this task
-        // executes.
-
-        let blit_task_id = rg_builder.add().init(RenderTask::new_dynamic(
-            size,
-            RenderTaskKind::Blit(BlitTask { source, source_rect }),
-        ));
-
-        rg_builder.add_dependency(blit_task_id, source);
-
-        blit_task_id
-    }
-
     // Construct a render task to apply a blur to a primitive.
     // The render task chain that is constructed looks like:
     //
@@ -1115,6 +1066,32 @@ impl RenderTask {
                     0.0, 1.0),
             }
         }
+
+        // Work out how much of each node's output is needed to produce the
+        // target subregion, so that nodes whose subregion is much larger than
+        // what the output samples (floods, tiles, offsets of large regions
+        // and so on) don't allocate tasks for pixels that are never read.
+        // The needed regions are computed in subregion space and mapped to
+        // the same device space as the node subregions below, with a margin
+        // that covers rounding of the paddings and offsets.
+        let needed_by_buffer_id: Option<[LayoutRect; BUFFER_LIMIT]> =
+            if subregion_to_device_scale_x > 0.0 && subregion_to_device_scale_y > 0.0 {
+                let target_in_subregion_space: LayoutRect =
+                    subregion_to_device.unmap_rect(&target_subregion);
+                let (_, mut needed) = get_coverage_needed_svgfe(
+                    filter_nodes, target_in_subregion_space);
+                for rect in needed.iter_mut().take(filter_nodes.len()) {
+                    if !rect.is_empty() {
+                        *rect = subregion_to_device
+                            .map_rect::<_, LayoutPixel>(rect)
+                            .inflate(1.0, 1.0)
+                            .round_out();
+                    }
+                }
+                Some(needed)
+            } else {
+                None
+            };
 
         // Iterate the filter nodes and create tasks
         let mut made_dependency_on_source = false;
@@ -1592,6 +1569,12 @@ impl RenderTask {
                     // node subregion.
                     used_subregion = full_subregion;
                 },
+            }
+
+            if let Some(needed) = &needed_by_buffer_id {
+                used_subregion = used_subregion
+                    .intersection(&needed[filter_index])
+                    .unwrap_or(LayoutRect::zero());
             }
 
             add_text_marker(

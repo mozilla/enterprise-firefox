@@ -13,11 +13,13 @@
 # before you make any changes to this file.
 
 import codecs
+import contextlib
 import io
 import json
 import os
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 import time
@@ -358,7 +360,6 @@ class GeckoInstance:
     def profile_args(self):
         args = {"preferences": deepcopy(self.required_prefs)}
         args["preferences"]["marionette.port"] = self.marionette_port
-        args["preferences"]["marionette.defaultPrefs.port"] = self.marionette_port
 
         if self.prefs:
             args["preferences"].update(self.prefs)
@@ -398,6 +399,11 @@ class GeckoInstance:
 
     def start(self):
         self._update_profile(self.profile)
+
+        # A file left over from a previous run would point to the wrong port.
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(self.profile.profile, "MarionetteActivePort"))
+
         self.runner = self.runner_class(**self._get_runner_args())
 
         # debugger information
@@ -568,6 +574,12 @@ class FennecInstance(GeckoInstance):
 
         super().__init__(*args, **kwargs)
         self.required_prefs.update(required_prefs)
+
+        # The port is forwarded via adb, so it cannot be system allocated.
+        if self.marionette_port == 0:
+            with socket.socket() as s:
+                s.bind((self.marionette_host or "127.0.0.1", 0))
+                self.marionette_port = s.getsockname()[1]
 
         self.runner_class = FennecEmulatorRunner
         # runner args

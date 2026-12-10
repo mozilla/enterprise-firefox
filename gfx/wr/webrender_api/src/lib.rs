@@ -11,7 +11,6 @@
 //! `webrender` crate directly, and so this distinction is not really relevant
 //! there.
 
-#![cfg_attr(feature = "nightly", feature(nonzero))]
 #![allow(
     clippy::float_cmp,
     clippy::too_many_arguments,
@@ -29,9 +28,6 @@ pub extern crate euclid;
 extern crate app_units;
 #[macro_use]
 extern crate bitflags;
-extern crate byteorder;
-#[cfg(feature = "nightly")]
-extern crate core;
 #[macro_use]
 extern crate malloc_size_of_derive;
 extern crate serde;
@@ -290,7 +286,7 @@ pub struct SampledScrollOffset {
 
 /// A flag in each scrollable frame to represent whether the owner of the frame document
 /// has any scroll-linked effect.
-/// See https://firefox-source-docs.mozilla.org/performance/scroll-linked_effects.html
+/// See https://source.firefox.dev/docs/performance/scroll-linked_effects.html
 /// for a definition of scroll-linked effect.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize, PeekPoke)]
@@ -763,8 +759,6 @@ bitflags! {
         const ECHO_DRIVER_MESSAGES  = 1 << 7;
         /// Show an overlay displaying overdraw amount.
         const SHOW_OVERDRAW         = 1 << 8;
-        /// Display the contents of GPU cache.
-        const GPU_CACHE_DBG         = 1 << 9;
         /// Clear evicted parts of the texture cache for debugging purposes.
         const TEXTURE_CACHE_DBG_CLEAR_EVICTED = 1 << 10;
         /// Show picture caching debug overlay
@@ -786,13 +780,9 @@ bitflags! {
         const DISABLE_TEXT_PRIMS = 1 << 18;
         ///
         const DISABLE_GRADIENT_PRIMS = 1 << 19;
-        ///
-        const OBSCURE_IMAGES = 1 << 20;
         /// Taint the transparent area of the glyphs with a random opacity to easily
         /// see when glyphs are re-rasterized.
         const GLYPH_FLASHING = 1 << 21;
-        /// The profiler only displays information that is out of the ordinary.
-        const SMART_PROFILER        = 1 << 22;
         /// If set, dump picture cache invalidation debug to console.
         const INVALIDATION_DBG = 1 << 23;
         /// Collect and dump profiler statistics to captures.
@@ -859,17 +849,6 @@ impl core::fmt::Debug for DebugFlags {
             bitflags::parser::to_writer(self, f)
         }
     }
-}
-
-///
-#[derive(Clone, Copy, Debug)]
-pub enum ScrollLocation {
-    /// Scroll by a certain amount.
-    Delta(LayoutVector2D),
-    /// Scroll to very top of element.
-    Start,
-    /// Scroll to very bottom of element.
-    End,
 }
 
 /// Crash annotations included in crash reports.

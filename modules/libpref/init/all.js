@@ -268,14 +268,14 @@ pref("media.videocontrols.keyboard-tab-to-all-controls", true);
   pref("media.peerconnection.sdp.quirk.duplicate_fingerprint.allowlist", "");
   pref("media.navigator.video.offer_rtcp_rsize", true);
 
+  pref("media.peerconnection.sdp.parser", "webrtc-sdp");
+  pref("media.peerconnection.sdp.strict_success", false);
   #ifdef NIGHTLY_BUILD
-    pref("media.peerconnection.sdp.parser", "webrtc-sdp");
+    // Use only the webrtc-sdp parser on nightly builds
     pref("media.peerconnection.sdp.alternate_parse_mode", "never");
-    pref("media.peerconnection.sdp.strict_success", false);
   #else
-    pref("media.peerconnection.sdp.parser", "sipcc");
-    pref("media.peerconnection.sdp.alternate_parse_mode", "never");
-    pref("media.peerconnection.sdp.strict_success", false);
+    // Allow fallback to the sipcc parser on non-nightly builds
+    pref("media.peerconnection.sdp.alternate_parse_mode", "failover");
   #endif
 
   pref("media.peerconnection.sdp.disable_stereo_fmtp", false);
@@ -404,7 +404,6 @@ pref("gfx.content.azure.backends", "skia");
 pref("gfx.webrender.debug.texture-cache", false);
 pref("gfx.webrender.debug.texture-cache.clear-evicted", true);
 pref("gfx.webrender.debug.render-targets", false);
-pref("gfx.webrender.debug.gpu-cache", false);
 pref("gfx.webrender.debug.profiler", false);
 pref("gfx.webrender.debug.gpu-time-queries", false);
 pref("gfx.webrender.debug.gpu-sample-queries", false);
@@ -415,9 +414,7 @@ pref("gfx.webrender.debug.show-overdraw", false);
 pref("gfx.webrender.debug.picture-caching", false);
 pref("gfx.webrender.debug.picture-borders", false);
 pref("gfx.webrender.debug.force-picture-invalidation", false);
-pref("gfx.webrender.debug.primitives", false);
 pref("gfx.webrender.debug.small-screen", false);
-pref("gfx.webrender.debug.obscure-images", false);
 pref("gfx.webrender.debug.glyph-flashing", false);
 pref("gfx.webrender.debug.capture-profiler", false);
 pref("gfx.webrender.debug.profiler-ui", "Default");
@@ -1487,7 +1484,7 @@ pref("intl.regional_prefs.use_os_locales",  false);
 pref("font.cjk_pref_fallback_order",        "zh-cn,zh-hk,zh-tw,ja,ko");
 
 // This pref controls pseudolocales for testing localization.
-// See https://firefox-source-docs.mozilla.org/l10n/fluent/tutorial.html#manually-testing-ui-with-pseudolocalization
+// See https://source.firefox.dev/docs/l10n/fluent/tutorial.html#manually-testing-ui-with-pseudolocalization
 pref("intl.l10n.pseudo", "");
 
 // use en-US hyphenation by default for content tagged with plain lang="en"
@@ -4272,9 +4269,9 @@ pref("extensions.formautofill.creditCards.cvv.supported", "off");
 // CVVs are only captured and stored when both prefs are true; see
 // FormAutofill.isAutofillCreditCardCVVEnabled.
 pref("extensions.formautofill.creditCards.cvv.enabled", true);
-// Whether users can give saved credit cards a nickname. Set through the Nimbus
-// feature creditcards-nickname.
-pref("extensions.formautofill.creditCards.nickname.enabled", false);
+// Whether users can give saved credit cards a label. Set through the Nimbus
+// feature creditcards-label.
+pref("extensions.formautofill.creditCards.label.enabled", false);
 
 // Leave a field whose autocomplete attribute is present but cannot be parsed
 // into a known field name, e.g. autocomplete="shopify checkout", out of

@@ -1,4 +1,25 @@
 #!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+#
+#                     ****
+#                    *******
+#        #          *********
+#      #### ***    ************ *
+#     **####*** ::::::#***********      ##########+  ###                         +######
+#    *****#####**:::::::***********     ###                                      ###
+#    ****#****####**:::::***********    ###          ###   ## +###+  +#####++  +#######+  +######+   ##+    +##
+#   **************::::::::**********    ###++++++    ###  +###+     ###   +###   ###+    ###+   ###   ###  ###
+#   *********#::::::::::::**********    ########+    ###  +###     +###++++###   ###    +##+    +##+   ######
+#   #********#::::::::::::**********    ###          ###  +##+     +###+++++++   ###    +##+    +###   ######
+#    #********#::::::::::**********     ###          ###  +##+      ###    ##+   ###     ###    ###   ###  ###
+#     #**********######***********      ###          ###   ##+       +######+    +##      +######+  +##+    +##+
+#      ##************************
+#        ###********************
+#          ######*******#####
+#              ##########
+#
 # shellcheck shell=dash
 # shellcheck disable=SC3043  # local is non-POSIX but supported by all target shells
 # Firefox installer script
@@ -8,7 +29,7 @@
 # Options:
 #   --channel <release|beta|devedition|nightly|esr>   Choose Firefox channel (default: release)
 #   --install-method <method>          Force install method: apt, rpm, flatpak, tarball, snap
-#   --lang <locale>                    Force locale (e.g. fr, de, ja)
+#   --lang <locale>                    Force locale (e.g. fr, de, ja); not supported with snap
 #   -y, --yes                          Install without asking for approval
 #   -v, --verbose                      Enable verbose output
 #   -h, --help                         Show this help
@@ -198,7 +219,8 @@ Usage: curl --proto '=https' --tlsv1.2 -sSf <url>/install-firefox.sh -o install-
 Options:
   --channel <release|beta|devedition|nightly|esr>   Choose Firefox channel (default: release)
   --install-method <method>          Force install method: apt, rpm, flatpak, tarball, snap
-  --lang <locale>                    Force locale (e.g. fr, de, ja)
+  --lang <locale>                    Force locale (e.g. fr, de, ja); not supported with snap,
+                                     which includes all locales and follows the system locale
   -y, --yes                          Install without asking for approval
   -v, --verbose                      Enable verbose output (shell trace + sudo command logging)
   -h, --help                         Show this help
@@ -374,7 +396,7 @@ apt_write_source_entry() {
     local _keyring="$1"
     local _repo_url="$2"
     if [ "$(apt_source_format)" = "deb822" ]; then
-        # ${_repo_url} and ${_keyring} are interpolated — safe because both are
+        # ${_repo_url} and ${_keyring} are interpolated - safe because both are
         # hardcoded Mozilla URLs set by the caller, never user-controlled input.
         run_sudo tee /etc/apt/sources.list.d/mozilla.sources >/dev/null <<SRCEOF
 Types: deb
@@ -523,7 +545,7 @@ rpm_add_repository() {
             run_sudo zypper ar -f -p 10 --gpgcheck-allow-unsigned-repo \
                 "$_repo_url" mozilla-firefox
         # Note: unlike the apt path, the downloaded key is not verified against a
-        # hardcoded fingerprint — packages are verified by gpgcheck=1 instead.
+        # hardcoded fingerprint - packages are verified by gpgcheck=1 instead.
         retry run_sudo zypper --gpg-auto-import-keys refresh mozilla-firefox
     else
         local _repo_file="/etc/yum.repos.d/mozilla-firefox.repo"
@@ -555,7 +577,7 @@ rpm_install_packages() {
     fi
     if [ -n "$_l10n_pkg" ]; then
         # Soft fallback: Mozilla RPM repos have fewer l10n packages than apt.
-        # One attempt only — retry would exit 1 on failure, defeating the fallback.
+        # One attempt only - retry would exit 1 on failure, defeating the fallback.
         pkg_try_install "$_pkg_manager" install "$_l10n_pkg" || \
             warn "Could not install language pack $_l10n_pkg; Firefox is installed without it"
     fi
@@ -796,6 +818,14 @@ detect_best_method() {
     info "Selected install method: $INSTALL_METHOD"
 }
 
+# The Firefox snap bundles every language pack and follows the system locale
+# (LANG/LC_*), so there is nothing for --lang to install.
+check_lang_supported() {
+    if [ -n "$LANG_OVERRIDE" ] && [ "$INSTALL_METHOD" = "snap" ]; then
+        error "--lang is not supported with snap: the Firefox snap includes all locales and follows the system locale (LANG). Remove --lang or use another --install-method."
+    fi
+}
+
 install_firefox() {
     if [ "$VERBOSE" = true ]; then set -x; fi
     case "$INSTALL_METHOD" in
@@ -855,8 +885,9 @@ main() {
     need_cmd mktemp
 
     detect_os
-    detect_locale
     detect_best_method
+    check_lang_supported
+    detect_locale
     install_firefox
     verify_install
 }

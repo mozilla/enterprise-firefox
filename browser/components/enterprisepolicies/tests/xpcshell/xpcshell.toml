@@ -43,6 +43,9 @@ run-if = ["enterprise"]
 
 ["test_exempt_domain_file_type_pairs_from_file_type_download_warnings.js"]
 
+["test_extension_install_lists.js"]
+skip-if = ["enterprise"] # Applies ExtensionInstall* list policies, unsupported on enterprise (x-compatibility)
+
 ["test_extensions.js"]
 skip-if = ["enterprise"] # Applies Extensions, unsupported on enterprise (x-compatibility)
 

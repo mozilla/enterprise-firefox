@@ -298,14 +298,14 @@ class RefTest:
 
     def __init__(self, suite):
         update_mozinfo()
-        self.lastTestSeen = None
+        self.lastTestSeen = suite
         self.lastTest = None
+        self.timeoutMessage = None
         self.haveDumpedScreen = False
         self.resolver = self.resolver_cls()
         self.log = None
         self.outputHandler = None
         self.testDumpFile = os.path.join(tempfile.gettempdir(), "reftests.json")
-        self.currentManifest = "No test started"
         self.currentManifestID = None
         self.gtkTheme = self.getGtkTheme()
 
@@ -318,12 +318,27 @@ class RefTest:
             return
 
         self.log = getattr(options, "log", None)
-        if self.log:
-            return
+        if not self.log:
+            self.log = mozlog.commandline.setup_logging(
+                "reftest harness", options, {"raw": sys.stdout}
+            )
+        self.log.add_handler(self.recordLastTest)
 
-        self.log = mozlog.commandline.setup_logging(
-            "reftest harness", options, {"raw": sys.stdout}
-        )
+    def recordLastTest(self, message):
+        """Records the last test seen by this harness for crash logging and
+        sanitizer reports."""
+        if message["action"] == "test_start":
+            self.lastTestSeen = message["test"]
+        elif message["action"] == "test_end":
+            if self.lastTest and message["test"] == self.lastTest:
+                self.lastTestSeen = self.currentManifestID
+            else:
+                self.lastTestSeen = "{} (finished)".format(
+                    message["test"].split(" ")[0]
+                )
+        else:
+            return
+        self.outputHandler.lastTestSeen = self.lastTestSeen
 
     def getGtkTheme(self):
         if not platform.system() == "Linux":
@@ -784,10 +799,10 @@ class RefTest:
         """handle process output timeout"""
         # TODO: bug 913975 : _processOutput should call self.processOutputLine
         # one more time one timeout (I think)
-        self.log.error(
-            "%s | application timed out after %d seconds with no output"
-            % (self.lastTestSeen, int(timeout))
+        self.timeoutMessage = (
+            "application timed out after %d seconds with no output" % int(timeout)
         )
+        self.log.error(f"{self.lastTestSeen} | {self.timeoutMessage}")
         self.log.warning("Force-terminating active process(es).")
         self.killAndGetStack(
             proc, utilityPath, debuggerInfo, dump_screen=not debuggerInfo
@@ -856,6 +871,7 @@ class RefTest:
 
         binary = options.app
         profile = self.createReftestProfile(options, **profileArgs)
+        self.timeoutMessage = None
 
         # browser environment
         env = self.buildBrowserEnv(options, profile.profile)
@@ -868,26 +884,6 @@ class RefTest:
         if debuggerInfo:
             interactive = debuggerInfo.interactive
             debug_args = [debuggerInfo.path] + debuggerInfo.args
-
-        def record_last_test(message):
-            """Records the last test seen by this harness for crash logging and
-            sanitizer reports."""
-
-            def testid(test):
-                if " " in test:
-                    return test.split(" ")[0]
-                return test
-
-            if message["action"] == "test_start":
-                self.lastTestSeen = testid(message["test"])
-            elif message["action"] == "test_end":
-                if self.lastTest and message["test"] == self.lastTest:
-                    self.lastTestSeen = self.currentManifest
-                else:
-                    self.lastTestSeen = "{} (finished)".format(testid(message["test"]))
-            self.outputHandler.lastTestSeen = self.lastTestSeen
-
-        self.log.add_handler(record_last_test)
 
         kp_kwargs = {
             "kill_on_timeout": False,
@@ -975,6 +971,17 @@ class RefTest:
             group=self.currentManifestID,
         )
 
+        if self.timeoutMessage:
+            self.outputHandler.end_running_test("TIMEOUT", self.timeoutMessage)
+        elif crashed or status:
+            self.outputHandler.end_running_test(
+                "CRASH", f"application terminated with exit code {status}"
+            )
+        else:
+            self.outputHandler.end_running_test(
+                "FAIL", "application exited in the middle of the test"
+            )
+
         if crashed:
             if not self.outputHandler.results:
                 # TODO: while .results is a defaultdict(int), it is proxied via log_actions as data, not type
@@ -993,11 +1000,10 @@ class RefTest:
                     "Skip": 0,
                     "Slow": 0,
                 }
-            # When running by manifest, runSerialTests logs suite_end after the
-            # last manifest. Logging it here would end the suite early.
-            if not self.run_by_manifest:
-                # log suite_end to wrap up, this is usually done with in in-browser harness
-                self.log.suite_end(extra={"results": self.outputHandler.results})
+
+        # Only ends a suite that the application started. When running by
+        # manifest, runSerialTests starts and ends it.
+        self.outputHandler.end_running_suite()
 
         if not status and crashed:
             status = 1
@@ -1115,30 +1121,32 @@ class RefTest:
 
         overall = 0
         status = -1
-        for manifest, tests in tests_by_manifest.items():
-            if self.getGtkTheme() != self.gtkTheme:
-                self.log.error(
-                    "Theme (%s) has changed to (%s), terminating job as this is unstable"
-                    % (self.gtkTheme, self.getGtkTheme())
-                )
-                return 1
+        try:
+            for manifest, tests in tests_by_manifest.items():
+                if self.getGtkTheme() != self.gtkTheme:
+                    self.log.error(
+                        "Theme (%s) has changed to (%s), terminating job as this is unstable"
+                        % (self.gtkTheme, self.getGtkTheme())
+                    )
+                    return 1
 
-            manifest_id = tests[0]["manifestID"]
-            self.log.group_start(name=manifest_id)
-            self.log.info(f"Running tests in {manifest}")
-            self.currentManifest = manifest
-            self.currentManifestID = manifest_id
-            self.lastTestSeen = manifest
-            self.outputHandler.lastTestSeen = self.lastTestSeen
-            self.outputHandler.scope = manifest_id
-            status = run(tests=tests, leakScope=manifest_id)
-            overall = overall or status
-            self.log.group_end(name=manifest_id)
-        if status == -1:
-            # we didn't run anything
-            overall = 1
-
-        self.log.suite_end(extra={"results": self.outputHandler.results})
+                manifest_id = tests[0]["manifestID"]
+                self.log.group_start(name=manifest_id)
+                try:
+                    self.log.info(f"Running tests in {manifest}")
+                    self.currentManifestID = manifest_id
+                    self.lastTestSeen = manifest_id
+                    self.outputHandler.lastTestSeen = self.lastTestSeen
+                    self.outputHandler.scope = manifest_id
+                    status = run(tests=tests, leakScope=manifest_id)
+                    overall = overall or status
+                finally:
+                    self.log.group_end(name=manifest_id)
+            if status == -1:
+                # we didn't run anything
+                overall = 1
+        finally:
+            self.log.suite_end(extra={"results": self.outputHandler.results})
         return overall
 
     def copyExtraFilesToProfile(self, options, profile):

@@ -760,8 +760,6 @@ void WebRenderAPI::Readback(const TimeStamp& aStartTime, gfx::IntSize size,
   UpdateDebugFlags(gfx::gfxVars::WebRenderDebugFlags());
 }
 
-void WebRenderAPI::ClearAllCaches() { wr_api_clear_all_caches(mDocHandle); }
-
 void WebRenderAPI::SetBatchingLookback(uint32_t aCount) {
   wr_api_set_batching_lookback(mDocHandle, aCount);
 }
@@ -1110,14 +1108,6 @@ void TransactionBuilder::AddExternalImage(ImageKey key,
                                          aNormalizedUvs);
 }
 
-void TransactionBuilder::AddExternalImageBuffer(
-    ImageKey aKey, const ImageDescriptor& aDescriptor,
-    ExternalImageId aHandle) {
-  auto channelIndex = 0;
-  AddExternalImage(aKey, aDescriptor, aHandle, wr::ExternalImageType::Buffer(),
-                   channelIndex);
-}
-
 void TransactionBuilder::UpdateImageBuffer(ImageKey aKey,
                                            const ImageDescriptor& aDescriptor,
                                            wr::Vec<uint8_t>& aBytes) {
@@ -1410,6 +1400,16 @@ wr::WrClipId DisplayListBuilder::DefinePathClip(
                                 aCommands.Elements(), aCommands.Length(),
                                 aPoints.Elements(), aPoints.Length(), aAabb,
                                 aRect, aFillRule);
+}
+
+wr::WrClipId DisplayListBuilder::DefineStrokeClip(
+    Span<const wr::PathCommand> aCommands, Span<const wr::LayoutPoint> aPoints,
+    const wr::LayoutRect& aAabb, const wr::LayoutRect& aRect,
+    const wr::StrokeStyle& aStyle) {
+  return wr_dp_define_stroke_clip(mWrState, mCurrentSpaceAndClipChain.space,
+                                  aCommands.Elements(), aCommands.Length(),
+                                  aPoints.Elements(), aPoints.Length(), aAabb,
+                                  aRect, aStyle);
 }
 
 wr::WrClipId DisplayListBuilder::DefineBorderClip(

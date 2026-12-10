@@ -3,12 +3,17 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 
+import logging
 from collections import defaultdict
 from fnmatch import fnmatch
 
+from manifestparser.filters import chunk_by_runtime
+from moztest.resolve import TEST_SUITES
 from requests.exceptions import RetryError
 from taskgraph.optimize.base import OptimizationStrategy, register_strategy, registry
+from taskgraph.util import json
 
+from gecko_taskgraph.util import chunking
 from gecko_taskgraph.util.bugbug import (
     CT_HIGH,
     CT_LOW,
@@ -22,8 +27,32 @@ from gecko_taskgraph.util.bugbug import (
     push_schedules,
 )
 from gecko_taskgraph.util.hg import get_push_data
+from gecko_taskgraph.util.workertypes import HARDWARE_PROVISIONERS
+
+logger = logging.getLogger(__name__)
 
 FALLBACK = "skip-unless-has-relevant-tests"
+
+WPT_PATHS = ("testing/web-platform/tests/", "testing/web-platform/mozilla/tests/")
+
+# Rough relative cost of running a test task on each OS.
+OS_COSTS = {"linux": 0, "win": 1, "android": 2, "mac": 3}
+
+
+def _fallback_cost(task, mozinfo):
+    """Return a sort key ranking test tasks from the most to the least
+    preferable to run modified tests: by Treeherder tier, then tasks running in
+    the cloud before those on (scarcer) hardware, opt builds first, by OS cost,
+    tasks without a variant first, breaking ties by label so that the choice is
+    deterministic."""
+    return (
+        task.task.get("extra", {}).get("treeherder", {}).get("tier", 3),
+        task.task.get("provisionerId") in HARDWARE_PROVISIONERS,
+        not mozinfo["opt"],
+        OS_COSTS.get(mozinfo["os"], len(OS_COSTS)),
+        bool(task.attributes.get("unittest_variant")),
+        task.label,
+    )
 
 
 def merge_bugbug_replies(data, new_data):
@@ -156,42 +185,98 @@ class BugBugPushSchedules(OptimizationStrategy):
         self.max_tasks = max_tasks
         self.timedout = False
 
-    def should_remove_task(self, task, params, importance):
-        project = params["project"]
-
-        if project not in SUPPORTED_PROJECTS:
-            return False
-
+    def _get_data(self, params):
+        """Return the merged bugbug replies for the pushes to consider."""
         current_push_id = int(params["pushlog_id"])
-
-        rev = push_rev(params)
-
-        if self.timedout:
-            return registry[self.fallback].should_remove_task(task, params, importance)
-
-        data = {}
-
         start_push_id = current_push_id - self.num_pushes + 1
         if self.num_pushes != 1:
             push_data = get_push_data(
-                params["head_repository"], project, start_push_id, current_push_id - 1
+                params["head_repository"],
+                params["project"],
+                start_push_id,
+                current_push_id - 1,
             )
 
+        data = {}
         for push_id in range(start_push_id, current_push_id + 1):
             if push_id == current_push_id:
                 rev = push_rev(params)
             else:
                 rev = push_data[push_id]["changesets"][-1]
 
-            try:
-                new_data = push_schedules(params["project"], rev)
-                merge_bugbug_replies(data, new_data)
-            except (BugbugTimeoutException, RetryError):
-                if not self.fallback:
-                    raise
+            merge_bugbug_replies(data, push_schedules(params["project"], rev))
 
-                self.timedout = True
-                return self.should_remove_task(task, params, importance)
+        return data
+
+    def _get_selectable_groups(self, data):
+        """Return the groups that can be selected, with their confidence, and
+        the groups confidence threshold."""
+        groups = data.get("groups", {})
+        groups_threshold = get_confidence_threshold(
+            data, "groups", self.confidence_threshold
+        )
+        if self.max_groups is None:
+            return groups, groups_threshold
+
+        selectable_groups = {
+            g: groups[g]
+            for g in cap_by_confidence(
+                {g: c for g, c in groups.items() if c >= groups_threshold},
+                self.max_groups,
+            )
+        }
+        return selectable_groups, groups_threshold
+
+    @staticmethod
+    def _matches_configs(label, configs):
+        # Configurations returned by bugbug are in a format such as
+        # `test-windows10-64/opt-*-e10s`, while task labels are like
+        # test-windows10-64-qr/opt-mochitest-browser-chrome-e10s-6.
+        # In order to match the strings, we need to ignore the chunk number
+        # from the task label.
+        parts = label.split("-")
+        label_without_chunk_number = "-".join(
+            parts[:-1] if parts[-1].isdigit() else parts
+        )
+        return any(fnmatch(label_without_chunk_number, config) for config in configs)
+
+    @staticmethod
+    def _store_importance(data, test_manifests, importance):
+        """Store group importance so future optimizers can access it."""
+        groups = data.get("groups", {})
+        ct_high, ct_medium, ct_low = (
+            get_confidence_threshold(data, "groups", ct)
+            for ct in (CT_HIGH, CT_MEDIUM, CT_LOW)
+        )
+        for manifest in test_manifests:
+            if manifest not in groups:
+                continue
+
+            confidence = groups[manifest]
+            if confidence >= ct_high:
+                importance[manifest] = "high"
+            elif confidence >= ct_medium:
+                importance[manifest] = "medium"
+            elif confidence >= ct_low:
+                importance[manifest] = "low"
+            else:
+                importance[manifest] = "lowest"
+
+    def should_remove_task(self, task, params, importance):
+        if params["project"] not in SUPPORTED_PROJECTS:
+            return False
+
+        if self.timedout:
+            return registry[self.fallback].should_remove_task(task, params, importance)
+
+        try:
+            data = self._get_data(params)
+        except (BugbugTimeoutException, RetryError):
+            if not self.fallback:
+                raise
+
+            self.timedout = True
+            return self.should_remove_task(task, params, importance)
 
         key = "reduced_tasks" if self.use_reduced_tasks else "tasks"
         tasks_threshold = get_confidence_threshold(
@@ -219,19 +304,7 @@ class BugBugPushSchedules(OptimizationStrategy):
             return False
 
         # If a task contains more than one group, use the max confidence.
-        groups = data.get("groups", {})
-        groups_threshold = get_confidence_threshold(
-            data, "groups", self.confidence_threshold
-        )
-        selectable_groups = groups
-        if self.max_groups is not None:
-            selectable_groups = {
-                g: groups[g]
-                for g in cap_by_confidence(
-                    {g: c for g, c in groups.items() if c >= groups_threshold},
-                    self.max_groups,
-                )
-            }
+        selectable_groups, groups_threshold = self._get_selectable_groups(data)
         confidences = [c for g, c in selectable_groups.items() if g in test_manifests]
         if not confidences or max(confidences) < groups_threshold:
             return True
@@ -239,51 +312,166 @@ class BugBugPushSchedules(OptimizationStrategy):
         # If the task configuration doesn't match the ones selected by bugbug for
         # the manifests, optimize out.
         if self.select_configs:
-            selected_groups = [
-                g
+            config_groups = data.get("config_groups", {})
+            configs = [
+                config
                 for g, c in selectable_groups.items()
                 if g in test_manifests and c > groups_threshold
+                for config in config_groups.get(g, [])
             ]
-
-            config_groups = data.get("config_groups", defaultdict(list))
-
-            # Configurations returned by bugbug are in a format such as
-            # `test-windows10-64/opt-*-e10s`, while task labels are like
-            # test-windows10-64-qr/opt-mochitest-browser-chrome-e10s-6.
-            # In order to match the strings, we need to ignore the chunk number
-            # from the task label.
-            parts = task.label.split("-")
-            label_without_chunk_number = "-".join(
-                parts[:-1] if parts[-1].isdigit() else parts
-            )
-
-            if not any(
-                fnmatch(label_without_chunk_number, config)
-                for group in selected_groups
-                for config in config_groups[group]
-            ):
+            if not self._matches_configs(task.label, configs):
                 return True
 
-        # Store group importance so future optimizers can access it.
-        ct_high, ct_medium, ct_low = (
-            get_confidence_threshold(data, "groups", ct)
-            for ct in (CT_HIGH, CT_MEDIUM, CT_LOW)
-        )
-        for manifest in test_manifests:
-            if manifest not in groups:
-                continue
-
-            confidence = groups[manifest]
-            if confidence >= ct_high:
-                importance[manifest] = "high"
-            elif confidence >= ct_medium:
-                importance[manifest] = "medium"
-            elif confidence >= ct_low:
-                importance[manifest] = "low"
-            else:
-                importance[manifest] = "lowest"
+        self._store_importance(data, test_manifests, importance)
 
         return False
+
+    def should_remove_tasks(self, graph, labels, params, args):
+        removed = super().should_remove_tasks(graph, labels, params, args)
+
+        if (
+            not self.select_configs
+            or self.timedout
+            or params["project"] not in SUPPORTED_PROJECTS
+        ):
+            return removed
+
+        try:
+            data = self._get_data(params)
+            kept = self._get_tasks_running_modified_tests(
+                graph, labels, removed, params, data
+            )
+        except Exception:
+            logger.exception(
+                "Failed to check whether the configurations selected by bugbug run "
+                "the tests modified by the push"
+            )
+            return removed
+
+        for label in kept:
+            self._store_importance(
+                data, graph.tasks[label].attributes["test_manifests"], args[label]
+            )
+
+        return removed - kept
+
+    def _get_tasks_running_modified_tests(self, graph, labels, removed, params, data):
+        """Return the tasks among `removed` that must be kept so that each group
+        selected by bugbug containing tests modified by the push runs at least
+        one of them. bugbug selects configurations without knowing about the
+        manifest annotations, so all those it selected for a group might skip the
+        modified tests.
+
+        For each such group, if no task kept in `labels` runs any of its
+        modified tests, the cheapest task (according to `_fallback_cost`) that
+        runs one of them is kept. Nothing is kept for a group if its modified
+        tests are skipped everywhere.
+
+        Web-platform-tests are disabled through their expectation metadata
+        rather than manifest annotations, and like in the chunking transforms
+        that metadata is ignored: a task containing a group with modified
+        web-platform-tests is considered to run them.
+        """
+        selectable_groups, groups_threshold = self._get_selectable_groups(data)
+        selected_groups = {
+            g for g, c in selectable_groups.items() if c > groups_threshold
+        }
+
+        changed = set(params.get("files_changed", []))
+
+        # Restrict the groups to those which can contain modified tests, to only
+        # resolve the tests of the suites running them. The tests metadata
+        # doesn't contain web-platform-tests unless they are explicitly loaded,
+        # and their group IDs are URL paths.
+        candidate_groups = selected_groups & {
+            chunk_by_runtime.get_manifest(test)
+            for path in changed
+            for test in chunking.resolver.tests_by_path.get(path, [])
+        }
+        wpt_changed = any(p.startswith(WPT_PATHS) for p in changed)
+        if wpt_changed:
+            candidate_groups |= {g for g in selected_groups if g.startswith("/")}
+
+        if not candidate_groups:
+            return set()
+
+        tasks_by_group = defaultdict(list)
+        for label in labels:
+            task = graph.tasks[label]
+            for group in task.attributes.get("test_manifests") or []:
+                if group in candidate_groups:
+                    tasks_by_group[group].append(task)
+
+        loader = chunking.get_manifest_loader("default", params)
+        modified_tests_by_suite = {}
+
+        def get_modified_tests(suite, group):
+            if suite not in modified_tests_by_suite:
+                modified_tests = modified_tests_by_suite[suite] = defaultdict(list)
+                # The web-platform-tests have no skip annotations, so
+                # get_active_tests keeps them all (see the docstring).
+                is_wpt = "web-platform-tests" in suite
+                if suite in TEST_SUITES and (wpt_changed or not is_wpt):
+                    for test in loader.get_tests(suite):
+                        if test.get("srcdir_relpath") not in changed:
+                            continue
+                        test_group = (
+                            test["manifest"]
+                            if is_wpt
+                            else chunk_by_runtime.get_manifest(test)
+                        )
+                        modified_tests[test_group].append(test)
+            return modified_tests_by_suite[suite][group]
+
+        mozinfos = {}
+
+        def get_mozinfo(task):
+            if task.label not in mozinfos:
+                env = task.task.get("payload", {}).get("env", {})
+                mozinfos[task.label] = chunking.guess_mozinfo_from_task(
+                    {
+                        "test-name": task.label,
+                        "test-setting": task.task["extra"]["test-setting"],
+                    },
+                    params.get("head_repository", ""),
+                    params.get("app_version", ""),
+                    json.loads(env.get("MOZHARNESS_TEST_TAG", "[]")),
+                )
+            return mozinfos[task.label]
+
+        def runs_modified_tests(task, group):
+            suite = task.attributes["unittest_suite"]
+            tests = get_modified_tests(suite, group)
+            return bool(tests) and bool(
+                chunking.get_active_tests(suite, tests, get_mozinfo(task))
+            )
+
+        kept = set()
+        for group in sorted(candidate_groups):
+            tasks = tasks_by_group[group]
+            if any(
+                runs_modified_tests(task, group)
+                for task in tasks
+                if task.label not in removed or task.label in kept
+            ):
+                continue
+
+            candidates = [
+                task
+                for task in tasks
+                if task.label in removed and runs_modified_tests(task, group)
+            ]
+            if not candidates:
+                continue
+
+            task = min(candidates, key=lambda t: _fallback_cost(t, get_mozinfo(t)))
+            logger.info(
+                f"Keeping {task.label}, as the configurations selected by bugbug "
+                f"for {group} skip the tests modified by the push"
+            )
+            kept.add(task.label)
+
+        return kept
 
 
 @register_strategy("platform-debug")

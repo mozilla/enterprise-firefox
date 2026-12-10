@@ -6,9 +6,12 @@
 # the build system.
 
 import errno
+import gc
 import hashlib
 import logging
+import multiprocessing
 import os
+import pickle
 import sys
 from concurrent import futures
 
@@ -23,10 +26,13 @@ from mozfile import json
 # There are various imports in this file in functions to avoid adding
 # dependencies to config.status. See bug 949875.
 
-# Limit the count on Windows, because of bug 1889842 and also the
-# inefficiency of fork on Windows.
 USE_THREADS = hasattr(sys, "_is_gil_enabled") and not sys._is_gil_enabled()
-DEFAULT_PROCESS_COUNT = 4 if sys.platform == "win32" else cpu_count()
+# Each worker that is not forked unpickles the parsed WebIDL, so more than
+# four of them cost more than they save.
+MAX_SPAWNED_WORKERS = 4
+# Starting and stopping spawned workers takes about 1.5s, as long as the
+# calling process takes to generate about 600 files on macOS.
+MIN_INPUTS_FOR_SPAWNED_WORKERS = 600
 
 
 class WebIDLPool:
@@ -37,9 +43,17 @@ class WebIDLPool:
 
     GeneratorState = None
 
-    def __init__(self, GeneratorState, *, processes=None):
-        if processes is None:
-            processes = DEFAULT_PROCESS_COUNT
+    def __init__(self, GeneratorState, *, input_count, processes=None):
+        forked = not USE_THREADS and multiprocessing.get_start_method() == "fork"
+        if input_count < 2:
+            processes = 1
+        elif processes is None:
+            if USE_THREADS or forked:
+                processes = cpu_count()
+            elif input_count < MIN_INPUTS_FOR_SPAWNED_WORKERS:
+                processes = 1
+            else:
+                processes = min(MAX_SPAWNED_WORKERS, cpu_count())
 
         # As a special case, don't spawn an extra process if processes=1
         if processes == 1:
@@ -56,11 +70,17 @@ class WebIDLPool:
                 initializer=WebIDLPool._init,
                 initargs=(GeneratorState,),
             )
-        else:
+        elif forked:
             self.executor = futures.ProcessPoolExecutor(
                 max_workers=processes,
                 initializer=WebIDLPool._init,
                 initargs=(GeneratorState,),
+            )
+        else:
+            self.executor = futures.ProcessPoolExecutor(
+                max_workers=processes,
+                initializer=WebIDLPool._init_pickled,
+                initargs=(pickle.dumps(GeneratorState),),
             )
 
     def run(self, filenames):
@@ -80,6 +100,14 @@ class WebIDLPool:
     @staticmethod
     def _init(GeneratorState):
         WebIDLPool.GeneratorState = GeneratorState
+
+    @staticmethod
+    def _init_pickled(state):
+        # The calling process runs with garbage collection off (see
+        # mozbuild.action.webidl). A spawned worker starts with it on, and
+        # collecting over the unpickled state costs more than it frees.
+        gc.disable()
+        WebIDLPool._init(pickle.loads(state))
 
     @staticmethod
     def _run(filename):
@@ -348,8 +376,8 @@ class WebIDLCodegenManager(LoggingMixin):
         3. If an output file is missing, ensure it is present by performing
            necessary regeneration.
 
-        if `processes` is set to None, run in parallel using the
-        multiprocess.Pool default. If set to 1, don't use extra processes.
+        if `processes` is set to None, `WebIDLPool` picks the number of
+        workers. If set to 1, don't use extra processes.
         """
         # Despite #1 above, we assume the build system is smart enough to not
         # invoke us if nothing has changed. Therefore, any invocation means
@@ -386,7 +414,9 @@ class WebIDLCodegenManager(LoggingMixin):
         # a) that `self' is serializable and b) that `self' is unchanged by
         # _generate_build_files_for_webidl(...)
         ordered_changed_inputs = sorted(changed_inputs)
-        with WebIDLPool(self, processes=processes) as pool:
+        with WebIDLPool(
+            self, input_count=len(ordered_changed_inputs), processes=processes
+        ) as pool:
             generation_results = pool.run(ordered_changed_inputs)
 
         # Generate bindings from .webidl files.

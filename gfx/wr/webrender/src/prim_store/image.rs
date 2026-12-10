@@ -22,16 +22,6 @@ use crate::resource_cache::ImageRequest;
 use crate::visibility::compute_surface_visible_rect;
 use crate::{image_tiling, quad};
 
-// Key that identifies a unique (partial) image that is being
-// stored in the render task cache.
-#[derive(Debug, Copy, Clone, Eq, Hash, PartialEq)]
-#[cfg_attr(feature = "capture", derive(Serialize))]
-#[cfg_attr(feature = "replay", derive(Deserialize))]
-pub struct ImageCacheKey {
-    pub request: ImageRequest,
-    pub texel_rect: Option<DeviceIntRect>,
-}
-
 // `StretchSizeKey` now lives in `webrender_api::key_types` so builder-side
 // interning keys can reference it. The resolved `StretchSize` below (and its
 // frame-build `resolve`) stay here. Re-exported to keep existing references
@@ -611,7 +601,6 @@ pub use api::interned_prims::{YuvImage, YuvImagePrimKey};
 pub struct YuvImageData {
     pub color_depth: ColorDepth,
     pub yuv_key: [ApiImageKey; 3],
-    pub src_yuv: [Option<RenderTaskId>; 3],
     pub format: YuvFormat,
     pub color_space: YuvColorSpace,
     pub color_range: ColorRange,
@@ -623,7 +612,6 @@ impl From<YuvImage> for YuvImageData {
         YuvImageData {
             color_depth: image.color_depth,
             yuv_key: image.yuv_key,
-            src_yuv: [None, None, None],
             format: image.format,
             color_space: image.color_space,
             color_range: image.color_range,
@@ -707,5 +695,5 @@ fn test_struct_sizes() {
     assert_eq!(mem::size_of::<Image>(), 56, "Image size changed");
     assert_eq!(mem::size_of::<ImageTemplate>(), 104, "ImageTemplate size changed");
     assert_eq!(mem::size_of::<YuvImage>(), 32, "YuvImage size changed");
-    assert_eq!(mem::size_of::<YuvImageTemplate>(), 104, "YuvImageTemplate size changed");
+    assert_eq!(mem::size_of::<YuvImageTemplate>(), 68, "YuvImageTemplate size changed");
 }

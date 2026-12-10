@@ -1585,10 +1585,6 @@ static void WriteAnnotations(AnnotationWriter& aWriter,
   }
 }
 
-static void WriteSynthesizedAnnotations(AnnotationWriter& aWriter) {
-  AnnotateMemoryStatus(aWriter);
-}
-
 // WARNING: This function is called from within the exception handler, and must
 // not do things that are unsafe from an exception handler (like allocating
 // memory).
@@ -1651,7 +1647,7 @@ static void WriteAnnotationsForMainProcessCrash(PlatformWriter& pw,
     }
   }
 
-  WriteSynthesizedAnnotations(writer);
+  AnnotateMemoryStatus(writer);
   writer.Write(Annotation::CrashTime, uint64_t(crashTime));
   // Add a unique identifier for this main process crash event (generated in
   // SetExceptionHandler). We cannot have reached this point of the exception
@@ -3329,7 +3325,6 @@ static bool WriteExtraFile(PlatformWriter& pw,
 
   JSONAnnotationWriter writer(pw);
   WriteAnnotations(writer, aAnnotations);
-  WriteSynthesizedAnnotations(writer);
 
   return true;
 }

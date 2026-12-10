@@ -1183,13 +1183,18 @@ containers-sites-add-button =
     .label = Add website
     .accesskey = w
 
-# The dropdown that picks which container a site opens in.
+# Shown below a site in the list of site-specific containers when the
+# association also applies to its subdomains.
+containers-site-row-with-subdomains = Including subdomains
+
 # Variables:
 #   $site (string) - Domain of the website, for example “example.com”.
-containers-site-container-select = Container for { $site }
-
-containers-site-remove-button =
-    .title = Delete
+containers-site-edit-button =
+    .title = Edit { $site }
+# Variables:
+#   $site (string) - Domain of the website, for example “example.com”.
+containers-site-remove-button2 =
+    .title = Delete { $site }
 
 ## Account and sync
 

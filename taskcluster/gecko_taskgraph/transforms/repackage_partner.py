@@ -24,7 +24,10 @@ from gecko_taskgraph.transforms.repackage import (
     PACKAGE_FORMATS as PACKAGE_FORMATS_VANILLA,
 )
 from gecko_taskgraph.transforms.task import TaskDescriptionSchema
-from gecko_taskgraph.util.partners import get_partner_config_by_kind
+from gecko_taskgraph.util.partners import (
+    get_partner_config_by_kind,
+    get_partner_treeherder,
+)
 from gecko_taskgraph.util.platforms import (
     architecture,
     archive_format,
@@ -279,6 +282,13 @@ def make_job_description(config, jobs):
             "run": run,
             "fetches": fetches,
         }
+
+        # Enterprise repacks key on repack_config, which get_partner_treeherder
+        # can't number, so they take their symbol from treeherder-group below.
+        if "enterprise-repack" not in job["label"]:
+            task["treeherder"] = get_partner_treeherder(
+                config, job, dep_job, "Rel", "rpk"
+            )
 
         group = job.get("treeherder-group")
         if group is not None:

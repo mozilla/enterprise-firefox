@@ -457,9 +457,12 @@ class RemoteReftest(RefTest):
         )
         self.outputHandler.finish()
         self.device.pull_ccov()
-        crashed = self.check_for_crashes(symbolsPath, rpm.last_test_seen)
+        crashed = self.check_for_crashes(
+            symbolsPath, rpm.test_in_flight or options.suite
+        )
         if crashed:
             status = 1
+        self.outputHandler.end_running_suite()
 
         self.cleanup(profile.profile)
         return status

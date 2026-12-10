@@ -372,8 +372,6 @@ pub struct WrImageDescriptor {
     pub height: i32,
     pub stride: i32,
     pub opacity: OpacityType,
-    // TODO(gw): Remove this flag (use prim flags instead).
-    pub prefer_compositor_surface: bool,
     pub is_drm_source: bool,
 }
 
@@ -534,12 +532,6 @@ fn get_proc_address(glcontext_ptr: *mut c_void, name: &str) -> *const c_void {
     symbol as *const _
 }
 
-#[repr(C)]
-pub enum TelemetryProbe {
-    SceneBuildTime = 0,
-    SceneSwapTime = 1,
-    FrameBuildTime = 2,
-}
 
 extern "C" {
     fn is_in_compositor_thread() -> bool;
@@ -2175,10 +2167,6 @@ pub unsafe extern "C" fn wr_api_accumulate_memory_report(
     *report += dh.api.report_memory(ops);
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn wr_api_clear_all_caches(dh: &mut DocumentHandle) {
-    dh.api.send_debug_cmd(DebugCommand::ClearCaches(ClearCache::all()));
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn wr_api_set_batching_lookback(dh: &mut DocumentHandle, count: u32) {
@@ -2865,14 +2853,12 @@ pub unsafe extern "C" fn wr_api_flush_scene_builder(dh: &mut DocumentHandle) {
 // See RenderThread.h for some notes about how the pieces fit together.
 
 pub struct WebRenderFrameBuilder {
-    pub root_pipeline_id: WrPipelineId,
     pub dl_builder: DisplayListBuilder,
 }
 
 impl WebRenderFrameBuilder {
     pub fn new(root_pipeline_id: WrPipelineId) -> WebRenderFrameBuilder {
         WebRenderFrameBuilder {
-            root_pipeline_id,
             dl_builder: DisplayListBuilder::new(root_pipeline_id),
         }
     }
@@ -3258,6 +3244,36 @@ pub extern "C" fn wr_dp_define_path_clip(
         &Path::from_slices(commands, points, aabb),
         rect,
         fill_rule,
+    );
+    WrClipId::from_webrender(clip_id)
+}
+
+/// Define a clip to the stroke of a path. The commands, points, `aabb` and
+/// `rect` are as for `wr_dp_define_path_clip`, and `rect` must also contain
+/// the stroke.
+#[no_mangle]
+pub extern "C" fn wr_dp_define_stroke_clip(
+    state: &mut WrState,
+    space: WrSpatialId,
+    commands: *const PathCommand,
+    command_count: usize,
+    points: *const LayoutPoint,
+    point_count: usize,
+    aabb: LayoutRect,
+    rect: LayoutRect,
+    style: StrokeStyle,
+) -> WrClipId {
+    debug_assert!(unsafe { is_in_main_thread() });
+
+    let commands = unsafe { make_slice(commands, command_count) };
+    let points = unsafe { make_slice(points, point_count) };
+    let space = space.to_webrender(state.pipeline_id);
+
+    let clip_id = state.frame_builder.dl_builder.define_clip_stroke(
+        space,
+        &Path::from_slices(commands, points, aabb),
+        rect,
+        style,
     );
     WrClipId::from_webrender(clip_id)
 }
@@ -4559,12 +4575,6 @@ pub extern "C" fn wr_root_scroll_node_id() -> WrSpatialId {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn wr_root_clip_id() -> WrClipId {
-    // The PipelineId doesn't matter here, since we just want the numeric part of the id
-    // produced for any given root reference frame.
-    WrClipId::from_webrender(ClipId::root(PipelineId(0, 0)))
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -4598,10 +4608,6 @@ impl WrSpatialId {
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn wr_device_delete(device: *mut Device) {
-    mem::drop(Box::from_raw(device));
-}
 
 // Call MakeCurrent before this.
 #[no_mangle]

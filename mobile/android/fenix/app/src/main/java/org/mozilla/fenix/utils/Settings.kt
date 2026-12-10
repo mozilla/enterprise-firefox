@@ -1829,6 +1829,13 @@ class Settings(
             default = true,
         )
 
+    /** Indicates if shortcut suggestions should be shown when searching from a website. */
+    var shouldShowShortcutSuggestions by
+        booleanPreference(
+            key = appContext.getPreferenceKey(R.string.pref_key_enable_search_shortcut_suggestions),
+            default = { FxNimbus.features.topSitesSuggestions.value().enabled },
+        )
+
     var showSearchSuggestionsInPrivateOnboardingFinished by
         booleanPreference(
             appContext.getPreferenceKey(R.string.pref_key_show_search_suggestions_in_private_onboarding),
@@ -3562,13 +3569,6 @@ class Settings(
         booleanPreference(
             key = appContext.getPreferenceKey(R.string.pref_key_enable_uninstall_survey),
             default = { FxNimbus.features.uninstallSurvey.value().enabled },
-        )
-
-    /** Indicates if Homepage Customization is enabled. */
-    var enableHomepageCustomization by
-        booleanPreference(
-            key = appContext.getPreferenceKey(R.string.pref_key_enable_homepage_customization),
-            default = { FxNimbus.features.homepageCustomization.value().enabled },
         )
 
     /** Indicates if trending and recent searches are shown on the Homepage Search. */

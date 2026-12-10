@@ -3,11 +3,9 @@ import os
 import platform
 import re
 from pathlib import Path
-from shutil import rmtree
+from shutil import copyfile, rmtree
 from subprocess import run
 
-import mozinfo
-import mozinstall
 import pytest
 from auto_fxui.browser_object import FindToolbar
 from auto_fxui.util import BrowserActions
@@ -28,6 +26,8 @@ MARKERS = [
     "locale_gb: tests run in GB locale versions",
     "noxvfb: tests that should not run in xvfb sessions",
 ]
+
+TESTING_BASE = os.path.join("testing", "dte-ui-test")
 
 
 def pytest_configure(config):
@@ -91,26 +91,10 @@ def add_to_prefs_list():
 def fx_location(tmpdir):
     if local_fx := os.environ.get("LOCAL_FX"):
         return local_fx
-    fetches_dir = Path(os.environ.get("MOZ_FETCHES_DIR", "fetches"))
-
-    if mozinfo.os == "mac":
-        # Install dmg if in MacOS
-        fx_loc = Path(fetches_dir) / "target.dmg"
-
-        try:
-            install_loc = tmpdir / "firefox"
-            binary = mozinstall.get_binary(install_loc, "firefox")
-        except mozinstall.InvalidBinary:
-            install_loc = mozinstall.install(
-                fx_loc,
-                tmpdir / "firefox",
-            )
-            binary = mozinstall.get_binary(install_loc, "firefox")
-    elif mozinfo.os == "linux":
-        binary = Path(fetches_dir) / "firefox" / "firefox"
-    elif mozinfo.os == "win":
-        binary = Path(fetches_dir) / "firefox" / "firefox.exe"
-    return str(binary)
+    elif build_fx := os.environ.get("BUILD_FX_LOC"):
+        return build_fx
+    else:
+        raise FileNotFoundError("Must set LOCAL_FX or BUILD_FX_LOC in env.")
 
 
 @pytest.fixture()
@@ -139,12 +123,8 @@ def service(service_args: list) -> Service:
     Return an instantiated Service obj for selenium automation, using the
     fetched geckodriver if it exists.
     """
-    fetches_dir = Path(os.environ.get("MOZ_FETCHES_DIR"))
-    if fetches_dir:
-        suffix = ".exe" if mozinfo.os == "win" else ""
-        gecko = (Path(fetches_dir) / f"geckodriver{suffix}").resolve(strict=True)
-        logging.info("Using geckodriver at " + str(gecko))
-        run([str(gecko), "--version"], check=True, timeout=15)
+    gecko = os.environ.get("GECKODRIVER_LOC")
+    if gecko:
         return Service(executable_path=str(gecko), service_args=service_args)
     else:
         return Service(service_args=service_args)
@@ -158,7 +138,8 @@ def driver(prefs_list, timeout, fx_location, service, firefox_options):
     """
 
     options = firefox_options
-    options.add_argument("--headless")
+    if not os.environ.get("DTE_DEBUG"):
+        options.add_argument("--headless")
     options.binary_location = fx_location
     # A beforeunload prompt (e.g. an edited PDF) stops driver.quit() from returning.
     options.set_preference("dom.disable_beforeunload", True)
@@ -254,6 +235,14 @@ def delete_files(downloads_folder, delete_files_regex_string):
     _delete_files()
     yield True
     _delete_files()
+
+
+@pytest.fixture()
+def local_doc_path(tmp_path, local_filenames):
+    for local_filename in local_filenames:
+        loc = tmp_path / local_filename
+        copyfile(os.path.join(TESTING_BASE, "data", "pages", local_filename), loc)
+    return f"file://{loc}"
 
 
 @pytest.fixture()

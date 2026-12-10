@@ -40,6 +40,28 @@ def test_output_pass(runtests):
     assert all(t["status"] == "PASS" for t in test_end)
 
 
+# Print reftests only run where printing to a PDF file is supported.
+@pytest.mark.skip_mozinfo("os != 'win' && os != 'mac'")
+def test_output_print(runtests):
+    status, lines = runtests("reftest-print.list")
+    assert status == 0
+
+    test_status = filter_action("test_status", lines)
+    assert len(test_status) == 2
+    assert all(t["status"] == "PASS" for t in test_status)
+
+    test_end = filter_action("test_end", lines)
+    assert len(test_end) == 1
+    assert test_end[0]["status"] == "PASS"
+
+
+def test_output_run_until_failure(runtests):
+    status, lines = runtests("reftest-fail.list", runUntilFailure=True)
+
+    assert len(filter_action("test_start", lines)) == 1
+    assert len(filter_action("test_end", lines)) == 1
+
+
 def test_output_fail(runtests):
     formatter = pytest.importorskip("output").ReftestFormatter()
 
@@ -93,8 +115,30 @@ def test_output_crash(runtests):
         for l in filter_action("log", lines)
     )
 
-    lines = filter_action("test_end", lines)
-    assert len(lines) == 0
+    test_start = filter_action("test_start", lines)
+    test_end = filter_action("test_end", lines)
+    assert len(test_start) == len(test_end) == 1
+    assert test_end[0]["status"] == "CRASH"
+    assert test_end[0]["expected"] == "PASS"
+    assert test_end[0]["test"] == test_start[0]["test"] == crash[0]["test"]
+
+
+@pytest.mark.skip_mozinfo("!crashreporter")
+def test_output_crash_when_the_application_runs_the_suite(runtests):
+    status, lines = runtests(
+        "reftest-crash.list",
+        suite="crashtest",
+        environment=["MOZ_CRASHREPORTER_SHUTDOWN=1"],
+    )
+    assert status == 245
+
+    assert len(filter_action("crash", lines)) == 1
+    assert len(filter_action("suite_start", lines)) == 1
+    assert len(filter_action("suite_end", lines)) == 1
+    assert not any("suite_end" in l["message"] for l in filter_action("log", lines))
+
+    test_end = filter_action("test_end", lines)
+    assert [t["status"] for t in test_end] == ["CRASH"]
 
 
 @pytest.mark.skip_mozinfo("!asan")

@@ -86,8 +86,9 @@ object SettingsCustomizeSelectors : SelectorContainer {
 
     val TOOLBAR_POSITION_TOP =
         Selector(
-            strategy = SelectorStrategy.ESPRESSO_BY_TEXT,
+            strategy = SelectorStrategy.ESPRESSO_BY_TEXT_UNDER_TAG,
             value = getStringResource(R.string.preference_top_toolbar),
+            secondaryValue = getStringResource(R.string.pref_key_toolbar_top),
             description = "Top toolbar position option",
             scrollDirection = SwipeDirection.UP,
         )
@@ -121,6 +122,14 @@ object SettingsCustomizeSelectors : SelectorContainer {
             strategy = SelectorStrategy.ESPRESSO_BY_TEXT,
             value = getStringResource(R.string.toolbar_customize_shortcut_back),
             description = "Back simple toolbar shortcut option",
+            scrollDirection = SwipeDirection.UP,
+        )
+
+    val SHORTCUT_TRANSLATE =
+        Selector(
+            strategy = SelectorStrategy.ESPRESSO_BY_TEXT,
+            value = getStringResource(R.string.toolbar_customize_shortcut_translate),
+            description = "Translate simple toolbar shortcut option",
             scrollDirection = SwipeDirection.UP,
         )
 

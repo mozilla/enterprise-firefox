@@ -908,25 +908,18 @@ def using_buildcache(ccache, ccache_is_buildcache):
     return ccache and ccache_is_buildcache
 
 
-def get_sccache_version(path):
-    return Version(check_cmd_output(path, "--version").rstrip().split()[-1])
-
-
-@depends(ccache, when=using_sccache)
-def sccache_version(ccache):
-    return get_sccache_version(ccache)
-
-
 option(env="RUSTC_WRAPPER", nargs=1, help="Wrap rust compilation with given tool")
 
 
-@depends(ccache, sccache_version, "RUSTC_WRAPPER")
+@depends(ccache, ccache_is_sccache, "RUSTC_WRAPPER")
 @imports(_from="textwrap", _import="dedent")
 @imports("os")
-def check_sccache_version(ccache, sccache_version, rustc_wrapper):
+def check_sccache_version(ccache, ccache_is_sccache, rustc_wrapper):
     sccache_min_version = Version("0.2.13")
 
-    def check_version(path, version):
+    def check_version(path):
+        out = check_cmd_output(path, "--version")
+        version = Version(out.rstrip().split()[-1])
         if version < sccache_min_version:
             die(
                 dedent(
@@ -942,13 +935,13 @@ def check_sccache_version(ccache, sccache_version, rustc_wrapper):
                 version,
             )
 
-    if sccache_version:
-        check_version(ccache, sccache_version)
+    if ccache and ccache_is_sccache:
+        check_version(ccache)
 
     if rustc_wrapper and (
         os.path.splitext(os.path.basename(rustc_wrapper[0]))[0].lower() == "sccache"
     ):
-        check_version(rustc_wrapper[0], get_sccache_version(rustc_wrapper[0]))
+        check_version(rustc_wrapper[0])
 
 
 set_config("MOZ_USING_CCACHE", using_ccache)
@@ -1023,13 +1016,6 @@ option(
     env="SCCACHE_BASEDIRS",
     nargs=1,
     help="Base directories sccache rewrites to relative paths for cache keys",
-)
-
-option(
-    env="SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS",
-    nargs=1,
-    help="Environment variables sccache keeps verbatim in Rust cache keys "
-    "despite SCCACHE_BASEDIRS",
 )
 
 
@@ -1349,20 +1335,12 @@ target_multiarch_dir = multiarch_dir(target)
 host_multiarch_dir = multiarch_dir(host)
 
 
-@depends_if(sccache_version)
-def sccache_basedirs_safe(version):
-    # Before 0.20, the preprocessor cache, on by default with the local disk
-    # cache, could hand one checkout's object file to another whose headers
-    # differ: https://github.com/mozilla/sccache/issues/2863
-    return version >= "0.20.0"
-
-
 @depends(
     build_environment,
     target_sysroot.path,
     valid_windows_sdk_dir,
     vc_path,
-    when=sccache_basedirs_safe,
+    when=using_sccache & moz_automation,
 )
 @imports("os")
 def default_sccache_basedirs(build_env, sysroot_path, windows_sdk_dir, vc_path):
@@ -1371,6 +1349,11 @@ def default_sccache_basedirs(build_env, sysroot_path, windows_sdk_dir, vc_path):
     # same cache entries instead of missing on differing absolute paths. These
     # are the same directories as the path remapping below: the object and
     # source directories, plus the sysroot and SDKs.
+    #
+    # This is limited to automation, whose remote cache doesn't use
+    # preprocessor cache mode. Combined with the local disk cache, it can hand
+    # one checkout's object file to another whose headers differ:
+    # https://github.com/mozilla/sccache/issues/2863
     basedirs = [build_env.topobjdir, build_env.topsrcdir]
     if sysroot_path:
         basedirs.append(sysroot_path)
@@ -1389,20 +1372,6 @@ def sccache_basedirs(basedirs, default_basedirs, using_sccache):
 
     # Don't override a value the developer set explicitly.
     return basedirs[0] if basedirs else default_basedirs
-
-
-@depends("SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS", sccache_basedirs, using_sccache)
-def sccache_basedirs_verbatim_env_deps(value, basedirs, using_sccache):
-    if not using_sccache:
-        return
-    if value.origin != "default":
-        return value[0] if value else None
-    # sccache strips the base directories from the values of environment
-    # variables a crate reads with env!, so without this, a crate embedding
-    # its own path would be reused from another checkout with that
-    # checkout's path in it.
-    if basedirs:
-        return "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
 
 
 @template
@@ -1427,7 +1396,6 @@ def compiler_cache_config(**kwargs):
 
 compiler_cache_environment = compiler_cache_config(
     SCCACHE_BASEDIRS=sccache_basedirs,
-    SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=sccache_basedirs_verbatim_env_deps,
     SCCACHE_CLIENT_SIDE=sccache_client_side,
     SCCACHE_DIR=sccache_dir,
     SCCACHE_MAX_FRAME_LENGTH=sccache_max_frame_length,
@@ -2659,14 +2627,6 @@ set_define("TARGET_XPCOM_ABI", depends(target_xpcom_abi)(lambda v: f'"{v}"'))
 # ASAN
 # ==============================================================
 
-option("--enable-address-sanitizer", help="Enable Address Sanitizer")
-
-
-@depends(when="--enable-address-sanitizer")
-def asan():
-    return True
-
-
 with only_when(asan):
     option(
         env="MOZ_CLANG_RT_ASAN_LIB_PATH",
@@ -2751,9 +2711,6 @@ def asan_flags(c_compiler, target, compilation_flags, linker_flags, build_env):
         linker_flags.ldflags.extend([asan_flag, "-rdynamic"])
 
 
-set_define("MOZ_ASAN", True, when=asan)
-set_config("MOZ_ASAN", True, when=asan)
-
 # MSAN
 # ==============================================================
 
@@ -2779,13 +2736,6 @@ set_define("MOZ_MSAN", True, when=msan)
 # TSAN
 # ==============================================================
 
-option("--enable-thread-sanitizer", help="Enable Thread Sanitizer")
-
-
-@depends(when="--enable-thread-sanitizer")
-def tsan():
-    return True
-
 
 @depends(c_compiler, compilation_flags, linker_flags, when=tsan)
 def tsan_flags(c_compiler, compilation_flags, linker_flags):
@@ -2796,15 +2746,8 @@ def tsan_flags(c_compiler, compilation_flags, linker_flags):
         linker_flags.ldflags.extend(["-fsanitize=thread", "-rdynamic"])
 
 
-set_define("MOZ_TSAN", True, when=tsan)
-set_config("MOZ_TSAN", True, when=tsan)
-
 # UBSAN
 # ==============================================================
-
-option(
-    "--enable-undefined-sanitizer", nargs="*", help="Enable UndefinedBehavior Sanitizer"
-)
 
 
 @depends("--enable-undefined-sanitizer", moz_optimize)

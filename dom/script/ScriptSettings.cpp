@@ -190,6 +190,20 @@ Document* GetEntryDocument() {
   return entryWin ? entryWin->GetExtantDoc() : nullptr;
 }
 
+static nsIGlobalObject* IncumbentGlobalFor(JSObject* aScriptedCallerGlobal) {
+  // See what the JS engine has to say. If we've got a scripted caller
+  // override in place, the JS engine will lie to us and pretend that
+  // there's nothing on the JS stack, which will cause us to check the
+  // incumbent script stack below.
+  if (aScriptedCallerGlobal) {
+    return ClampToSubject(xpc::NativeGlobal(aScriptedCallerGlobal));
+  }
+
+  // Ok, nothing from the JS engine. Let's use whatever's on the
+  // explicit stack.
+  return ClampToSubject(ScriptSettingsStack::IncumbentGlobal());
+}
+
 nsIGlobalObject* GetIncumbentGlobal() {
   // We need the current JSContext in order to check the JS for
   // scripted frames that may have appeared since anyone last
@@ -202,17 +216,29 @@ nsIGlobalObject* GetIncumbentGlobal() {
     return nullptr;
   }
 
-  // See what the JS engine has to say. If we've got a scripted caller
-  // override in place, the JS engine will lie to us and pretend that
-  // there's nothing on the JS stack, which will cause us to check the
-  // incumbent script stack below.
-  if (JSObject* global = JS::GetScriptedCallerGlobal(cx)) {
-    return ClampToSubject(xpc::NativeGlobal(global));
+  return IncumbentGlobalFor(JS::GetScriptedCallerGlobal(cx));
+}
+
+static bool IsCurrentGlobal(JSContext* aCx, JSObject* aGlobal) {
+  return aGlobal && aGlobal == JS::CurrentGlobalOrNull(aCx);
+}
+
+JSObject* GetIncumbentGlobalJSObject(JSContext* aCx) {
+  MOZ_ASSERT(aCx == danger::GetJSContext());
+
+  JS::Rooted<JSObject*> callerGlobal(aCx, JS::GetScriptedCallerGlobal(aCx));
+
+  // ClampToSubject can only substitute the current global, so the current
+  // global is always kept.
+  if (IsCurrentGlobal(aCx, callerGlobal)) {
+    MOZ_ASSERT(
+        IncumbentGlobalFor(callerGlobal)->GetGlobalJSObjectPreserveColor() ==
+        callerGlobal);
+    return callerGlobal;
   }
 
-  // Ok, nothing from the JS engine. Let's use whatever's on the
-  // explicit stack.
-  return ClampToSubject(ScriptSettingsStack::IncumbentGlobal());
+  nsIGlobalObject* global = IncumbentGlobalFor(callerGlobal);
+  return global ? global->GetGlobalJSObject() : nullptr;
 }
 
 nsIGlobalObject* GetCurrentGlobal() {

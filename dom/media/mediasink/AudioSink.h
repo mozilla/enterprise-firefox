@@ -39,9 +39,20 @@ class AudioSink : private AudioStream::DataSource {
     nsString mStreamName;
   };
 
+  // The amount of audio frames that is used to fuzz rounding errors.
+  static constexpr int64_t kAudioFuzzFrames = 1;
+
   // Gaps in the input of up to this many frames are filled by repeating the
   // first frame of the next packet rather than with silence.
   static constexpr int64_t kMaxHeldGapFrames = 16;
+  static_assert(kMaxHeldGapFrames > kAudioFuzzFrames);
+
+  // Returns aFrames frames to play before aNextPacket, in its format: copies of
+  // its first frame if aHoldFirstFrame, silence otherwise. The returned buffer
+  // is empty if it can't be allocated.
+  static AlignedAudioBuffer CreateGapBuffer(const AudioData& aNextPacket,
+                                            int64_t aFrames,
+                                            bool aHoldFirstFrame);
 
   AudioSink(AbstractThread* aThread, MediaQueue<AudioData>& aAudioQueue,
             const AudioInfo& aInfo, bool aShouldResistFingerprinting);
@@ -128,8 +139,14 @@ class AudioSink : private AudioStream::DataSource {
   bool Ended() const override;
   bool IsIntentionallySilent() const override { return mStoppedForSeek; }
 
-  // When shutting down, it's important to not lose any audio data, it might be
-  // still of use, in two scenarios:
+  // Call only on the ring buffer consumer thread. This is the audio callback
+  // thread, or the owner thread after stream shutdown. Dropping until the
+  // consumer's popped total reaches the absolute push boundary avoids racing
+  // the producer over a shared remaining count.
+  void DiscardPreSeekSamples();
+
+  // When shutting down, preserve unplayed audio for the current position in
+  // two scenarios:
   // - If the audio is now captured to a MediaStream, whatever is enqueued in
   // the ring buffer needs to be played out now ;
   // - If the AudioSink is shutting down because the audio is muted, it's
@@ -166,13 +183,12 @@ class AudioSink : private AudioStream::DataSource {
   // Absolute sample totals over the sink's lifetime, used to drop the stale
   // pre-seek audio still queued when the stream is reused across a seek.
   // mTotalSamplesPushed counts every sample enqueued to the ring buffer and is
-  // maintained on the owner thread; mTotalSamplesPopped counts every sample the
-  // audio callback has dequeued, whether played or discarded, and is maintained
-  // on the audio callback thread; mDiscardUpToSampleCount is the push total
-  // below which dequeued samples are stale and must be dropped, written on the
-  // owner thread and read on the callback thread, hence atomic. Using absolute
-  // totals rather than counts that are reset keeps the drop race-free against
-  // the running callback.
+  // maintained on the owner thread; mTotalSamplesPopped counts samples dequeued
+  // for playback or discard and belongs to the ring buffer consumer. The owner
+  // thread takes over as consumer after shutting down the audio stream.
+  // mDiscardUpToSampleCount is the push total below which samples are stale.
+  // The owner thread writes it and the ring buffer consumer reads it, so it
+  // must be atomic.
   Atomic<int64_t> mDiscardUpToSampleCount{0};
   int64_t mTotalSamplesPushed = 0;
   int64_t mTotalSamplesPopped = 0;

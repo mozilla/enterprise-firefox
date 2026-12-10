@@ -91,7 +91,7 @@ class ReftestFormatter(TbplFormatter):
 
     def suite_end(self, data):
         lines = []
-        summary = data["extra"]["results"]
+        summary = defaultdict(int, data["extra"]["results"])
         summary["success"] = summary["Pass"] + summary["LoadOnly"]
         lines.append(
             "Successful: %(success)s (%(Pass)s pass, %(LoadOnly)s load only)" % summary
@@ -153,6 +153,8 @@ class OutputHandler:
         # between tests, which crashes are blamed on too.
         self.lastTestSeen = None
         self.scope = None
+        self.running_test = None
+        self.suite_running = False
 
     def __call__(self, line):
         # need to return processed messages to appease remoteautomation.py
@@ -171,11 +173,48 @@ class OutputHandler:
                 for k, v in data["results"].items():
                     self.results[k] += v
             else:
-                self.log.log_raw(data)
+                self.process_message(data)
         else:
             self.verbatim(json.dumps(data))
 
         return [data]
+
+    @property
+    def is_test_running(self):
+        return self.running_test is not None
+
+    def process_message(self, message):
+        if message["action"] == "test_start":
+            self.running_test = message["test"]
+        elif message["action"] == "test_end":
+            self.running_test = None
+        elif message["action"] == "suite_start":
+            self.suite_running = True
+        elif message["action"] == "suite_end":
+            self.suite_running = False
+        self.log.log_raw(message)
+
+    def end_running_test(self, status, message):
+        """Give a result to the test that the application did not finish."""
+        if not self.is_test_running:
+            return
+        self.process_message({
+            "action": "test_end",
+            "test": self.running_test,
+            "status": status,
+            "expected": "PASS",
+            "message": message,
+        })
+
+    def end_running_suite(self):
+        """End the suite that the application started and did not end."""
+        if not self.suite_running:
+            return
+        self.suite_running = False
+        if not self.results:
+            # Its counts went away with the application.
+            self.results["UnexpectedFail"] = 1
+        self.log.suite_end(extra={"results": self.results})
 
     def write(self, data):
         return self.__call__(data)

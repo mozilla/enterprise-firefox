@@ -37,7 +37,7 @@ Firefox Enterprise is built to help organizations meet regulatory requirements s
 You should work from the `enterprise-main` branch, which is the repository default.
 The `main` branch tracks upstream Firefox and will build without Enterprise features.
 
-To get started, follow the [Firefox build setup instructions](https://firefox-source-docs.mozilla.org/setup/index.html) for your platform, and install the dependencies:
+To get started, follow the [Firefox build setup instructions](https://source.firefox.dev/docs/setup/index.html) for your platform, and install the dependencies:
 
 ```bash
 ./mach bootstrap
