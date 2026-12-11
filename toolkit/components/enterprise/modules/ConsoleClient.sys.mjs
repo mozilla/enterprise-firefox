@@ -189,9 +189,7 @@ export const ConsoleClient = {
       TOKEN: "/api/browser/sso/token",
       WHOAMI: "/api/browser/whoami",
       FXACCOUNT: "/api/browser/account",
-      // Right now we always pass 0.0.0 as the current version
-      // to the console because we don't cache it on disk.
-      DLP_WASM: `/api/browser/content-analysis-wasm/update/${majorMinorPatchVersion}/${Services.appinfo.appBuildID}/0.0.0`,
+      DLP_WASM: `/api/browser/content-analysis-wasm/update/${majorMinorPatchVersion}/${Services.appinfo.appBuildID}`,
     };
   },
 
@@ -396,6 +394,7 @@ export const ConsoleClient = {
           },
           text: () => Promise.resolve(xhr.responseText),
           arrayBuffer: () => Promise.resolve(xhr.response),
+          getResponseHeader: name => xhr.getResponseHeader(name),
         };
         resolve(response);
       };
@@ -440,12 +439,46 @@ export const ConsoleClient = {
   },
 
   /**
-   * Fetches the bytes of the DLP wasm module.
+   * Asks the console for the DLP wasm module it currently distributes.
    *
-   * @returns {Promise<ArrayBuffer>}
+   * @param {string} [aCurrentVersion] - "MAJOR.MINOR.PATCH" of the module we
+   *   already have, or "0.0.0" if none.
+   * @param {string|null} [aDigest] - "sha256:<hex>" of the module we already
+   *   have, for the console to check it against its own.
+   * @returns {Promise<{module: ArrayBuffer|null, upToDate: boolean,
+   *   digestVerified: boolean}>} module is the console's module when ours
+   *   isn't it; upToDate is whether ours is; digestVerified is whether
+   *   the console found that from aDigest. Older consoles ignore aDigest, so
+   *   they only set upToDate, from aCurrentVersion. All are unset when the
+   *   console has no module for us.
    */
-  async getDlpWasmModule() {
-    return this._fetchBinary(this._paths.DLP_WASM);
+  async getDlpWasmModule(aCurrentVersion = "0.0.0", aDigest = null) {
+    const res = await this._authenticatedFetch(
+      `${this._paths.DLP_WASM}/${encodeURIComponent(aCurrentVersion)}`,
+      {
+        responseType: "arraybuffer",
+        query: aDigest ? { digest: aDigest } : null,
+      }
+    );
+    switch (res.status) {
+      case 200:
+        return {
+          module: await res.arrayBuffer(),
+          upToDate: false,
+          digestVerified: false,
+        };
+      case 204:
+        return {
+          module: null,
+          upToDate: true,
+          digestVerified:
+            !!aDigest &&
+            res.getResponseHeader("X-Content-Analysis-Digest-Verified") === "1",
+        };
+      case 404:
+        return { module: null, upToDate: false, digestVerified: false };
+    }
+    throw new Error(`Fetch GET DLP wasm module failed (${res.status})`);
   },
 
   /**
@@ -454,11 +487,11 @@ export const ConsoleClient = {
    *
    * @param {string} path - Console API to request
    * @param {"GET"|"POST"} method - Console API method to use
-   * @param {{ _didRefresh?: boolean, jsonBody?: object }} [options]
+   * @param {{ jsonBody?: object }} [options]
    * @throws {Error}
    * @returns {Promise<any>} Parsed JSON response body.
    */
-  async _fetch(path, method, { _didRefresh = false, jsonBody = null } = {}) {
+  async _fetch(path, method, { jsonBody = null } = {}) {
     if (method !== "GET" && method !== "POST") {
       throw new TypeError(
         `Invalid method: ${method}. Expected "GET" or "POST".`
@@ -466,15 +499,12 @@ export const ConsoleClient = {
     }
 
     const headers = new Headers({});
-    const accessToken = await this.getAccessToken();
-    headers.set("Authorization", `Bearer ${accessToken}`);
     headers.set("Accept", "application/json");
     if (jsonBody !== null) {
       headers.set("Content-Type", "application/json");
     }
 
-    const url = await this.constructURI(path);
-    const res = await this._xhrFetch(url, {
+    const res = await this._authenticatedFetch(path, {
       method,
       headers,
       body: jsonBody === null ? undefined : JSON.stringify(jsonBody),
@@ -484,47 +514,45 @@ export const ConsoleClient = {
       return await res.json();
     }
 
-    if ((res.status === 403 || res.status === 401) && !_didRefresh) {
-      await this._refreshSession();
-      return this._fetch(path, method, { _didRefresh: true, jsonBody });
-    }
-
     const text = await res.text().catch(() => "");
     throw new Error(`Fetch ${method} ${path} failed (${res.status}): ${text}`);
   },
 
   /**
-   * Ensures that we have a valid session and performs an authenticated GET
-   * against a registered console endpoint, returning the raw binary body.
-   * If we get a 401 or 403 refresh and retry once.
+   * Ensures that we have a valid session and performs an authenticated
+   * _xhrFetch against a registered console endpoint. If we get a 401 or 403
+   * refresh and retry once.
    *
    * @param {string} path - Console API to request
-   * @param {{ _didRefresh?: boolean }} [options]
-   * @throws {Error}
-   * @returns {Promise<ArrayBuffer>}
+   * @param {object} [options] - _xhrFetch options, plus:
+   * @param {Record<string, string>|null} [options.query] - Query parameters
+   * @param {boolean} [options._didRefresh]
+   * @returns {Promise<object>} The _xhrFetch response, whatever its status.
    */
-  async _fetchBinary(path, { _didRefresh = false } = {}) {
-    const headers = new Headers({});
+  async _authenticatedFetch(
+    path,
+    { query = null, _didRefresh = false, ...options } = {}
+  ) {
+    const headers = new Headers(options.headers ?? {});
     const accessToken = await this.getAccessToken();
     headers.set("Authorization", `Bearer ${accessToken}`);
 
-    const url = await this.constructURI(path);
-    const res = await this._xhrFetch(url, {
-      method: "GET",
-      headers,
-      responseType: "arraybuffer",
-    });
-
-    if (res.ok) {
-      return res.arrayBuffer();
+    const url = new URL(await this.constructURI(path));
+    for (const [name, value] of Object.entries(query ?? {})) {
+      url.searchParams.set(name, value);
     }
+    const res = await this._xhrFetch(url.href, { ...options, headers });
 
     if ((res.status === 403 || res.status === 401) && !_didRefresh) {
       await this._refreshSession();
-      return this._fetchBinary(path, { _didRefresh: true });
+      return this._authenticatedFetch(path, {
+        ...options,
+        query,
+        _didRefresh: true,
+      });
     }
 
-    throw new Error(`Fetch GET ${path} failed (${res.status})`);
+    return res;
   },
 
   /**

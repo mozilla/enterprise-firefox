@@ -34,12 +34,27 @@ use proto::{ContentAnalysisRequest, ContentAnalysisResponse};
 /// Must match ABI_VERSION in content-analysis-wasm-sandbox.js.
 pub const ABI_VERSION: u32 = 1;
 
+/// Reported by `ca_module_version()`; the tests expect this exact value.
+pub const MODULE_VERSION: &str = "1.2.3";
+
 /// The tag Firefox sends on its requests, echoed on the result.
 const DLP_TAG: &str = "dlp";
 
 #[unsafe(no_mangle)]
 pub extern "C" fn ca_abi_version() -> u32 {
     ABI_VERSION
+}
+
+/// Return the module's version as UTF-8 in static memory, which the host must
+/// not free.
+///
+/// # Safety
+///
+/// `out_len` must point to a writable `usize`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ca_module_version(out_len: *mut usize) -> *const u8 {
+    unsafe { *out_len = MODULE_VERSION.len() };
+    MODULE_VERSION.as_ptr()
 }
 
 /// Allocate a `len`-byte buffer for the host to write into. Freed with

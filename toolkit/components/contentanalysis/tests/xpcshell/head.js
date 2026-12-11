@@ -43,5 +43,9 @@ async function stubDlpWasmModule() {
     ConsoleClient.getDlpWasmModule = originalGetDlpWasmModule;
   };
   registerCleanupFunction(restore);
-  ConsoleClient.getDlpWasmModule = async () => moduleBytes.buffer;
+  ConsoleClient.getDlpWasmModule = async () => ({
+    module: moduleBytes.buffer,
+    upToDate: false,
+    digestVerified: false,
+  });
 }

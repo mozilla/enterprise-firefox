@@ -18,6 +18,7 @@ UNIFIED_SOURCES += [
 MOZ_SRC_FILES += [
     "content-analysis-wasm-sandbox.js",
     "ContentAnalysisUtils.sys.mjs",
+    "ContentAnalysisWasmCache.sys.mjs",
     "ContentAnalysisWasmChild.sys.mjs",
     "ContentAnalysisWasmParent.sys.mjs",
     "ContentAnalysisWasmRunner.sys.mjs",

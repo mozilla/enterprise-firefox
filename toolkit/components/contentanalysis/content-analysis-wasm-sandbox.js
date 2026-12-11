@@ -19,6 +19,9 @@
 //   ca_alloc(len) -> ptr ; ca_free(ptr, len)
 //   ca_analyze(reqPtr, reqLen, contentPtr, contentLen,
 //              rulesPtr, rulesCount, outLenPtr) -> respPtr
+//   ca_module_version(outLenPtr) -> strPtr   (optional)
+//     The module's "MAJOR.MINOR.PATCH" version as UTF-8 in static memory,
+//     which is never freed.
 const ABI_VERSION = 1;
 
 // Layout of the module's `#[repr(C)]` rule structs on wasm32 (4-byte pointers and
@@ -85,15 +88,33 @@ function freeAll(ex, aAllocations) {
 }
 
 // Compile and instantiate the module, verifying the ABI version. Called by the
-// child actor whenever the configured module changes.
+// child actor whenever the configured module changes. Returns the module's
+// version string, or null if it doesn't export ca_module_version.
 function loadModule(moduleBytes) {
   const module = new WebAssembly.Module(moduleBytes);
   const instance = new WebAssembly.Instance(module, {});
   if (instance.exports.ca_abi_version() !== ABI_VERSION) {
     throw new Error("Unexpected DLP wasm ABI version");
   }
+  const version = readModuleVersion(instance.exports);
   gModule = module;
   gInstance = instance;
+  return version;
+}
+
+function readModuleVersion(ex) {
+  if (typeof ex.ca_module_version !== "function") {
+    return null;
+  }
+  const allocations = [];
+  try {
+    const outLenPtr = allocWasmBytes(ex, allocations, 4);
+    const ptr = ex.ca_module_version(outLenPtr) >>> 0;
+    const len = new DataView(ex.memory.buffer).getUint32(outLenPtr, true);
+    return new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ptr, len));
+  } finally {
+    freeAll(ex, allocations);
+  }
 }
 
 /**

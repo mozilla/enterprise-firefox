@@ -10,19 +10,37 @@
  * This runs in the parent process so it cannot compile or run the module -
  * that work is done by the ContentAnalysisWasm actor.
  *
- * The module is fetched from the console once, on the first call to
- * ensureModuleReady() (from WasmModuleBackend::EnsureReady() at startup, or
- * from analyze() if that races it), and reused for the runner's lifetime.
+ * The module is set up once, on the first call to ensureModuleReady() (from
+ * WasmModuleBackend::EnsureReady() at startup, or from analyze() if that races
+ * it). The module in ContentAnalysisWasmCache, if there is one, is loaded to
+ * learn its version, and the console is asked for its current module with
+ * that version and the cached module's digest. The cached module is only used
+ * once the console confirms it is that module; otherwise the console's module
+ * is used and cached. If the console says there is no valid module at all,
+ * then the cache is cleared.
  */
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   ConsoleClient:
     "moz-src:///toolkit/components/enterprise/modules/ConsoleClient.sys.mjs",
+  ContentAnalysisWasmCache:
+    "moz-src:///toolkit/components/contentanalysis/ContentAnalysisWasmCache.sys.mjs",
   E10SUtils: "resource://gre/modules/E10SUtils.sys.mjs",
 });
 
 const ACTOR_NAME = "ContentAnalysisWasm";
+
+// The version shown for a module that doesn't report a valid version of its
+// own, and reported to the console when we have no module.
+const UNKNOWN_VERSION = "0.0.0";
+const VERSION_REGEX = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
+
+/**
+ * The module itself is unusable, as opposed to the process that runs it being
+ * unavailable.
+ */
+class ModuleLoadError extends Error {}
 
 /**
  * nsIContentAnalysisWasmRunner implementation. See the module comment above.
@@ -30,19 +48,16 @@ const ACTOR_NAME = "ContentAnalysisWasm";
 export class ContentAnalysisWasmRunner {
   QueryInterface = ChromeUtils.generateQI(["nsIContentAnalysisWasmRunner"]);
 
-  // In-memory cache of the module fetched from the console.
-  #cachedModuleBytes = null;
+  // The module analyses run against: { bytes, id, version }, where id is the
+  // SHA-256 digest of bytes and version is the version the module reports.
+  #module = null;
 
-  // The in-flight (or settled) fetch of the module. Cleared on failure so
+  // The in-flight (or settled) setup of the module. Cleared on failure so
   // a later call will retry.
   #modulePromise = null;
 
-  // In the future we should get this from the WASM bytes somehow, perhaps
-  // by calling ca_abi_version()?
   get cachedModuleVersion() {
-    return this.#cachedModuleBytes && this.#cachedModuleBytes.length
-      ? "1.0"
-      : "";
+    return this.#module?.version ?? "";
   }
 
   async analyze(aUserActionId, aRequest, aContent, aRules) {
@@ -68,14 +83,14 @@ export class ContentAnalysisWasmRunner {
   }
 
   /**
-   * Ensures the module has been fetched from the console. Safe to call
+   * Ensures a module is available, from the cache or the console. Safe to call
    * redundantly.
    *
-   * @returns {Promise<{moduleBytes: Uint8Array, version: string}>}
+   * @returns {Promise<void>}
    */
   ensureModuleReady() {
     if (!this.#modulePromise) {
-      this.#modulePromise = this.#fetchModule().catch(e => {
+      this.#modulePromise = this.#setUpModule().catch(e => {
         this.#modulePromise = null;
         throw e;
       });
@@ -83,19 +98,88 @@ export class ContentAnalysisWasmRunner {
     return this.#modulePromise;
   }
 
-  async #fetchModule() {
-    const buffer = await lazy.ConsoleClient.getDlpWasmModule();
-    // Note that `getDlpWasmModule()` will return 204 No Content
-    // if the version of the DLP module is >= the version we have already.
-    // This will mean `buffer` will be empty.
-    // Right now we always pass 0.0.0 as the current version
-    // to the console, so `buffer` should always be the latest version.
-    // When we start sending a real cached version, this should be revisited.
-    this.#cachedModuleBytes = new Uint8Array(buffer);
-    return {
-      moduleBytes: this.#cachedModuleBytes,
-      version: this.cachedModuleVersion,
-    };
+  // We tell the console which module we have cached, if any, and it answers
+  // with its current module if ours isn't it, says ours is up to date by
+  // checking its digest, or says it has no module for us. An error from the
+  // console (or reaching it) leaves the cache as it is, for a later call to
+  // try again.
+  async #setUpModule() {
+    const cached = await this.#loadCachedModule();
+    let answer = await this.#checkForModuleUpdate(cached);
+    // Older consoles ignore the digest and say a module is up to date from its
+    // version alone, which a modified module can report. To avoid using an
+    // unverified module, ask again as if we had no cache.
+    if (cached && answer.upToDate && !answer.digestVerified) {
+      answer = await this.#checkForModuleUpdate(null);
+    }
+
+    if (answer.module?.byteLength) {
+      this.#module = await this.#prepareModule(new Uint8Array(answer.module));
+      await this.#writeCache(this.#module.bytes);
+    } else if (cached && answer.digestVerified) {
+      this.#module = cached;
+    } else {
+      await lazy.ContentAnalysisWasmCache.remove();
+      throw new Error("No DLP wasm module is available");
+    }
+  }
+
+  // Ask the console for its current module, reporting aModule (if any).
+  #checkForModuleUpdate(aModule) {
+    return lazy.ConsoleClient.getDlpWasmModule(
+      aModule?.version ?? UNKNOWN_VERSION,
+      aModule && `sha256:${aModule.id}`
+    );
+  }
+
+  // Load the cached module, to check that it loads and learn its version. It
+  // isn't used until the console confirms it.
+  async #loadCachedModule() {
+    const bytes = await lazy.ContentAnalysisWasmCache.read();
+    if (!bytes) {
+      return null;
+    }
+    try {
+      return await this.#prepareModule(bytes);
+    } catch (e) {
+      if (!(e instanceof ModuleLoadError)) {
+        throw e;
+      }
+      // E.g. a module that this build's ABI no longer supports.
+      console.warn("Discarding a cached DLP wasm module that fails to load", e);
+      await lazy.ContentAnalysisWasmCache.remove();
+      return null;
+    }
+  }
+
+  async #writeCache(aBytes) {
+    try {
+      await lazy.ContentAnalysisWasmCache.write(aBytes);
+    } catch (e) {
+      console.warn("Could not cache the DLP wasm module", e);
+    }
+  }
+
+  // Load aBytes into the module's process, both to check that it loads and to
+  // learn its version.
+  async #prepareModule(aBytes) {
+    const module = { bytes: aBytes, id: await sha256Hex(aBytes) };
+    const version = await this.#loadModule(await this.#getActor(), module);
+    module.version = VERSION_REGEX.test(version) ? version : UNKNOWN_VERSION;
+    return module;
+  }
+
+  // Load aModule in aActor's process. Returns the version the module reports,
+  // or throws ModuleLoadError if the module is unusable.
+  async #loadModule(aActor, aModule) {
+    const { version, loadError } = await aActor.sendQuery("LoadModule", {
+      id: aModule.id,
+      moduleBytes: aModule.bytes,
+    });
+    if (loadError) {
+      throw new ModuleLoadError(loadError);
+    }
+    return version;
   }
 
   async #getActor() {
@@ -116,15 +200,19 @@ export class ContentAnalysisWasmRunner {
 
   // Get the actor, first making sure the child has the current module loaded.
   // The module's bytes are only sent when the child doesn't already have this
-  // version, e.g. on the first request to a new process.
+  // module, e.g. on the first request to a new process.
   async #getAndInitializeActor() {
-    const { moduleBytes, version } = await this.ensureModuleReady();
+    await this.ensureModuleReady();
     const actor = await this.#getActor();
-    if (await actor.sendQuery("NeedsModule", { version })) {
-      await actor.sendQuery("LoadModule", { version, moduleBytes });
+    if (await actor.sendQuery("NeedsModule", { id: this.#module.id })) {
+      await this.#loadModule(actor, this.#module);
     }
     return actor;
   }
+}
+
+async function sha256Hex(aBytes) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", aBytes)).toHex();
 }
 
 // Convert the C++-supplied nsIContentAnalysisRule objects into plain,
