@@ -92,6 +92,10 @@ felt-browser-error-captive-portal =
     .message = You must log in to this network before you can access the internet. If a sign-in page hasn’t already opened, use the button below.
 felt-captive-portal-open-login =
     .label = Open Network Login Page
+# Shown above the network’s login page so it can’t pass for { -brand-short-name }’s own sign-in screen.
+# Variables:
+#   $host (string) - The host name of the page currently shown, for example "login.hotel-wifi.example".
+felt-captive-portal-notice = This login page is from your network ({ $host }), not { -brand-short-name }.
 
 ## Network error details.
 
