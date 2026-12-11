@@ -43,6 +43,7 @@
 #include "vm/BigIntType.h"
 #include "vm/ErrorObject.h"
 #include "wasm/WasmCodegenTypes.h"
+#include "wasm/WasmComponentBuiltins.h"
 #include "wasm/WasmDebug.h"
 #include "wasm/WasmDebugFrame.h"
 #include "wasm/WasmGcObject.h"
@@ -484,7 +485,8 @@ ABIType ToABIType(MIRType type) {
 }
 
 ABIFunctionType ToABIType(const SymbolicAddressSignature& sig) {
-  MOZ_ASSERT_IF(sig.failureMode != FailureMode::Infallible,
+  MOZ_ASSERT_IF(sig.failureMode != FailureMode::Infallible &&
+                    sig.failureMode != FailureMode::FailOnInstanceFlag,
                 ToABIType(sig.failureMode) == ToABIType(sig.retType));
   int abiType = 0;
   for (int i = 0; i < sig.numArgs; i++) {

@@ -1321,6 +1321,60 @@ bool TestSpareBytesAfterDetourFor10BytePatch() {
 }
 #endif  // defined(_M_X64)
 
+#if defined(_M_ARM64) && defined(__clang__)
+// AdrpThenCompareAndBranch can only take a 4-byte patch, whose branch must
+// reach trampoline space reserved near the module. ShortInterceptor starts
+// without any trampoline space, so this fails if we reserve it elsewhere.
+bool TestArm64FourBytePatchAfterPCRelativeLoad() {
+  ShortInterceptor interceptor;
+  interceptor.Init("TestDllInterceptor.exe");
+  InterceptorFunction& interceptorFunc = InterceptorFunction::Create();
+
+  auto orig_func(std::make_unique<
+                 ShortInterceptor::FuncHookType<uint32_t (*)(uint32_t)>>());
+  if (!orig_func->Set(interceptor, "AdrpThenCompareAndBranch",
+                      reinterpret_cast<uint32_t (*)(uint32_t)>(
+                          interceptorFunc.GetFunction()))) {
+    printf(
+        "TEST-FAILED | WindowsDllInterceptor | "
+        "Failed to hook AdrpThenCompareAndBranch.\n");
+    return false;
+  }
+  interceptorFunc.SetStub(reinterpret_cast<uintptr_t>(orig_func->GetStub()));
+
+  auto func = reinterpret_cast<uint32_t (*)(uint32_t)>(::GetProcAddress(
+      ::GetModuleHandleW(nullptr), "AdrpThenCompareAndBranch"));
+  if (!func) {
+    printf(
+        "TEST-FAILED | WindowsDllInterceptor | "
+        "Failed to GetProcAddress() for AdrpThenCompareAndBranch.\n");
+    return false;
+  }
+
+  if (!mozilla::interceptor::arm64::IsUnconditionalBranchImm(
+          *reinterpret_cast<uint32_t*>(func))) {
+    printf(
+        "TEST-FAILED | WindowsDllInterceptor | "
+        "AdrpThenCompareAndBranch was not patched with a 4-byte branch.\n");
+    PrintFunctionBytes(reinterpret_cast<FARPROC>(func), 8);
+    return false;
+  }
+
+  patched_func_called = false;
+  if (func(0) != kAdrpLoadValue || func(1) != 0 || !patched_func_called) {
+    printf(
+        "TEST-FAILED | WindowsDllInterceptor | "
+        "Hooked AdrpThenCompareAndBranch returned wrong results.\n");
+    return false;
+  }
+
+  printf(
+      "TEST-PASS | WindowsDllInterceptor | "
+      "Hooked AdrpThenCompareAndBranch with a 4-byte patch.\n");
+  return true;
+}
+#endif  // defined(_M_ARM64) && defined(__clang__)
+
 bool TestDynamicCodePolicy() {
   PROCESS_MITIGATION_DYNAMIC_CODE_POLICY policy = {};
   policy.ProhibitDynamicCode = true;
@@ -1494,6 +1548,9 @@ extern "C" int wmain(int argc, wchar_t* argv[]) {
   // NB: These tests should be ordered such that lower-level APIs are tested
   // before higher-level APIs.
   if (TestShortDetour() &&
+#if defined(_M_ARM64) && defined(__clang__)
+      TestArm64FourBytePatchAfterPCRelativeLoad() &&
+#endif
   // Run <ShortInterceptor> first because <WindowsDllInterceptor>
   // does not clean up hooks.
 #if defined(_M_X64)
@@ -1558,9 +1615,9 @@ extern "C" int wmain(int argc, wchar_t* argv[]) {
                              ApiSetQueryApiSetPresence, Equals, FALSE,
                              &gEmptyUnicodeString, &gIsPresent) &&
       TEST_HOOK("kernelbase.dll", QueryDosDeviceW, Equals, 0) &&
-#if !defined(_M_ARM64)
       TEST_HOOK("kernel32.dll", GetFileAttributesW, Equals,
                 INVALID_FILE_ATTRIBUTES) &&
+#if !defined(_M_ARM64)
 #  ifndef MOZ_ASAN
       // Bug 733892: toolkit/crashreporter/nsExceptionHandler.cpp
       // This fails on ASan because the ASan runtime already hooked this
@@ -1571,13 +1628,9 @@ extern "C" int wmain(int argc, wchar_t* argv[]) {
 #ifdef _M_IX86
       TEST_HOOK_FOR_INVALID_HANDLE_VALUE("kernel32.dll", CreateFileW) &&
 #endif
-#if !defined(_M_ARM64)
       TEST_HOOK_FOR_INVALID_HANDLE_VALUE("kernel32.dll", CreateFileA) &&
-#endif  // !defined(_M_ARM64)
-#if !defined(_M_ARM64)
       TEST_HOOK("kernel32.dll", CloseHandle, Equals, FALSE) &&
       TEST_HOOK("kernel32.dll", DuplicateHandle, Equals, FALSE) &&
-#endif  // !defined(_M_ARM64)
       TEST_DETOUR_SKIP_EXEC("kernel32.dll", BaseThreadInitThunk) &&
 #if defined(_M_X64) || defined(_M_ARM64)
       TEST_HOOK("user32.dll", GetKeyState, Ignore, 0) &&  // see Bug 1316415

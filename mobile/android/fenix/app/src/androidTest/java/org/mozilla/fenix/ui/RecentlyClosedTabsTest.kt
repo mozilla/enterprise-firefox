@@ -5,7 +5,6 @@
 package org.mozilla.fenix.ui
 
 import androidx.compose.ui.test.junit4.v2.AndroidComposeTestRule as AndroidComposeTestRuleV2
-import androidx.test.espresso.Espresso.openActionBarOverflowOrOptionsMenu
 import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
@@ -14,7 +13,6 @@ import org.mozilla.fenix.helpers.FenixTestRule
 import org.mozilla.fenix.helpers.HomeActivityIntentTestRule
 import org.mozilla.fenix.helpers.TestAssetHelper.getGenericAsset
 import org.mozilla.fenix.helpers.perf.DetectMemoryLeaksRule
-import org.mozilla.fenix.ui.robots.browserScreen
 import org.mozilla.fenix.ui.robots.homeScreen
 import org.mozilla.fenix.ui.robots.navigationToolbar
 
@@ -55,23 +53,15 @@ class RecentlyClosedTabsTest {
                 waitForListToExist()
                 longTapSelectRecentlyClosedItem(firstPage.url)
                 longTapSelectRecentlyClosedItem(secondPage.url)
-                openActionBarOverflowOrOptionsMenu(composeTestRule.activity)
+                openMultiSelectMenu()
             }
             .clickOpenInNewTab {
-                // URL verification to be removed once https://bugzilla.mozilla.org/show_bug.cgi?id=1839179 is fixed.
-                browserScreen(composeTestRule) {
-                        verifyPageContent(secondPage.content)
-                        verifyUrl(secondPage.url.toString())
-                    }
-                    .openTabDrawer(composeTestRule) {
-                        verifyNormalBrowsingButtonIsSelected(true)
-                        verifyExistingOpenTabs(firstPage.title, secondPage.title)
-                    }
+                verifyNormalBrowsingButtonIsSelected(true)
+                verifyExistingOpenTabs(firstPage.title, secondPage.title)
             }
     }
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2198690
-    // Couldn't enable it due to the bug I've discovered: https://bugzilla.mozilla.org/show_bug.cgi?id=2015388
     @Ignore("disabled - https://bugzilla.mozilla.org/show_bug.cgi?id=1989405")
     @Test
     fun openRecentlyClosedTabsInPrivateBrowsingTest() {
@@ -96,18 +86,11 @@ class RecentlyClosedTabsTest {
                 waitForListToExist()
                 longTapSelectRecentlyClosedItem(firstPage.url)
                 longTapSelectRecentlyClosedItem(secondPage.url)
-                openActionBarOverflowOrOptionsMenu(composeTestRule.activity)
+                openMultiSelectMenu()
             }
             .clickOpenInPrivateTab {
-                // URL verification to be removed once https://bugzilla.mozilla.org/show_bug.cgi?id=1839179 is fixed.
-                browserScreen(composeTestRule) {
-                        verifyPageContent(secondPage.content)
-                        verifyUrl(secondPage.url.toString())
-                    }
-                    .openTabDrawer(composeTestRule) {
-                        verifyPrivateBrowsingButtonIsSelected(true)
-                        verifyExistingOpenTabs(firstPage.title, secondPage.title)
-                    }
+                verifyPrivateBrowsingButtonIsSelected(true)
+                verifyExistingOpenTabs(firstPage.title, secondPage.title)
             }
     }
 

@@ -5278,13 +5278,6 @@ void MacroAssembler::setupABICallHelper(ABIKind kind) {
 
   // Reinitialize the ABIArg generator.
   abiArgs_ = ABIArgGenerator(kind);
-
-#if defined(JS_CODEGEN_ARM)
-  if (kind != ABIKind::Wasm) {
-    // On ARM, we need to know what ABI we are using.
-    abiArgs_.setUseHardFp(ARMFlags::UseHardFpABI());
-  }
-#endif
 }
 
 void MacroAssembler::setupNativeABICall() {
@@ -6829,6 +6822,13 @@ CodeOffset MacroAssembler::wasmTrapOnFailedInstanceCall(
                 ImmWord(uintptr_t(wasm::AnyRef::invalid().forCompiledCode())),
                 &noTrap);
       break;
+    case wasm::FailureMode::FailOnInstanceFlag: {
+      Address builtinFailed(InstanceReg,
+                            wasm::Instance::offsetOfBuiltinFailed());
+      branch32(Assembler::Equal, builtinFailed, Imm32(0), &noTrap);
+      store32(Imm32(0), builtinFailed);
+      break;
+    }
   }
   FaultingCodeRange fcr = wasmTrap(failureTrap, trapSiteDesc);
   bind(&noTrap);

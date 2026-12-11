@@ -304,17 +304,15 @@ body {
   }
 }
 
-/* AI Window + Nova: the navbar shadow needs to fall over the chat for
+/* AI Window: the navbar shadow needs to fall over the chat for
  * the top-edge blur, so keep the chat containers below the toolbox
  * but not the sidebar so the shadow doesn't spill onto it. */
-@media -moz-pref("browser.nova.enabled") {
-  :root[ai-window] {
-    --browser-area-z-index-tabbox: 0;
-    --browser-area-z-index-toolbox: 1;
+:root[ai-window] {
+  --browser-area-z-index-tabbox: 0;
+  --browser-area-z-index-toolbox: 1;
 
-    #sidebar-container {
-      z-index: var(--browser-area-z-index-sidebar);
-    }
+  #sidebar-container {
+    z-index: var(--browser-area-z-index-sidebar);
   }
 }
 
@@ -865,7 +863,57 @@ toolbarpaletteitem > #personal-bookmarks > #PlacesToolbar,
   flex-direction: column;
 
   @media -moz-pref("browser.nova.enabled") {
+    --info-bar-chrome-background-color: transparent;
     --info-bar-margin: 0;
+    --info-bar-margin-block-start: 0;
+
+    /* Floating infobars sit on the window, not a second toolbar fill. */
+    @media -moz-pref("sidebar.verticalTabs") {
+      @media not (prefers-contrast) {
+        :root[lwtheme] & {
+          background-color: transparent;
+        }
+      }
+    }
+  }
+}
+
+@media -moz-pref("browser.nova.enabled") {
+  @media not (prefers-contrast) {
+    :root[lwtheme] :is(#notifications-toolbar, .browserContainer > .notificationbox-stack) {
+      --info-bar-block-start-border: none;
+      --info-bar-border-radius: var(--border-radius-xsmall);
+      --info-bar-margin: 4px;
+
+      @media (-moz-platform: macos) {
+        --info-bar-border-radius: var(--border-radius-medium);
+      }
+    }
+
+    /* A theme with a toolbar color keeps the flat infobar in horizontal tabs. */
+    @media not -moz-pref("sidebar.verticalTabs") {
+      :root[lwtheme][lwt-has-toolbar-color] :is(#notifications-toolbar, .browserContainer > .notificationbox-stack) {
+        --info-bar-block-start-border: initial;
+        --info-bar-border-radius: initial;
+        --info-bar-margin: 0;
+      }
+    }
+
+    :root[lwtheme]:not([lwt-has-toolbar-color]) :is(#notifications-toolbar, .browserContainer > .notificationbox-stack) {
+      --info-bar-chrome-background-color: var(--background-color-box);
+      --info-bar-chrome-text-color: var(--text-color);
+    }
+
+    @media -moz-pref("sidebar.verticalTabs") {
+      :root[lwtheme][lwt-has-toolbar-color] :is(#notifications-toolbar, .browserContainer > .notificationbox-stack) {
+        --info-bar-chrome-background-color: var(--toolbar-background-color);
+        --info-bar-chrome-text-color: var(--toolbar-text-color);
+      }
+    }
+  }
+
+  #PersonalToolbar:not([collapsed]) ~ #notifications-toolbar {
+    --info-bar-margin-block-start: var(--info-bar-margin);
   }
 }
 
@@ -1599,7 +1647,7 @@ popupnotificationcontent {
   border-radius: var(--border-radius-medium);
 
   /* Add a border to the logo, but only outside of HCM so it's still consistent with the other buttons there */
-  @media -moz-pref("browser.nova.enabled") and (not (forced-colors)) {
+  @media (not (forced-colors)) {
     &[cui-areatype="toolbar"]:not([overflowedItem]) {
       > .toolbarbutton-badge-stack {
         padding: var(--toolbarbutton-padding-inner-touch-narrow);
@@ -1618,19 +1666,6 @@ popupnotificationcontent {
     }
   }
 
-  @media not -moz-pref("browser.nova.enabled") {
-    &[cui-areatype="toolbar"]:not([overflowedItem]) > .toolbarbutton-badge-stack {
-      /* The design system does not have any inset box-shadow tokens. */
-      /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
-      box-shadow: 0 0 16px 4px var(--box-shadow-color-darker-layer-1) inset;
-
-      :root[ai-window] & {
-        /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
-        box-shadow: 0 0 16px 4px var(--smartwindow-toggle-shadow-color) inset;
-      }
-    }
-  }
-
   /* Smart Window toggle in Smart Window */
   :root[ai-window] & {
     list-style-image: url("chrome://browser/skin/smart-window-simplified.svg");
@@ -1639,6 +1674,7 @@ popupnotificationcontent {
 
 #ai-window-switch-classic,
 #ai-window-switch-ai {
+  border-radius: var(--border-radius-medium);
   --button-background-color-ghost-active: light-dark(
     color-mix(in srgb, var(--color-violet-desaturated-60) 30%, transparent),
     color-mix(in srgb, var(--color-violet-desaturated-40) 36%, transparent)
@@ -1654,12 +1690,13 @@ popupnotificationcontent {
 
   .toolbarbutton-icon {
     margin-inline-end: var(--space-small);
-    width: var(--icon-size-medium);
-    height: var(--icon-size-medium);
+    width: var(--icon-size-large);
+    height: var(--icon-size-large);
   }
 
   .toolbarbutton-text {
-    padding-inline-start: 0;
+    padding-inline-start: var(--space-small);
+    text-align: start;
   }
 
   &::after {
@@ -1671,31 +1708,9 @@ popupnotificationcontent {
     margin-inline-start: auto;
   }
 
-  @media not -moz-pref("browser.nova.enabled") {
-    .ai-window-switch-description {
-      display: none;
-    }
-  }
-
-  @media -moz-pref("browser.nova.enabled") {
-    /* TODO: replace with token when available - Bug 2033070 */
-    /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
-    border-radius: 12px;
-
-    .toolbarbutton-icon {
-      width: var(--icon-size-large);
-      height: var(--icon-size-large);
-    }
-
-    .toolbarbutton-text {
-      padding-inline-start: var(--space-small);
-      text-align: start;
-    }
-
-    .ai-window-switch-description {
-      color: var(--text-color-deemphasized);
-      font-size: var(--font-size-small);
-    }
+  .ai-window-switch-description {
+    color: var(--text-color-deemphasized);
+    font-size: var(--font-size-small);
   }
 }
 
@@ -1712,13 +1727,6 @@ popupnotificationcontent {
 
   :root:not([ai-window]) &::after {
     display: none;
-  }
-
-  @media not -moz-pref("browser.nova.enabled") {
-    > .toolbarbutton-icon {
-      /* Smart Window icon has additional 0.125rem padding per side, to be slightly smaller than Classic Window icon when used in Switcher */
-      padding: var(--space-xxsmall);
-    }
   }
 }
 

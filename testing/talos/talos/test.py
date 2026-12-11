@@ -123,7 +123,6 @@ class TsBase(Test):
         "fnbpaint",
         "tphero",
         "tpmanifest",
-        "profile",
         "firstpaint",
         "userready",
         "testeventmap",
@@ -184,15 +183,6 @@ class ts_paint(TsBase):
 class ts_paint_webext(ts_paint):
     webextensions = "${talos}/webextensions/dummy/dummy.xpi"
     preferences = {"xpinstall.signatures.required": False}
-
-
-@register_test()
-class ts_paint_heavy(ts_paint):
-    """
-    ts_paint test ran against a heavy-user profile
-    """
-
-    profile = "simple"
 
 
 @register_test()
@@ -364,7 +354,6 @@ class PageloaderTest(Test):
         "alert_threshold",
         "unit",
         "webextensions",
-        "profile",
         "suite_should_alert",
         "subtest_alerts",
         "perfherder_framework",
@@ -1077,27 +1066,6 @@ class tp5o_scroll_paint_skip(tp5o_scroll):
         "layout.css.scroll-behavior.same-physics-as-user-input": False,
         "toolkit.framesRecording.bufferSize": 10000,
     }
-
-
-@register_test()
-class v8_7(PageloaderTest):
-    """
-    This is the V8 (version 7) javascript benchmark taken verbatim and
-    slightly modified to fit into our pageloader extension and talos harness.
-
-    The previous version of this test is V8 version 5 which was run on
-    selective branches and operating systems.
-    """
-
-    tpmanifest = "${talos}/tests/v8_7/v8.manifest"
-    gecko_profile_interval = 1
-    tpcycles = 1
-    resolution = 20
-    tpmozafterpaint = False
-    preferences = {"dom.send_after_paint_to_content": False}
-    filters = filter.v8_subtest.prepare()
-    unit = "score"
-    lower_is_better = False
 
 
 @register_test()

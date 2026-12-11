@@ -7,7 +7,6 @@
   "devDependencies": {
     "@eslint/json": "2.1.1",
     "@mdn/browser-compat-data": "7.3.17",
-    "@stylistic/stylelint-plugin": "3.1.1",
     "@types/node": "26.6.5",
     "@types/webidl2": "24.4.4",
     "@typescript/dom-lib-generator": "github:microsoft/TypeScript-DOM-lib-generator#@types/web@0.0.349",
@@ -42,6 +41,7 @@
     "stylelint": "16.14.1",
     "stylelint-config-recommended": "14.0.1",
     "stylelint-config-standard-scss": "14.0.0",
+    "stylelint-plugin-mozilla": "file:tools/lint/stylelint/stylelint-plugin-mozilla",
     "stylelint-use-logical": "2.1.2",
     "ts-patch": "4.0.1",
     "typescript": "6.0.3"

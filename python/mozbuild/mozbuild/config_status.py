@@ -13,9 +13,9 @@ import time
 from argparse import ArgumentParser
 from itertools import chain
 from multiprocessing import Pool, get_start_method
-from time import process_time
 
 from mach.logging import LoggingManager
+from mach.util import resource_marker
 
 from mozbuild.backend import backends, get_backend_class
 from mozbuild.backend.configenvironment import ConfigEnvironment
@@ -51,7 +51,6 @@ class BackendPool:
     per_process_definitions = None
 
     def __init__(self, definitions, *, processes=None):
-        definitions = list(definitions)
         BackendPool._init_worker(definitions)
         self.pool = Pool(
             initializer=BackendPool._init_worker,
@@ -78,6 +77,13 @@ class BackendPool:
     @staticmethod
     def _run_worker(backend):
         return backend.consume(BackendPool.per_process_definitions)
+
+
+def _cpu_time():
+    # Include the CPU time of the worker processes, once they're terminated.
+    # os.times() only reports it on POSIX systems.
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
 
 
 def config_status(
@@ -166,7 +172,7 @@ def config_status(
     with FileAvoidWrite(os.path.join(topobjdir, "mozinfo.json")) as f:
         write_mozinfo(f, env, os.environ)
 
-    cpu_start = process_time()
+    cpu_start = _cpu_time()
     time_start = time.monotonic()
 
     # Make appropriate backend instances, defaulting to RecursiveMakeBackend,
@@ -180,13 +186,20 @@ def config_status(
     reader = BuildReader(env)
     emitter = TreeMetadataEmitter(env)
     # This won't actually do anything because of the magic of generators.
-    definitions = emitter.emit(reader.read_topsrcdir())
+    definitions = emitter.emit(reader.read_topsrcdir(parallel=True))
 
     log_level = logging.DEBUG if options.verbose else logging.INFO
     log_manager.add_terminal_logging(level=log_level)
     log_manager.enable_unstructured()
 
     print("Reticulating splines...", file=sys.stderr)
+
+    # Reading and emitting all the definitions before the backends consume
+    # them makes them phases of their own in the resource usage profile.
+    with resource_marker(
+        "configure", "read moz.build files and emit build definitions"
+    ):
+        definitions = list(definitions)
 
     # `definitions` objects are unfortunately not picklable, which is a
     # requirement for "spawn" method. It's fine under "fork" method. This
@@ -199,9 +212,6 @@ def config_status(
         pool = BackendPool(definitions, processes=processes)
         pool.run(selected_backends)
     else:
-        if len(selected_backends) > 1:
-            definitions = list(definitions)
-
         for backend in selected_backends:
             backend.consume(definitions)
 
@@ -214,7 +224,7 @@ def config_status(
             summary = obj.gyp_summary()
             print(summary, file=sys.stderr)
 
-    cpu_time = process_time() - cpu_start
+    cpu_time = _cpu_time() - cpu_start
     wall_time = time.monotonic() - time_start
     efficiency = cpu_time / wall_time if wall_time else 100
     untracked = wall_time - execution_time

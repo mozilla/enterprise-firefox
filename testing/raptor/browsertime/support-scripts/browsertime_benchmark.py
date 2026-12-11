@@ -297,9 +297,6 @@ class BenchmarkSupport(PageloadSupport):
                 return [i for i, j in vals]
             return [i for i, j in vals if j == value]
 
-        if testname.startswith("raptor-v8_7"):
-            return 100 * filters.geometric_mean(_filter(vals))
-
         if testname in ("speedometer3", "speedometer-experimental"):
             score = None
             for val, name in vals:
@@ -402,9 +399,6 @@ class BenchmarkSupport(PageloadSupport):
             results = results[:380][75::76] + [results[-1]]
             # pylint --py3k W1619
             return 60 * 1000 / filters.geometric_mean(results) / correctionFactor
-
-        if testname.startswith("raptor-kraken") or "sunspider" in testname:
-            return sum(_filter(vals))
 
         if "unity-webgl" in testname or "webaudio" in testname:
             # webaudio_score and unity_webgl_score: self reported as 'Geometric Mean'

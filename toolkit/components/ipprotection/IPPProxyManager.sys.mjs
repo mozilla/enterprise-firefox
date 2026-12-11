@@ -983,9 +983,11 @@ class IPPProxyManagerSingleton extends EventTarget {
    *   When true a NETWORK_ERROR result is returned; when false (wake recovery)
    *   it is retried within the overall budget.
    * @returns {Promise<object|null>}
+   *   The last retried result, if any, once aborted.
    */
   async #attemptPassRotation(abortSignal, abortOnNetworkError) {
     let delay = lazy.retryAfter;
+    let lastRetried = null;
     while (!abortSignal.aborted) {
       let result;
       const attemptController = new AbortController();
@@ -1001,7 +1003,7 @@ class IPPProxyManagerSingleton extends EventTarget {
         result = await this.#getPassAndUsage(attemptSignal);
       } catch (e) {
         if (abortSignal.aborted) {
-          return null;
+          return lastRetried;
         }
         // Providers report transport failures as a NETWORK_ERROR result, so a
         // thrown error is an auth failure. Only a per-attempt timeout is retried.
@@ -1017,6 +1019,7 @@ class IPPProxyManagerSingleton extends EventTarget {
       if (result && !retryable) {
         return result;
       }
+      lastRetried = result ?? lastRetried;
       await scheduleCallback(
         () => {
           delay = Math.min(delay * 2, lazy.maxRetryAfter);
@@ -1025,7 +1028,7 @@ class IPPProxyManagerSingleton extends EventTarget {
         abortSignal
       );
     }
-    return null;
+    return lastRetried;
   }
 
   /**
@@ -1116,10 +1119,13 @@ class IPPProxyManagerSingleton extends EventTarget {
     }
     if (controller.signal.aborted || !result) {
       if (controller.signal.reason === ERRORS.TIMEOUT) {
-        // Wake recovery that never reconnected surfaces a recoverable network
-        // error rather than a generic timeout.
+        // Wake recovery that never reconnected surfaces the last error it was
+        // retrying, or a recoverable network error if it never got an answer,
+        // rather than a generic timeout.
         this.#setErrorState(
-          abortOnNetworkError ? ERRORS.TIMEOUT : ERRORS.NETWORK
+          abortOnNetworkError
+            ? ERRORS.TIMEOUT
+            : (result?.error ?? AUTH_ERRORS.NETWORK_ERROR)
         );
       }
       return null;

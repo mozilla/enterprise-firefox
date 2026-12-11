@@ -2672,6 +2672,9 @@ pref("browser.smartwindow.aitab.menus", true);
 pref("browser.smartwindow.aitab.menus", false);
 #endif
 
+// Also stores generated pages in the storage of their ai: origin.
+pref("browser.smartwindow.aitab.ai-scheme.enabled", false);
+
 // Off until the model's use of manage_tabs' include_chat_tab is evaluated.
 pref("browser.smartwindow.manageTabs.includeChatTab", false);
 
@@ -2757,6 +2760,7 @@ pref("browser.widgets.generated.endpoint", "https://mlpa-nonprod-stage-mozilla.f
 pref("browser.widgets.generated.customEndpoint", "");
 pref("browser.widgets.generated.apiKey", "");
 pref("browser.widgets.generated.model", "");
+pref("browser.widgets.generated.parameters", "");
 pref("browser.widgets.generated.maxTurns", 30);
 pref("browser.widgets.generated.localPrompt", false);
 pref("browser.widgets.generated.promptTip.seen", false);

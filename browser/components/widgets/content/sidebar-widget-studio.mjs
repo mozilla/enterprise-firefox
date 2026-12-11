@@ -17,6 +17,8 @@ import "chrome://browser/content/widgets/moz-widget.mjs";
 import "chrome://browser/content/widgets/widget-placeholder.mjs";
 
 const CUSTOM_WIDGETS_SUPPORT_PAGE = "firefox-custom-widgets";
+const CUSTOM_WIDGETS_FEEDBACK_URL =
+  "https://connect.mozilla.org/t5/discussions/build-your-own-widgets-in-firefox-labs/td-p/151178";
 
 const DELETE_DIALOG_URL =
   "chrome://browser/content/widgets/delete-widget-dialog.xhtml";
@@ -426,7 +428,7 @@ export class SidebarWidgetStudio extends SidebarPage {
     doc.l10n.setAttributes(shareFeedback, "widget-studio-menu-share-feedback");
     shareFeedback.addEventListener("click", () => {
       Glean.customWidgets.menuClick.record({ item: "share_feedback" });
-      this.#openUrl("https://connect.mozilla.org/");
+      this.#openUrl(CUSTOM_WIDGETS_FEEDBACK_URL);
     });
 
     let about = doc.createElement("panel-item");
@@ -497,25 +499,14 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   async #editWidget(widget) {
-    let draft = this.#hasDraft;
     this.editing = { id: widget.id, name: widget.name };
     this.composing = true;
     await this.updateComplete;
-    let { composer } = this;
-    if (!draft) {
-      composer.value = this.#promptOf(widget);
-      composer.edited = false;
-    }
-    composer.focus();
+    this.composer.focus();
   }
 
   #removeEditedWidget() {
     this.editing = null;
-  }
-
-  #promptOf(widget) {
-    let manifest = WebExtensionPolicy.getByID(widget.id)?.extension?.manifest;
-    return manifest?.description ?? "";
   }
 
   async #editPrompt(event) {
@@ -537,7 +528,7 @@ export class SidebarWidgetStudio extends SidebarPage {
     if (composer) {
       if (!draft) {
         composer.value = placeholder.prompt;
-        composer.edited = !widget;
+        composer.edited = true;
       }
       composer.focus();
     }
@@ -557,7 +548,6 @@ export class SidebarWidgetStudio extends SidebarPage {
         .title=${widget.name}
         data-l10n-id="widget-studio-card-menu-button"
         data-l10n-args=${JSON.stringify({ name: widget.name })}
-        padded
         remote-type=${lazy.E10SUtils.EXTENSION_REMOTE_TYPE}
         group-id=${ifDefined(
           WebExtensionPolicy.getByID(widget.id)?.browsingContextGroupId

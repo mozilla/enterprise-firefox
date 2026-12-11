@@ -6,12 +6,14 @@ package org.mozilla.fenix.library.recentlyclosed.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,6 +26,7 @@ import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import mozilla.components.browser.state.state.recover.TabState
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
@@ -32,6 +35,7 @@ import mozilla.components.compose.base.theme.ThemedValue
 import mozilla.components.compose.base.theme.ThemedValueProvider
 import mozilla.components.ui.icons.R as iconsR
 import org.mozilla.fenix.R
+import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.library.recentlyclosed.RecentlyClosedFragmentState
 import org.mozilla.fenix.library.recentlyclosed.RecentlyClosedInteractor
 import org.mozilla.fenix.library.recentlyclosed.fakes.FakeRecentlyClosedInteractor
@@ -50,8 +54,38 @@ internal fun RecentlyClosedScreen(
     state: RecentlyClosedFragmentState,
     interactor: RecentlyClosedInteractor,
 ) {
+    val selectedTabs = state.selectedTabs
+
+    Scaffold(
+        topBar = {
+            RecentlyClosedTopAppBar(
+                selectedTabCount = selectedTabs.size,
+                onNavigateUp = interactor::onNavigateUp,
+                onClose = interactor::onClose,
+                onShare = { interactor.onShareTabs(selectedTabs) },
+                onOpenInNewTab = { interactor.onOpenTabs(selectedTabs, BrowsingMode.Normal) },
+                onOpenInPrivateTab = { interactor.onOpenTabs(selectedTabs, BrowsingMode.Private) },
+                onDelete = { interactor.onDeleteTabs(selectedTabs) },
+            )
+        },
+        contentWindowInsets = WindowInsets(),
+    ) { paddingValues ->
+        RecentlyClosedContent(
+            state = state,
+            interactor = interactor,
+            modifier = Modifier.padding(paddingValues),
+        )
+    }
+}
+
+@Composable
+private fun RecentlyClosedContent(
+    state: RecentlyClosedFragmentState,
+    interactor: RecentlyClosedInteractor,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         IconListItem(
@@ -83,6 +117,7 @@ private fun RecentlyClosedEmptyState() {
             text = stringResource(R.string.recently_closed_empty_message),
             color = MaterialTheme.colorScheme.onSurface,
             style = FirefoxTheme.typography.headline6,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -167,11 +202,9 @@ private fun RecentlyClosedScreenPreview(
     state: ThemedValue<RecentlyClosedFragmentState>
 ) {
     FirefoxTheme(state.theme) {
-        Surface {
-            RecentlyClosedScreen(
-                state = state.value,
-                interactor = FakeRecentlyClosedInteractor(),
-            )
-        }
+        RecentlyClosedScreen(
+            state = state.value,
+            interactor = FakeRecentlyClosedInteractor(),
+        )
     }
 }

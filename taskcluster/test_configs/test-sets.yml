@@ -76,8 +76,6 @@ talos:
     - talos-pdfpaint
     - talos-pdfpaint-main-hwa
     - talos-pdfpaint-main-sw
-    # - talos-h1 Bug 1487031 - Disabled for not finding actionable regressions
-    # - talos-h2 Bug 1487031 - Disabled for not finding actionable regressions
 
 talos-profiling:
     - talos-bcv-profiling
@@ -123,6 +121,7 @@ browsertime:
     - browsertime-nav-bench
     - browsertime-nav-bench-a11y
     - browsertime-indexeddb
+    - browsertime-opfs
     - browsertime-video-playback-latency
     - browsertime-network-bench
     - browsertime-webcodecs
@@ -613,7 +612,6 @@ macosx64-talos:
     - talos-pdfpaint
     - talos-pdfpaint-main-hwa
     - talos-pdfpaint-main-sw
-    # - talos-h1 # too long to unpack profile- Bug 1442893
 
 macosx2700-aarch64-perftests:
     - browsertime-benchmark
