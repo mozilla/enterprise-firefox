@@ -277,6 +277,7 @@ def _build_definition(config, release_config, build_assets, variants):
     definition = {
         "product": release_config["product"],
         "version": params["version"],
+        "app_version": params["app_version"],
         "build_id": build_id,
         "channel": get_release_type(params) or "nightly-enterprise",
         "vendor": release_config["vendor"],
