@@ -176,6 +176,28 @@ set_config("MOZ_ENTERPRISE", enable_enterprise)
 set_define("MOZ_ENTERPRISE", enable_enterprise)
 
 
+@depends(enable_enterprise, mozilla_official)
+def user_js_default(enterprise, official):
+    return not (enterprise and official)
+
+
+option(
+    "--enable-user-js",
+    default=user_js_default,
+    help="{Enable|Disable} loading user.js from the profile",
+)
+
+
+@depends("--enable-user-js")
+def enable_user_js(value):
+    if value:
+        return True
+
+
+set_config("MOZ_ENABLE_USER_JS", enable_user_js)
+set_define("MOZ_ENABLE_USER_JS", enable_user_js)
+
+
 # The profile PKCS#11 module load (see toolkit/moz.configure) is turned off by
 # default for enterprise; module loading is driven by policy, not the
 # user-writable profile pkcs11.txt (bug 2068739).
