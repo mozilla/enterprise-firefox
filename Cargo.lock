@@ -4084,7 +4084,7 @@ dependencies = [
 [[package]]
 name = "ipc-channel"
 version = "0.21.0"
-source = "git+https://github.com/mozilla/ipc-channel?rev=b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9#b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9"
+source = "git+https://github.com/mozilla/ipc-channel?rev=49d8fc58306655b5164e9716769d3d612dea5184#49d8fc58306655b5164e9716769d3d612dea5184"
 dependencies = [
  "crossbeam-channel",
  "libc",

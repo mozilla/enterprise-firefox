@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use nserror::{
     nsresult, NS_ERROR_CONNECTION_REFUSED, NS_ERROR_FAILURE, NS_ERROR_NOT_CONNECTED,
-    NS_ERROR_PORT_ACCESS_NOT_ALLOWED, NS_ERROR_UNEXPECTED, NS_OK,
+    NS_ERROR_NOT_IMPLEMENTED, NS_ERROR_UNEXPECTED, NS_OK,
 };
 use nsstring::{nsACString, nsAString, nsCString, nsString};
 use std::cell::RefCell;
@@ -18,17 +18,50 @@ use xpcom::interfaces::{
 };
 use xpcom::{xpcom_method, RefPtr};
 
+#[cfg(target_os = "macos")]
+use nserror::NS_ERROR_PORT_ACCESS_NOT_ALLOWED;
+
 use log::{error, trace};
 
 use crate::message::{FeltMessage, FELT_IPC_VERSION};
 use crate::utils;
 use crate::utils::{Tokens, CONSOLE_URL, TOKENS, TOKEN_EXPIRY_SKEW};
 
+type FeltSender = ipc_channel::ipc::IpcSender<FeltMessage>;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+type BootstrapSender = ipc_channel::ipc::IpcSender<FeltSender>;
+
+/// Turns the sending end of the bootstrap channel into the value the browser
+/// child is told on its command line: an fd that stays close-on-exec here and
+/// that the spawn copies into the child.
+#[cfg(target_os = "linux")]
+fn export_for_child(tx: BootstrapSender) -> std::io::Result<i64> {
+    use std::os::fd::IntoRawFd;
+    let fd = tx
+        .into_owned_fd()
+        .map_err(|_| std::io::ErrorKind::Other)?;
+    Ok(fd.into_raw_fd().into())
+}
+
+/// Turns the sending end of the bootstrap channel into the value the browser
+/// child is told on its command line: an inheritable duplicate of the pipe
+/// HANDLE, which the spawn names in the child's handle list.
+#[cfg(target_os = "windows")]
+fn export_for_child(tx: BootstrapSender) -> std::io::Result<i64> {
+    use std::os::windows::io::IntoRawHandle;
+    Ok(tx.inheritable_handle()?.into_raw_handle() as usize as i64)
+}
+
 #[xpcom(implement(nsIFelt), atomic)]
 pub struct FeltXPCOM {
-    one_shot_server: RefCell<
-        Option<ipc_channel::ipc::IpcOneShotServer<ipc_channel::ipc::IpcSender<FeltMessage>>>,
-    >,
+    // The #[xpcom] macro does not forward #[cfg] on fields into the generated
+    // initializer, so both bootstrap fields exist on every platform; each is
+    // only used where its bootstrap applies (one-shot server: macOS; inherited
+    // channel: Linux/Windows).
+    #[allow(dead_code)]
+    one_shot_server: RefCell<Option<ipc_channel::ipc::IpcOneShotServer<FeltSender>>>,
+    #[allow(dead_code)]
+    bootstrap_rx: RefCell<Option<ipc_channel::ipc::IpcReceiver<FeltSender>>>,
     tx: RefCell<Option<ipc_channel::ipc::IpcSender<FeltMessage>>>,
     rx: RefCell<Option<ipc_channel::ipc::IpcReceiver<FeltMessage>>>,
     is_felt_ui: bool,
@@ -39,15 +72,16 @@ pub struct FeltXPCOM {
 /// Whether the process at the other end of a FELT IPC connection is the one
 /// expected there, decided from its OS process id alone and independently of
 /// the protocol-version handshake, so identity and protocol are not conflated.
-/// felt expects the process it spawned (on Windows the browser child the
-/// launcher process creates and announces, see FeltProcessParent); the browser
-/// expects the felt process named on its command line. An unavailable pid means
+/// felt expects the process it spawned; the browser expects the felt process
+/// named on its command line. An unavailable pid means
 /// the transport could not attest one, which is a rejection (fail-closed), and
 /// no process is ever expected under pid 0.
+#[cfg(target_os = "macos")]
 pub(crate) fn peer_is_authorized(peer_pid: Option<u32>, expected_pid: u32) -> bool {
     expected_pid != 0 && matches!(peer_pid, Some(peer) if peer == expected_pid)
 }
 
+#[cfg(target_os = "macos")]
 fn accept_ipc_peer(
     server: ipc_channel::ipc::IpcOneShotServer<ipc_channel::ipc::IpcSender<FeltMessage>>,
 ) -> Result<(ipc_channel::ipc::IpcSender<FeltMessage>, Option<u32>), nsresult> {
@@ -69,6 +103,7 @@ impl FeltXPCOM {
     ) -> RefPtr<FeltXPCOM> {
         FeltXPCOM::allocate(InitFeltXPCOM {
             one_shot_server: RefCell::new(None),
+            bootstrap_rx: RefCell::new(None),
             tx: RefCell::new(None),
             rx: RefCell::new(None),
             is_felt_ui: _is_felt_ui,
@@ -444,7 +479,13 @@ impl FeltXPCOM {
         }
     }
 
+    // Receive the browser's felt->firefox sender, then start the felt server.
+    // On macOS the browser connects to the published one-shot server and is
+    // only admitted if its pid is `expected_pid`. On Linux and Windows the
+    // sender arrives over the channel whose other end the browser inherited, so
+    // there is no peer to check.
     xpcom_method!(ipc_channel => IpcChannel(pid: u32, browser_generation: u32));
+    #[cfg(target_os = "macos")]
     fn ipc_channel(
         &self,
         expected_pid: u32,
@@ -485,6 +526,33 @@ impl FeltXPCOM {
         // The peer is authorized. Hand it the sender it uses to talk back to
         // felt and retain both ends; the managed secrets are sent afterwards
         // over `self.tx`.
+        self.start_felt_server(tx, browser_generation)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn ipc_channel(
+        &self,
+        _expected_pid: u32,
+        browser_generation: u32,
+    ) -> Result<(), nserror::nsresult> {
+        let bootstrap_rx = self.bootstrap_rx.take().ok_or(NS_ERROR_FAILURE)?;
+        trace!("FeltXPCOM:IpcChannel() waiting on recv()");
+        let tx = bootstrap_rx.recv().map_err(|err| {
+            error!("FeltXPCOM:IpcChannel() recv failed: {}", err);
+            NS_ERROR_CONNECTION_REFUSED
+        })?;
+        self.start_felt_server(tx, browser_generation)
+    }
+
+    // Shared post-bootstrap setup: given the felt->firefox sender obtained from
+    // the one-shot server (macOS) or the inherited fd/handle (Linux/Windows),
+    // create the reverse firefox->felt channel, run the version handshake,
+    // retain both ends, and start the felt server receive loop.
+    fn start_felt_server(
+        &self,
+        tx: ipc_channel::ipc::IpcSender<FeltMessage>,
+        browser_generation: u32,
+    ) -> Result<(), nserror::nsresult> {
         let (tx_firefox_to_felt, rx): (
             ipc_channel::ipc::IpcSender<FeltMessage>,
             ipc_channel::ipc::IpcReceiver<FeltMessage>,
@@ -628,6 +696,32 @@ impl FeltXPCOM {
         }
     }
 
+    // Linux/Windows bootstrap, called right before the spawn: create an
+    // anonymous ipc::channel(), keep the receiver, and return the sending end as
+    // the value the browser is given on its command line. No name is published,
+    // so no other process can reach the receiver.
+    xpcom_method!(create_inherited_channel => CreateInheritedChannel() -> i64);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn create_inherited_channel(&self) -> Result<i64, nserror::nsresult> {
+        let (bootstrap_tx, bootstrap_rx): (BootstrapSender, _) = ipc_channel::ipc::channel()
+            .map_err(|err| {
+                error!("FeltXPCOM:CreateInheritedChannel() channel() failed: {err}");
+                NS_ERROR_FAILURE
+            })?;
+        self.bootstrap_rx.replace(Some(bootstrap_rx));
+        let endpoint = export_for_child(bootstrap_tx).map_err(|err| {
+            error!("FeltXPCOM:CreateInheritedChannel() export failed: {err}");
+            NS_ERROR_FAILURE
+        })?;
+        trace!("FeltXPCOM:CreateInheritedChannel() endpoint={endpoint}");
+        Ok(endpoint)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn create_inherited_channel(&self) -> Result<i64, nserror::nsresult> {
+        Err(NS_ERROR_NOT_IMPLEMENTED)
+    }
+
     xpcom_method!(bin_path => BinPath() -> nsAString);
     fn bin_path(&self) -> Result<nsString, nserror::nsresult> {
         match env::current_exe() {
@@ -736,10 +830,14 @@ impl FeltXPCOM {
         Ok(self.is_felt_safe_mode)
     }
 
+    // macOS bootstrap: create the published one-shot server and return its name
+    // for the child to connect to. Linux and Windows use
+    // create_inherited_channel instead.
     xpcom_method!(one_shot_ipc_server => OneShotIpcServer() -> nsACString);
+    #[cfg(target_os = "macos")]
     fn one_shot_ipc_server(&self) -> Result<nsCString, nserror::nsresult> {
         if let Ok((felt_server, felt_server_name)) =
-            ipc_channel::ipc::IpcOneShotServer::<ipc_channel::ipc::IpcSender<FeltMessage>>::new()
+            ipc_channel::ipc::IpcOneShotServer::<FeltSender>::new()
         {
             trace!(
                 "FeltXPCOM: IpcChannel(): felt_server_name={}",
@@ -750,6 +848,11 @@ impl FeltXPCOM {
         } else {
             Err(NS_ERROR_FAILURE)
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn one_shot_ipc_server(&self) -> Result<nsCString, nserror::nsresult> {
+        Err(NS_ERROR_NOT_IMPLEMENTED)
     }
 }
 
@@ -876,15 +979,14 @@ fn token_needs_refresh(tokens: &Tokens) -> bool {
     tokens.expires_at.saturating_add(TOKEN_EXPIRY_SKEW) < UtcDateTime::now().unix_timestamp()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
     // Bug 2072053: the launcher must only hand its managed secrets to the
     // browser it spawned. The connecting peer's pid must equal the expected
     // pid; a same-user peer with a different pid, or a transport that reports
-    // no pid, is refused. On Windows the expected pid is the browser child the
-    // launcher process announced.
+    // no pid, is refused.
     #[test]
     fn only_the_expected_peer_pid_is_authorized() {
         let child_pid = 4242; // stand-in for the spawned child's pid
@@ -895,22 +997,11 @@ mod tests {
     }
 
     // Bug 2072053: a peer that fails the accept must fail the launch instead
-    // of aborting felt. On macOS a peer that sends nothing leaves the accept
-    // waiting, so that case only applies elsewhere.
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn a_peer_that_sends_nothing_fails_the_accept() {
-        let (server, name) =
-            ipc_channel::ipc::IpcOneShotServer::<ipc_channel::ipc::IpcSender<FeltMessage>>::new()
-                .unwrap();
-        drop(ipc_channel::ipc::IpcSender::<FeltMessage>::connect(name).unwrap());
-        assert!(matches!(accept_ipc_peer(server), Err(rv) if rv == NS_ERROR_FAILURE));
-    }
-
+    // of aborting felt.
     #[test]
     fn a_first_message_that_is_not_a_sender_fails_the_accept() {
         let (server, name) =
-            ipc_channel::ipc::IpcOneShotServer::<ipc_channel::ipc::IpcSender<FeltMessage>>::new()
+            ipc_channel::ipc::IpcOneShotServer::<FeltSender>::new()
                 .unwrap();
         ipc_channel::ipc::IpcSender::<()>::connect(name)
             .unwrap()

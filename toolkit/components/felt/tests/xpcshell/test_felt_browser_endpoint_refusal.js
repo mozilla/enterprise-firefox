@@ -93,28 +93,29 @@ add_task(async function test_invalid_felt_pid_exits() {
 });
 
 // The endpoint is owned by this process, but the browser is told to expect
-// another pid, so it must refuse it and abort. Everywhere but macOS the
-// browser decides before sending anything, so the endpoint is never read. On
-// macOS the browser decides from the reply, so the endpoint must accept and
-// answer, which ipcChannel does for the spawned pid; whether ipcChannel itself
-// then fails depends on whether the browser has already dropped its end, so
-// only the browser's outcome is asserted.
-add_task(async function test_endpoint_of_another_pid_is_refused() {
-  const endpoint = Services.felt.oneShotIpcServer();
-  const args = [
-    "-felt",
-    endpoint,
-    "-feltPid",
-    String(Services.appinfo.processID + 1),
-  ];
-  const result = await launchBrowser(args, proc => {
-    if (AppConstants.platform == "macosx") {
+// another pid, so it must refuse it and abort. The browser decides from the
+// reply, so the endpoint must accept and answer, which ipcChannel does for the
+// spawned pid; whether ipcChannel itself then fails depends on whether the
+// browser has already dropped its end, so only the browser's outcome is
+// asserted. Only macOS has a named endpoint another process could own: on
+// Linux the browser inherits its end.
+add_task(
+  { skip_if: () => AppConstants.platform != "macosx" },
+  async function test_endpoint_of_another_pid_is_refused() {
+    const endpoint = Services.felt.oneShotIpcServer();
+    const args = [
+      "-felt",
+      endpoint,
+      "-feltPid",
+      String(Services.appinfo.processID + 1),
+    ];
+    const result = await launchBrowser(args, proc => {
       try {
         Services.felt.ipcChannel(proc.pid, 1);
       } catch (e) {
         info(`ipcChannel failed after answering the browser: ${e}`);
       }
-    }
-  });
-  assertAborted(result, "refused endpoint", "endpoint of another pid");
-});
+    });
+    assertAborted(result, "refused endpoint", "endpoint of another pid");
+  }
+);

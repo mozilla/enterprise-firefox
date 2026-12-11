@@ -192,7 +192,7 @@ notes = "Patched version of upstream"
 audit-as-crates-io = true
 notes = "Patched version of upstream"
 
-[policy."ipc-channel:0.21.0@git:b16dd0e2bd8dcb7a0699066bfe6630f504b2cac9"]
+[policy."ipc-channel:0.21.0@git:49d8fc58306655b5164e9716769d3d612dea5184"]
 audit-as-crates-io = true
 notes = "Patched version to build with gecko deps"
 

@@ -65,24 +65,6 @@ const PROCESS_START_REASON = {
 };
 
 /**
- * Reads the browser pid the Windows launcher process announced, if `line` is
- * such an announcement. The launcher
- * (browser/app/winlauncher/LauncherProcessWin.cpp) writes it on the spawned
- * process's stdout; keep the format in sync.
- *
- * @param {string} line - One line of the spawned process's stdout.
- * @returns {number|null} The announced pid, or null for any other line.
- */
-export function parseAnnouncedBrowserPid(line) {
-  const match = /^FELT_BROWSER_PID=(\d{1,10})$/.exec(line.trim());
-  if (!match) {
-    return null;
-  }
-  const pid = Number(match[1]);
-  return pid > 0 && pid <= 0xffffffff ? pid : null;
-}
-
-/**
  * Opens felt's IPC channel to the spawned browser, terminating the spawned
  * process if that fails. A refused peer has already consumed the one-shot
  * server, so the browser must not keep starting with its released endpoint
@@ -107,11 +89,12 @@ export async function openIpcChannelOrTerminate(proc, openChannel) {
  * Command line arguments that tell the spawned browser where felt's IPC
  * endpoint is and which process to expect at its other end.
  *
- * @param {string} socket - The endpoint name from Services.felt.oneShotIpcServer().
+ * @param {string} endpoint - The endpoint from Services.felt.oneShotIpcServer()
+ *   or Services.felt.createInheritedChannel().
  * @returns {string[]} The arguments to add to the browser command line.
  */
-export function browserIpcArgs(socket) {
-  return ["-felt", socket, "-feltPid", String(Services.appinfo.processID)];
+export function browserIpcArgs(endpoint) {
+  return ["-felt", endpoint, "-feltPid", String(Services.appinfo.processID)];
 }
 
 export function queueURL(payload) {
@@ -1001,8 +984,6 @@ export class FeltProcessParent extends JSProcessActorParent {
   }
 
   async startFirefoxProcess(browserGeneration) {
-    let socket = Services.felt.oneShotIpcServer();
-
     const firefoxBin = Services.felt.binPath();
 
     const { profile: foundProfile, path: profilePath } =
@@ -1056,12 +1037,24 @@ export class FeltProcessParent extends JSProcessActorParent {
       launcherArgs = ["--launcher", "--wait-for-browser", "--no-deelevate"];
     }
 
+    // Linux and Windows hand the browser one end of an anonymous channel as an
+    // inherited fd or pipe HANDLE, with no published name. On Windows the
+    // HANDLE travels felt -> launcher -> browser. macOS keeps the named one-shot
+    // server (see nsIFelt.oneShotIpcServer). Either way the browser is told the
+    // endpoint on its command line. The inherited endpoint is created only now,
+    // with no await before the spawn, which closes this process's copy.
+    const { OS } = Services.appinfo;
+    const ipcEndpoint =
+      OS == "Darwin"
+        ? Services.felt.oneShotIpcServer()
+        : Services.felt.createInheritedChannel();
+
     lazy.log.debug(`Using profileArgs: ${profileArgs}`);
     const firefoxRunArgs = [
       ...launcherArgs,
       "--foreground",
       ...profileArgs,
-      ...browserIpcArgs(socket),
+      ...browserIpcArgs(String(ipcEndpoint)),
       ...extraRunArgs,
     ];
 
@@ -1071,6 +1064,8 @@ export class FeltProcessParent extends JSProcessActorParent {
       stderr: "pipe",
       environmentAppend: true,
       environment: { ...this._startupPolicies.environment, ...extraRunEnv },
+      fdInherit: OS == "Linux" ? [ipcEndpoint] : [],
+      handleInherit: OS == "WINNT" ? [ipcEndpoint] : [],
     };
 
     try {
@@ -1081,21 +1076,7 @@ export class FeltProcessParent extends JSProcessActorParent {
       throw e;
     }
 
-    // The Windows launcher process announces on stdout which pid runs as the
-    // browser (see parseAnnouncedBrowserPid). Only the first announcement
-    // counts: it precedes any code that is not ours in the process tree (a
-    // later one could come from a content process, which inherits stdout), and
-    // resolve() ignores later calls.
-    let announceBrowserPid;
-    const browserPidAnnounced = new Promise(resolve => {
-      announceBrowserPid = resolve;
-    });
     this.onPipeDataAvailable(this.proc.stdout, this.proc.pid, (pid, chunk) => {
-      const announcedPid = parseAnnouncedBrowserPid(chunk);
-      if (announcedPid !== null) {
-        announceBrowserPid(announcedPid);
-        return;
-      }
       lazy.logProcess.info(`[${pid}]: ${chunk}`);
     });
 
@@ -1104,44 +1085,14 @@ export class FeltProcessParent extends JSProcessActorParent {
     });
 
     // Authenticate the IPC peer before ipcChannel() hands it any managed
-    // secret. Pass the OS process id of the process that runs as the browser;
-    // ipcChannel() verifies the connecting peer's pid against it and refuses
-    // any other same-user process that races to connect, so such a process
-    // receives no primarySecret, tokens, prefs, or cookies. That process is the
-    // one just spawned, except when the Windows
-    // launcher process is interposed: then it is the browser child the launcher
-    // announces, so wait for the announcement.
-    const browserPid = useLauncherProcess
-      ? await this._awaitAnnouncedBrowserPid(browserPidAnnounced)
-      : this.proc.pid;
+    // secret. On macOS ipcChannel() verifies the connecting peer's pid against
+    // the process just spawned and refuses any other same-user process that
+    // races to connect, so such a process receives no primarySecret, tokens,
+    // prefs, or cookies. On Linux and Windows only the spawned browser holds
+    // the other end of the channel.
     await openIpcChannelOrTerminate(this.proc, () =>
-      Services.felt.ipcChannel(browserPid, browserGeneration)
+      Services.felt.ipcChannel(this.proc.pid, browserGeneration)
     );
-  }
-
-  /**
-   * Waits for the Windows launcher process to announce which pid runs as the
-   * browser. Rejects if the spawned process exits first: the browser it was to
-   * announce is gone with it, or was never started.
-   *
-   * @param {Promise<number>} browserPidAnnounced - Resolves with that pid.
-   * @returns {Promise<number>} The announced pid.
-   */
-  async _awaitAnnouncedBrowserPid(browserPidAnnounced) {
-    const proc = this.proc;
-    const browserPid = await Promise.race([
-      browserPidAnnounced,
-      proc.exitPromise.then(() => null),
-    ]);
-    if (browserPid === null) {
-      throw new Error(
-        `Process ${proc.pid} exited with code ${proc.exitCode} before announcing the browser pid`
-      );
-    }
-    lazy.log.debug(
-      `Process ${proc.pid} announced browser pid ${browserPid} for IPC peer authentication`
-    );
-    return browserPid;
   }
 
   /**

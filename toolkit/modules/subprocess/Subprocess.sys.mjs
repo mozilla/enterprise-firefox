@@ -92,6 +92,19 @@ export var Subprocess = {
    * security permission prompts and decisions. This option is ignored on
    * platforms that do not support it.
    *
+   * @param {number[]} [options.fdInherit]
+   * Unix-only. Extra file descriptors to inherit into the child at the same
+   * descriptor number. They can stay close-on-exec in this process: the child
+   * is given its own copies. The parent's copies are closed after launch. Used
+   * by the FELT IPC bootstrap. Ignored on Windows.
+   *
+   * @param {number[]} [options.handleInherit]
+   * Windows-only. Extra inheritable HANDLE values (as numbers) to add to the
+   * child's PROC_THREAD_ATTRIBUTE_HANDLE_LIST so it inherits them alongside the
+   * stdio handles. The caller is responsible for making them inheritable
+   * beforehand; the parent's copies are closed after launch. Used by the FELT
+   * IPC bootstrap. Ignored on Unix.
+   *
    * @returns {Promise<Process>}
    *
    * @throws {Error}

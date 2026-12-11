@@ -398,6 +398,99 @@ where
             os_sender: self.os_sender,
         }
     }
+
+    /// Export this sender's underlying fd without closing it, for handing the
+    /// sending end of a channel to a child process as an inherited fd.
+    ///
+    /// Only succeeds when this sender uniquely owns the fd (no outstanding
+    /// clones); otherwise the sender is returned unchanged via `Err`.
+    ///
+    /// On Linux and illumos the returned fd is close-on-exec. Leave it that
+    /// way and give the child its own copy when spawning it, for example with
+    /// `dup2` between `fork` and `exec`: the copy is not close-on-exec, and no
+    /// other child the parent spawns in the meantime inherits the fd.
+    ///
+    /// The receiver only sees the channel close when every copy of the sending
+    /// end is closed, so drop the returned fd once the child is spawned, or if
+    /// the spawn fails.
+    ///
+    /// [`IpcReceiver::peer_pid`] on this channel reports the process that
+    /// created it, not the child that inherited the sending end.
+    #[cfg(all(
+        not(feature = "force-inprocess"),
+        any(
+            target_os = "linux",
+            target_os = "openbsd",
+            target_os = "freebsd",
+            target_os = "illumos",
+        )
+    ))]
+    pub fn into_owned_fd(self) -> Result<std::os::fd::OwnedFd, Self> {
+        match self.os_sender.into_owned_fd() {
+            Ok(fd) => Ok(fd),
+            Err(os_sender) => Err(IpcSender {
+                os_sender,
+                phantom: PhantomData,
+            }),
+        }
+    }
+
+    /// Reconstruct a typed sender from an fd produced by
+    /// [`IpcSender::into_owned_fd`], such as one inherited from a parent
+    /// process. Where channels are created close-on-exec, the fd is made
+    /// close-on-exec again.
+    ///
+    /// The channel should carry messages of type `T`; if it does not, receiving
+    /// fails to deserialize.
+    #[cfg(all(
+        not(feature = "force-inprocess"),
+        any(
+            target_os = "linux",
+            target_os = "openbsd",
+            target_os = "freebsd",
+            target_os = "illumos",
+        )
+    ))]
+    pub fn from_owned_fd(fd: std::os::fd::OwnedFd) -> io::Result<Self> {
+        Ok(IpcSender {
+            os_sender: OsIpcSender::from_owned_fd(fd)?,
+            phantom: PhantomData,
+        })
+    }
+
+    /// Duplicate this sender's pipe handle as an inheritable handle, for handing
+    /// the sending end of a channel to a child process. The sender is left
+    /// intact. The receiver only sees the channel close when every sender
+    /// handle is closed, so drop the returned handle once the child is spawned,
+    /// and this sender as well unless the parent also sends on the channel.
+    ///
+    /// Until the returned handle is closed, every child the caller spawns with
+    /// handle inheritance and no explicit handle list inherits it too, so name
+    /// it in the child's `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+    ///
+    /// [`IpcReceiver::peer_pid`] on this channel reports the process that
+    /// created it, not the child that inherited the sending end. A sender in
+    /// another process delivers channels, shared memory and large payloads by
+    /// opening the process that created the channel, so those sends fail if
+    /// the child is not allowed to open its parent.
+    #[cfg(all(not(feature = "force-inprocess"), target_os = "windows"))]
+    pub fn inheritable_handle(&self) -> io::Result<std::os::windows::io::OwnedHandle> {
+        self.os_sender.inheritable_handle().map_err(io::Error::from)
+    }
+
+    /// Reconstruct a typed sender from a pipe handle produced by
+    /// [`IpcSender::inheritable_handle`], such as one inherited from a parent
+    /// process. The handle is made non-inheritable again.
+    ///
+    /// The channel should carry messages of type `T`; if it does not, receiving
+    /// fails to deserialize.
+    #[cfg(all(not(feature = "force-inprocess"), target_os = "windows"))]
+    pub fn from_owned_handle(handle: std::os::windows::io::OwnedHandle) -> io::Result<Self> {
+        Ok(IpcSender {
+            os_sender: OsIpcSender::from_owned_handle(handle).map_err(io::Error::from)?,
+            phantom: PhantomData,
+        })
+    }
 }
 
 impl<'de, T> Deserialize<'de> for IpcSender<T> {
