@@ -23,22 +23,36 @@ add_task(async function test_pane() {
   });
 });
 
-add_task(async function test_dialog_locked_off() {
-  CONSENT_PREFS.forEach(pref => Services.prefs.lockPref(pref));
+async function checkDialog(expectedL10nId) {
   await openPreferencesViaOpenPreferencesAPI("paneSync", { leaveOpen: true });
   let dialog = await openAndLoadSubDialog(
     "chrome://browser/content/preferences/dialogs/syncChooseWhatToSync.xhtml",
     null,
     {}
   );
+  let dialogEl = dialog.document.getElementById("syncChooseOptions");
   try {
     checkNotice(
       dialog.document.getElementById("syncManagedNotice"),
-      "sync-managed-notice-locked"
+      expectedL10nId
     );
+    let { bottom } = dialogEl.getButton("accept").getBoundingClientRect();
+    Assert.lessOrEqual(bottom, dialog.innerHeight, "Save button isn't clipped");
   } finally {
-    dialog.document.getElementById("syncChooseOptions").cancelDialog();
+    dialogEl.cancelDialog();
     BrowserTestUtils.removeTab(gBrowser.selectedTab);
+  }
+}
+
+add_task(async function test_dialog() {
+  await checkDialog("sync-managed-notice");
+});
+
+add_task(async function test_dialog_locked_off() {
+  CONSENT_PREFS.forEach(pref => Services.prefs.lockPref(pref));
+  try {
+    await checkDialog("sync-managed-notice-locked");
+  } finally {
     CONSENT_PREFS.forEach(pref => Services.prefs.unlockPref(pref));
   }
 });

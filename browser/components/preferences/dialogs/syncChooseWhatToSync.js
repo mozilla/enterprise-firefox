@@ -51,10 +51,6 @@ let gSyncChooseWhatToSync = {
     this._setupEventListeners();
     this._adjustForPrefs();
 
-    if (lazy.AppConstants.MOZ_ENTERPRISE) {
-      this._showManagedNotice();
-    }
-
     let options = window.arguments[0];
     if (options.disconnectFun && Services.policies.isAllowed("sync")) {
       // Offer 'Disconnect' functionality if it was provided
@@ -72,7 +68,7 @@ let gSyncChooseWhatToSync = {
     }
   },
 
-  _showManagedNotice() {
+  async _showManagedNotice() {
     const optInPossible = CONSENT_REQUIRED_PREFS.some(
       pref => !Services.prefs.prefIsLocked(pref)
     );
@@ -82,6 +78,9 @@ let gSyncChooseWhatToSync = {
       optInPossible ? "sync-managed-notice" : "sync-managed-notice-locked"
     );
     notice.hidden = false;
+    await customElements.whenDefined("moz-message-bar");
+    await document.l10n.translateElements([notice]);
+    await notice.updateComplete;
   },
 
   // make whatever tweaks we need based on preferences.
@@ -175,3 +174,10 @@ let gSyncChooseWhatToSync = {
 };
 
 window.addEventListener("load", () => gSyncChooseWhatToSync.init());
+
+if (lazy.AppConstants.MOZ_ENTERPRISE) {
+  // SubDialog waits for this before sizing the dialog.
+  document.mozSubdialogReady = new Promise(resolve =>
+    window.addEventListener("load", resolve, { once: true })
+  ).then(() => gSyncChooseWhatToSync._showManagedNotice());
+}
