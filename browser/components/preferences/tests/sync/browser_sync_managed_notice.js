@@ -12,15 +12,19 @@ const CONSENT_PREFS = [
   "services.sync.engine.creditcards",
 ];
 
-function checkNotice(notice, expectedL10nId) {
+async function checkNotice(notice, expectedL10nId) {
   ok(notice && !notice.hidden, "The notice is visible");
   is(notice.getAttribute("data-l10n-id"), expectedL10nId, "Expected string");
+  await TestUtils.waitForCondition(
+    () => notice.heading,
+    "The string is translated"
+  );
 }
 
 add_task(async function test_pane() {
-  await runSyncPaneTest({ status: UIState.STATUS_NOT_CONFIGURED }, doc => {
-    checkNotice(doc.getElementById("syncManagedNotice"), "sync-managed-notice");
-  });
+  await runSyncPaneTest({ status: UIState.STATUS_NOT_CONFIGURED }, doc =>
+    checkNotice(doc.getElementById("syncManagedNotice"), "sync-managed-notice")
+  );
 });
 
 async function checkDialog(expectedL10nId) {
@@ -32,7 +36,7 @@ async function checkDialog(expectedL10nId) {
   );
   let dialogEl = dialog.document.getElementById("syncChooseOptions");
   try {
-    checkNotice(
+    await checkNotice(
       dialog.document.getElementById("syncManagedNotice"),
       expectedL10nId
     );

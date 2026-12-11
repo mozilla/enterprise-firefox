@@ -72,6 +72,7 @@ let gSyncChooseWhatToSync = {
     const optInPossible = CONSENT_REQUIRED_PREFS.some(
       pref => !Services.prefs.prefIsLocked(pref)
     );
+    document.l10n.addResourceIds(["toolkit/enterprise/enterprise.ftl"]);
     const notice = document.getElementById("syncManagedNotice");
     document.l10n.setAttributes(
       notice,
