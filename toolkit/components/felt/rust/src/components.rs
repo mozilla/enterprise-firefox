@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use nserror::{
-    nsresult, NS_ERROR_CONNECTION_REFUSED, NS_ERROR_FAILURE, NS_ERROR_NOT_CONNECTED,
-    NS_ERROR_PORT_ACCESS_NOT_ALLOWED, NS_ERROR_UNEXPECTED, NS_OK,
+    nsresult, NS_ERROR_CONNECTION_REFUSED, NS_ERROR_FAILURE, NS_ERROR_INVALID_ARG,
+    NS_ERROR_NOT_CONNECTED, NS_ERROR_PORT_ACCESS_NOT_ALLOWED, NS_ERROR_UNEXPECTED, NS_OK,
 };
 use nsstring::{nsACString, nsAString, nsCString, nsString};
 use std::cell::RefCell;
@@ -20,7 +20,7 @@ use xpcom::{xpcom_method, RefPtr};
 
 use log::{error, trace};
 
-use crate::message::{FeltMessage, FELT_IPC_VERSION};
+use crate::message::{FeltMessage, SessionEndReason, FELT_IPC_VERSION};
 use crate::utils;
 use crate::utils::{Tokens, CONSOLE_URL, TOKENS, TOKEN_EXPIRY_SKEW};
 
@@ -298,13 +298,13 @@ impl FeltXPCOM {
         }
     }
 
-    fn RefreshTokens(&self) -> nserror::nsresult {
+    fn RefreshTokens(&self, network_loss_enforced: bool) -> nserror::nsresult {
         trace!("FeltXPCOM::RefreshTokens");
         let guard = crate::FELT_CLIENT.lock().expect("Could not get lock");
         match &*guard {
             Some(client) => {
                 trace!("RefreshTokens(): calling client.notify_refresh_tokens()");
-                client.notify_refresh_tokens();
+                client.notify_refresh_tokens(network_loss_enforced);
                 NS_OK
             }
             None => {
@@ -312,6 +312,23 @@ impl FeltXPCOM {
                 NS_ERROR_FAILURE
             }
         }
+    }
+
+    xpcom_method!(complete_token_refresh => CompleteTokenRefresh(error: *const nsACString));
+    fn complete_token_refresh(&self, error: &nsACString) -> Result<(), nserror::nsresult> {
+        let error = error.to_string();
+        let (access_token, expires_at) = if error.is_empty() {
+            let tokens = TOKENS.read().map_err(|_| NS_ERROR_FAILURE)?;
+            (tokens.access_token.clone(), tokens.expires_at)
+        } else {
+            (String::new(), 0)
+        };
+        self.send(FeltMessage::TokenRefreshResult {
+            access_token,
+            expires_at,
+            error,
+        })
+        .to_result()
     }
 
     xpcom_method!(get_refresh_token => GetRefreshToken() -> nsACString);
@@ -410,7 +427,7 @@ impl FeltXPCOM {
         let guard = crate::FELT_CLIENT.lock().expect("Could not get lock");
         match &*guard {
             Some(client) => {
-                client.notify_signout();
+                client.notify_signout(None);
                 NS_OK
             }
             None => {
@@ -420,10 +437,37 @@ impl FeltXPCOM {
         }
     }
 
-    fn SetShutdownLockIntent(&self, lock_intent: bool) -> nserror::nsresult {
-        trace!("FeltXPCOM::SetShutdownLockIntent({})", lock_intent);
+    xpcom_method!(set_shutdown_lock_intent => SetShutdownLockIntent(lock_intent: bool, reason: *const nsACString));
+    fn set_shutdown_lock_intent(
+        &self,
+        lock_intent: bool,
+        reason: Option<&nsACString>,
+    ) -> Result<(), nserror::nsresult> {
+        let reason = match reason.map(ToString::to_string) {
+            Some(reason) if !reason.is_empty() => {
+                Some(reason.parse::<SessionEndReason>().map_err(|_| {
+                    error!("setShutdownLockIntent(): unknown reason {}", reason);
+                    NS_ERROR_INVALID_ARG
+                })?)
+            }
+            _ => None,
+        };
+        trace!(
+            "FeltXPCOM::SetShutdownLockIntent({}, {:?})",
+            lock_intent,
+            reason
+        );
         crate::SHUTDOWN_LOCK_INTENT.store(lock_intent, Ordering::Relaxed);
-        NS_OK
+        match crate::SHUTDOWN_LOCK_REASON.lock() {
+            Ok(mut guard) => {
+                *guard = reason;
+                Ok(())
+            }
+            Err(_) => {
+                trace!("setShutdownLockIntent(): reason lock poisoned");
+                Err(NS_ERROR_FAILURE)
+            }
+        }
     }
 
     fn SetRestartLockIntent(&self, lock_intent: bool) -> nserror::nsresult {
@@ -440,6 +484,31 @@ impl FeltXPCOM {
             None => {
                 trace!("setCrashLockIntent(): missing client");
                 NS_ERROR_FAILURE
+            }
+        }
+    }
+
+    xpcom_method!(perform_signout_with_reason => PerformSignoutWithReason(reason: *const nsACString));
+    fn perform_signout_with_reason(&self, reason: &nsACString) -> Result<(), nserror::nsresult> {
+        let reason = reason.to_string();
+        trace!("FeltXPCOM::PerformSignoutWithReason({})", reason);
+        let reason = reason.parse::<SessionEndReason>().map_err(|_| {
+            error!("performSignoutWithReason(): unknown reason {}", reason);
+            NS_ERROR_INVALID_ARG
+        })?;
+        let guard = crate::FELT_CLIENT.lock().expect("Could not get lock");
+        match &*guard {
+            Some(client) => {
+                let result = client.notify_signout(Some(reason));
+                if result == NS_OK {
+                    Ok(())
+                } else {
+                    Err(result)
+                }
+            }
+            None => {
+                trace!("performSignoutWithReason(): missing client");
+                Err(NS_ERROR_FAILURE)
             }
         }
     }
@@ -558,12 +627,18 @@ impl FeltXPCOM {
                                     Some(lock_intent.to_string()),
                                 );
                             },
-                            Ok(FeltMessage::Exiting(lock_intent)) => {
-                                trace!("FeltServerThread::felt_server::ipc_loop(): Exiting, lock_intent={}", lock_intent);
+                            Ok(FeltMessage::Exiting(lock_intent, reason)) => {
+                                trace!("FeltServerThread::felt_server::ipc_loop(): Exiting, lock_intent={}, reason={:?}", lock_intent, reason);
                                 crate::utils::BROWSER_PID.store(0, Ordering::Relaxed);
                                 crate::utils::notify_observers_with_payload(
                                     "felt-firefox-exiting".to_string(),
-                                    Some(lock_intent.to_string()),
+                                    Some(
+                                        serde_json::json!({
+                                            "lockIntent": lock_intent,
+                                            "reason": reason.map(|reason| reason.as_str()),
+                                        })
+                                        .to_string(),
+                                    ),
                                 );
                             },
                             Ok(FeltMessage::FeltReady(browser_pid)) => {
@@ -571,10 +646,13 @@ impl FeltXPCOM {
                                 crate::utils::BROWSER_PID.store(browser_pid, Ordering::Relaxed);
                                 crate::utils::notify_observers("felt-ready".to_string());
                             },
-                            Ok(FeltMessage::LogoutShutdown) => {
-                                trace!("FeltServerThread::felt_server::ipc_loop(): Shutdown for logout");
+                            Ok(FeltMessage::LogoutShutdown(reason)) => {
+                                trace!("FeltServerThread::felt_server::ipc_loop(): Shutdown for logout, reason={:?}", reason);
                                 crate::utils::BROWSER_PID.store(0, Ordering::Relaxed);
-                                crate::utils::notify_observers("felt-firefox-logout".to_string());
+                                crate::utils::notify_observers_with_payload(
+                                    "felt-firefox-logout".to_string(),
+                                    reason.map(|reason| reason.as_str().to_string()),
+                                );
                             }
                             Ok(FeltMessage::CrashLockIntent(lock_intent)) => {
                                 trace!("FeltServerThread::felt_server::ipc_loop(): Crash lock intent {}", lock_intent);
@@ -595,9 +673,12 @@ impl FeltXPCOM {
                             Ok(FeltMessage::CheckForUpdates) => {
                                 crate::utils::notify_observers("felt-firefox-check-for-updates".to_string());
                             },
-                            Ok(FeltMessage::RefreshTokens) => {
+                            Ok(FeltMessage::RefreshTokens { network_loss_enforced }) => {
                                 trace!("FeltServerThread::felt_server::ipc_loop(): Browser is requesting token refresh");
-                                crate::utils::notify_observers("felt-firefox-refresh-tokens".to_string());
+                                let payload = serde_json::json!({
+                                    "network_loss_enforced": network_loss_enforced,
+                                }).to_string();
+                                crate::utils::notify_observers_with_payload("felt-firefox-refresh-tokens".to_string(), Some(payload));
                             },
                             Err(ipc_channel::IpcError::Disconnected) => {
                                 trace!("FeltServerThread::felt_server::ipc_loop(): DISCONNECTED");
