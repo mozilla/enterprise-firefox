@@ -602,6 +602,15 @@ bool SharedContextWebgl::Initialize() {
     mUseUploadBuffer = false;
   }
 
+  // Disable PBO upload path on Qualcomm GPUs on Android due to broken uploads
+  // into shared textures, which show the image uploaded after them or nothing.
+  // Broken on Adreno 710 and 830 with recent drivers, fine on Adreno 620 with
+  // an older driver. It is unknown whether the GPU generation or the driver
+  // version matters, so this applies to all Qualcomm GPUs. See bug 2103000.
+  if (kIsAndroid && initResult.vendor == gl::GLVendor::Qualcomm) {
+    mUseUploadBuffer = false;
+  }
+
   if (kIsMacOS) {
     mRasterizationTruncates = initResult.vendor == gl::GLVendor::ATI;
   }
@@ -929,15 +938,22 @@ bool DrawTargetWebgl::GenerateComplexClipMask() {
   }
   // Finally, upload the texture data and initialize texture storage if
   // necessary.
+  bool success = true;
   if (init && mClipBounds.Size() != mSize) {
-    mSharedContext->UploadSurface(nullptr, SurfaceFormat::A8, GetRect(),
-                                  IntPoint(), true, true);
+    success = mSharedContext->UploadSurface(nullptr, SurfaceFormat::A8,
+                                            GetRect(), IntPoint(), true, true);
     init = false;
   }
-  mSharedContext->UploadSurface(data, SurfaceFormat::A8,
-                                IntRect(IntPoint(), mClipBounds.Size()),
-                                mClipBounds.TopLeft(), init);
+  if (success) {
+    success = mSharedContext->UploadSurface(
+        data, SurfaceFormat::A8, IntRect(IntPoint(), mClipBounds.Size()),
+        mClipBounds.TopLeft(), init);
+  }
   mSharedContext->ClearLastTexture();
+  if (!success) {
+    mClipMask = nullptr;
+    return false;
+  }
   // Bind the new clip mask to the clip sampler on texture unit 1.
   mSharedContext->SetClipMask(mClipMask);
   mSharedContext->SetClipRect(mClipBounds);
@@ -2721,29 +2737,49 @@ bool SharedContextWebgl::UploadSurface(DataSourceSurface* aData,
   return true;
 }
 
-void SharedContextWebgl::UploadSurfaceToHandle(
+bool SharedContextWebgl::UploadSurfaceToHandle(
     const RefPtr<DataSourceSurface>& aData, const IntPoint& aSrcOffset,
-    const RefPtr<TextureHandle>& aHandle) {
+    const RefPtr<TextureHandle>& aHandle, bool aZero) {
   BackingTexture* backing = aHandle->GetBackingTexture();
   RefPtr<WebGLTexture> tex = backing->GetWebGLTexture();
   if (mLastTexture != tex) {
     mWebgl->BindTexture(LOCAL_GL_TEXTURE_2D, tex);
     mLastTexture = tex;
   }
+  bool needZero = true;
   if (!backing->IsInitialized()) {
     backing->MarkInitialized();
     InitTexParameters(tex);
     if (aHandle->GetSize() != backing->GetSize()) {
-      UploadSurface(nullptr, backing->GetFormat(),
-                    IntRect(IntPoint(), backing->GetSize()), IntPoint(), true,
-                    true);
+      if (!UploadSurface(nullptr, backing->GetFormat(),
+                         IntRect(IntPoint(), backing->GetSize()), IntPoint(),
+                         true, true)) {
+        return false;
+      }
+      // Backing texture is zero-initialized.
+      needZero = false;
     }
   }
-  UploadSurface(
-      aData, aHandle->GetFormat(), IntRect(aSrcOffset, aHandle->GetSize()),
-      aHandle->GetBounds().TopLeft(), aHandle->GetSize() == backing->GetSize());
+  IntRect srcRect(aSrcOffset, aHandle->GetSize());
+  if (aZero && needZero) {
+    IntRect dataRect(IntPoint(), aData->GetSize());
+    IntRect handleRect(IntPoint(), aHandle->GetSize());
+    if (!srcRect.SafeIntersect(dataRect).IsEqualEdges(handleRect)) {
+      // Upload won't cover the entire handle, so zero initialize.
+      if (!UploadSurface(nullptr, aHandle->GetFormat(), handleRect,
+                         aHandle->GetBounds().TopLeft(), false, true)) {
+        return false;
+      }
+    }
+  }
+  if (!UploadSurface(aData, aHandle->GetFormat(), srcRect,
+                     aHandle->GetBounds().TopLeft(),
+                     aHandle->GetSize() == backing->GetSize())) {
+    return false;
+  }
   // Signal that we had to upload new data to the texture cache.
   mCurrentTarget->mProfile.OnCacheMiss();
+  return true;
 }
 
 void SharedContextWebgl::BindAndInitRenderTex(const RefPtr<WebGLTexture>& aTex,
@@ -3302,10 +3338,9 @@ bool SharedContextWebgl::DrawRectAccel(
       if (handle) {
         if (aForceUpdate) {
           RefPtr<DataSourceSurface> data = underlyingSurface->GetDataSurface();
-          if (!data) {
+          if (!data || !UploadSurfaceToHandle(data, offset, handle)) {
             break;
           }
-          UploadSurfaceToHandle(data, offset, handle);
           // The size of the texture may change if we update contents.
           mUsedTextureMemory -= handle->UsedBytes();
           handle->UpdateSize(texSize);
@@ -3342,11 +3377,9 @@ bool SharedContextWebgl::DrawRectAccel(
             mTargetHandle
                 ? mTargetHandle->GetBackingTexture()->GetWebGLTexture().get()
                 : nullptr);
-        if (!handle) {
-          MOZ_ASSERT(false);
+        if (!handle || !UploadSurfaceToHandle(data, offset, handle)) {
           break;
         }
-        UploadSurfaceToHandle(data, offset, handle);
         // Link the handle to the surface's user data.
         handle->SetSamplingOffset(offset);
         if (aHandle) {
@@ -3573,15 +3606,11 @@ already_AddRefed<WebGLTexture> SharedContextWebgl::GetFilterInputTexture(
     if (!data) {
       return nullptr;
     }
-    // There is no existing handle. Try to allocate a new one. If the
-    // surface size may change via a forced update, then don't allocate
-    // from a shared texture page.
+    // There is no existing handle. Try to allocate a new one.
     handle = AllocateTextureHandle(mCurrentTarget, format, texSize);
-    if (!handle) {
-      MOZ_ASSERT(false);
+    if (!handle || !UploadSurfaceToHandle(data, offset, handle, true)) {
       return nullptr;
     }
-    UploadSurfaceToHandle(data, offset, handle);
     // Link the handle to the surface's user data.
     handle->SetSamplingOffset(aSourceRect.TopLeft());
     if (aHandle) {
@@ -6551,9 +6580,10 @@ bool DrawTargetWebgl::FlushFromSkia() {
     if (!mSkiaLayer) {
       if (PrepareContext(false) && MarkChanged()) {
         if (RefPtr<DataSourceSurface> data = skiaSnapshot->GetDataSurface()) {
-          mSharedContext->UploadSurface(data, mFormat, GetRect(), IntPoint(),
-                                        false, false, mTex);
-          return true;
+          if (mSharedContext->UploadSurface(data, mFormat, GetRect(),
+                                            IntPoint(), false, false, mTex)) {
+            return true;
+          }
         }
       }
       // Failed to upload the Skia snapshot.
@@ -6757,10 +6787,11 @@ already_AddRefed<SourceSurface> SharedContextWebgl::ImportSurfaceDescriptor(
   if (!backing->IsInitialized()) {
     backing->MarkInitialized();
     InitTexParameters(tex);
-    if (handle->GetSize() != backing->GetSize()) {
-      UploadSurface(nullptr, backing->GetFormat(),
-                    IntRect(IntPoint(), backing->GetSize()), IntPoint(), true,
-                    true);
+    if (handle->GetSize() != backing->GetSize() &&
+        !UploadSurface(nullptr, backing->GetFormat(),
+                       IntRect(IntPoint(), backing->GetSize()), IntPoint(),
+                       true, true)) {
+      return nullptr;
     }
   }
 
