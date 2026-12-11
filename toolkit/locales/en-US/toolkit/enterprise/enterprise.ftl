@@ -228,3 +228,14 @@ preonboarding-enterprise-title = Welcome to { -brand-short-name }
 # Variant of preonboarding-subtitle (preonboarding.ftl), without the statement
 # about sending data to Mozilla, since data collection is managed by the organization.
 preonboarding-enterprise-subtitle = By continuing, you agree to the { -brand-product-name } Terms of Use and our Privacy Notice. Contact your administrator to learn more about your organization’s data policies.
+
+# Shown in enterprise builds, where the organization holds the Sync key.
+sync-managed-notice =
+    .heading = Your organization manages Sync on this device
+    .message = Your synced data is encrypted, but your organization can access it. Passwords and payment methods only sync if you turn them on.
+
+# Same as sync-managed-notice, for when policy has locked passwords and payment
+# methods off.
+sync-managed-notice-locked =
+    .heading = Your organization manages Sync on this device
+    .message = Your synced data is encrypted, but your organization can access it.

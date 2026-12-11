@@ -12,6 +12,15 @@ ChromeUtils.defineLazyGetter(lazy, "fxAccounts", () => {
   ).getFxAccountsSingleton();
 });
 
+ChromeUtils.defineESModuleGetters(lazy, {
+  AppConstants: "resource://gre/modules/AppConstants.sys.mjs",
+});
+
+const CONSENT_REQUIRED_PREFS = [
+  "services.sync.engine.passwords",
+  "services.sync.engine.creditcards",
+];
+
 Preferences.addAll([
   { id: "services.sync.engine.addons", type: "bool" },
   { id: "services.sync.engine.bookmarks", type: "bool" },
@@ -57,6 +66,22 @@ let gSyncChooseWhatToSync = {
       document.getElementById("syncChooseOptions").getButton("extra2").hidden =
         true;
     }
+  },
+
+  async _showManagedNotice() {
+    const optInPossible = CONSENT_REQUIRED_PREFS.some(
+      pref => !Services.prefs.prefIsLocked(pref)
+    );
+    document.l10n.addResourceIds(["toolkit/enterprise/enterprise.ftl"]);
+    const notice = document.getElementById("syncManagedNotice");
+    document.l10n.setAttributes(
+      notice,
+      optInPossible ? "sync-managed-notice" : "sync-managed-notice-locked"
+    );
+    notice.hidden = false;
+    await customElements.whenDefined("moz-message-bar");
+    await document.l10n.translateElements([notice]);
+    await notice.updateComplete;
   },
 
   // make whatever tweaks we need based on preferences.
@@ -150,3 +175,10 @@ let gSyncChooseWhatToSync = {
 };
 
 window.addEventListener("load", () => gSyncChooseWhatToSync.init());
+
+if (lazy.AppConstants.MOZ_ENTERPRISE) {
+  // SubDialog waits for this before sizing the dialog.
+  document.mozSubdialogReady = new Promise(resolve =>
+    window.addEventListener("load", resolve, { once: true })
+  ).then(() => gSyncChooseWhatToSync._showManagedNotice());
+}
