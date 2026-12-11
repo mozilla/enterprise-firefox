@@ -903,6 +903,12 @@ export var Policies = {
         );
       }
     },
+    onRemove(_manager, _oldParams) {
+      lazy.PoliciesUtils.unsetAndUnlockPref("network.http.dictionaries.enable");
+      lazy.PoliciesUtils.unsetAndUnlockPref(
+        "network.http.dictionaries.require_built_in_root"
+      );
+    },
   },
 
   Containers: {
