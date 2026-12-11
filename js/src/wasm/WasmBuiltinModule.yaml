@@ -498,3 +498,517 @@
   uses_memory: false
 
 #endif // ENABLE_WASM_JSPI
+
+#if defined(ENABLE_WASM_COMPONENTS)
+# Builtins for component adapters. See [SMDOC] Component adapters, and
+# WasmComponentBuiltins.h, which has the same sections.
+
+# Scalars.
+- op: ComponentJSValueToInt32
+  symbolic_address:
+    name: ComponentJSValueToInt32
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSValueToInt32
+  export: componentJSValueToInt32
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: FailOnInstanceFlag
+  uses_memory: false
+
+- op: ComponentJSValueToInt64
+  symbolic_address:
+    name: ComponentJSValueToInt64
+    type: Args_Int64_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSValueToInt64
+  export: componentJSValueToInt64
+  params:
+    - 'externref'
+  result: 'i64'
+  fail_mode: FailOnInstanceFlag
+  uses_memory: false
+
+- op: ComponentJSValueToFloat
+  symbolic_address:
+    name: ComponentJSValueToFloat
+    type: Args_Double_IntInt
+    needs_thunk: true
+  entry: ComponentJSValueToFloat
+  export: componentJSValueToFloat
+  params:
+    - 'externref'
+  result: 'f64'
+  fail_mode: FailOnInstanceFlag
+  uses_memory: false
+
+- op: ComponentJSValueToBool
+  symbolic_address:
+    name: ComponentJSValueToBool
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSValueToBool
+  export: componentJSValueToBool
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
+- op: ComponentJSValueToChar
+  symbolic_address:
+    name: ComponentJSValueToChar
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSValueToChar
+  export: componentJSValueToChar
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentBoolToJSValue
+  symbolic_address:
+    name: ComponentBoolToJSValue
+    type: Args_General_GeneralInt32
+    needs_thunk: true
+  entry: ComponentBoolToJSValue
+  export: componentBoolToJSValue
+  params:
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentS64ToJSValue
+  symbolic_address:
+    name: ComponentS64ToJSValue
+    type: Args_General_GeneralInt64
+    needs_thunk: true
+  entry: ComponentS64ToJSValue
+  export: componentS64ToJSValue
+  params:
+    - 'i64'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentU64ToJSValue
+  symbolic_address:
+    name: ComponentU64ToJSValue
+    type: Args_General_GeneralInt64
+    needs_thunk: true
+  entry: ComponentU64ToJSValue
+  export: componentU64ToJSValue
+  params:
+    - 'i64'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentFloatToJSValue
+  symbolic_address:
+    name: ComponentFloatToJSValue
+    type: Args_Int_IntDouble
+    needs_thunk: true
+  entry: ComponentFloatToJSValue
+  export: componentFloatToJSValue
+  params:
+    - 'f64'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentCharToJSValue
+  symbolic_address:
+    name: ComponentCharToJSValue
+    type: Args_General_GeneralInt32
+    needs_thunk: true
+  entry: ComponentCharToJSValue
+  export: componentCharToJSValue
+  params:
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentS32ToJSValue
+  symbolic_address:
+    name: ComponentS32ToJSValue
+    type: Args_General_GeneralInt32
+    needs_thunk: true
+  entry: ComponentS32ToJSValue
+  export: componentS32ToJSValue
+  params:
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentU32ToJSValue
+  symbolic_address:
+    name: ComponentU32ToJSValue
+    type: Args_General_GeneralInt32
+    needs_thunk: true
+  entry: ComponentU32ToJSValue
+  export: componentU32ToJSValue
+  params:
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+# Memory.
+- op: ComponentCheckRange
+  symbolic_address:
+    name: ComponentCheckRange
+    type: Args_Int32_GeneralInt32Int32Int32Int32
+    needs_thunk: true
+  entry: ComponentCheckRange
+  export: componentCheckRange
+  params:
+    - 'i32'
+    - 'i32'
+    - 'i32'
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentCheckListRange
+  symbolic_address:
+    name: ComponentCheckListRange
+    type: Args_Int32_GeneralInt32Int32Int32Int32
+    needs_thunk: true
+  entry: ComponentCheckListRange
+  export: componentCheckListRange
+  params:
+    - 'i32'
+    - 'i32'
+    - 'i32'
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+# Lists and tuples.
+- op: ComponentJSArrayFromIterable
+  symbolic_address:
+    name: ComponentJSArrayFromIterable
+    type: Args_General_GeneralGeneralInt32
+    needs_thunk: true
+  entry: ComponentJSArrayFromIterable
+  export: componentJSArrayFromIterable
+  params:
+    - 'externref'
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentJSArrayLength
+  symbolic_address:
+    name: ComponentJSArrayLength
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSArrayLength
+  export: componentJSArrayLength
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
+- op: ComponentJSArrayGet
+  symbolic_address:
+    name: ComponentJSArrayGet
+    type: Args_General_GeneralGeneralInt32
+    needs_thunk: true
+  entry: ComponentJSArrayGet
+  export: componentJSArrayGet
+  params:
+    - 'externref'
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentNewJSArray
+  symbolic_address:
+    name: ComponentNewJSArray
+    type: Args_General_GeneralInt32
+    needs_thunk: true
+  entry: ComponentNewJSArray
+  export: componentNewJSArray
+  params:
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentJSArraySet
+  symbolic_address:
+    name: ComponentJSArraySet
+    type: Args_Int32_GeneralGeneralInt32General
+    needs_thunk: true
+  entry: ComponentJSArraySet
+  export: componentJSArraySet
+  params:
+    - 'externref'
+    - 'i32'
+    - 'externref'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+# Records and flags.
+- op: ComponentIsJSObject
+  symbolic_address:
+    name: ComponentIsJSObject
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentIsJSObject
+  export: componentIsJSObject
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
+- op: ComponentJSObjectGet
+  symbolic_address:
+    name: ComponentJSObjectGet
+    type: Args_General3
+    needs_thunk: true
+  entry: ComponentJSObjectGet
+  export: componentJSObjectGet
+  params:
+    - 'externref'
+    - 'externref'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentNewNullProtoJSObject
+  symbolic_address:
+    name: ComponentNewNullProtoJSObject
+    type: Args_General1
+    needs_thunk: true
+  entry: ComponentNewNullProtoJSObject
+  export: componentNewNullProtoJSObject
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentJSObjectSet
+  symbolic_address:
+    name: ComponentJSObjectSet
+    type: Args_Int32_GeneralGeneralGeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSObjectSet
+  export: componentJSObjectSet
+  params:
+    - 'externref'
+    - 'externref'
+    - 'externref'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+# Scalar lists.
+- op: ComponentScalarListToJSTypedArray
+  symbolic_address:
+    name: ComponentScalarListToJSTypedArray
+    type: Args_General_GeneralInt32Int32Int32
+    needs_thunk: true
+  entry: ComponentScalarListToJSTypedArray
+  export: componentScalarListToJSTypedArray
+  params:
+    - 'i32'
+    - 'i32'
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentIsJSTypedArray
+  symbolic_address:
+    name: ComponentIsJSTypedArray
+    type: Args_Int32_GeneralGeneralInt32
+    needs_thunk: true
+  entry: ComponentIsJSTypedArray
+  export: componentIsJSTypedArray
+  params:
+    - 'externref'
+    - 'i32'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
+- op: ComponentJSTypedArrayLength
+  symbolic_address:
+    name: ComponentJSTypedArrayLength
+    type: Args_Int32_GeneralGeneralInt32
+    needs_thunk: true
+  entry: ComponentJSTypedArrayLength
+  export: componentJSTypedArrayLength
+  params:
+    - 'externref'
+    - 'i32'
+  result: 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentCopyJSTypedArrayToMemory
+  symbolic_address:
+    name: ComponentCopyJSTypedArrayToMemory
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentCopyJSTypedArrayToMemory
+  export: componentCopyJSTypedArrayToMemory
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+# Strings.
+- op: ComponentJSValueToJSString
+  symbolic_address:
+    name: ComponentJSValueToJSString
+    type: Args_General2
+    needs_thunk: true
+  entry: ComponentJSValueToJSString
+  export: componentJSValueToJSString
+  params:
+    - 'externref'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentJSStringLength
+  symbolic_address:
+    name: ComponentJSStringLength
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentJSStringLength
+  export: componentJSStringLength
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
+- op: ComponentStoreStringWhileASCII
+  symbolic_address:
+    name: ComponentStoreStringWhileASCII
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentStoreStringWhileASCII
+  export: componentStoreStringWhileASCII
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  result: 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentStoreStringUTF8
+  symbolic_address:
+    name: ComponentStoreStringUTF8
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentStoreStringUTF8
+  export: componentStoreStringUTF8
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  result: 'i32'
+  fail_mode: FailOnInstanceFlag
+  uses_memory: false
+
+- op: ComponentStoreStringUTF16
+  symbolic_address:
+    name: ComponentStoreStringUTF16
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentStoreStringUTF16
+  export: componentStoreStringUTF16
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentStoreStringWhileLatin1
+  symbolic_address:
+    name: ComponentStoreStringWhileLatin1
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentStoreStringWhileLatin1
+  export: componentStoreStringWhileLatin1
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  result: 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentStoreStringInflateLatin1ToUTF16
+  symbolic_address:
+    name: ComponentStoreStringInflateLatin1ToUTF16
+    type: Args_Int32_GeneralGeneralInt32Int32
+    needs_thunk: true
+  entry: ComponentStoreStringInflateLatin1ToUTF16
+  export: componentStoreStringInflateLatin1ToUTF16
+  params:
+    - 'externref'
+    - 'i32'
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentStringToJSString
+  symbolic_address:
+    name: ComponentStringToJSString
+    type: Args_General_GeneralInt32Int32Int32
+    needs_thunk: true
+  entry: ComponentStringToJSString
+  export: componentStringToJSString
+  params:
+    - 'i32'
+    - 'i32'
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+# Traps and exceptions.
+- op: ComponentTrap
+  symbolic_address:
+    name: ComponentTrap
+    type: Args_Int32_GeneralInt32
+    needs_thunk: true
+  entry: ComponentTrap
+  export: componentTrap
+  params:
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentThrowTypeError
+  symbolic_address:
+    name: ComponentThrowTypeError
+    type: Args_Int32_GeneralInt32
+    needs_thunk: true
+  entry: ComponentThrowTypeError
+  export: componentThrowTypeError
+  params:
+    - 'i32'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+#endif // ENABLE_WASM_COMPONENTS

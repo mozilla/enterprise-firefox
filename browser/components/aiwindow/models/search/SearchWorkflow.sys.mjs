@@ -102,7 +102,7 @@ const MAX_RESULTS_RETURNED = 3;
 
 // Per-snippet character cap, mirroring how GetPageContent owns its own
 // MAX_CHARACTERS for extracted page text.
-const MAX_SNIPPET_LENGTH = 2000;
+export const MAX_SNIPPET_LENGTH = 2000;
 
 // Shorter than this and the snippet is a stub ("Sign in", "404") with nothing
 // for the assistant to answer from, so the result is dropped.
@@ -260,7 +260,7 @@ function resultIdFor(index) {
  * @param {unknown} text
  * @returns {{text: string, droppedChars: number}}
  */
-function normalizeAndTruncateText(text) {
+export function normalizeAndTruncateText(text) {
   if (typeof text !== "string" || !text) {
     return { text: "", droppedChars: 0 };
   }
@@ -288,6 +288,19 @@ function isValidHttpUrl(url) {
   }
   const parsed = URL.parse(url);
   return parsed?.protocol === "https:" || parsed?.protocol === "http:";
+}
+
+/**
+ * Whether a search result can be answered from and cited: it has an http(s)
+ * URL and a snippet longer than MIN_SNIPPET_LENGTH.
+ *
+ * @param {SearchResult} result
+ * @returns {boolean}
+ */
+export function isUsableSearchResult(result) {
+  return (
+    isValidHttpUrl(result?.url) && result?.snippet?.length > MIN_SNIPPET_LENGTH
+  );
 }
 
 /**
@@ -742,11 +755,7 @@ async function runFastSearchFlow(toolParams, conversation, stats) {
     stats.retrieved = retrieved.length;
 
     const kept = retrieved
-      .filter(
-        item =>
-          isValidHttpUrl(item?.url) &&
-          item?.snippet?.length > MIN_SNIPPET_LENGTH
-      )
+      .filter(isUsableSearchResult)
       .slice(0, MAX_RESULTS_RETURNED);
 
     if (!kept.length) {

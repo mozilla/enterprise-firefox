@@ -8616,6 +8616,9 @@ nsresult nsDocShell::HandleSameDocumentNavigation(
     win->DispatchSyncPopState();
 
     if (needsScrollPosUpdate && win->HasActiveDocument()) {
+      // The popstate listener may have changed the document, so flush layout
+      // to avoid clamping the saved position to a stale scroll range.
+      doc->FlushPendingNotifications(FlushType::Layout);
       SetCurScrollPosEx(bx, by);
     }
   }

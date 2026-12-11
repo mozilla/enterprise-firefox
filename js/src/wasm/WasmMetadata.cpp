@@ -380,13 +380,45 @@ bool ModuleMetadata::addDefinedFuncWithType(
   return true;
 }
 
+bool ModuleMetadata::addImportedGlobal(const GlobalType& globalType,
+                                       CacheableName&& importModName,
+                                       CacheableName&& importFieldName) {
+  return codeMeta->globals.append(
+             GlobalDesc(globalType, codeMeta->globals.length())) &&
+         imports.emplaceBack(std::move(importModName),
+                             std::move(importFieldName),
+                             DefinitionKind::Global);
+}
+
+bool ModuleMetadata::addImportedMemory(const Limits& memoryType,
+                                       CacheableName&& importModName,
+                                       CacheableName&& importFieldName) {
+  MemoryDesc memory(memoryType);
+  memory.importIndex = mozilla::Some(imports.length());
+  return codeMeta->memories.append(memory) &&
+         imports.emplaceBack(std::move(importModName),
+                             std::move(importFieldName),
+                             DefinitionKind::Memory);
+}
+
 bool ModuleMetadata::addImportedFunc(ValTypeVector&& params,
                                      ValTypeVector&& results,
                                      CacheableName&& importModName,
                                      CacheableName&& importFieldName) {
+  uint32_t typeIndex = codeMeta->types->length();
+  FuncType funcType(std::move(params), std::move(results));
+  if (!codeMeta->types->addType(std::move(funcType))) {
+    return false;
+  }
+  return addImportedFuncWithType(typeIndex, std::move(importModName),
+                                 std::move(importFieldName));
+}
+
+bool ModuleMetadata::addImportedFuncWithType(uint32_t funcTypeIndex,
+                                             CacheableName&& importModName,
+                                             CacheableName&& importFieldName) {
   MOZ_ASSERT(codeMeta->numFuncImports == codeMeta->funcs.length());
-  if (!addDefinedFunc(std::move(params), std::move(results), false,
-                      mozilla::Nothing())) {
+  if (!addDefinedFuncWithType(funcTypeIndex)) {
     return false;
   }
   codeMeta->numFuncImports++;

@@ -14,7 +14,7 @@ task-defaults:
             windows11-64-24h2-asan/.*: win11-64-25h2-large
             windows11-(32|64)-24h2(-ccov|-devedition|-mingwclang|-shippable)?/.*: win11-64-25h2
             windows11-aarch64-24h2(-devedition|-shippable)?/.*: win11-a64-25h2
-            android-hw.*: t-bitbar-gw-perf-p6
+            android-hw-p6.*: t-bitbar-gw-perf-p6
             default: default
     mozharness:
         script:
@@ -121,7 +121,8 @@ jittest:
             1proc:
                 by-test-platform:
                     android-hw-.*-aarch64(-qr)?/debug: ['mozilla-central', 'release']
-                    android-hw-.*-arm7(-qr)?/debug: ['mozilla-central', 'release']
+                    # Disabled for bug 2096592.
+                    android-hw-p6.*: []
                     default: built-projects
             default: []
     chunks:
@@ -162,7 +163,8 @@ jittest-all:
     run-on-projects:
         by-variant:
             inc-origin-init: []
-            default: ['mozilla-central', 'release']
+            # Disabled for bug 2096592.
+            default: []
     chunks:
         by-test-platform:
             android-.*/opt: 3

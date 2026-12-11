@@ -9,6 +9,7 @@ import io.mockk.verify
 import mozilla.components.browser.state.state.recover.TabState
 import org.junit.Before
 import org.junit.Test
+import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 
 class RecentlyClosedFragmentInteractorTest {
 
@@ -37,6 +38,44 @@ class RecentlyClosedFragmentInteractorTest {
         verify {
             defaultRecentlyClosedController.handleNavigateToHistory()
         }
+    }
+
+    @Test
+    fun onNavigateUp() {
+        interactor.onNavigateUp()
+
+        verify { defaultRecentlyClosedController.handleNavigateUp() }
+    }
+
+    @Test
+    fun onClose() {
+        interactor.onClose()
+
+        verify { defaultRecentlyClosedController.handleClose() }
+    }
+
+    @Test
+    fun onShareTabs() {
+        val tabs = setOf(TabState(id = "tab-id", title = "Mozilla", url = "mozilla.org", lastAccess = 1L))
+        interactor.onShareTabs(tabs)
+
+        verify { defaultRecentlyClosedController.handleShare(tabs) }
+    }
+
+    @Test
+    fun onOpenTabs() {
+        val tabs = setOf(TabState(id = "tab-id", title = "Mozilla", url = "mozilla.org", lastAccess = 1L))
+        interactor.onOpenTabs(tabs, BrowsingMode.Private)
+
+        verify { defaultRecentlyClosedController.handleOpen(tabs, BrowsingMode.Private) }
+    }
+
+    @Test
+    fun onDeleteTabs() {
+        val tabs = setOf(TabState(id = "tab-id", title = "Mozilla", url = "mozilla.org", lastAccess = 1L))
+        interactor.onDeleteTabs(tabs)
+
+        verify { defaultRecentlyClosedController.handleDelete(tabs) }
     }
 
     @Test

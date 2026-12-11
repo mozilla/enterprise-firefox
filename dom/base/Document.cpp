@@ -9607,6 +9607,22 @@ already_AddRefed<Element> Document::CreateElementNS(
   return element.forget();
 }
 
+nsINode* Document::CreateElementAndAppendChildAt(
+    nsINode& aParentNode, const nsAString& aTagName,
+    const ElementCreationOptionsOrString& aOptions, ErrorResult& aRv) {
+  if (aParentNode.OwnerDoc() != this) {
+    aRv.Throw(NS_ERROR_INVALID_ARG);
+    return nullptr;
+  }
+
+  RefPtr<Element> element = CreateElement(aTagName, aOptions, aRv);
+  if (aRv.Failed()) {
+    return nullptr;
+  }
+
+  return aParentNode.AppendChild(*element, aRv);
+}
+
 already_AddRefed<Element> Document::CreateXULElement(
     const nsAString& aTagName, const ElementCreationOptionsOrString& aOptions,
     ErrorResult& aRv) {
@@ -14170,8 +14186,8 @@ bool Document::CanRewriteURL(nsIURI* aTargetURL, bool aReportErrors) const {
   // If the URI isn't allowed to change path with pushState, we know it doesn't
   // match (as we checked EqualsExceptRef above), so return immediately.
   if (scheme != "http"_ns && scheme != "https"_ns &&
-      scheme != "moz-extension"_ns && scheme != "chrome"_ns &&
-      scheme != "resource"_ns) {
+      scheme != "moz-extension"_ns && scheme != "ai"_ns &&
+      scheme != "chrome"_ns && scheme != "resource"_ns) {
     return false;
   }
 

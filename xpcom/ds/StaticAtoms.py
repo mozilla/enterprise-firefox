@@ -2072,6 +2072,8 @@ STATIC_ATOMS = [
     Atom("onmozshowdropdown_sourcetouch", "onmozshowdropdown-sourcetouch"),
     Atom("onprintPreviewUpdate", "onprintPreviewUpdate"),
     Atom("onscrollend", "onscrollend"),
+    Atom("onscrollsnapchange", "onscrollsnapchange"),
+    Atom("onscrollsnapchanging", "onscrollsnapchanging"),
     Atom("onbeforetoggle", "onbeforetoggle"),
     # WebExtensions
     Atom("moz_extension", "moz-extension"),
@@ -2092,6 +2094,7 @@ STATIC_ATOMS = [
     Atom("ftp", "ftp"),
     Atom("chrome", "chrome"),
     Atom("moz", "moz"),
+    Atom("ai", "ai"),
     Atom("moz_icon", "moz-icon"),
     Atom("proxy", "proxy"),
     Atom("fileSchemeAllowedPermission", "internal:fileSchemeAllowed"),
