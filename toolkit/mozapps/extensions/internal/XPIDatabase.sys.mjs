@@ -2776,6 +2776,7 @@ export const XPIDatabase = {
         id: aAddon.id,
         type: aAddon.type,
         permissions: aAddon.userPermissions?.permissions,
+        signedState: aAddon.signedState,
       })
     ) {
       return false;

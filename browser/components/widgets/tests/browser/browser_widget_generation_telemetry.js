@@ -147,7 +147,7 @@ add_task(async function test_a_decline_records_its_kind() {
   );
 });
 
-add_task(async function test_a_missing_page_records_generation() {
+add_task(async function test_a_missing_page_records_missing_page() {
   Services.fog.testResetFOG();
   let creating = WidgetCreator.create({ prompt: PROMPT });
   await answer(
@@ -158,14 +158,10 @@ add_task(async function test_a_missing_page_records_generation() {
   );
   await Assert.rejects(
     creating,
-    error => error.code == "generation",
+    error => error.code == "missing_page",
     "No widget page"
   );
-  Assert.equal(
-    failedExtra().code,
-    "generation",
-    "A missing page is a generation error"
-  );
+  Assert.equal(failedExtra().code, "missing_page", "Missing page code");
 });
 
 add_task(async function test_a_failed_install_records_install() {
@@ -202,6 +198,28 @@ add_task(async function test_a_request_failure_records_failed() {
     "A request failure records the HTTP status"
   );
   assertNoCreated();
+});
+
+add_task(async function test_offline_records_offline() {
+  await SpecialPowers.pushPrefEnv({
+    set: [["network.manage-offline-status", false]],
+  });
+  Services.fog.testResetFOG();
+  let creating = WidgetCreator.create({ prompt: PROMPT });
+  let { reject } = await captureRequest();
+  Services.io.offline = true;
+  registerCleanupFunction(() => {
+    Services.io.offline = false;
+  });
+  reject(new TypeError("NetworkError when attempting to fetch resource."));
+  await Assert.rejects(creating, error => error.code == "offline", "Offline");
+  Services.io.offline = false;
+  await SpecialPowers.popPrefEnv();
+  Assert.deepEqual(
+    failedExtra(),
+    { code: "offline", name: "WidgetGeneratorError" },
+    "Offline code"
+  );
 });
 
 add_task(async function test_blocked_records_failed() {

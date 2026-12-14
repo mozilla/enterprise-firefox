@@ -3476,14 +3476,16 @@ nsresult IMEInputHandler::NotifyIME(TextEventDispatcher* aTextEventDispatcher,
     case NOTIFY_IME_OF_BLUR:
       OnFocusChangeInGecko(false);
       return NS_OK;
-    case NOTIFY_IME_OF_SELECTION_CHANGE:
-      OnSelectionChange(aNotification);
-      return NS_OK;
-    case NOTIFY_IME_OF_POSITION_CHANGE:
-      OnLayoutChange();
-      return NS_OK;
-    case NOTIFY_IME_OF_TEXT_CHANGE:
-      OnTextChange(aNotification);
+    case NOTIFY_IME_OF_CONTENT_CHANGE:
+      if (aNotification.mTextChangeData.isSome()) {
+        OnTextChange(aNotification);
+      }
+      if (aNotification.mSelectionChangeData.isSome()) {
+        OnSelectionChange(aNotification);
+      }
+      if (aNotification.mLayoutChanged) {
+        OnLayoutChange();
+      }
       return NS_OK;
     default:
       return NS_ERROR_NOT_IMPLEMENTED;
@@ -3492,9 +3494,7 @@ nsresult IMEInputHandler::NotifyIME(TextEventDispatcher* aTextEventDispatcher,
 
 NS_IMETHODIMP_(IMENotificationRequests)
 IMEInputHandler::GetIMENotificationRequests() {
-  // XXX Shouldn't we move floating window which shows composition string
-  //     when plugin has focus and its parent is scrolled or the window is
-  //     moved?
+  // FIXME: Request IMENotificationRequest::LayoutChange
   return {IMENotificationRequest::TextChange};
 }
 
@@ -5046,10 +5046,10 @@ void IMEInputHandler::OpenSystemPreferredLanguageIME() {
 
 void IMEInputHandler::OnSelectionChange(
     const IMENotification& aIMENotification) {
-  MOZ_ASSERT(aIMENotification.mSelectionChangeData.IsInitialized());
+  MOZ_ASSERT(aIMENotification.mSelectionChangeData->IsInitialized());
 
-  const IMENotification::SelectionChangeDataBase& selectionChangeData =
-      aIMENotification.mSelectionChangeData;
+  const IMENotification::SelectionChangeData& selectionChangeData =
+      aIMENotification.mSelectionChangeData.ref();
   MOZ_LOG(gIMELog, LogLevel::Info,
           ("%p "
            "IMEInputHandler::OnSelectionChange(aIMENotification."
@@ -5116,7 +5116,7 @@ static NSTextCheckingType GetTextCheckingTypes() {
 void IMEInputHandler::OnTextChange(const IMENotification& aIMENotification) {
   if (mIMECompositionStartInContent.isSome()) {
     mIMECompositionStartInContent =
-        Some(aIMENotification.mTextChangeData.ComputeNewOffset(
+        Some(aIMENotification.mTextChangeData->ComputeNewOffset(
             *mIMECompositionStartInContent));
   }
   HandleTextSubstitution(aIMENotification);
@@ -5154,12 +5154,12 @@ void IMEInputHandler::HandleTextSubstitution(
            "aIMENotification.mTextChangeData=%s",
            this, ToString(aIMENotification.mTextChangeData).c_str()));
 
-  if (aIMENotification.mTextChangeData.mCausedOnlyByComposition) {
+  if (aIMENotification.mTextChangeData->mCausedOnlyByComposition) {
     return;
   }
 
-  if (aIMENotification.mTextChangeData.mStartOffset !=
-      aIMENotification.mTextChangeData.mRemovedEndOffset) {
+  if (aIMENotification.mTextChangeData->mStartOffset !=
+      aIMENotification.mTextChangeData->mRemovedEndOffset) {
     // Text substitution runs on adding text only
     return;
   }
@@ -5168,7 +5168,7 @@ void IMEInputHandler::HandleTextSubstitution(
       NewRunnableMethod<uint32_t>(
           "IMEInputHandler::OnTextSubstitution", this,
           &IMEInputHandler::OnTextSubstitution,
-          aIMENotification.mTextChangeData.mAddedEndOffset),
+          aIMENotification.mTextChangeData->mAddedEndOffset),
       100, EventQueuePriority::Idle);
 
   // OnTextSubstitution might be called on non-e10s during dispatching a key

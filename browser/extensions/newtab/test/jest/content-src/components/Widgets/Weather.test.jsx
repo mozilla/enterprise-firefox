@@ -337,20 +337,6 @@ describe("<Weather> (Widgets/Weather)", () => {
       ).toBeInTheDocument();
     });
 
-    it("does not contain simple/detailed display toggle items", () => {
-      const { container } = renderWeather();
-      expect(
-        container.querySelector(
-          "panel-item[data-l10n-id='newtab-weather-menu-change-weather-display-simple']"
-        )
-      ).not.toBeInTheDocument();
-      expect(
-        container.querySelector(
-          "panel-item[data-l10n-id='newtab-weather-menu-change-weather-display-detailed']"
-        )
-      ).not.toBeInTheDocument();
-    });
-
     it("contains size submenu with small, medium, large items", () => {
       const { container } = renderWeather();
       expect(
@@ -385,6 +371,30 @@ describe("<Weather> (Widgets/Weather)", () => {
       expect(
         container
           .querySelector("panel-item[data-l10n-id='newtab-widget-size-small']")
+          .hasAttribute("checked")
+      ).toBe(false);
+    });
+
+    it("checks the shown size in the submenu when no size is saved", () => {
+      const state = {
+        ...mockState,
+        Prefs: {
+          ...mockState.Prefs,
+          values: {
+            ...mockState.Prefs.values,
+            "widgets.weather.size": "",
+          },
+        },
+      };
+      const { container } = renderWeather("small", state);
+      expect(
+        container
+          .querySelector("panel-item[data-l10n-id='newtab-widget-size-small']")
+          .hasAttribute("checked")
+      ).toBe(true);
+      expect(
+        container
+          .querySelector("panel-item[data-l10n-id='newtab-widget-size-medium']")
           .hasAttribute("checked")
       ).toBe(false);
     });

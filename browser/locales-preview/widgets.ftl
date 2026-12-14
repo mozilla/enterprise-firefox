@@ -90,19 +90,27 @@ widget-studio-menu-share-feedback = Share Feedback
 # Opens the support page about custom widgets.
 widget-studio-menu-about = About Custom Widgets
 
-## Picker at the top of the widgets sidebar, which switches between all widgets
-## and only the widgets on the homepage. The empty-state messages show when the
-## chosen list has no widgets.
+## Headings of the two collapsible sections of the Custom Widgets sidebar:
+## widgets that are on the homepage, and widgets that are only in the sidebar.
+## Variables:
+##   $count (Number) - Number of widgets in the section.
 
-# Accessible name of the picker, which has no visible label.
-widget-studio-view-picker =
-  .aria-label = Widgets to show
-widget-studio-view-all =
-  .label = All
-widget-studio-view-homepage =
-  .label = On homepage
+widget-studio-group-homepage =
+  .heading = On homepage ({ $count })
+widget-studio-group-sidebar =
+  .heading = In sidebar ({ $count })
+
+## Shown inside the "On homepage" section of the Custom Widgets sidebar when
+## none of the widgets are on the homepage.
+
 widget-studio-empty-title = Put your homepage to work
 widget-studio-empty-description = Add custom widgets you want to see on your homepage.
+
+## Shown inside the "In sidebar" section of the Custom Widgets sidebar when
+## the section has no widgets.
+
+widget-studio-sidebar-empty-title = Plenty of room here
+widget-studio-sidebar-empty-description = Fill it with widgets you can use while you browse.
 
 ##
 
@@ -174,18 +182,23 @@ widget-placeholder-cancel-button =
   .title = Cancel
   .aria-label = Cancel
 
-# Reopens the prompt of a widget that couldn’t be made.
-widget-placeholder-edit-button =
+# Sends the failed request for a widget again.
+widget-placeholder-retry-button =
   .label = Try again
 
-## Errors shown on the placeholder of a widget that couldn’t be created. Each
-## has a heading that says what went wrong and a message that says what to do.
+# Dismisses the error of a widget that couldn’t be made and reopens its prompt.
+widget-placeholder-dismiss-button =
+  .label = Cancel
+
+## Errors shown on the placeholder of a widget that couldn’t be created, or
+## above the text field for describing a widget. Each has an optional heading
+## that says what went wrong and a message that says what to do.
 
 # Custom widgets are turned off in AI Controls. “AI controls” in the heading
 # refers to the AI controls section of Settings.
 widget-generation-error-blocked =
-    .heading = Your current AI controls block custom widgets
-    .message = Change your settings to create a custom widget.
+    .heading = Your AI controls block custom widgets
+    .message = To create a widget, enable custom widgets in your settings.
 
 # The account can’t be verified.
 widget-generation-error-auth =
@@ -200,25 +213,40 @@ widget-generation-error-service =
 
 # The account reached its daily limit.
 widget-generation-error-budget =
-    .heading = Daily widget limit reached
-    .message = Try again tomorrow.
+    .message = Daily widget limit reached. Try again tomorrow.
 
 # Too many widgets were requested in a short time.
 widget-generation-error-rate-limit =
     .heading = Widget creation is temporarily paused
     .message = Try again in a few minutes.
 
-# The network blocks the widget service.
+# The network blocks the widget service. “VPN” is a virtual private network.
 widget-generation-error-network =
     .heading = We’re having trouble connecting to the widget service
-    .message = Check your network connection.
+    .message = Check your network connection or turn off VPN.
+
+# The device isn’t connected to the internet.
+widget-generation-error-offline =
+    .heading = Looks like you’re offline
+    .message = Check your connection, then try again.
+
+# The widget couldn’t be made from the AI’s response. Sending the same request
+# again can work.
+widget-generation-error-output =
+    .heading = Couldn’t create this widget
+    .message = Try again, or describe it a different way.
 
 # The widget couldn’t be made from the prompt.
 widget-generation-error-generation =
     .heading = Couldn’t create this widget
     .message = Try describing it a different way or adding more details about what it should show or do.
 
-# The request needs more than a widget can do, or doesn’t describe a widget.
+# The widget description is longer than the widget service accepts.
+widget-generation-error-prompt-too-long =
+    .heading = Your description is too long
+    .message = Shorten it, then try again.
+
+# The request needs more than a widget can do.
 widget-generation-error-unsupported =
     .heading = A widget can’t handle that request
     .message = Try a different idea.

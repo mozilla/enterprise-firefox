@@ -7,6 +7,7 @@
 
 #include "mozilla/MathAlgorithms.h"
 
+#include <initializer_list>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -192,26 +193,55 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     vixl::MacroAssembler::Push(scratch64);
   }
 
+ private:
+  void signReturnAddressIfLinkRegister(std::initializer_list<Register> regs) {
+    for (Register reg : regs) {
+      if (reg == lr) {
+        MOZ_ASSERT(*regs.begin() == lr, "lr must be pushed first");
+        signReturnAddress();
+        return;
+      }
+    }
+  }
+  void authenticateReturnAddressIfLinkRegister(
+      std::initializer_list<Register> regs) {
+    for (Register reg : regs) {
+      if (reg == lr) {
+        MOZ_ASSERT(*(regs.end() - 1) == lr, "lr must be popped last");
+        authenticateReturnAddress();
+        return;
+      }
+    }
+  }
+
+ public:
   // Push registers.
-  void push(Register reg) { vixl::MacroAssembler::Push(ARMRegister(reg, 64)); }
+  void push(Register reg) {
+    signReturnAddressIfLinkRegister({reg});
+    vixl::MacroAssembler::Push(ARMRegister(reg, 64));
+  }
   void push(RegisterOrSP reg) {
-    if (IsHiddenSP(reg)) {
-      vixl::MacroAssembler::Push(sp);
+    if (!IsHiddenSP(reg)) {
+      signReturnAddressIfLinkRegister({AsRegister(reg)});
     }
     vixl::MacroAssembler::Push(toARMRegister(reg, 64));
   }
   void push(Register r0, Register r1) {
+    signReturnAddressIfLinkRegister({r0, r1});
     vixl::MacroAssembler::Push(ARMRegister(r0, 64), ARMRegister(r1, 64));
   }
   void push(Register r0, Register r1, Register r2) {
+    signReturnAddressIfLinkRegister({r0, r1, r2});
     vixl::MacroAssembler::Push(ARMRegister(r0, 64), ARMRegister(r1, 64),
                                ARMRegister(r2, 64));
   }
   void push(Register r0, Register r1, Register r2, Register r3) {
+    signReturnAddressIfLinkRegister({r0, r1, r2, r3});
     vixl::MacroAssembler::Push(ARMRegister(r0, 64), ARMRegister(r1, 64),
                                ARMRegister(r2, 64), ARMRegister(r3, 64));
   }
   void push(Register r0, ARMRegister r1) {
+    signReturnAddressIfLinkRegister({r0, r1.asUnsized()});
     vixl::MacroAssembler::Push(ARMRegister(r0, 64), r1);
   }
   void push(ARMFPRegister r0, ARMFPRegister r1, ARMFPRegister r2,
@@ -220,17 +250,23 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   }
 
   // Pop registers.
-  void pop(Register reg) { vixl::MacroAssembler::Pop(ARMRegister(reg, 64)); }
+  void pop(Register reg) {
+    vixl::MacroAssembler::Pop(ARMRegister(reg, 64));
+    authenticateReturnAddressIfLinkRegister({reg});
+  }
   void pop(Register r0, Register r1) {
     vixl::MacroAssembler::Pop(ARMRegister(r0, 64), ARMRegister(r1, 64));
+    authenticateReturnAddressIfLinkRegister({r0, r1});
   }
   void pop(Register r0, Register r1, Register r2) {
     vixl::MacroAssembler::Pop(ARMRegister(r0, 64), ARMRegister(r1, 64),
                               ARMRegister(r2, 64));
+    authenticateReturnAddressIfLinkRegister({r0, r1, r2});
   }
   void pop(Register r0, Register r1, Register r2, Register r3) {
     vixl::MacroAssembler::Pop(ARMRegister(r0, 64), ARMRegister(r1, 64),
                               ARMRegister(r2, 64), ARMRegister(r3, 64));
+    authenticateReturnAddressIfLinkRegister({r0, r1, r2, r3});
   }
   void pop(ARMFPRegister r0, ARMFPRegister r1, ARMFPRegister r2,
            ARMFPRegister r3) {
@@ -238,6 +274,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   }
   void pop(ARMRegister r0, Register r1) {
     vixl::MacroAssembler::Pop(r0, ARMRegister(r1, 64));
+    authenticateReturnAddressIfLinkRegister({r0.asUnsized(), r1});
   }
 
   void pop(const ValueOperand& v) { pop(v.valueReg()); }
@@ -345,6 +382,42 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
       Mov(GetStackPointer64(), vixl::sp);
     }
   }
+
+  // Sign the return address in the link register, using the real SP as the
+  // modifier. If the PSP is in use, SP is first synced to it. Must be called
+  // immediately before the return address is pushed.
+  void signReturnAddress() {
+#ifdef JS_PAC_RET
+#  ifdef DEBUG
+    // Trap if LR is already signed, e.g. by an earlier push without a
+    // stripReturnAddress() before this one.
+    {
+      vixl::UseScratchRegisterScope temps(this);
+      const ARMRegister scratch = temps.AcquireX();
+      Label ok;
+      Mov(scratch, vixl::lr);
+      xpaclri();
+      Eor(scratch, scratch, vixl::lr);
+      Cbz(scratch, &ok);
+      crash();
+      bind(&ok);
+    }
+#  endif
+    syncStackPtr();
+    pacibsp();
+#endif
+  }
+  // Authenticate the return address just popped into the link register, using
+  // the real SP (synced to the PSP if in use) as the modifier. The stack
+  // pointer must have the same value as when the return address was signed.
+  // Must be called immediately after the pop.
+  void authenticateReturnAddress() {
+#ifdef JS_PAC_RET
+    syncStackPtr();
+    autibsp();
+#endif
+  }
+
   // In debug builds only, cause a trap if PSP is active and PSP != SP
   void assertStackPtrsSynced(uint32_t id) {
 #ifdef DEBUG
@@ -1435,11 +1508,26 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   BufferOffset ret() {
     pop(lr);
     BufferOffset ret(currentOffset());
+#ifdef JS_PAC_RET
+    // Authenticating the popped return address already synced SP to the PSP.
+    vixl::MacroAssembler::Ret(vixl::lr);
+#else
     abiret();
+#endif
     return ret;
   }
 
   void retn(Imm32 n) {
+#ifdef JS_PAC_RET
+    // Pop the return address on its own, so that it is authenticated while the
+    // stack pointer has the value it was signed with, then free the rest.
+    MOZ_ASSERT(n.value >= int32_t(sizeof(void*)));
+    pop(lr);
+    Add(GetStackPointer64(), GetStackPointer64(),
+        Operand(n.value - int32_t(sizeof(void*))));
+    syncStackPtr();  // SP is always used to transmit the stack between calls.
+    Ret(vixl::lr);
+#else
     vixl::UseScratchRegisterScope temps(this);
     const auto scratch = temps.AcquireX();
     // scratch <- [sp]; sp += n; ret scratch
@@ -1447,6 +1535,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
         MemOperand(GetStackPointer64(), ptrdiff_t(n.value), vixl::PostIndex));
     syncStackPtr();  // SP is always used to transmit the stack between calls.
     Ret(scratch);
+#endif
   }
 
   void j(Condition cond, Label* dest) { B(dest, cond); }

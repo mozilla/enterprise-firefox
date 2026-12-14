@@ -5507,6 +5507,7 @@ ${
         let pasteAndGo = doc.createXULElement("menuitem");
         pasteAndGo.id = "paste-and-go";
         pasteAndGo.setAttribute("anonid", "paste-and-go");
+        document.l10n.setAttributes(pasteAndGo, "urlbar-menuitem-paste-and-go");
         pasteAndGo.addEventListener("command", () => {
           this.suppressStartQuery();
 
@@ -5542,7 +5543,7 @@ ${
         } else if (!UrlbarShared.keywordEnabled(this.#sapName)) {
           l10nId = "urlbar-menuitem-paste-and-go";
         } else {
-          let text = await UrlbarContentUtils.getClipboardTextIfSmallerThan(
+          let text = await lazy.UrlbarUtils.getClipboardTextIfSmallerThan(
             UrlbarShared.MAX_TEXT_LENGTH,
             window
           );

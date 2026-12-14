@@ -180,6 +180,54 @@ CodeOffset MacroAssembler::call(const wasm::CallSiteDesc& desc,
   return raOffset;
 }
 
+void MacroAssembler::stripReturnAddress() {
+#ifdef JS_PAC_RET
+  xpaclri();
+#endif
+}
+
+void MacroAssembler::copyReturnAddress(const Address& src, const Address& dest,
+                                       Register scratch) {
+#ifdef JS_PAC_RET
+  static_assert(ScratchReg.code() == Registers::x16);
+  static_assert(ScratchReg2.code() == Registers::x17);
+  // Authenticate the return address, then sign it again for |dest|. A saved
+  // return address is signed with the address just above it as the modifier,
+  // which is the stack pointer after it is popped. AUTIB1716 and PACIB1716
+  // take the address in x17 and the modifier in x16.
+  MOZ_ASSERT(src.base != ScratchReg && src.base != ScratchReg2);
+  MOZ_ASSERT(dest.base != ScratchReg && dest.base != ScratchReg2);
+  vixl::UseScratchRegisterScope temps(this);
+  MOZ_ASSERT(temps.IsAvailable(ScratchReg64) &&
+             temps.IsAvailable(ScratchReg2_64));
+  temps.Exclude(ScratchReg64, ScratchReg2_64);
+  loadPtr(src, ScratchReg2);
+  computeEffectiveAddress(
+      Address(src.base, src.offset + int32_t(sizeof(void*))), ScratchReg);
+  autib1716();
+  // Without FEAT_FPAC, a failed AUTIB1716 doesn't trap. It leaves an invalid
+  // pointer, which PACIB1716 would then validly sign for |dest|. Trap if
+  // stripping the pointer changes it. XPACLRI is used through LR because it is
+  // the only strip instruction that is a NOP without pointer authentication.
+  Label authenticated;
+  movePtr(lr, ScratchReg);
+  movePtr(ScratchReg2, lr);
+  xpaclri();
+  cmpPtr(lr, ScratchReg2);
+  movePtr(ScratchReg, lr);
+  j(Assembler::Equal, &authenticated);
+  crash();
+  bind(&authenticated);
+  computeEffectiveAddress(
+      Address(dest.base, dest.offset + int32_t(sizeof(void*))), ScratchReg);
+  pacib1716();
+  storePtr(ScratchReg2, dest);
+#else
+  loadPtr(src, scratch);
+  storePtr(scratch, dest);
+#endif
+}
+
 // ===============================================================
 // ABI function calls.
 
@@ -890,6 +938,7 @@ void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
   // code that is shared between zones.
   ContextFieldAddress needsBarrierAddr =
       contextField(JSContext::offsetOfZoneNeedsMarkingBarrier());
+  const uint32_t incrementalFlag = uint32_t(Zone::Incremental);
 #ifdef DEBUG
   if (maybeRealm_) {
     CompileZone* zone = realm()->zone();
@@ -897,11 +946,11 @@ void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
     Label copySet, mismatch, ok;
     branchPtr(NotEqual, contextField(JSContext::offsetOfZone()),
               ImmWord(uintptr_t(zone)), &mismatch);
-    branchTest32(NonZero, needsBarrierAddr, Imm32(0x1), &copySet);
-    branchTest32(Zero, zoneAddr, Imm32(0x1), &ok);
+    branchTest32(NonZero, needsBarrierAddr, Imm32(incrementalFlag), &copySet);
+    branchTest32(Zero, zoneAddr, Imm32(incrementalFlag), &ok);
     jump(&mismatch);
     bind(&copySet);
-    branchTest32(NonZero, zoneAddr, Imm32(0x1), &ok);
+    branchTest32(NonZero, zoneAddr, Imm32(incrementalFlag), &ok);
     bind(&mismatch);
     assumeUnreachable(
         "Context's zone or marking barrier state differs from the compiled "
@@ -909,7 +958,7 @@ void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
     bind(&ok);
   }
 #endif
-  branchTest32(cond, needsBarrierAddr, Imm32(0x1), label);
+  branchTest32(cond, needsBarrierAddr, Imm32(incrementalFlag), label);
 }
 
 void MacroAssembler::branchTestMagicValue(Condition cond,

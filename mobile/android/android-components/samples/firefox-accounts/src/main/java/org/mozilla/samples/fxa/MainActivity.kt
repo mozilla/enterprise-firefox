@@ -4,6 +4,7 @@
 
 package org.mozilla.samples.fxa
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import mozilla.appservices.fxaclient.FxaServer
+import mozilla.components.concept.fxa.FxaService
 import mozilla.components.concept.sync.AccountObserver
 import mozilla.components.concept.sync.AuthType
 import mozilla.components.concept.sync.DeviceCapability
@@ -30,7 +32,6 @@ import mozilla.components.concept.sync.Profile
 import mozilla.components.feature.qr.QrFeature
 import mozilla.components.lib.fetch.httpurlconnection.HttpUrlConnectionClient
 import mozilla.components.service.fxa.FxaAuthData
-import mozilla.components.service.fxa.FxaService
 import mozilla.components.service.fxa.ServerConfig
 import mozilla.components.service.fxa.manager.FxaAccountManager
 import mozilla.components.support.base.log.Log
@@ -178,7 +179,7 @@ open class MainActivity : AppCompatActivity(), LoginFragment.OnLoginCompleteList
 
     private fun finishAuthentication(code: String, state: String) {
         launch {
-            accountManager.finishAuthentication(FxaAuthData(AuthType.Signin, code = code, state = state))
+            accountManager.finishAuthentication(FxaAuthData(AuthType.Signin(), code = code, state = state))
         }
     }
 
@@ -229,7 +230,8 @@ open class MainActivity : AppCompatActivity(), LoginFragment.OnLoginCompleteList
     }
 
     // https://bugzilla.mozilla.org/show_bug.cgi?id=1975910
-    @Suppress("GestureBackNavigation", "MissingSuperCall", "OVERRIDE_DEPRECATION")
+    @Suppress("OVERRIDE_DEPRECATION")
+    @SuppressLint("GestureBackNavigation", "MissingSuperCall")
     override fun onBackPressed() {
         if (!qrFeature.onBackPressed()) {
             onBackPressedDispatcher.onBackPressed()

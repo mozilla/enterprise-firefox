@@ -380,7 +380,6 @@ Preferences.addAll([
   { id: "browser.ipProtection.features.siteInclusions", type: "bool" },
   { id: "browser.ipProtection.features.autoStart", type: "bool" },
   { id: "browser.ipProtection.autoStartEnabled", type: "bool" },
-  { id: "browser.ipProtection.autoStartPrivateEnabled", type: "bool" },
   { id: "browser.ipProtection.bandwidth.enabled", type: "bool" },
   { id: "browser.ipProtection.usageCache", type: "string" },
   { id: "browser.ipProtection.upgradeNotAvailable", type: "bool" },
@@ -1356,23 +1355,6 @@ SettingGroupManager.registerGroups({
         loadPane: "vpnSiteRules",
       },
       {
-        id: "ipProtectionAutoStart",
-        l10nId: "ip-protection-autostart",
-        control: "moz-fieldset",
-        items: [
-          {
-            id: "ipProtectionAutoStartCheckbox",
-            l10nId: "ip-protection-autostart-checkbox",
-            control: "moz-checkbox",
-          },
-          {
-            id: "ipProtectionAutoStartPrivateCheckbox",
-            l10nId: "ip-protection-autostart-private-checkbox",
-            control: "moz-checkbox",
-          },
-        ],
-      },
-      {
         id: "ipProtectionBandwidthSection",
         control: "moz-box-item",
         items: [{ id: "ipProtectionBandwidth", control: "bandwidth-usage" }],
@@ -1432,6 +1414,17 @@ SettingGroupManager.registerGroups({
       {
         id: "ipProtectionSiteRulesList",
         control: "vpn-site-rules-list",
+      },
+    ],
+  },
+  vpnBrowserRules: {
+    headingLevel: 2,
+    l10nId: "ip-protection-browser-rules-section",
+    items: [
+      {
+        id: "ipProtectionAutoStart",
+        l10nId: "ip-protection-auto-on-toggle",
+        control: "moz-toggle",
       },
     ],
   },
@@ -2233,6 +2226,7 @@ Preferences.addSetting({
     "ipProtectionSiteInclusionsFeatureEnabled",
     "ipProtectionNotOptedIn",
     "settingsRedesignEnabled",
+    "ipProtectionAutoStartFeatureEnabled",
   ],
   visible: ({
     ipProtectionVisible,
@@ -2244,6 +2238,14 @@ Preferences.addSetting({
     ipProtectionSiteInclusionsFeatureEnabled.value &&
     !ipProtectionNotOptedIn.value &&
     settingsRedesignEnabled.value,
+  getControlConfig(config, { ipProtectionAutoStartFeatureEnabled }) {
+    return {
+      ...config,
+      l10nId: ipProtectionAutoStartFeatureEnabled.value
+        ? "ip-protection-site-rules-button-2"
+        : "ip-protection-site-rules-button-1",
+    };
+  },
   onUserClick(e) {
     e.preventDefault();
     Glean.ipprotection.rulesPageOpened.record({ entrypoint: "settings" });
@@ -2360,6 +2362,7 @@ Preferences.addSetting({
 });
 Preferences.addSetting({
   id: "ipProtectionAutoStart",
+  pref: "browser.ipProtection.autoStartEnabled",
   deps: [
     "ipProtectionVisible",
     "ipProtectionAutoStartFeatureEnabled",
@@ -2373,28 +2376,6 @@ Preferences.addSetting({
     ipProtectionVisible.value &&
     ipProtectionAutoStartFeatureEnabled.value &&
     !ipProtectionNotOptedIn.value,
-});
-Preferences.addSetting({
-  id: "ipProtectionAutoStartCheckbox",
-  pref: "browser.ipProtection.autoStartEnabled",
-  deps: [
-    "ipProtectionVisible",
-    "ipProtectionAutoStart",
-    "ipProtectionNotOptedIn",
-  ],
-  visible: ({ ipProtectionVisible, ipProtectionNotOptedIn }) =>
-    ipProtectionVisible.value && !ipProtectionNotOptedIn.value,
-});
-Preferences.addSetting({
-  id: "ipProtectionAutoStartPrivateCheckbox",
-  pref: "browser.ipProtection.autoStartPrivateEnabled",
-  deps: [
-    "ipProtectionVisible",
-    "ipProtectionAutoStart",
-    "ipProtectionNotOptedIn",
-  ],
-  visible: ({ ipProtectionVisible, ipProtectionNotOptedIn }) =>
-    ipProtectionVisible.value && !ipProtectionNotOptedIn.value,
 });
 Preferences.addSetting({
   id: "ipProtectionBandwidthVisible",

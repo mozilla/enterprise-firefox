@@ -400,6 +400,53 @@ module.exports = {
       },
     },
     {
+      // Bug 2088614 - The space design tokens use rem-based values, which can
+      // cause undesired spacing in the chrome, where OS-level font sizes may
+      // differ.
+      name: "chrome-pixel-spacing",
+      files: [
+        "browser/themes/linux/browser.css",
+        "browser/themes/linux/customizableui/panelUI.css",
+        "browser/themes/osx/browser.css",
+        "browser/themes/osx/customizableui/panelUI.css",
+        "browser/themes/windows/browser.css",
+        "browser/themes/windows/places/organizer.css",
+        "browser/themes/shared/browser-shared.css",
+        "browser/themes/shared/controlcenter/panel.css",
+        "browser/themes/shared/contextmenu.css",
+        "browser/themes/shared/customizableui/customizeMode.css",
+        "browser/themes/shared/customizableui/panelUI-shared.css",
+        "browser/themes/shared/downloads/downloads.inc.css",
+        "browser/themes/shared/downloads/indicator.css",
+        "browser/themes/shared/downloads/progressmeter.css",
+        "browser/themes/shared/formautofill-notification.css",
+        "browser/themes/shared/identity-block/identity-block.css",
+        "browser/themes/shared/pageInfo.css",
+        "browser/themes/shared/preferences/applications.css",
+        "browser/themes/shared/preferences/dialog.css",
+        "browser/themes/shared/preferences/siteDataSettings.css",
+        "browser/themes/shared/sanitizeDialog_v2.css",
+        "browser/themes/shared/setDesktopBackground.css",
+        "browser/themes/shared/sidebar.css",
+        "browser/themes/shared/tab-list-tree.css",
+        "browser/themes/shared/toolbarbutton-icons.css",
+        "browser/themes/shared/toolbarbuttons.css",
+        "browser/themes/shared/translations/panel.css",
+        "browser/themes/shared/UITour.css",
+        "browser/themes/shared/webRTC-indicator.css",
+        "toolkit/content/widgets/infobar.css",
+        "toolkit/themes/shared/menu.css",
+        "toolkit/themes/shared/toolbar.css",
+        "toolkit/themes/shared/toolbarbutton.css",
+      ],
+      rules: {
+        "stylelint-plugin-mozilla/use-design-tokens": [
+          true,
+          { allowPixelSpacing: true },
+        ],
+      },
+    },
+    {
       name: "design-token-rules-off",
       files: [
         // CSS files under browser/branding do not use design tokens
@@ -501,6 +548,12 @@ module.exports = {
       },
     },
     {
+      files: ["browser/**", "toolkit/**"],
+      rules: {
+        "stylelint-plugin-mozilla/no-uncommented-important": true,
+      },
+    },
+    {
       // These share a build and a large amount of styles, and use :has() too
       // extensively to disable it inline for now.
       name: "has-selector-rule-off",
@@ -511,6 +564,21 @@ module.exports = {
       ],
       rules: {
         "stylelint-plugin-mozilla/no-has-selector": null,
+      },
+    },
+    {
+      // Test stylesheets use !important as test data, and the other three
+      // directories ban it outright with declaration-no-important.
+      name: "uncommented-important-rule-off",
+      files: [
+        "**/test/**",
+        "**/tests/**",
+        "browser/components/aboutwelcome/**",
+        "browser/components/asrouter/**",
+        "browser/extensions/newtab/**",
+      ],
+      rules: {
+        "stylelint-plugin-mozilla/no-uncommented-important": null,
       },
     },
     {

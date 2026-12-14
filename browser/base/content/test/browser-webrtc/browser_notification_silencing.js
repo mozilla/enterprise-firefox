@@ -10,26 +10,27 @@ const TEST_ROOT = getRootDirectory(gTestPath).replace(
 const TEST_PAGE = TEST_ROOT + "get_user_media.html";
 
 /**
- * Tests that the screen / window sharing permission popup offers the ability
- * for users to silence DOM notifications while sharing.
+ * Tests that DOM notifications are silenced while sharing a screen / window.
  */
 
 /**
- * Helper function that exercises a specific browser to test whether or not the
- * user can silence notifications via the display sharing permission panel.
+ * Helper function that exercises a specific browser to test whether or not
+ * notifications are silenced while sharing.
  *
  * First, we ensure that notification silencing is disabled by default. Then, we
- * request screen sharing from the browser, and check the checkbox that
- * silences notifications. Once screen sharing is established, then we ensure
- * that notification silencing is enabled. Then we stop sharing, and ensure that
+ * request screen sharing from the browser, and ensure the permission panel
+ * has no checkbox. Once screen sharing is established, then we ensure that
+ * notification silencing is as expected. Then we stop sharing, and ensure that
  * notification silencing is disabled again.
  *
  * @param {<xul:browser>} aBrowser - The window to run the test on. This browser
  *   should have TEST_PAGE loaded.
+ * @param {boolean} [aExpectSilenced] - Whether Firefox should silence
+ *   notifications while sharing.
  * @returns {Promise<void>}
  *   Resolves when the test on the browser is complete.
  */
-async function testNotificationSilencing(aBrowser) {
+async function testNotificationSilencing(aBrowser, aExpectSilenced = true) {
   let hasIndicator = Services.wm
     .getEnumerator("Browser:WebRTCGlobalIndicator")
     .hasMoreElements();
@@ -76,17 +77,16 @@ async function testNotificationSilencing(aBrowser) {
     "Notification silencing warning message is hidden by default"
   );
 
-  let checkbox = notification.checkbox;
-  Assert.ok(!!checkbox, "Notification silencing checkbox is present");
-  Assert.ok(!checkbox.checked, "checkbox is not checked by default");
-  checkbox.click();
-  Assert.ok(checkbox.checked, "checkbox now checked");
-  // The orginal behaviour of the checkbox disabled the Allow button. Let's
-  // make sure we're not still doing that.
-  Assert.ok(!notification.button.disabled, "Allow button is not disabled");
   Assert.ok(
-    notification.hasAttribute("warninghidden"),
-    "No warning message is shown"
+    BrowserTestUtils.isHidden(notification.checkbox),
+    "No checkbox is shown"
+  );
+  Assert.ok(!notification.button.disabled, "Allow button is not disabled");
+  Assert.equal(
+    window.PopupNotifications.getNotification("webRTC-shareDevices", aBrowser)
+      .secondaryActions.length,
+    2,
+    "Block and Always block are offered"
   );
 
   let observerPromise1 = expectObserverCalled(
@@ -111,9 +111,10 @@ async function testNotificationSilencing(aBrowser) {
   await observerPromise2;
   let indicator = await indicatorPromise;
 
-  Assert.ok(
+  Assert.equal(
     alertsService.suppressForScreenSharing,
-    "Should now be silencing notifications"
+    aExpectSilenced,
+    "Should be silencing notifications as expected"
   );
 
   let indicatorClosedPromise = hasIndicator
@@ -228,4 +229,40 @@ add_task(async function testWhileSharingMic() {
       await indicatorClosedPromise;
     }
   );
+});
+
+/**
+ * Tests that Firefox doesn't silence notifications on macOS when sharing
+ * through the OS picker, since macOS decides that itself.
+ * Tests disable the OS picker, so mark the devices as if it were in use.
+ */
+add_task(async function testOsLevelPrompt() {
+  const { WebRTCParent } = ChromeUtils.importESModule(
+    "resource:///actors/WebRTCParent.sys.mjs"
+  );
+  const { receiveMessage } = WebRTCParent.prototype;
+  WebRTCParent.prototype.receiveMessage = function (aMessage) {
+    if (aMessage.name == "webrtc:Request") {
+      for (const device of aMessage.data.videoInputDevices) {
+        device.canRequestOsLevelPrompt = true;
+      }
+    }
+    return receiveMessage.call(this, aMessage);
+  };
+  try {
+    await BrowserTestUtils.withNewTab(
+      {
+        gBrowser,
+        url: TEST_PAGE,
+      },
+      async browser => {
+        await testNotificationSilencing(
+          browser,
+          AppConstants.platform != "macosx"
+        );
+      }
+    );
+  } finally {
+    WebRTCParent.prototype.receiveMessage = receiveMessage;
+  }
 });

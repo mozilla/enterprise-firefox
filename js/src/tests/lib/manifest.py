@@ -328,9 +328,10 @@ def _map_prefixes_left(test_gen):
     return byprefix
 
 
-def _emit_manifest_at(location, relative, test_gen, depth):
+def _emit_manifest_at(location, source, relative, test_gen, depth):
     """
     location  - str: absolute path where we want to write the manifest
+    source    - str: absolute path of the directory containing the tests
     relative  - str: relative path from topmost manifest directory to current
     test_gen  - (str): generator of all test paths and directorys
     depth     - int: number of dirs we are below the topmost manifest dir
@@ -341,11 +342,16 @@ def _emit_manifest_at(location, relative, test_gen, depth):
     manifest = []
     numTestFiles = 0
     for k, test_list in manifests.items():
-        fullpath = os.path.join(location, k)
-        if os.path.isdir(fullpath):
+        if os.path.isdir(os.path.join(source, k)):
             manifest.append("include " + k + "/jstests.list")
             relpath = os.path.join(relative, k)
-            _emit_manifest_at(fullpath, relpath, test_list, depth + 1)
+            _emit_manifest_at(
+                os.path.join(location, k),
+                os.path.join(source, k),
+                relpath,
+                test_list,
+                depth + 1,
+            )
         else:
             numTestFiles += 1
             assert len(test_list) == 1, test_list
@@ -361,6 +367,7 @@ def _emit_manifest_at(location, relative, test_gen, depth):
             "url-prefix {}jsreftest.html?test={}/".format("../" * depth, relative)
         ] + manifest
 
+    os.makedirs(location, exist_ok=True)
     fp = open(filename, "w", encoding="utf-8", newline="\n")
     try:
         fp.write("\n".join(manifest) + "\n")
@@ -368,8 +375,8 @@ def _emit_manifest_at(location, relative, test_gen, depth):
         fp.close()
 
 
-def make_manifests(location, test_gen):
-    _emit_manifest_at(location, "", test_gen, 0)
+def make_manifests(location, source, test_gen):
+    _emit_manifest_at(location, source, "", test_gen, 0)
 
 
 def _find_all_js_files(location):
@@ -535,15 +542,29 @@ def _parse_external_manifest(filename, relpath):
                 "comment": comment.strip(),
             })
 
-    # if one directory name is a prefix of another, we want the shorter one
-    # first
-    entries.sort(key=lambda x: x["path"])
     return entries
 
 
-def _apply_external_manifests(filename, testcase, entries, xul_tester):
+def _index_external_manifest(entries):
+    """
+    Returns a tuple: (entries_by_path, lengths)
+        entries_by_path: {str: [entry]} the entries of each path, in order
+        lengths: [int] the distinct lengths of these paths, ascending
+    """
+    entries_by_path = {}
     for entry in entries:
-        if filename.startswith(entry["path"]):
+        entries_by_path.setdefault(entry["path"], []).append(entry)
+    return entries_by_path, sorted({len(path) for path in entries_by_path})
+
+
+def _apply_external_manifests(filename, testcase, index, xul_tester):
+    # Apply the entries whose path is a prefix of filename, shortest first, so
+    # that the terms of the most specific path come last.
+    entries_by_path, lengths = index
+    for length in lengths:
+        if length > len(filename):
+            break
+        for entry in entries_by_path.get(filename[:length], ()):
             # The reftest spec would require combining the terms (failure types)
             # that may already be defined in the test case with the terms
             # specified in entry; for example, a skip overrides a random, which
@@ -602,7 +623,9 @@ def load_reftests(location, path_options, xul_tester):
     - most commonly: the header of the test case itself.
     """
     manifestFile = os.path.join(location, "jstests.list")
-    externalManifestEntries = _parse_external_manifest(manifestFile, "")
+    externalManifestIndex = _index_external_manifest(
+        _parse_external_manifest(manifestFile, "")
+    )
 
     for root, basename in _find_all_js_files(location):
         # Get the full path and relative location of the file.
@@ -614,8 +637,6 @@ def load_reftests(location, path_options, xul_tester):
         fullpath = os.path.join(location, filename)
 
         testcase = RefTestCase(location, filename)
-        _apply_external_manifests(
-            filename, testcase, externalManifestEntries, xul_tester
-        )
+        _apply_external_manifests(filename, testcase, externalManifestIndex, xul_tester)
         _parse_test_header(fullpath, testcase, xul_tester)
         yield testcase

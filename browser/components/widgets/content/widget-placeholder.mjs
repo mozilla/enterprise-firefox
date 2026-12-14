@@ -6,10 +6,12 @@ import { html } from "chrome://global/content/vendor/lit.all.mjs";
 import { MozLitElement } from "chrome://global/content/lit-utils.mjs";
 // eslint-disable-next-line import-x/no-unassigned-import
 import "chrome://global/content/elements/moz-button.mjs";
+// eslint-disable-next-line import-x/no-unassigned-import
+import "chrome://browser/content/widgets/widget-error-message.mjs";
 
 const STOP_ICON =
   "chrome://browser/content/aiwindow/assets/stop-generation.svg";
-const EDIT_ICON = "chrome://global/skin/icons/reload.svg";
+const RETRY_ICON = "chrome://global/skin/icons/reload.svg";
 const SPARKLES_IMAGE = "chrome://browser/content/widgets/assets/sparkles.svg";
 
 const { GENERATION_ERRORS } = ChromeUtils.importESModule(
@@ -23,14 +25,15 @@ const ERROR_L10N_IDS = new Map([
   [GENERATION_ERRORS.BLOCKED, "widget-generation-error-blocked"],
   [GENERATION_ERRORS.AUTH, "widget-generation-error-auth"],
   [GENERATION_ERRORS.SERVICE, "widget-generation-error-service"],
-  [GENERATION_ERRORS.BUDGET, "widget-generation-error-budget"],
   [GENERATION_ERRORS.RATE_LIMIT, "widget-generation-error-rate-limit"],
   [GENERATION_ERRORS.CAPACITY, "widget-generation-error-service"],
   [GENERATION_ERRORS.NETWORK, "widget-generation-error-network"],
-  [GENERATION_ERRORS.GENERATION, "widget-generation-error-generation"],
-  [GENERATION_ERRORS.UNSUPPORTED, "widget-generation-error-unsupported"],
-  [GENERATION_ERRORS.UNCLEAR, "widget-generation-error-unsupported"],
-  [GENERATION_ERRORS.POLICY, "widget-generation-error-policy"],
+  [GENERATION_ERRORS.OFFLINE, "widget-generation-error-offline"],
+  [GENERATION_ERRORS.NO_FILES, "widget-generation-error-output"],
+  [GENERATION_ERRORS.TOOL_ERROR, "widget-generation-error-output"],
+  [GENERATION_ERRORS.TURN_LIMIT, "widget-generation-error-output"],
+  [GENERATION_ERRORS.INVALID_MANIFEST, "widget-generation-error-output"],
+  [GENERATION_ERRORS.MISSING_PAGE, "widget-generation-error-output"],
   [CREATION_ERRORS.INSTALL, "widget-generation-error-service"],
 ]);
 
@@ -43,19 +46,21 @@ CSS.registerProperty({
 
 /**
  * Shows the prompt during widget creation and an error message on failure.
- * Button sends `WidgetPlaceholder:Edit` to reopen the composer with the prompt.
+ * Sends `WidgetPlaceholder:Edit` from the cancel buttons to reopen the
+ * composer with the prompt and `WidgetPlaceholder:Retry` to send the request
+ * again.
  *
  * @property {string} prompt - The widget creation prompt.
  * @property {?string} error - An error code or `null` while creating the widget.
- * @property {string} heading - What went wrong, set by Fluent from the error's message.
- * @property {string} message - What to do next, set by Fluent from the error's message.
  */
 export class WidgetPlaceholder extends MozLitElement {
   static properties = {
     prompt: { type: String },
     error: { type: String, reflect: true },
-    heading: { type: String, fluent: true },
-    message: { type: String, fluent: true },
+  };
+
+  static queries = {
+    errorMessage: "widget-error-message",
   };
 
   static shadowRootOptions = {
@@ -70,8 +75,6 @@ export class WidgetPlaceholder extends MozLitElement {
     super();
     this.prompt = "";
     this.error = null;
-    this.heading = "";
-    this.message = "";
   }
 
   willUpdate(changes) {
@@ -79,14 +82,6 @@ export class WidgetPlaceholder extends MozLitElement {
     this.#hadFocus = !!this.renderRoot.activeElement;
     this.#announcePending =
       changes.has("error") && this.hasUpdated && !!this.error;
-    if (changes.has("error")) {
-      if (this.error) {
-        this.dataset.l10nId =
-          ERROR_L10N_IDS.get(this.error) ?? "widget-generation-error-service";
-      } else {
-        delete this.dataset.l10nId;
-      }
-    }
   }
 
   async updated() {
@@ -100,8 +95,9 @@ export class WidgetPlaceholder extends MozLitElement {
   }
 
   async #announceError() {
-    await document.l10n.translateElements([this]);
-    let announcement = [this.heading, this.message].filter(Boolean).join(" ");
+    let { errorMessage } = this;
+    await document.l10n.translateElements([errorMessage]);
+    let announcement = errorMessage.text;
     if (announcement) {
       this.ariaNotify(announcement, { priority: "high" });
     }
@@ -113,6 +109,10 @@ export class WidgetPlaceholder extends MozLitElement {
 
   #onEdit() {
     this.#dispatch("WidgetPlaceholder:Edit");
+  }
+
+  #onRetry() {
+    this.#dispatch("WidgetPlaceholder:Retry");
   }
 
   creatingTemplate() {
@@ -129,19 +129,28 @@ export class WidgetPlaceholder extends MozLitElement {
     `;
   }
 
+  actionsTemplate() {
+    return html`<moz-button
+        class="retry"
+        type="primary"
+        iconsrc=${RETRY_ICON}
+        data-l10n-id="widget-placeholder-retry-button"
+        @click=${this.#onRetry}
+      ></moz-button>
+      <moz-button
+        class="dismiss"
+        data-l10n-id="widget-placeholder-dismiss-button"
+        @click=${this.#onEdit}
+      ></moz-button>`;
+  }
+
   errorTemplate() {
     return html`
-      <div class="error">
-        <p class="error-heading">${this.heading}</p>
-        <p class="error-message">${this.message}</p>
-      </div>
-      <moz-button
-        class="edit"
-        type="primary"
-        iconsrc=${EDIT_ICON}
-        data-l10n-id="widget-placeholder-edit-button"
-        @click=${this.#onEdit}
-      ></moz-button>
+      <widget-error-message
+        data-l10n-id=${ERROR_L10N_IDS.get(this.error) ??
+        "widget-generation-error-service"}
+      ></widget-error-message>
+      <div class="actions">${this.actionsTemplate()}</div>
     `;
   }
 

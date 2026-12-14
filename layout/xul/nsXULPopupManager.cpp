@@ -802,11 +802,19 @@ bool nsXULPopupManager::ShowNativeMenuInternal(
     return false;
   }
 
-  // Close any existing native menu
-  if (mNativeMenu) {
+  // Close any existing native menu. Loop in case a popuphidden handler opens
+  // another native menu.
+  while (mNativeMenu) {
     NS_WARNING("Native menu still open when trying to open another");
+    RefPtr<NativeMenu> menu = mNativeMenu;
+
     RollupNativeMenu();
-    ClearNativeMenuState();
+
+    // A reentrant menu opening may have replaced mNativeMenu. Only clear the
+    // state of the original menu.
+    if (mNativeMenu == menu) {
+      ClearNativeMenuState();
+    }
   }
 
   RefPtr<NativeMenu> menu;

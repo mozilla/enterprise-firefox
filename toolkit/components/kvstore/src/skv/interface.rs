@@ -7,14 +7,28 @@
 //! This module implements the `nsIKeyValue` XPCOM interfaces that are
 //! exposed to C++ and chrome JS callers.
 
-use std::{io, ops::Bound, sync::Arc};
+#![expect(
+    clippy::unnecessary_wraps,
+    reason = "xpcom_method! generates fallible signatures for infallible methods."
+)]
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    ops::Bound,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, Once, OnceLock, Weak},
+};
 
 use atomic_refcell::AtomicRefCell;
 use crossbeam_utils::atomic::AtomicCell;
+use futures::channel::oneshot;
 use nserror::{nsresult, NS_OK};
 use nsstring::{nsACString, nsAString, nsCString, nsString};
 use rkv::{
-    backend::{SafeMode as RkvSafeMode, SafeModeEnvironment as RkvSafeModeEnvironment},
+    backend::{
+        RecoveryStrategy, SafeMode as RkvSafeMode, SafeModeEnvironment as RkvSafeModeEnvironment,
+    },
     Rkv,
 };
 use storage_variant::{DataType, HashPropertyBag, NsIVariantExt, VariantType};
@@ -22,10 +36,11 @@ use thin_vec::ThinVec;
 use xpcom::{
     getter_addrefs,
     interfaces::{
-        nsIAsyncShutdownClient, nsIAsyncShutdownService, nsIKeyValueDatabaseCallback,
-        nsIKeyValueDatabaseImportOptions, nsIKeyValueEnumeratorCallback,
-        nsIKeyValueImportSourceSpec, nsIKeyValueImporter, nsIKeyValuePair,
-        nsIKeyValueVariantCallback, nsIKeyValueVoidCallback, nsIPropertyBag, nsIVariant,
+        nsIAsyncShutdownClient, nsIAsyncShutdownService, nsIEventTarget,
+        nsIKeyValueDatabaseCallback, nsIKeyValueDatabaseImportOptions,
+        nsIKeyValueEnumeratorCallback, nsIKeyValueImportSourceSpec, nsIKeyValueImporter,
+        nsIKeyValuePair, nsIKeyValueVariantCallback, nsIKeyValueVoidCallback, nsIPropertyBag,
+        nsISerialEventTarget, nsIVariant,
     },
     xpcom, xpcom_method, RefPtr,
 };
@@ -33,13 +48,14 @@ use xpcom::{
 use crate::{
     fs::WidePathBuf,
     skv::{
-        abort::AbortError,
+        abort::{AbortError, AbortSignal},
         coordinator::{Coordinator, CoordinatorClient, CoordinatorError},
         database::{Database, DatabaseError, GetOptions},
         importer::{
             CleanupPolicy, ConflictPolicy, ImporterError, NamedSourceDatabase, RkvImporter,
             SourceDatabases,
         },
+        inflight,
         key::Key,
         store::{Store, StoreError, StorePath},
         value::{Value, ValueError},
@@ -88,8 +104,8 @@ fn value_to_variant(value: &Value) -> Result<RefPtr<nsIVariant>, ValueError> {
     })
 }
 
-fn store_path_from_wide(path: WidePathBuf) -> Result<StorePath, StoreError> {
-    if path == StorePath::IN_MEMORY_DATABASE_NAME {
+fn store_path_from_wide(path: &WidePathBuf) -> Result<StorePath, StoreError> {
+    if *path == StorePath::IN_MEMORY_DATABASE_NAME {
         Ok(StorePath::for_in_memory())
     } else {
         let dir = path.canonicalize().map_err(StoreError::StorageDir)?;
@@ -105,6 +121,232 @@ fn key_to_nscstring(key: Key) -> nsCString {
     nsCString::from(key.into_string())
 }
 
+const RKV_SAFE_MODE_FILENAME: &str = "data.safe.bin";
+const RKV_CORRUPT_EXTENSION: &str = "bin.corrupt";
+
+/// Parses a legacy rkv `data.safe.bin` in `dir`, and returns its environment,
+/// or `None` if the file is missing or `strategy` removed it.
+///
+/// For a file that rkv cannot parse, `Error` rejects, `Rename` moves the file
+/// to `data.safe.bin.corrupt`, and `Discard` deletes it. rkv's `Discard` leaves
+/// the file on disk and ignores its contents, but skv would never overwrite it,
+/// so it is deleted here.
+fn apply_rkv_recovery_strategy(
+    dir: &Path,
+    strategy: RecoveryStrategy,
+) -> Result<Option<Rkv<RkvSafeModeEnvironment>>, String> {
+    let rkv_path = dir.join(RKV_SAFE_MODE_FILENAME);
+    if !rkv_path.exists() {
+        return Ok(None);
+    }
+
+    match Rkv::new::<RkvSafeMode>(dir) {
+        Ok(env) => return Ok(Some(env)),
+        Err(rkv::StoreError::FileInvalid) => {}
+        Err(err) => return Err(err.to_string()),
+    }
+
+    match strategy {
+        RecoveryStrategy::Error => Err("FileInvalid".to_string()),
+        RecoveryStrategy::Rename => {
+            let corrupt_path = rkv_path.with_extension(RKV_CORRUPT_EXTENSION);
+            fs::rename(&rkv_path, corrupt_path).map_err(|err| err.to_string())?;
+            Ok(None)
+        }
+        RecoveryStrategy::Discard => {
+            fs::remove_file(&rkv_path).map_err(|err| err.to_string())?;
+            Ok(None)
+        }
+    }
+}
+
+/// Imports all databases of the legacy rkv environment `env`, parsed from
+/// `dir`, into `store` once, and then deletes the legacy file.
+///
+/// Values already in `store` are kept. A marker in `store` prevents a second
+/// import, so a legacy file that a failed delete leaves behind is only deleted
+/// again.
+fn migrate_rkv(
+    dir: &Path,
+    env: &Rkv<RkvSafeModeEnvironment>,
+    store: &Store,
+) -> Result<(), InterfaceError> {
+    RkvImporter::new(
+        env,
+        store,
+        SourceDatabases::All {
+            conflict_policy: ConflictPolicy::Ignore,
+            cleanup_policy: CleanupPolicy::Keep,
+        },
+    )?
+    .import_once()?;
+    // The checkpoint ensures the imported data is safe on disk before the rkv
+    // file is deleted. A passive checkpoint doesn't wait for readers on an
+    // older snapshot.
+    let (busy, log, checkpointed) = store
+        .writer()?
+        .read(|conn| {
+            conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+        })
+        .map_err(StoreError::from)?;
+    if busy != 0 || log < 0 || checkpointed != log {
+        // Keep the legacy file; the next open retries the checkpoint and delete.
+        return Ok(());
+    }
+    fs::remove_file(dir.join(RKV_SAFE_MODE_FILENAME))?;
+    Ok(())
+}
+
+/// Applies `strategy` to the legacy rkv file in `dir`, then migrates it into
+/// the store at `path`.
+///
+/// Only recovery errors reject. A failed migration is logged and leaves the
+/// rkv file in place, so the open succeeds and the next open retries it.
+fn recover_and_migrate_rkv(
+    dir: &Path,
+    strategy: RecoveryStrategy,
+    client: &CoordinatorClient,
+    path: &StorePath,
+) -> Result<(), InterfaceError> {
+    let lock = rkv_dir_lock(dir);
+    let _legacy_files = lock.lock().unwrap();
+    let Some(env) =
+        apply_rkv_recovery_strategy(dir, strategy).map_err(InterfaceError::RkvRecovery)?
+    else {
+        return Ok(());
+    };
+    let store = client.store_for_path(path.clone())?;
+    if let Err(err) = migrate_rkv(dir, &env, &store) {
+        // A failed import rolls back without setting the marker, so the retry
+        // imports again. `ConflictPolicy::Ignore` keeps values written in the
+        // meantime, but keys deleted or cleared in this session come back.
+        log::error!("kvstore: rkv migration failed: {err}");
+    }
+    Ok(())
+}
+
+/// Locks for the legacy rkv files of each storage directory, which recovery,
+/// migration and importer cleanup change outside SQLite transactions. Keyed by
+/// canonical path; an entry is pruned once no caller holds its lock.
+static RKV_DIR_LOCKS: Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
+/// Returns the lock for the legacy rkv files in the canonical directory `dir`.
+fn rkv_dir_lock(dir: &Path) -> Arc<Mutex<()>> {
+    let mut locks = RKV_DIR_LOCKS.lock().unwrap();
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(lock) = locks.get(dir).and_then(Weak::upgrade) {
+        return lock;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.insert(dir.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
+
+fn dispatch<T, F>(
+    name: &'static str,
+    target: Option<&nsIEventTarget>,
+    work: F,
+) -> impl std::future::Future<Output = Result<T, InterfaceError>> + use<T, F>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, InterfaceError> + Send + 'static,
+{
+    let (sender, receiver) = oneshot::channel();
+    let runnable = moz_task::RunnableBuilder::new(name, move || {
+        debug_assert!(!moz_task::is_main_thread());
+        let _ = sender.send(work());
+    })
+    .options(
+        moz_task::DispatchOptions::default()
+            .may_block(true)
+            .fallible(true),
+    );
+    let dispatched = match target {
+        Some(target) => runnable.dispatch(target),
+        None => runnable.dispatch_background_task(),
+    };
+    async move {
+        dispatched?;
+        receiver
+            .await
+            .map_err(|_| InterfaceError::Nsresult(nserror::NS_ERROR_ABORT))?
+    }
+}
+
+/// The coordinator client of a handle, released either by an explicit close or
+/// when the handle is dropped.
+struct OwnedClient {
+    /// `None` once the client has been taken.
+    client: Mutex<Option<CoordinatorClient<'static>>>,
+    /// The client's abort signal, which stays available after the client is
+    /// taken, so that pending responses can still observe the abort.
+    signal: AbortSignal,
+}
+
+impl OwnedClient {
+    fn new(client: CoordinatorClient<'static>) -> Self {
+        let signal = client.signal();
+        Self {
+            client: Mutex::new(Some(client)),
+            signal,
+        }
+    }
+
+    /// Returns a copy of the client, or `NS_ERROR_ABORT` once it was taken.
+    fn get(&self) -> Result<CoordinatorClient<'static>, InterfaceError> {
+        self.client
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or(InterfaceError::Nsresult(nserror::NS_ERROR_ABORT))
+    }
+
+    fn signal(&self) -> AbortSignal {
+        self.signal.clone()
+    }
+
+    /// Removes the client, so that later calls to `get` fail, and returns it
+    /// on the first call only.
+    fn take(&self) -> Option<CoordinatorClient<'static>> {
+        self.client.lock().unwrap().take()
+    }
+}
+
+/// Invalidates a client that was never taken on a background thread, unless
+/// the coordinator has already aborted it. The cleanup counts as in-flight
+/// work, so the shutdown close waits for it.
+impl Drop for OwnedClient {
+    fn drop(&mut self) {
+        let Some(client) = self.client.get_mut().unwrap().take() else {
+            return;
+        };
+        // After shutdown close, all signals are aborted; nothing to clean up.
+        if self.signal.is_aborted() {
+            return;
+        }
+        let guard = inflight::begin();
+        let result = moz_task::RunnableBuilder::new("skv:OwnedClient:Drop", move || {
+            let _guard = guard;
+            client.invalidate();
+        })
+        .options(
+            moz_task::DispatchOptions::default()
+                .may_block(true)
+                .fallible(true),
+        )
+        .dispatch_background_task();
+        if let Err(err) = result {
+            log::error!("kvstore: OwnedClient cleanup dispatch failed: {err}");
+        }
+    }
+}
+
 #[xpcom(implement(nsIKeyValueService), atomic)]
 pub struct KeyValueService {
     client: CoordinatorClient<'static>,
@@ -112,9 +354,16 @@ pub struct KeyValueService {
 
 impl KeyValueService {
     pub fn new() -> RefPtr<Self> {
-        let client = Coordinator::get_or_create().client_with_name("skv:KeyValueService");
-        KeyValueServiceShutdownBlocker::register(client.clone());
-        KeyValueService::allocate(InitKeyValueService { client })
+        static ROOT: OnceLock<CoordinatorClient<'static>> = OnceLock::new();
+        let client = ROOT
+            .get_or_init(|| Coordinator::get_or_create().client_with_name("skv:KeyValueService"))
+            .clone();
+        Self::allocate(InitKeyValueService { client })
+    }
+
+    fn ensure_shutdown_blocker(&self) {
+        static REGISTERED: Once = Once::new();
+        REGISTERED.call_once(|| KeyValueServiceShutdownBlocker::register(self.client.clone()));
     }
 
     xpcom_method!(
@@ -130,31 +379,7 @@ impl KeyValueService {
         dir: &nsAString,
         name: &nsACString,
     ) -> Result<(), Infallible> {
-        let client = self.client.clone();
-        let dir = WidePathBuf::new(dir);
-        let request =
-            moz_task::spawn_blocking("skv:KeyValueService:GetOrCreate:Request", async move {
-                Ok((
-                    client.child_with_name("skv:KeyValueDatabase")?,
-                    store_path_from_wide(dir)?,
-                ))
-            });
-
-        let name = nsCString::from(name);
-        let callback = RefPtr::new(callback);
-        moz_task::spawn_local("skv:KeyValueService:GetOrCreate:Response", async move {
-            match request.await {
-                Ok((client, path)) => {
-                    let db = KeyValueDatabase::new(client, path, name.to_utf8().into());
-                    unsafe { callback.Resolve(db.coerce()) }
-                }
-                Err::<_, InterfaceError>(err) => unsafe {
-                    callback.Reject(&*nsCString::from(err.to_string()))
-                },
-            }
-        })
-        .detach();
-
+        self.get_or_create_with_strategy(callback, dir, name, RecoveryStrategy::Error);
         Ok(())
     }
 
@@ -168,12 +393,65 @@ impl KeyValueService {
     );
     fn get_or_create_with_options(
         &self,
-        _callback: &nsIKeyValueDatabaseCallback,
-        _path: &nsAString,
-        _name: &nsACString,
-        _strategy: u8,
+        callback: &nsIKeyValueDatabaseCallback,
+        path: &nsAString,
+        name: &nsACString,
+        strategy: u8,
     ) -> Result<(), nsresult> {
-        Err(nserror::NS_ERROR_NOT_IMPLEMENTED)
+        use xpcom::interfaces::nsIKeyValueService;
+        let strategy = match strategy {
+            nsIKeyValueService::ERROR => RecoveryStrategy::Error,
+            nsIKeyValueService::DISCARD => RecoveryStrategy::Discard,
+            nsIKeyValueService::RENAME => RecoveryStrategy::Rename,
+            _ => return Err(nserror::NS_ERROR_INVALID_ARG),
+        };
+        self.get_or_create_with_strategy(callback, path, name, strategy);
+        Ok(())
+    }
+
+    fn get_or_create_with_strategy(
+        &self,
+        callback: &nsIKeyValueDatabaseCallback,
+        dir: &nsAString,
+        name: &nsACString,
+        strategy: RecoveryStrategy,
+    ) {
+        self.ensure_shutdown_blocker();
+        let pending = inflight::begin_request();
+        let client = self.client.clone();
+        let dir = WidePathBuf::new(dir);
+        let request = dispatch("skv:KeyValueService:GetOrCreate:Request", None, move || {
+            let _pending = pending?;
+            let path = store_path_from_wide(&dir)?;
+            let database_client = client.child_with_name("skv:KeyValueDatabase")?;
+            if let StorePath::OnDisk(file) = &path {
+                let dir = file.parent().unwrap();
+                // Opens without legacy data skip the lock; the file is checked again under it.
+                if dir.join(RKV_SAFE_MODE_FILENAME).exists() {
+                    if let Err(err) =
+                        recover_and_migrate_rkv(dir, strategy, &database_client, &path)
+                    {
+                        database_client.invalidate();
+                        return Err(err);
+                    }
+                }
+            }
+            Ok((database_client, path))
+        });
+
+        let name = nsCString::from(name);
+        let callback = RefPtr::new(callback);
+        moz_task::spawn_local("skv:KeyValueService:GetOrCreate:Response", async move {
+            match request.await.and_then(|(client, path)| {
+                KeyValueDatabase::new(client, path, name.to_utf8().into())
+            }) {
+                Ok(db) => unsafe { callback.Resolve(db.coerce()) },
+                Err::<_, InterfaceError>(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
+            }
+        })
+        .detach();
     }
 
     xpcom_method!(
@@ -187,6 +465,8 @@ impl KeyValueService {
         type_: &nsACString,
         dir: &nsAString,
     ) -> Result<RefPtr<nsIKeyValueImporter>, nsresult> {
+        self.ensure_shutdown_blocker();
+        let _pending = inflight::begin_request().map_err(|_| nserror::NS_ERROR_ABORT)?;
         match &*type_.to_utf8() {
             RkvSafeModeKeyValueImporter::TYPE => {
                 let client = self
@@ -203,18 +483,54 @@ impl KeyValueService {
 
 #[xpcom(implement(nsIKeyValueDatabase), atomic)]
 pub struct KeyValueDatabase {
-    client: CoordinatorClient<'static>,
+    client: OwnedClient,
     path: StorePath,
     name: String,
+    queue: RefPtr<nsISerialEventTarget>,
 }
 
 impl KeyValueDatabase {
-    fn new(client: CoordinatorClient<'static>, path: StorePath, name: String) -> RefPtr<Self> {
-        KeyValueDatabase::allocate(InitKeyValueDatabase { client, path, name })
+    fn new(
+        client: CoordinatorClient<'static>,
+        path: StorePath,
+        name: String,
+    ) -> Result<RefPtr<Self>, InterfaceError> {
+        let client = OwnedClient::new(client);
+        let queue = moz_task::create_background_task_queue(c"KeyValueDatabase")?;
+        Ok(Self::allocate(InitKeyValueDatabase {
+            client,
+            path,
+            name,
+            queue,
+        }))
+    }
+
+    /// Runs `work` on this handle's serial queue, so that requests complete in
+    /// the order they were made. The returned future keeps the handle alive
+    /// until it completes.
+    fn request<T, F>(
+        &self,
+        name: &'static str,
+        work: F,
+    ) -> impl std::future::Future<Output = Result<T, InterfaceError>> + use<T, F>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, InterfaceError> + Send + 'static,
+    {
+        let owner = RefPtr::new(self);
+        let pending = inflight::begin_request();
+        let request = dispatch(name, Some(self.queue.coerce()), move || {
+            let _pending = pending?;
+            work()
+        });
+        async move {
+            let _owner = owner;
+            request.await
+        }
     }
 
     fn store(&self) -> Result<Arc<Store>, InterfaceError> {
-        Ok(self.client.store_for_path(self.path.clone())?)
+        Ok(self.client.get()?.store_for_path(self.path.clone())?)
     }
 
     xpcom_method!(
@@ -225,12 +541,11 @@ impl KeyValueDatabase {
     fn is_empty(&self, callback: &nsIKeyValueVariantCallback) -> Result<(), Infallible> {
         let store = self.store();
         let name = self.name.clone();
-        let request =
-            moz_task::spawn_blocking("skv:KeyValueDatabase:IsEmpty:Request", async move {
-                let store = store?;
-                let db = Database::new(&store, &name);
-                Ok(db.is_empty()?)
-            });
+        let request = self.request("skv:KeyValueDatabase:IsEmpty:Request", move || {
+            let store = store?;
+            let db = Database::new(&store, &name);
+            Ok(db.is_empty()?)
+        });
 
         let signal = self.client.signal();
         let callback = RefPtr::new(callback);
@@ -238,9 +553,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(b) => unsafe { callback.Resolve(b.into_variant().coerce()) },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("isEmpty: aborted"))
+                    callback.Reject(&raw const *nsCString::from("isEmpty: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -256,7 +573,7 @@ impl KeyValueDatabase {
     fn count(&self, callback: &nsIKeyValueVariantCallback) -> Result<(), Infallible> {
         let store = self.store();
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Count:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Count:Request", move || {
             let store = store?;
             let db = Database::new(&store, &name);
             Ok(db.count()?)
@@ -268,9 +585,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(n) => unsafe { callback.Resolve(n.into_variant().coerce()) },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("count: aborted"))
+                    callback.Reject(&raw const *nsCString::from("count: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -286,7 +605,7 @@ impl KeyValueDatabase {
     fn size(&self, callback: &nsIKeyValueVariantCallback) -> Result<(), Infallible> {
         let store = self.store();
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Size:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Size:Request", move || {
             let store = store?;
             let db = Database::new(&store, &name);
             Ok(db.size()?)
@@ -298,9 +617,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(n) => unsafe { callback.Resolve(n.into_variant().coerce()) },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("size: aborted"))
+                    callback.Reject(&raw const *nsCString::from("size: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -329,7 +650,7 @@ impl KeyValueDatabase {
         }();
 
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Put:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Put:Request", move || {
             let (store, key, value) = inputs?;
             let db = Database::new(&store, &name);
             Ok(db.put(&[(key, value)])?)
@@ -341,9 +662,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(()) => unsafe { callback.Resolve() },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("put: aborted"))
+                    callback.Reject(&raw const *nsCString::from("put: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -369,21 +692,23 @@ impl KeyValueDatabase {
                 .flatten()
                 .map(|pair| {
                     let mut key = nsCString::new();
-                    unsafe { pair.GetKey(&mut *key) }.to_result()?;
+                    unsafe { pair.GetKey(&raw mut *key) }.to_result()?;
                     let value = getter_addrefs(|p| unsafe { pair.GetValue(p) })?;
-                    Ok((key_from_nscstring(&key), value_from_variant(value.coerce())?))
+                    Ok((
+                        key_from_nscstring(&key),
+                        value_from_variant(value.coerce())?,
+                    ))
                 })
                 .collect::<Result<Vec<_>, InterfaceError>>()?;
             Ok((store, pairs))
         }();
 
         let name = self.name.clone();
-        let request =
-            moz_task::spawn_blocking("skv:KeyValueDatabase:WriteMany:Request", async move {
-                let (store, pairs) = inputs?;
-                let db = Database::new(&store, &name);
-                Ok(db.put(pairs.as_slice())?)
-            });
+        let request = self.request("skv:KeyValueDatabase:WriteMany:Request", move || {
+            let (store, pairs) = inputs?;
+            let db = Database::new(&store, &name);
+            Ok(db.put(pairs.as_slice())?)
+        });
 
         let signal = self.client.signal();
         let callback = RefPtr::new(callback);
@@ -391,9 +716,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(()) => unsafe { callback.Resolve() },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("writeMany: aborted"))
+                    callback.Reject(&raw const *nsCString::from("writeMany: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -417,32 +744,35 @@ impl KeyValueDatabase {
         let inputs = || -> Result<_, InterfaceError> {
             let store = self.store()?;
             let key = key_from_nscstring(key);
-            Ok((store, key))
+            let default_value = value_from_variant(default_value)?;
+            Ok((store, key, default_value))
         }();
 
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Get:Request", async move {
-            let (store, key) = inputs?;
+        let request = self.request("skv:KeyValueDatabase:Get:Request", move || {
+            let (store, key, default_value) = inputs?;
             let db = Database::new(&store, &name);
-            Ok(db.get(&key, &GetOptions::new())?)
+            Ok(db.get(&key, &GetOptions::new())?.or(default_value))
         });
 
         let signal = self.client.signal();
-        let default_value = RefPtr::new(default_value);
         let callback = RefPtr::new(callback);
         moz_task::spawn_local("skv:KeyValueDatabase:Get:Response", async move {
             let result = signal.aborting(request).await.and_then(|value| {
                 Ok(match value {
                     Some(value) => value_to_variant(&value)?,
-                    None => default_value,
+                    // A missing key with no usable default resolves to null, as with rkv.
+                    None => ().into_variant(),
                 })
             });
             match result {
                 Ok(variant) => unsafe { callback.Resolve(variant.coerce()) },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("get: aborted"))
+                    callback.Reject(&raw const *nsCString::from("get: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -465,7 +795,7 @@ impl KeyValueDatabase {
         }();
 
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Has:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Has:Request", move || {
             let (store, key) = inputs?;
             let db = Database::new(&store, &name);
             Ok(db.has(&key, &GetOptions::new())?)
@@ -477,9 +807,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(b) => unsafe { callback.Resolve(b.into_variant().coerce()) },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("has: aborted"))
+                    callback.Reject(&raw const *nsCString::from("has: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -502,7 +834,7 @@ impl KeyValueDatabase {
         }();
 
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Delete:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Delete:Request", move || {
             let (store, key) = inputs?;
             let db = Database::new(&store, &name);
             Ok(db.delete(&key)?)
@@ -514,9 +846,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(()) => unsafe { callback.Resolve() },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("delete: aborted"))
+                    callback.Reject(&raw const *nsCString::from("delete: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -539,24 +873,25 @@ impl KeyValueDatabase {
     ) -> Result<(), Infallible> {
         let inputs = || -> Result<_, InterfaceError> {
             let store = self.store()?;
-            let from_key = match from_key.is_empty() {
-                true => Bound::Unbounded,
-                false => Bound::Included(key_from_nscstring(from_key)),
+            let from_key = if from_key.is_empty() {
+                Bound::Unbounded
+            } else {
+                Bound::Included(key_from_nscstring(from_key))
             };
-            let to_key = match to_key.is_empty() {
-                true => Bound::Unbounded,
-                false => Bound::Excluded(key_from_nscstring(to_key)),
+            let to_key = if to_key.is_empty() {
+                Bound::Unbounded
+            } else {
+                Bound::Excluded(key_from_nscstring(to_key))
             };
             Ok((store, from_key, to_key))
         }();
 
         let name = self.name.clone();
-        let request =
-            moz_task::spawn_blocking("skv:KeyValueDatabase:DeleteRange:Request", async move {
-                let (store, from_key, to_key) = inputs?;
-                let db = Database::new(&store, &name);
-                Ok(db.delete_range((from_key, to_key))?)
-            });
+        let request = self.request("skv:KeyValueDatabase:DeleteRange:Request", move || {
+            let (store, from_key, to_key) = inputs?;
+            let db = Database::new(&store, &name);
+            Ok(db.delete_range((from_key, to_key))?)
+        });
 
         let signal = self.client.signal();
         let callback = RefPtr::new(callback);
@@ -564,9 +899,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(()) => unsafe { callback.Resolve() },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("deleteRange: aborted"))
+                    callback.Reject(&raw const *nsCString::from("deleteRange: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -580,7 +917,7 @@ impl KeyValueDatabase {
     fn clear(&self, callback: &nsIKeyValueVoidCallback) -> Result<(), Infallible> {
         let store = self.store();
         let name = self.name.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Clear:Request", async move {
+        let request = self.request("skv:KeyValueDatabase:Clear:Request", move || {
             let store = store?;
             let db = Database::new(&store, &name);
             Ok(db.clear()?)
@@ -592,9 +929,11 @@ impl KeyValueDatabase {
             match signal.aborting(request).await {
                 Ok(()) => unsafe { callback.Resolve() },
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("clear: aborted"))
+                    callback.Reject(&raw const *nsCString::from("clear: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -617,24 +956,25 @@ impl KeyValueDatabase {
     ) -> Result<(), Infallible> {
         let inputs = || -> Result<_, InterfaceError> {
             let store = self.store()?;
-            let from_key = match from_key.is_empty() {
-                true => Bound::Unbounded,
-                false => Bound::Included(key_from_nscstring(from_key)),
+            let from_key = if from_key.is_empty() {
+                Bound::Unbounded
+            } else {
+                Bound::Included(key_from_nscstring(from_key))
             };
-            let to_key = match to_key.is_empty() {
-                true => Bound::Unbounded,
-                false => Bound::Excluded(key_from_nscstring(to_key)),
+            let to_key = if to_key.is_empty() {
+                Bound::Unbounded
+            } else {
+                Bound::Excluded(key_from_nscstring(to_key))
             };
             Ok((store, from_key, to_key))
         }();
 
         let name = self.name.clone();
-        let request =
-            moz_task::spawn_blocking("skv:KeyValueDatabase:Enumerate:Request", async move {
-                let (store, from_key, to_key) = inputs?;
-                let db = Database::new(&store, &name);
-                Ok(db.enumerate((from_key, to_key), GetOptions::new().concurrent(true))?)
-            });
+        let request = self.request("skv:KeyValueDatabase:Enumerate:Request", move || {
+            let (store, from_key, to_key) = inputs?;
+            let db = Database::new(&store, &name);
+            Ok(db.enumerate((from_key, to_key), GetOptions::new().concurrent(true))?)
+        });
 
         let signal = self.client.signal();
         let callback = RefPtr::new(callback);
@@ -645,9 +985,11 @@ impl KeyValueDatabase {
                     unsafe { callback.Resolve(enumerator.coerce()) }
                 }
                 Err(InterfaceError::Abort(_)) => unsafe {
-                    callback.Reject(&*nsCString::from("enumerate: aborted"))
+                    callback.Reject(&raw const *nsCString::from("enumerate: aborted"))
                 },
-                Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
             }
         })
         .detach();
@@ -661,15 +1003,28 @@ impl KeyValueDatabase {
         )
     );
     fn close(&self, callback: &nsIKeyValueVoidCallback) -> Result<(), Infallible> {
-        let client = self.client.clone();
-        let request = moz_task::spawn_blocking("skv:KeyValueDatabase:Close:Request", async move {
-            client.invalidate()
-        });
+        let client = self.client.take();
+        let pending = inflight::begin();
+        let request = dispatch(
+            "skv:KeyValueDatabase:Close:Request",
+            Some(self.queue.coerce()),
+            move || {
+                let _pending = pending;
+                if let Some(client) = client {
+                    client.invalidate();
+                }
+                Ok(())
+            },
+        );
 
         let callback = RefPtr::new(callback);
         moz_task::spawn_local("skv:KeyValueDatabase:Close:Response", async move {
-            request.await;
-            unsafe { callback.Resolve() };
+            match request.await {
+                Ok(()) => unsafe { callback.Resolve() },
+                Err(err) => unsafe {
+                    callback.Reject(&raw const *nsCString::from(err.to_string()))
+                },
+            };
         })
         .detach();
 
@@ -684,7 +1039,7 @@ pub struct KeyValueEnumerator {
 
 impl KeyValueEnumerator {
     fn new(pairs: Vec<(Key, Value)>) -> RefPtr<Self> {
-        KeyValueEnumerator::allocate(InitKeyValueEnumerator {
+        Self::allocate(InitKeyValueEnumerator {
             iter: AtomicRefCell::new(pairs.into_iter()),
         })
     }
@@ -711,7 +1066,7 @@ pub struct KeyValuePair {
 
 impl KeyValuePair {
     fn new(key: Key, value: Value) -> RefPtr<Self> {
-        KeyValuePair::allocate(InitKeyValuePair { key, value })
+        Self::allocate(InitKeyValuePair { key, value })
     }
 
     xpcom_method!(get_key => GetKey() -> nsACString);
@@ -733,41 +1088,69 @@ pub struct KeyValueServiceShutdownBlocker {
 impl KeyValueServiceShutdownBlocker {
     fn new(client: CoordinatorClient<'static>) -> RefPtr<Self> {
         assert!(moz_task::is_main_thread());
-        KeyValueServiceShutdownBlocker::allocate(InitKeyValueServiceShutdownBlocker { client })
+        Self::allocate(InitKeyValueServiceShutdownBlocker { client })
     }
 
-    /// Registers a blocker to close all open databases on shutdown.
-    ///
-    /// This function may be called on any thread, but the blocker itself is
-    /// registered on the main thread, because `nsIAsyncShutdownService` is
-    /// main-thread-only.
+    /// Registers a blocker that closes all stores on shutdown. If it can't be
+    /// registered, for example because those shutdown phases have already
+    /// finished, stops accepting requests and closes all stores right away.
     fn register(client: CoordinatorClient<'static>) {
-        let Ok(main_thread) = moz_task::get_main_thread() else {
-            return;
-        };
-        moz_task::spawn_onto(
-            "skv:KeyValueServiceShutdownBlocker:Register",
-            main_thread.coerce(),
-            async move {
-                let _ = || -> Result<(), InterfaceError> {
-                    let service =
-                        xpcom::components::AsyncShutdown::service::<nsIAsyncShutdownService>()?;
-                    let barrier = getter_addrefs(|p| unsafe { service.GetProfileBeforeChange(p) })?;
-                    let blocker = Self::new(client);
-                    unsafe {
-                        barrier.AddBlocker(
-                            blocker.coerce(),
-                            &*nsString::from(file!()),
-                            line!() as i32,
-                            &*nsString::new(),
-                        )
-                    }
-                    .to_result()?;
-                    Ok(())
-                }();
-            },
-        )
-        .detach();
+        assert!(moz_task::is_main_thread());
+        if let Err(err) = Self::do_register(client.clone()) {
+            log::error!("kvstore shutdown blocker registration failed: {err}");
+            inflight::stop_accepting();
+            moz_task::spawn_local("skv:Shutdown:RegistrationFailed", Self::close(client)).detach();
+        }
+    }
+
+    fn do_register(client: CoordinatorClient<'static>) -> Result<(), InterfaceError> {
+        let service = xpcom::components::AsyncShutdown::service::<nsIAsyncShutdownService>()?;
+        // sendTelemetry covers Windows session end; xpcomWillShutdown covers xpcshell.
+        // Both follow profileBeforeChange, where consumers finish writing.
+        let barriers = [
+            getter_addrefs(|p| unsafe { service.GetSendTelemetry(p) })?,
+            getter_addrefs(|p| unsafe { service.GetXpcomWillShutdown(p) })?,
+        ];
+        let blocker = Self::new(client);
+        for (index, barrier) in barriers.iter().enumerate() {
+            let result = unsafe {
+                barrier.AddBlocker(
+                    blocker.coerce(),
+                    &raw const *nsString::from(file!()),
+                    line!() as i32,
+                    &raw const *nsString::new(),
+                )
+            }
+            .to_result();
+            if let Err(err) = result {
+                for registered in &barriers[..index] {
+                    unsafe { registered.RemoveBlocker(blocker.coerce()) };
+                }
+                return Err(err.into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Waits for accepted requests to complete, then closes all stores.
+    ///
+    /// Handle closes and drops are still admitted while the stores close,
+    /// because they must run during shutdown too, so the second wait lets them
+    /// finish before the blocker is removed. The waits are unbounded: a stuck
+    /// SQLite write blocks until AsyncShutdown's crash timeout fires.
+    async fn close(client: CoordinatorClient<'static>) {
+        inflight::wait_for_idle().await;
+        inflight::set_phase(inflight::Phase::ClosingStores);
+        let result = dispatch("skv:Shutdown:Close", None, move || {
+            client.invalidate();
+            Ok(())
+        })
+        .await;
+        if let Err(err) = result {
+            log::error!("kvstore: shutdown close dispatch failed: {err}");
+        }
+        inflight::wait_for_idle().await;
+        inflight::set_phase(inflight::Phase::Done);
     }
 
     xpcom_method!(
@@ -777,24 +1160,17 @@ impl KeyValueServiceShutdownBlocker {
     );
     fn block_shutdown(&self, barrier: &nsIAsyncShutdownClient) -> Result<(), Infallible> {
         assert!(moz_task::is_main_thread());
-
+        let first = inflight::stop_accepting();
         let client = self.client.clone();
-        let request = moz_task::spawn_blocking(
-            "skv:KeyValueServiceShutdownBlocker:BlockShutdown:Request",
-            async move { client.invalidate() },
-        );
-
         let barrier = RefPtr::new(barrier);
         let blocker = RefPtr::new(self);
-        moz_task::spawn_local(
-            "skv:KeyValueServiceShutdownBlocker:BlockShutdown:Response",
-            async move {
-                request.await;
-                unsafe { barrier.RemoveBlocker(blocker.coerce()) };
-            },
-        )
+        moz_task::spawn_local("skv:Shutdown:Response", async move {
+            if first {
+                Self::close(client).await;
+            }
+            unsafe { barrier.RemoveBlocker(blocker.coerce()) };
+        })
         .detach();
-
         Ok(())
     }
 
@@ -809,14 +1185,16 @@ impl KeyValueServiceShutdownBlocker {
         get_state => GetState() -> *const nsIPropertyBag
     );
     fn get_state(&self) -> Result<RefPtr<nsIPropertyBag>, Infallible> {
-        let state = HashPropertyBag::new();
+        let mut state = HashPropertyBag::new();
+        state.set("phase", nsCString::from(inflight::phase().as_str()));
+        state.set("pendingOperations", inflight::pending() as i64);
         Ok(RefPtr::new(state.bag().coerce()))
     }
 }
 
 #[xpcom(implement(nsIKeyValueImporter), atomic)]
 pub struct RkvSafeModeKeyValueImporter {
-    client: CoordinatorClient<'static>,
+    client: OwnedClient,
     specs: AtomicRefCell<Vec<RefPtr<KeyValueImportSourceSpec>>>,
 }
 
@@ -824,8 +1202,8 @@ impl RkvSafeModeKeyValueImporter {
     const TYPE: &'static str = "rkv-safe-mode";
 
     pub fn new(client: CoordinatorClient<'static>, dir: WidePathBuf) -> RefPtr<Self> {
-        RkvSafeModeKeyValueImporter::allocate(InitRkvSafeModeKeyValueImporter {
-            client,
+        Self::allocate(InitRkvSafeModeKeyValueImporter {
+            client: OwnedClient::new(client),
             // The first spec is always the destination storage directory.
             specs: vec![KeyValueImportSourceSpec::new(dir)].into(),
         })
@@ -871,27 +1249,35 @@ impl RkvSafeModeKeyValueImporter {
         )
     );
     fn import(&self, callback: &nsIKeyValueVoidCallback) -> Result<(), Infallible> {
-        let client = self.client.clone();
+        let pending = inflight::begin_request();
+        let client = self.client.get();
         let specs = self.specs.borrow().clone();
-        let request = moz_task::spawn_blocking(
+        let request = dispatch(
             "skv:RkvSafeModeKeyValueImporter:Import:Request",
-            async move {
-                let mut manager = rkv::Manager::<RkvSafeModeEnvironment>::singleton()
-                    .write()
-                    .unwrap();
-                let store =
-                    client.store_for_path(store_path_from_wide(specs[0].dir.clone())?)?;
-
+            None,
+            move || {
+                let _pending = pending?;
+                let path = store_path_from_wide(&specs[0].dir)?;
+                let store = client?.store_for_path(path)?;
+                let mut sources = Vec::with_capacity(specs.len());
+                for spec in specs {
+                    if let Some(dbs) = spec.to_source_databases() {
+                        sources.push((spec.dir.canonicalize()?, dbs));
+                    }
+                }
+                // Sorted, so that importers sharing directories lock them in the same order.
+                let dirs: BTreeSet<&Path> = sources.iter().map(|(dir, _)| dir.as_path()).collect();
+                let locks: Vec<_> = dirs.into_iter().map(rkv_dir_lock).collect();
+                let _legacy_files: Vec<_> = locks.iter().map(|lock| lock.lock().unwrap()).collect();
                 // An Rkv environment is unique to a storage directory;
                 // if we're importing from multiple directories, we need to
                 // open an environment for each directory.
                 let rkvs = {
-                    let mut rkvs = Vec::with_capacity(specs.len());
-                    for spec in specs {
-                        let Some(dbs) = spec.to_source_databases() else {
-                            continue;
-                        };
-                        let dir = spec.dir.canonicalize()?;
+                    let mut manager = rkv::Manager::<RkvSafeModeEnvironment>::singleton()
+                        .write()
+                        .unwrap();
+                    let mut rkvs = Vec::with_capacity(sources.len());
+                    for (dir, dbs) in sources {
                         let builder = Rkv::environment_builder::<RkvSafeMode>();
                         let rkv = manager.get_or_create_from_builder(
                             dir.as_path(),
@@ -910,22 +1296,25 @@ impl RkvSafeModeKeyValueImporter {
                     importer.import()?;
                     importer.cleanup();
                 }
-
                 Ok(())
             },
         );
 
         let signal = self.client.signal();
+        let owner = RefPtr::new(self);
         let callback = RefPtr::new(callback);
         moz_task::spawn_local(
             "skv:RkvSafeModeKeyValueImporter:Import:Response",
             async move {
+                let _owner = owner;
                 match signal.aborting(request).await {
                     Ok(()) => unsafe { callback.Resolve() },
                     Err(InterfaceError::Abort(_)) => unsafe {
-                        callback.Reject(&*nsCString::from("import: aborted"))
+                        callback.Reject(&raw const *nsCString::from("import: aborted"))
                     },
-                    Err(err) => unsafe { callback.Reject(&*nsCString::from(err.to_string())) },
+                    Err(err) => unsafe {
+                        callback.Reject(&raw const *nsCString::from(err.to_string()))
+                    },
                 }
             },
         )
@@ -949,7 +1338,7 @@ pub struct KeyValueImportSourceSpec {
 
 impl KeyValueImportSourceSpec {
     fn new(dir: WidePathBuf) -> RefPtr<Self> {
-        KeyValueImportSourceSpec::allocate(InitKeyValueImportSourceSpec {
+        Self::allocate(InitKeyValueImportSourceSpec {
             dir,
             source: AtomicRefCell::default(),
         })
@@ -1005,14 +1394,11 @@ impl KeyValueImportSourceSpec {
     xpcom_method!(add_all_databases => AddAllDatabases() -> *const nsIKeyValueDatabaseImportOptions);
     fn add_all_databases(&self) -> Result<RefPtr<nsIKeyValueDatabaseImportOptions>, nsresult> {
         let mut guard = self.source.borrow_mut();
-        let options = match &mut *guard {
-            Some(_) => return Err(nserror::NS_ERROR_ALREADY_INITIALIZED),
-            None => {
-                let options = KeyValueDatabaseImportOptions::new();
-                *guard = Some(KeyValueImportSource::AllDatabases(options.clone()));
-                options
-            }
-        };
+        if guard.is_some() {
+            return Err(nserror::NS_ERROR_ALREADY_INITIALIZED);
+        }
+        let options = KeyValueDatabaseImportOptions::new();
+        *guard = Some(KeyValueImportSource::AllDatabases(options.clone()));
         Ok(RefPtr::new(options.coerce()))
     }
 }
@@ -1025,7 +1411,7 @@ pub struct KeyValueDatabaseImportOptions {
 
 impl KeyValueDatabaseImportOptions {
     fn new() -> RefPtr<Self> {
-        KeyValueDatabaseImportOptions::allocate(InitKeyValueDatabaseImportOptions {
+        Self::allocate(InitKeyValueDatabaseImportOptions {
             conflict_policy: AtomicCell::new(ConflictPolicy::Error),
             cleanup_policy: AtomicCell::new(CleanupPolicy::Keep),
         })
@@ -1095,4 +1481,9 @@ pub enum InterfaceError {
     Io(#[from] io::Error),
     #[error("error code: {0}")]
     Nsresult(#[from] nsresult),
+    #[error("{0}")]
+    RkvRecovery(String),
 }
+
+#[cfg(feature = "gtest")]
+pub mod gtest_only;

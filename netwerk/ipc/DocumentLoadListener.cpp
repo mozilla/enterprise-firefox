@@ -718,24 +718,53 @@ void DocumentLoadListener::AsyncOpenAfterPrefetchWait(
       });
 }
 
-bool CheckRecursiveLoad(CanonicalBrowsingContext* aLoadingContext,
-                        nsDocShellLoadState* aLoadState, bool aIsDocumentLoad) {
-  if (!aLoadState->ShouldCheckForRecursion()) {
-    return true;
-  }
-
+/* static */
+bool DocumentLoadListener::IsRecursiveFrameLoad(nsIURI* aURI,
+                                                WindowGlobalParent* aEmbedder) {
   // Bug 136580: Check for recursive frame loading excluding about:srcdoc URIs.
   // srcdoc URIs require their contents to be specified inline, so it isn't
   // possible for undesirable recursion to occur without the aid of a
   // non-srcdoc URI,  which this method will block normally.
   // Besides, URI is not enough to guarantee uniqueness of srcdoc documents.
   nsAutoCString buffer;
-  if (aLoadState->URI()->SchemeIs("about")) {
-    nsresult rv = aLoadState->URI()->GetPathQueryRef(buffer);
+  if (aURI->SchemeIs("about")) {
+    nsresult rv = aURI->GetPathQueryRef(buffer);
     if (NS_SUCCEEDED(rv) && buffer.EqualsLiteral("srcdoc")) {
       // Duplicates allowed up to depth limits
-      return true;
+      return false;
     }
+  }
+
+  int matchCount = 0;
+  CanonicalBrowsingContext* ancestorBC;
+  for (WindowGlobalParent* ancestorWGP = aEmbedder; ancestorWGP;
+       ancestorWGP = ancestorBC->GetParentWindowContext()) {
+    ancestorBC = ancestorWGP->BrowsingContext();
+    MOZ_ASSERT(ancestorBC);
+    if (nsCOMPtr<nsIURI> parentURI = ancestorWGP->GetDocumentURI()) {
+      bool equal;
+      nsresult rv = aURI->EqualsExceptRef(parentURI, &equal);
+      NS_ENSURE_SUCCESS(rv, true);
+
+      if (equal) {
+        matchCount++;
+        if (matchCount >= kMaxSameURLContentFrames) {
+          NS_WARNING(
+              "Too many nested content frames/objects have the same url "
+              "(recursion?) "
+              "so giving up");
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+bool CheckRecursiveLoad(CanonicalBrowsingContext* aLoadingContext,
+                        nsDocShellLoadState* aLoadState, bool aIsDocumentLoad) {
+  if (!aLoadState->ShouldCheckForRecursion()) {
+    return true;
   }
 
   RefPtr<WindowGlobalParent> parent;
@@ -745,30 +774,7 @@ bool CheckRecursiveLoad(CanonicalBrowsingContext* aLoadingContext,
     parent = aLoadingContext->GetParentWindowContext();
   }
 
-  int matchCount = 0;
-  CanonicalBrowsingContext* ancestorBC;
-  for (WindowGlobalParent* ancestorWGP = parent; ancestorWGP;
-       ancestorWGP = ancestorBC->GetParentWindowContext()) {
-    ancestorBC = ancestorWGP->BrowsingContext();
-    MOZ_ASSERT(ancestorBC);
-    if (nsCOMPtr<nsIURI> parentURI = ancestorWGP->GetDocumentURI()) {
-      bool equal;
-      nsresult rv = aLoadState->URI()->EqualsExceptRef(parentURI, &equal);
-      NS_ENSURE_SUCCESS(rv, false);
-
-      if (equal) {
-        matchCount++;
-        if (matchCount >= kMaxSameURLContentFrames) {
-          NS_WARNING(
-              "Too many nested content frames/objects have the same url "
-              "(recursion?) "
-              "so giving up");
-          return false;
-        }
-      }
-    }
-  }
-  return true;
+  return !DocumentLoadListener::IsRecursiveFrameLoad(aLoadState->URI(), parent);
 }
 
 // Check that the load state, potentially received from a child process, appears
@@ -1344,8 +1350,8 @@ auto DocumentLoadListener::OpenDocument(
     nsDocShellLoadState* aLoadState, nsLoadFlags aLoadFlags, uint32_t aCacheKey,
     const Maybe<uint64_t>& aChannelId, const TimeStamp& aAsyncOpenTime,
     nsDOMNavigationTiming* aTiming, Maybe<dom::ClientInfo>&& aInfo,
-    bool aUriModified, Maybe<bool> aIsEmbeddingBlockedError,
-    dom::ContentParent* aContentParent, nsresult* aRv) -> RefPtr<OpenPromise> {
+    bool aUriModified, dom::ContentParent* aContentParent, nsresult* aRv)
+    -> RefPtr<OpenPromise> {
   LOG(("DocumentLoadListener [%p] OpenDocument [uri=%s]", this,
        aLoadState->URI()->GetSpecOrDefault().get()));
 
@@ -1363,8 +1369,8 @@ auto DocumentLoadListener::OpenDocument(
     constexpr nsLoadFlags allowedDifferentLoadFlags =
         nsLoadGroup::kInheritedLoadFlags |
         nsLoadGroup::LOAD_DOCUMENT_NEEDS_COOKIE;
-    const nsLoadFlags parentLoadFlags = aLoadState->CalculateChannelLoadFlags(
-        browsingContext, aUriModified, std::move(aIsEmbeddingBlockedError));
+    const nsLoadFlags parentLoadFlags =
+        aLoadState->CalculateChannelLoadFlags(browsingContext, aUriModified);
     const nsLoadFlags differing = parentLoadFlags ^ aLoadFlags;
     if (differing & ~allowedDifferentLoadFlags) {
 #ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
@@ -1477,8 +1483,7 @@ auto DocumentLoadListener::OpenInParent(nsDocShellLoadState* aLoadState,
       CreateDocumentLoadInfo(browsingContext, aLoadState);
 
   nsLoadFlags loadFlags = loadState->CalculateChannelLoadFlags(
-      browsingContext, loadingInfo && loadingInfo->mInfo.GetURIWasModified(),
-      Nothing());
+      browsingContext, loadingInfo && loadingInfo->mInfo.GetURIWasModified());
 
   nsresult rv;
   return Open(loadState, loadInfo, loadFlags, cacheKey, Nothing(),
@@ -2171,7 +2176,7 @@ static bool ContextCanProcessSwitch(CanonicalBrowsingContext* aBrowsingContext,
 
 static RefPtr<dom::BrowsingContextCallbackReceivedPromise> SwitchToNewTab(
     CanonicalBrowsingContext* aLoadingBrowsingContext, int32_t aWhere,
-    const OriginAttributes& aOriginAttributes) {
+    const OriginAttributes& aOriginAttributes, nsIURI* aURI) {
   MOZ_ASSERT(aWhere == nsIBrowserDOMWindow::OPEN_NEWTAB ||
                  aWhere == nsIBrowserDOMWindow::OPEN_NEWTAB_BACKGROUND ||
                  aWhere == nsIBrowserDOMWindow::OPEN_NEWTAB_FOREGROUND ||
@@ -2209,6 +2214,7 @@ static RefPtr<dom::BrowsingContextCallbackReceivedPromise> SwitchToNewTab(
   openInfo->mForceNoOpener = true;
   openInfo->mIsRemote = true;
   openInfo->mPrincipalToInheritForAboutBlank = triggeringPrincipal;
+  openInfo->mCreationURI = aURI;
 
   // Do the actual work to open a new tab or window async.
   nsresult rv = NS_DispatchToMainThread(NS_NewRunnableFunction(
@@ -2377,7 +2383,9 @@ bool DocumentLoadListener::MaybeTriggerProcessSwitch(
     // the load ended up in.
     OriginAttributes newTabAttrs = browsingContext->OriginAttributesRef();
     newTabAttrs.mUserContextId = loadInfo->GetOriginAttributes().mUserContextId;
-    SwitchToNewTab(browsingContext, where, newTabAttrs)
+    nsCOMPtr<nsIURI> uri;
+    MOZ_ALWAYS_SUCCEEDS(NS_GetFinalChannelURI(mChannel, getter_AddRefs(uri)));
+    SwitchToNewTab(browsingContext, where, newTabAttrs, uri)
         ->Then(
             GetMainThreadSerialEventTarget(), __func__,
             [self = RefPtr{this}, options, startedIn = browsingContext,

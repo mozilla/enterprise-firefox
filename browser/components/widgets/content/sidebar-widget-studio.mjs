@@ -10,7 +10,10 @@ import {
   repeat,
 } from "chrome://global/content/vendor/lit.all.mjs";
 import { SidebarPage } from "chrome://browser/content/sidebar/sidebar-page.mjs";
-import { SUBMIT_ICON } from "chrome://browser/content/widgets/widget-composer.mjs";
+import {
+  COMPOSER_ERROR_L10N_IDS,
+  SUBMIT_ICON,
+} from "chrome://browser/content/widgets/widget-composer.mjs";
 // eslint-disable-next-line import-x/no-unassigned-import
 import "chrome://browser/content/widgets/moz-widget.mjs";
 // eslint-disable-next-line import-x/no-unassigned-import
@@ -22,9 +25,6 @@ const CUSTOM_WIDGETS_FEEDBACK_URL =
 
 const DELETE_DIALOG_URL =
   "chrome://browser/content/widgets/delete-widget-dialog.xhtml";
-
-const VIEW_ALL = "all";
-const VIEW_HOMEPAGE = "homepage";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -65,7 +65,6 @@ export class SidebarWidgetStudio extends SidebarPage {
     composing: { type: Boolean, state: true },
     editing: { type: Object, state: true },
     focusedWidgetId: { type: String, state: true },
-    view: { type: String, state: true },
   };
 
   static shadowRootOptions = {
@@ -76,9 +75,9 @@ export class SidebarWidgetStudio extends SidebarPage {
   static queries = {
     composeButton: "#compose-button",
     composer: "widget-composer",
-    emptyState: "#empty-state",
-    picker: "moz-segmented-control",
+    homepageEmptyState: '.empty-state[data-group="homepage"]',
     placeholder: "widget-placeholder",
+    sidebarEmptyState: '.empty-state[data-group="sidebar"]',
     signInButton: "#sign-in-button",
   };
 
@@ -91,29 +90,47 @@ export class SidebarWidgetStudio extends SidebarPage {
   widgets = new lazy.WidgetsController(this);
 
   #hadFocus = false;
-  #leaving = null;
-  #moving = null;
-  #lastWidgetsInView = [];
+  #movingFocus = 0;
   #focusNewPlaceholder = false;
   #focusWhenStatusKnown = false;
+  /** @type {?string} The group this window last opened for the placeholder. */
+  #placeholderGroup = null;
+  #placeholderFailed = false;
   /** @type {?Promise<?string>} */
   #creation = null;
+  /** @type {?{prompt: string, error: string, widgetId: ?string}} */
+  #seenFailure = null;
+  /** @type {?{prompt: string, error: string, widgetId: ?string}} */
+  #filledFailure = null;
+  /** @type {?{prompt: string, widgetId: ?string}} */
+  #pendingPrompt = null;
 
   constructor() {
     super();
     this.composing = true;
     this.editing = null;
     this.focusedWidgetId = null;
-    this.view = VIEW_ALL;
   }
 
   connectedCallback() {
     super.connectedCallback();
-    this.composing = !this.widgets.generating && !this.widgets.failed;
+    this.composing = !this.widgets.generating && !this.#placeholderFailure;
     this.#mountHeaderMenu();
     this.addSidebarFocusedListeners();
     this.addEventListener("focusin", this.#onFocusIn);
     this.addEventListener("focusout", this.#onFocusOut);
+  }
+
+  firstUpdated(changes) {
+    super.firstUpdated(changes);
+    // Scrolling focused elements into view ignores the sticky footer, so
+    // reserve its height, which changes with the composer.
+    new ResizeObserver(([entry]) =>
+      this.style.setProperty(
+        "--footer-block-size",
+        `${entry.borderBoxSize[0].blockSize}px`
+      )
+    ).observe(this.renderRoot.querySelector(".footer"));
   }
 
   disconnectedCallback() {
@@ -141,59 +158,57 @@ export class SidebarWidgetStudio extends SidebarPage {
     );
   }
 
-  async #addToHomepage(widget) {
-    widget.enabled = true;
-    Glean.customWidgets.moveToNewtab.record();
-    await this.updateComplete;
-    await this.#focusMoveToSidebarButton(widget);
+  #groupCard(group) {
+    return this.renderRoot.querySelector(
+      `.widget-group[data-group="${group}"]`
+    );
   }
 
-  async #focusMoveToSidebarButton(widget) {
-    let card = this.#cardFor(widget);
-    await card?.updateComplete;
-    card?.querySelector(".move-to-sidebar-button")?.focus();
-  }
-
-  async #focusPickerOrSignInButton() {
-    let fallback = this.picker ?? this.signInButton;
-    // moz-button ignores focus() until it has rendered.
-    await fallback?.updateComplete;
-    fallback?.focus();
-  }
-
-  async #moveToSidebar(widget) {
-    if (this.view == VIEW_HOMEPAGE) {
-      // On macOS a click blurs the button before this runs, which clears
-      // focusedWidgetId, so remember which card is leaving the view.
-      this.#moving = widget.id;
-      widget.enabled = false;
-      Glean.customWidgets.moveToSidebar.record();
+  async #openGroup(group) {
+    let card = this.#groupCard(group);
+    if (!card) {
       return;
     }
-    widget.enabled = false;
-    Glean.customWidgets.moveToSidebar.record();
-    await this.updateComplete;
-    await this.#focusWidget(widget.id);
+    card.expanded = true;
+    await card.updateComplete;
   }
 
-  #collapsedHeaderTemplate(widget) {
-    if (!widget.enabled) {
-      return nothing;
+  #onGroupToggle(event) {
+    let { group } = event.currentTarget.dataset;
+    let { expanded } = event.currentTarget;
+    let groups = this.widgets.expandedGroups;
+    if (groups.includes(group) == expanded) {
+      return;
     }
-    return html`<moz-widget-header
-      slot="header"
-      .title=${widget.name}
-      data-l10n-id="widget-studio-card-menu-button"
-      data-l10n-args=${JSON.stringify({ name: widget.name })}
-    >
-      <moz-button
-        slot="trailing"
-        class="move-to-sidebar-button"
-        data-l10n-id="widget-studio-move-to-sidebar-button"
-        data-l10n-args=${JSON.stringify({ name: widget.name })}
-        @click=${() => this.#moveToSidebar(widget)}
-      ></moz-button>
-    </moz-widget-header>`;
+    this.widgets.expandedGroups = expanded
+      ? [...groups, group]
+      : groups.filter(other => other != group);
+  }
+
+  // Focus stays in the group the widget leaves, on the widget that takes its
+  // place, so moving several widgets in a row doesn't jump between groups.
+  async #moveWidget(widget, group) {
+    this.#movingFocus++;
+    try {
+      let source = group == "homepage" ? "sidebar" : "homepage";
+      let list = this.#groupWidgets(source);
+      let index = list.findIndex(({ id }) => id == widget.id);
+      let next = list[index + 1] ?? list[index - 1];
+      widget.enabled = group == "homepage";
+      if (widget.enabled) {
+        Glean.customWidgets.moveToNewtab.record();
+      } else {
+        Glean.customWidgets.moveToSidebar.record();
+      }
+      await this.updateComplete;
+      if (!next || !(await this.#focusWidget(next.id))) {
+        let card = this.#groupCard(source);
+        await card.updateComplete;
+        card.summaryEl.focus();
+      }
+    } finally {
+      this.#movingFocus--;
+    }
   }
 
   async #deleteWidget(widget) {
@@ -215,13 +230,13 @@ export class SidebarWidgetStudio extends SidebarPage {
       return html`<panel-item
         no-icon
         data-l10n-id="widget-studio-card-menu-move-to-sidebar"
-        @click=${() => this.#moveToSidebar(widget)}
+        @click=${() => this.#moveWidget(widget, "sidebar")}
       ></panel-item>`;
     }
     return html`<panel-item
       no-icon
       data-l10n-id="widget-studio-card-menu-move-to-homepage"
-      @click=${() => this.#addToHomepage(widget)}
+      @click=${() => this.#moveWidget(widget, "homepage")}
     ></panel-item>`;
   }
 
@@ -250,7 +265,7 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   #showsActions(widget) {
-    return !widget.enabled && widget.id == this.focusedWidgetId;
+    return widget.id == this.focusedWidgetId;
   }
 
   #cardActionsTemplate(widget) {
@@ -258,15 +273,27 @@ export class SidebarWidgetStudio extends SidebarPage {
       return nothing;
     }
     // Clicks focus this wrapper which keeps the buttons shown.
-    return html`<div class="card-actions" tabindex="-1" widget-id=${widget.id}>
-      <moz-button
-        class="add-to-homepage-button"
-        type="primary"
-        iconsrc="chrome://global/skin/icons/plus.svg"
-        data-l10n-id="widget-studio-move-to-homepage-button"
-        data-l10n-args=${JSON.stringify({ name: widget.name })}
-        @click=${() => this.#addToHomepage(widget)}
-      ></moz-button>
+    return html`<div
+      class="card-actions"
+      slot=${"widget-" + widget.id}
+      tabindex="-1"
+      widget-id=${widget.id}
+    >
+      ${widget.enabled
+        ? html`<moz-button
+            class="move-to-sidebar-button"
+            data-l10n-id="widget-studio-move-to-sidebar-button"
+            data-l10n-args=${JSON.stringify({ name: widget.name })}
+            @click=${() => this.#moveWidget(widget, "sidebar")}
+          ></moz-button>`
+        : html`<moz-button
+            class="add-to-homepage-button"
+            type="primary"
+            iconsrc="chrome://global/skin/icons/plus.svg"
+            data-l10n-id="widget-studio-move-to-homepage-button"
+            data-l10n-args=${JSON.stringify({ name: widget.name })}
+            @click=${() => this.#moveWidget(widget, "homepage")}
+          ></moz-button>`}
       ${this.#editButtonTemplate(widget)}
     </div>`;
   }
@@ -287,27 +314,49 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   get #focusTarget() {
+    let { placeholder } = this;
+    if (placeholder && !placeholder.checkVisibility()) {
+      placeholder = placeholder.closest(".widget-group")?.summaryEl;
+    }
     return (
-      this.composer ??
-      this.placeholder ??
-      this.composeButton ??
-      this.signInButton ??
-      this.picker
+      this.composer ?? placeholder ?? this.composeButton ?? this.signInButton
     );
   }
 
-  handleSidebarFocusedEvent() {
+  async handleSidebarFocusedEvent() {
     if (this.authentication.isStatusPending) {
       this.#focusWhenStatusKnown = true;
       return;
     }
-    this.#focusTarget?.focus();
+    let target = this.#focusTarget;
+    // moz-button ignores focus() until it has rendered.
+    await target?.updateComplete;
+    target?.focus();
   }
 
   willUpdate(changes) {
     super.willUpdate(changes);
-    this.#hadFocus = !!this.renderRoot.activeElement;
-    this.#leaving = this.#findLeavingCard();
+    this.#hadFocus = this.#focusIsInside();
+    this.#showComposerFailure();
+    let spot = this.#placeholderSpot;
+    let failed = !!this.#placeholderFailure;
+    if (!spot) {
+      this.#placeholderGroup = null;
+      this.#placeholderFailed = false;
+    } else if (
+      !spot.reinstalling &&
+      (spot.group != this.#placeholderGroup ||
+        failed != this.#placeholderFailed)
+    ) {
+      // A group folded during creation stays folded until the placeholder
+      // moves to another group or fails.
+      let groups = this.widgets.expandedGroups;
+      if (!groups.includes(spot.group)) {
+        this.widgets.expandedGroups = [...groups, spot.group];
+      }
+      this.#placeholderGroup = spot.group;
+      this.#placeholderFailed = failed;
+    }
     if (
       this.editing &&
       (!this.authentication.authenticated ||
@@ -317,55 +366,60 @@ export class SidebarWidgetStudio extends SidebarPage {
     }
   }
 
+  /**
+   * Reopens the composer with the prompt of a request that failed with an
+   * error the composer shows, once per failure.
+   */
+  #showComposerFailure() {
+    let failure = this.widgets.failed;
+    if (failure == this.#seenFailure) {
+      return;
+    }
+    this.#seenFailure = failure;
+    if (!this.#composerFailure || this.#hasDraft) {
+      return;
+    }
+    this.#filledFailure = failure;
+    let widget = this.widgets.all.find(({ id }) => id == failure.widgetId);
+    this.editing = widget ? { id: widget.id, name: widget.name } : null;
+    this.composing = true;
+    this.#pendingPrompt = failure;
+  }
+
+  /**
+   * Fills the reopened composer with the failed prompt and announces its
+   * error when focus stays outside the composer. A focused text field reads
+   * the error from its description.
+   */
+  #fillPendingPrompt() {
+    let { composer } = this;
+    if (!this.#pendingPrompt || !composer) {
+      return;
+    }
+    let request = this.#pendingPrompt;
+    this.#pendingPrompt = null;
+    composer.value = request.prompt;
+    composer.edited = true;
+    if (!this.#hadFocus || this.#focusIsInside()) {
+      composer.announceError();
+    }
+  }
+
   update(changes) {
     super.update(changes);
     // Browsers in the light DOM can open pickers and keep their content
     // when moved with moveBefore().
     let slotted = this.renderSlotted();
     render(slotted, this, { host: this });
-    this.#lastWidgetsInView = this.#widgetsInView;
   }
 
-  #findLeavingCard() {
-    if (this.view != VIEW_HOMEPAGE) {
-      return null;
-    }
-    let id = this.#moving;
-    if (!id && this.focusedWidgetId) {
-      let card = this.#cardFor({ id: this.focusedWidgetId });
-      if (card?.contains(this.ownerDocument.activeElement)) {
-        id = this.focusedWidgetId;
-      }
-    }
-    if (!id) {
-      return null;
-    }
-    let index = this.#lastWidgetsInView.findIndex(widget => widget.id == id);
-    return { id, index };
-  }
-
-  /**
-   * Moves focus to the next card in view, else the previous one, else the
-   * picker or the sign-in button, once the card that had focus has left the
-   * view.
-   *
-   * @returns {boolean} whether the leaving card is gone and focus was moved
-   */
-  #moveFocusFromLeavingCard() {
-    let widgets = this.#widgetsInView;
-    if (!this.#leaving || widgets.some(({ id }) => id == this.#leaving.id)) {
-      return false;
-    }
-    let { index } = this.#leaving;
-    this.#leaving = null;
-    this.#moving = null;
-    let widget = widgets[index] ?? widgets[index - 1];
-    if (widget) {
-      this.#focusMoveToSidebarButton(widget);
-    } else {
-      this.#focusPickerOrSignInButton();
-    }
-    return true;
+  #focusIsInside() {
+    let { activeElement } = this.ownerDocument;
+    return (
+      this.ownerDocument.hasFocus() &&
+      this.contains(activeElement) &&
+      activeElement.checkVisibility()
+    );
   }
 
   get #finishedCreation() {
@@ -376,25 +430,32 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   async updated() {
-    if (this.#moveFocusFromLeavingCard()) {
-      return;
-    }
+    this.#fillPendingPrompt();
     if (this.#focusWhenStatusKnown && !this.authentication.isStatusPending) {
       this.#focusWhenStatusKnown = false;
-      let target = this.#focusTarget;
-      // moz-button ignores focus() until it has rendered.
-      await target?.updateComplete;
-      target?.focus();
+      await this.handleSidebarFocusedEvent();
       return;
     }
     let creation = this.#finishedCreation;
     if (this.#focusNewPlaceholder) {
       this.#focusNewPlaceholder = false;
       let { placeholder } = this;
+      if (!placeholder) {
+        return;
+      }
+      await placeholder.closest(".widget-group").updateComplete;
       await placeholder.updateComplete;
       placeholder.focus();
-    } else if (this.#hadFocus && !this.renderRoot.activeElement) {
-      await this.updateComplete;
+    } else if (this.#hadFocus && !this.#movingFocus) {
+      await Promise.all(
+        [
+          ...this.querySelectorAll("moz-widget"),
+          ...this.renderRoot.querySelectorAll(".widget-group"),
+        ].map(card => card.updateComplete)
+      );
+      if (this.#focusIsInside()) {
+        return;
+      }
       let widgetId = await creation;
       if (widgetId && (await this.#focusWidget(widgetId))) {
         return;
@@ -472,21 +533,46 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   #closeComposer() {
+    this.#dismissComposerFailure();
     this.composing = false;
     this.editing = null;
   }
 
-  async #create(event) {
+  #dismissComposerFailure() {
+    if (this.#shownComposerFailure) {
+      this.widgets.dismiss();
+    }
+  }
+
+  #create(event) {
     this.composing = false;
     this.editing = null;
+    return this.#startCreation(event.detail);
+  }
+
+  #retry() {
+    return this.#startCreation(this.widgets.failed);
+  }
+
+  /**
+   * Creates a widget, or updates one, from a request.
+   *
+   * @param {object} request
+   * @param {string} request.prompt - The user's description of the widget.
+   * @param {?string} request.widgetId - The id of the widget to update.
+   */
+  async #startCreation(request) {
     this.#focusNewPlaceholder = true;
-    if (!event.detail.widgetId) {
-      this.view = VIEW_ALL;
+    let creation = this.widgets.create(request.prompt, request.widgetId);
+    if (request.widgetId == null) {
+      creation = creation.then(async id => {
+        if (id) {
+          await this.#openGroup("sidebar");
+        }
+        return id;
+      });
     }
-    this.#creation = this.widgets.create(
-      event.detail.prompt,
-      event.detail.widgetId
-    );
+    this.#creation = creation;
     await this.#creation;
     await this.updateComplete;
     this.#creation = null;
@@ -499,6 +585,7 @@ export class SidebarWidgetStudio extends SidebarPage {
   }
 
   async #editWidget(widget) {
+    this.#dismissComposerFailure();
     this.editing = { id: widget.id, name: widget.name };
     this.composing = true;
     await this.updateComplete;
@@ -534,16 +621,9 @@ export class SidebarWidgetStudio extends SidebarPage {
     }
   }
 
-  #sizeOf(widget) {
-    // The sidebar does not support small widgets.
-    if (widget.size == "small") {
-      return "medium";
-    }
-    return widget.size;
-  }
-
   widgetCardTemplate(widget) {
     return html`<moz-widget
+        slot=${"widget-" + widget.id}
         widget-id=${widget.id}
         .title=${widget.name}
         data-l10n-id="widget-studio-card-menu-button"
@@ -553,70 +633,107 @@ export class SidebarWidgetStudio extends SidebarPage {
           WebExtensionPolicy.getByID(widget.id)?.browsingContextGroupId
         )}
         src=${widget.src}
-        size=${this.#sizeOf(widget)}
-        ?collapsed=${widget.enabled}
+        size=${widget.size}
         ?selected=${this.#showsActions(widget)}
-        >${this.#collapsedHeaderTemplate(widget)}${this.#cardMenuTemplate(
-          widget
-        )}</moz-widget
+        >${this.#cardMenuTemplate(widget)}</moz-widget
       >
       ${this.#cardActionsTemplate(widget)}`;
   }
 
+  /** @type {?string} The id of the widget the placeholder stands in for. */
+  get #placeholderWidgetId() {
+    return this.#placeholderFailure?.widgetId ?? this.widgets.widgetId;
+  }
+
   get #shownWidgets() {
-    let updating = this.widgets.failed?.widgetId ?? this.widgets.widgetId;
+    let updating = this.#placeholderWidgetId;
     return this.widgets.all.filter(widget => widget.id != updating);
   }
 
-  // Cards outside the view stay rendered, hidden by CSS, so their frames keep
-  // their content.
-  get #widgetsInView() {
-    return this.view == VIEW_HOMEPAGE
-      ? this.#shownWidgets.filter(widget => widget.enabled)
-      : this.#shownWidgets;
-  }
-
-  get #showsPicker() {
-    return !!this.widgets.all.length || this.authentication.authenticated;
-  }
-
-  pickerTemplate() {
-    if (!this.#showsPicker) {
-      return nothing;
+  /**
+   * @type {?{group: string, widgetId?: string, reinstalling?: boolean}} The
+   *   group the placeholder renders in and the widget it replaces there, or
+   *   null when no placeholder shows. Without a widget it ends the group.
+   */
+  get #placeholderSpot() {
+    if (!this.#showsPlaceholder) {
+      return null;
     }
-    return html`<moz-segmented-control
-      id="view-picker"
-      data-l10n-id="widget-studio-view-picker"
-      .value=${this.view}
-      @change=${e => (this.view = e.currentTarget.value)}
+    let widgetId = this.#placeholderWidgetId;
+    let widget = this.widgets.all.find(({ id }) => id == widgetId);
+    // An update unregisters the widget before registering it again, so keep
+    // the placeholder in its group until the widget is back.
+    if (widgetId && !widget && this.widgets.generating) {
+      return { group: this.#placeholderGroup ?? "sidebar", reinstalling: true };
+    }
+    return widget
+      ? { group: widget.enabled ? "homepage" : "sidebar", widgetId: widget.id }
+      : { group: "sidebar" };
+  }
+
+  #groupWidgets(group) {
+    if (group == "sidebar") {
+      return this.widgets.all.filter(widget => !widget.enabled);
+    }
+    let widgets = this.widgets.all.filter(widget => widget.enabled);
+    let order = new Map(
+      this.widgets.newtabOrder.map((id, index) => [id, index])
+    );
+    // New Tab adds widgets missing from its order at the start.
+    return widgets.sort(
+      (a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1)
+    );
+  }
+
+  // Each group orders one slot per widget rather than the cards themselves,
+  // because moving a card in the light DOM reloads its frame.
+  groupTemplate(group, l10nId) {
+    let list = this.#groupWidgets(group);
+    let count = list.length;
+    let spot = this.#placeholderSpot;
+    let here = spot?.group == group;
+    return html`<moz-card
+      class="widget-group"
+      data-group=${group}
+      type="accordion"
+      .expanded=${this.widgets.expandedGroups.includes(group)}
+      @toggle=${this.#onGroupToggle}
+      data-l10n-id=${l10nId}
+      data-l10n-args=${JSON.stringify({ count })}
     >
-      <moz-segmented-control-item
-        value=${VIEW_ALL}
-        data-l10n-id="widget-studio-view-all"
-      ></moz-segmented-control-item>
-      <moz-segmented-control-item
-        value=${VIEW_HOMEPAGE}
-        data-l10n-id="widget-studio-view-homepage"
-      ></moz-segmented-control-item>
-    </moz-segmented-control>`;
+      <div class="widget-list">
+        ${repeat(
+          list,
+          w => w.id,
+          w =>
+            here && w.id == spot.widgetId
+              ? this.placeholderTemplate()
+              : html`<slot name=${"widget-" + w.id}></slot>`
+        )}
+        ${here && !spot.widgetId ? this.placeholderTemplate() : nothing}
+      </div>
+      ${count || (here && this.widgets.generating)
+        ? nothing
+        : this.emptyStateTemplate(group)}
+    </moz-card>`;
   }
 
-  emptyStateTemplate() {
-    if (
-      !this.#showsPicker ||
-      this.view != VIEW_HOMEPAGE ||
-      this.#widgetsInView.length ||
-      this.#showsPlaceholder
-    ) {
-      return nothing;
-    }
-    return html`<section id="empty-state">
+  emptyStateTemplate(group) {
+    return html`<section class="empty-state" data-group=${group}>
       <img
         src="chrome://browser/content/widgets/kit-sleep-inactive.svg"
         alt=""
       />
-      <h2 data-l10n-id="widget-studio-empty-title"></h2>
-      <p data-l10n-id="widget-studio-empty-description"></p>
+      <h2
+        data-l10n-id=${group == "homepage"
+          ? "widget-studio-empty-title"
+          : "widget-studio-sidebar-empty-title"}
+      ></h2>
+      <p
+        data-l10n-id=${group == "homepage"
+          ? "widget-studio-empty-description"
+          : "widget-studio-sidebar-empty-description"}
+      ></p>
     </section>`;
   }
 
@@ -631,7 +748,7 @@ export class SidebarWidgetStudio extends SidebarPage {
   placeholderTemplate() {
     let widget = { prompt: this.widgets.prompt, error: null };
     if (!this.widgets.generating) {
-      widget = this.widgets.failed;
+      widget = this.#placeholderFailure;
     }
     if (!widget) {
       return nothing;
@@ -640,6 +757,7 @@ export class SidebarWidgetStudio extends SidebarPage {
       .prompt=${widget.prompt}
       .error=${widget.error}
       @WidgetPlaceholder:Edit=${this.#editPrompt}
+      @WidgetPlaceholder:Retry=${this.#retry}
     ></widget-placeholder>`;
   }
 
@@ -751,8 +869,43 @@ export class SidebarWidgetStudio extends SidebarPage {
     </div>`;
   }
 
+  /**
+   * @type {?{prompt: string, error: string, widgetId: ?string}} The last
+   *   failure whose error the composer shows, or null.
+   */
+  get #composerFailure() {
+    let failure = this.widgets.failed;
+    return COMPOSER_ERROR_L10N_IDS.has(failure?.error) ? failure : null;
+  }
+
+  /**
+   * @type {?{prompt: string, error: string, widgetId: ?string}} The last
+   *   failure when the placeholder shows its error, or null.
+   */
+  get #placeholderFailure() {
+    let failure = this.widgets.failed;
+    if (!failure || this.#composerFailure) {
+      return null;
+    }
+    return failure;
+  }
+
+  /**
+   * @type {?{prompt: string, error: string, widgetId: ?string}} The last
+   *   failure whose error this sidebar's composer shows with the failed
+   *   prompt, or null.
+   */
+  get #shownComposerFailure() {
+    let failure = this.#composerFailure;
+    return failure && failure == this.#filledFailure ? failure : null;
+  }
+
   get #showsPlaceholder() {
-    return this.widgets.generating || !!this.widgets.failed;
+    return this.widgets.generating || !!this.#placeholderFailure;
+  }
+
+  get #showsGroups() {
+    return !!this.widgets.all.length || this.authentication.authenticated;
   }
 
   get #editBlocked() {
@@ -767,14 +920,16 @@ export class SidebarWidgetStudio extends SidebarPage {
       return html`<widget-composer
         autofocus
         .widget=${this.editing}
+        .error=${this.#shownComposerFailure?.error ?? null}
         .submitDisabled=${this.#showsPlaceholder}
         .hideExamples=${!!this.widgets.all.length}
+        @WidgetComposer:ClearError=${this.#dismissComposerFailure}
         @WidgetComposer:Dismiss=${this.#closeComposer}
         @WidgetComposer:RemoveWidget=${this.#removeEditedWidget}
         @WidgetComposer:Submit=${this.#create}
       ></widget-composer>`;
     }
-    if (this.widgets.failed) {
+    if (this.#placeholderFailure) {
       return nothing;
     }
     return html`<moz-button
@@ -795,16 +950,16 @@ export class SidebarWidgetStudio extends SidebarPage {
         rel="stylesheet"
         href="chrome://browser/content/widgets/sidebar-widget-studio.css"
       />
-      ${this.signInTemplate()} ${this.pickerTemplate()}
-      <div
-        class="widgets"
-        data-view=${this.view}
-        ?hidden=${!this.#widgetsInView.length}
-      >
-        <slot></slot>
+      ${this.signInTemplate()}
+      <div class="widgets" ?hidden=${!this.#showsGroups}>
+        ${this.#showsGroups
+          ? html`${this.groupTemplate("sidebar", "widget-studio-group-sidebar")}
+            ${this.groupTemplate("homepage", "widget-studio-group-homepage")}`
+          : nothing}
       </div>
-      ${this.emptyStateTemplate()} ${this.placeholderTemplate()}
-      ${this.composerTemplate()} ${this.signInMessageTemplate()}`;
+      <div class="footer">
+        ${this.composerTemplate()} ${this.signInMessageTemplate()}
+      </div>`;
   }
 }
 

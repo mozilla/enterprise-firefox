@@ -651,18 +651,19 @@ IMContextWrapper::NotifyIME(TextEventDispatcher* aTextEventDispatcher,
     case NOTIFY_IME_OF_BLUR:
       OnFocusChangeInGecko(false);
       return NS_OK;
-    case NOTIFY_IME_OF_POSITION_CHANGE:
-      OnLayoutChange();
+    case NOTIFY_IME_OF_CONTENT_CHANGE:
+      if (aNotification.mSelectionChangeData.isSome()) {
+        nsWindow* const window =
+            static_cast<nsWindow*>(aTextEventDispatcher->GetWidget());
+        OnSelectionChange(window, aNotification);
+      }
+      if (aNotification.mLayoutChanged) {
+        OnLayoutChange();
+      }
       return NS_OK;
     case NOTIFY_IME_OF_COMPOSITION_EVENT_HANDLED:
       OnUpdateComposition();
       return NS_OK;
-    case NOTIFY_IME_OF_SELECTION_CHANGE: {
-      nsWindow* window =
-          static_cast<nsWindow*>(aTextEventDispatcher->GetWidget());
-      OnSelectionChange(window, aNotification);
-      return NS_OK;
-    }
     default:
       return NS_ERROR_NOT_IMPLEMENTED;
   }
@@ -697,7 +698,7 @@ NS_IMETHODIMP_(IMENotificationRequests)
 IMContextWrapper::GetIMENotificationRequests() {
   // If it's not enabled, we don't need position change notification.
   return IsEnabled()
-             ? IMENotificationRequests{IMENotificationRequest::PositionChange}
+             ? IMENotificationRequests{IMENotificationRequest::LayoutChange}
              : IMENotificationRequests{};
 }
 
@@ -1675,7 +1676,7 @@ void IMContextWrapper::OnSelectionChange(
     }
     // If the new range exactly matches with the caret in the composition
     // string, we can treat the selection is not changed actually.
-    if (aIMENotification.mSelectionChangeData.EqualsRange(
+    if (aIMENotification.mSelectionChangeData->EqualsRange(
             mContentSelection.ref())) {
       return false;
     }
@@ -1687,16 +1688,16 @@ void IMContextWrapper::OnSelectionChange(
     // string because we will set new caret position at the next composition
     // change and the web app does not intent to make the user to insert text to
     // different place.
-    if (!aIMENotification.mSelectionChangeData.HasRange()) [[unlikely]] {
+    if (!aIMENotification.mSelectionChangeData->HasRange()) [[unlikely]] {
       return false;
     }
-    return !(aIMENotification.mSelectionChangeData.StartOffset() >=
+    return !(aIMENotification.mSelectionChangeData->StartOffset() >=
                  mCompositionStart &&
-             aIMENotification.mSelectionChangeData.EndOffset() <=
+             aIMENotification.mSelectionChangeData->EndOffset() <=
                  mCompositionStart + mDispatchedCompositionString.Length());
   }();
   mContentSelection =
-      Some(ContentSelection(aIMENotification.mSelectionChangeData));
+      Some(ContentSelection(aIMENotification.mSelectionChangeData.ref()));
   const bool retrievedSurroundingSignalReceived =
       mRetrieveSurroundingSignalReceived;
   mRetrieveSurroundingSignalReceived = false;
@@ -1705,8 +1706,8 @@ void IMContextWrapper::OnSelectionChange(
     return;
   }
 
-  const IMENotification::SelectionChangeDataBase& selectionChangeData =
-      aIMENotification.mSelectionChangeData;
+  const IMENotification::SelectionChangeData& selectionChangeData =
+      aIMENotification.mSelectionChangeData.ref();
 
   MOZ_LOG(gIMELog, LogLevel::Info,
           ("0x%p OnSelectionChange(aCaller=0x%p, aIMENotification={ "

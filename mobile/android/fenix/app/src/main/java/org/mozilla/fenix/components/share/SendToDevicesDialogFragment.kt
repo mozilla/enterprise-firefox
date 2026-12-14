@@ -5,7 +5,6 @@
 package org.mozilla.fenix.components.share
 
 import android.app.Dialog
-import android.content.Context
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.Bundle
@@ -18,6 +17,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.getSystemService
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat.Type.systemBars
+import androidx.fragment.app.FragmentActivity
 import androidx.fragment.compose.content
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
@@ -27,12 +27,12 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import mozilla.components.concept.fxa.FxaService
 import mozilla.components.concept.sync.TabData
 import mozilla.components.concept.sync.TabPrivacy
 import mozilla.components.feature.accounts.push.SendTabUseCases
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.fragmentStore
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.storeProvider
-import mozilla.components.service.fxa.FxaService
 import mozilla.components.service.fxa.manager.SCOPE_PROFILE
 import mozilla.components.service.fxa.manager.SCOPE_SYNC
 import mozilla.components.support.utils.ext.isLandscape
@@ -85,7 +85,7 @@ class SendToDevicesDialogFragment : BottomSheetDialogFragment() {
                 },
                 onDeviceSelectionToggle = { shareUiStore.dispatch(ShareUiAction.DeviceSelectionToggle(it)) },
                 onSignInClicked = {
-                    reconnectToSync(requireContext())
+                    reconnectToSync(requireActivity())
                 },
                 onSignOutClicked = {
                     removeAccountFromSync()
@@ -160,9 +160,9 @@ class SendToDevicesDialogFragment : BottomSheetDialogFragment() {
         }
     }
 
-    private fun reconnectToSync(context: Context) {
-        context.components.services.accountsAuthFeature.beginAuthentication(
-            context = context,
+    private fun reconnectToSync(activity: FragmentActivity) {
+        activity.components.services.accountsAuthFeature.beginAuthentication(
+            activity = activity,
             entrypoint = FenixFxAEntryPoint.ShareMenu,
             service = FxaService.Sync.identifier,
             scopes = setOf(SCOPE_PROFILE, SCOPE_SYNC),

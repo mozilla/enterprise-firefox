@@ -14,10 +14,10 @@ import androidx.fragment.app.Fragment
 import androidx.navigation.findNavController
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
+import mozilla.components.concept.fxa.FxaService
 import mozilla.components.concept.sync.AccountObserver
 import mozilla.components.concept.sync.AuthType
 import mozilla.components.concept.sync.OAuthAccount
-import mozilla.components.service.fxa.FxaService
 import mozilla.components.service.fxa.manager.SCOPE_PROFILE
 import mozilla.components.service.fxa.manager.SCOPE_SYNC
 import mozilla.components.support.ktx.android.content.hasCamera
@@ -169,10 +169,17 @@ class TurnOnSyncFragment : Fragment(), AccountObserver, SystemInsetsPaddedFragme
 
     private fun navigateToPairWithEmail() {
         requireComponents.services.accountsAuthFeature.beginAuthentication(
-            context = requireContext(),
+            activity = requireActivity(),
             entrypoint = args.entrypoint,
             service = FxaService.Sync.identifier,
             scopes = setOf(SCOPE_PROFILE, SCOPE_SYNC),
+            onBlocked = {
+                // Without a camera this fragment has no UI and relies on the sign-in page covering it, so close it
+                // when the Android Automotive OS check blocks sign-in instead of leaving a blank screen.
+                if (shouldLoginJustWithEmail && isAdded) {
+                    findNavController().popBackStack()
+                }
+            },
         )
         SyncAuth.useEmail.record(NoExtras())
         // TODO The sign-in web content populates session history,

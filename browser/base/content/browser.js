@@ -1181,10 +1181,6 @@ const gStoragePressureObserver = {
       },
       buttons
     );
-
-    // This seems to be necessary to get the buttons to display correctly
-    // See: https://bugzilla.mozilla.org/show_bug.cgi?id=1504216
-    document.l10n.translateFragment(gNotificationBox.currentNotification);
   },
 };
 
@@ -1925,6 +1921,12 @@ let gFileMenu = {
     this.updateImportCommandEnabledState();
     if (typeof gBrowser != "undefined") {
       this.updateTabCloseCountState();
+      const closeAllWindows = document.getElementById("menu_closeAllWindows");
+      if (closeAllWindows) {
+        closeAllWindows.hidden =
+          document.getElementById("menu_closeWindow").hidden ||
+          Array.from(browserWindows()).filter(win => !win.closed).length < 2;
+      }
       SharingUtils.ensureShareMenu(
         gBrowser.selectedBrowser,
         gBrowser.selectedTabs.length > 1
@@ -3007,7 +3009,7 @@ var TabsProgressListener = {
       PopupNotifications.locationChange(aBrowser);
     }
 
-    if (aBrowser._sharingState) {
+    if (aBrowser.sharingState) {
       gBrowser.resetBrowserSharing(aBrowser);
     }
 

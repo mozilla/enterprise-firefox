@@ -6,6 +6,8 @@ import functools
 import os
 import struct
 import zlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO, UnsupportedOperation
 from zipfile import ZIP_DEFLATED, ZIP_STORED
 
@@ -819,6 +821,95 @@ class Deflater:
         if self.compressed:
             return self._deflated.getvalue()
         return self._data.getvalue()
+
+
+class ParallelDeflater(Deflater):
+    """
+    Deflater compressing big data with several threads. The data is split in
+    chunks which are compressed independently, zlib releasing the GIL, and
+    concatenated in a single deflate stream. Data fitting in a single chunk is
+    compressed exactly like with a Deflater.
+    """
+
+    CHUNK_SIZE = 16 * 1024 * 1024
+
+    def __init__(self, compress_level=9):
+        super().__init__(JAR_DEFLATED, compress_level)
+        # The data is compressed in _flush, not by the base class compressor.
+        self._deflater = None
+        self._flushed = False
+        self._pending = None
+        self._compress_level = compress_level
+
+    def write(self, data):
+        """
+        Append a buffer to the ParallelDeflater. It's compressed when flushed.
+        """
+        if self._flushed or self._pending is not None:
+            raise JarWriterError("Can't write after flush")
+        if isinstance(data, memoryview):
+            data = data.tobytes()
+        if isinstance(data, str):
+            data = data.encode()
+        self._data.write(data)
+        self.crc32 = zlib.crc32(data, self.crc32) & 0xFFFFFFFF
+
+    def _deflate(self, data, start):
+        # Like pigz, use the end of the previous chunk as a dictionary.
+        zdict = data[max(start - 32768, 0) : start]
+        deflater = zlib.compressobj(
+            self._compress_level, zlib.DEFLATED, -MAX_WBITS, zdict=zdict
+        )
+        end = start + self.CHUNK_SIZE
+        # Sync flush all the chunks but the last so they can be concatenated.
+        mode = zlib.Z_FINISH if end >= len(data) else zlib.Z_SYNC_FLUSH
+        return deflater.compress(data[start:end]) + deflater.flush(mode)
+
+    def _starts(self, data):
+        return range(0, max(len(data), 1), self.CHUNK_SIZE)
+
+    def start_compression(self, executor):
+        """
+        Start compressing the data written so far on the given
+        ``concurrent.futures.Executor``, to share it with the compression of
+        other data. Nothing can be written afterwards.
+        """
+        if self._flushed or self._pending is not None:
+            return
+        self._buffer = self._data.getbuffer()
+        self._pending = deque(
+            executor.submit(self._deflate, self._buffer, start)
+            for start in self._starts(self._buffer)
+        )
+
+    def _flush(self):
+        if self._flushed:
+            return
+        self._flushed = True
+        if self._pending is not None:
+            try:
+                while self._pending:
+                    self._deflated.write(self._pending.popleft().result())
+            finally:
+                self._buffer.release()
+            return
+        data = self._data.getbuffer()
+        starts = self._starts(data)
+        try:
+            if len(starts) == 1:
+                self._deflated.write(self._deflate(data, 0))
+            else:
+                workers = os.cpu_count() or 1
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    pending = deque()
+                    for start in starts:
+                        if len(pending) >= 2 * workers:
+                            self._deflated.write(pending.popleft().result())
+                        pending.append(executor.submit(self._deflate, data, start))
+                    while pending:
+                        self._deflated.write(pending.popleft().result())
+        finally:
+            data.release()
 
 
 class JarLog(dict):

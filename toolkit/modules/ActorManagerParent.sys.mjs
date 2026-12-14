@@ -495,6 +495,7 @@ let JSWINDOWACTORS = {
       "data:text/html,*",
       "about:reader?*",
       "about:smartpage?*",
+      "ai://*/*",
     ],
     messageManagerGroups: ["browsers", "headless-browsers"],
     safeForUntrustedWebProcess: true,

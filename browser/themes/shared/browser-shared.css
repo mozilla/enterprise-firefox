@@ -460,7 +460,7 @@ body {
     }
   }
 
-  @media -moz-pref("sidebar.verticalTabs") {
+  @media -moz-pref("sidebar.verticalTabs") and (not (display-mode: picture-in-picture)) {
     :root:not([taskbartab]) &:is([type="pre-tabs"], [type="post-tabs"]) {
       display: none;
     }
@@ -532,6 +532,13 @@ body {
      controls or titlebar drag spacers to show. */
   .titlebar-buttonbox-container,
   .titlebar-spacer {
+    display: none;
+  }
+}
+
+@media (display-mode: picture-in-picture) {
+  .titlebar-max,
+  .titlebar-min {
     display: none;
   }
 }
@@ -611,7 +618,6 @@ body {
  * browsing and content analysis indicators that follow it. Edges next to the
  * window controls keep their existing spacing, so these conditions mirror the
  * window controls' placement and visibility (see .titlebar-buttonbox-container). */
-/* stylelint-disable stylelint-plugin-mozilla/use-design-tokens -- edge padding isn't a design token, see --toolbar-edge-padding. */
 :root:not([privatebrowsingmode="temporary"], [contentanalysisactive])
   #TabsToolbar-customization-target
   > :is(toolbarbutton, toolbaritem):nth-last-child(1 of :not([hidden])),
@@ -647,7 +653,6 @@ body {
     padding-inline-end: var(--toolbar-edge-padding);
   }
 }
-/* stylelint-enable stylelint-plugin-mozilla/use-design-tokens */
 
 #nav-bar {
   --toolbar-start-edge-padding: var(--toolbar-edge-padding);
@@ -914,6 +919,45 @@ toolbarpaletteitem > #personal-bookmarks > #PlacesToolbar,
 
   #PersonalToolbar:not([collapsed]) ~ #notifications-toolbar {
     --info-bar-margin-block-start: var(--info-bar-margin);
+  }
+}
+
+/* With vertical tabs, infobars float as rounded cards inset from the edges. */
+@media -moz-pref("sidebar.verticalTabs") {
+  #notifications-toolbar {
+    --info-bar-margin: var(--space-small);
+
+    background-color: transparent;
+  }
+
+  #notifications-toolbar notification-message[message-bar-type="infobar"] {
+    --info-bar-background-color: var(--toolbar-background-color);
+
+    margin-block-start: 0;
+    border-width: 0;
+    border-radius: var(--border-radius-medium);
+
+    @media (prefers-contrast) {
+      border-style: solid;
+      border-color: var(--info-bar-border-color);
+      border-width: var(--border-width);
+    }
+
+    @media (-moz-native-theme) {
+      --info-bar-background-color: var(--background-color-box);
+    }
+
+    :root[lwtheme] & {
+      --info-bar-background-color: var(--background-color-box);
+    }
+
+    @media not (-moz-platform: macos) {
+      border-radius: var(--border-radius-xsmall);
+    }
+  }
+
+  #PersonalToolbar:not([collapsed]) ~ #notifications-toolbar notification-message[message-bar-type="infobar"]:first-of-type {
+    margin-block-start: var(--info-bar-margin);
   }
 }
 

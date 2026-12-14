@@ -3520,7 +3520,7 @@ void WeakMapValueReadBarrier(js::gc::TenuredCell* cell, Zone* mapZone) {
 
     if (!cell->isMarkedBlack()) {
       Zone* cellZone = cell->zone();
-      if (cellZone->needsMarkingBarrier()) {
+      if (cellZone->needsIncrementalBarrier()) {
         gc::PerformIncrementalReadBarrier(cell);
       } else if (!cellZone->isGCPreparing() &&
                  gc::detail::NonBlackCellIsMarkedGray(cell)) {
@@ -3539,6 +3539,13 @@ void WeakMapValueReadBarrier(js::gc::TenuredCell* cell, Zone* mapZone) {
 void AssumeUnreachable(const char* output) {
   MOZ_ReportAssertionFailure(output, __FILE__, __LINE__);
 }
+
+#ifdef JS_GC_ZEAL
+void MaybeSleepForConcurrentMarkingMutatorDelays(JSContext* cx) {
+  AutoUnsafeCallWithABI unsafe;
+  gc::MaybeSleepForConcurrentMarkingMutatorDelays(cx);
+}
+#endif
 
 void Printf0(const char* output) {
   AutoUnsafeCallWithABI unsafe;

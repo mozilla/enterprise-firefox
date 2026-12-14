@@ -2,9 +2,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, you can obtain one at http://mozilla.org/MPL/2.0/.
 
+with Files("*TestIME*"):
+    BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
+
 UNIFIED_SOURCES = [
     "TestFilePickerInputProtection.cpp",
     "TestGfxInfo.cpp",
+    "TestIMENotification.cpp",
     "TestTimeConverter.cpp",
     "TestTouchResampler.cpp",
     "TestWidgetMouseEventCtors.cpp",
@@ -68,14 +72,14 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "gtk":
     ]
 
     CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
-    CXXFLAGS += CONFIG["MOZ_GBM_CFLAGS"]
+    CXXFLAGS += CONFIG["MOZ_LIBDRM_CFLAGS"]
     if CONFIG["MOZ_X11"]:
         SOURCES += [
             "TestX11UserTime.cpp",
         ]
-    if not CONFIG["MOZ_SYSTEM_GBM"]:
+    if not CONFIG["MOZ_SYSTEM_LIBDRM"]:
         LOCAL_INCLUDES += [
-            "/third_party/gbm/gbm/",
+            "/third_party/drm/drm/include",
         ]
 
 DisableStlWrapping()
