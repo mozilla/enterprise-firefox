@@ -57,10 +57,10 @@ void JitRuntime::generateEnterJIT(JSContext* cx, MacroAssembler& masm,
   masm.moveStackPtrTo(r29);
 
   // Save callee-save integer registers.
-  // Also save x7 (reg_vp) and x30 (lr), for use later.
+  // Also save x7 (reg_vp), for use later, and x8 for alignment.
   masm.push(r19, r20, r21, r22);
   masm.push(r23, r24, r25, r26);
-  masm.push(r27, r28, r7, r30);
+  masm.push(r27, r28, r7, r8);
 
   // Save callee-save floating-point registers.
   // AArch64 ABI specifies that only the lower 64 bits must be saved.
@@ -297,9 +297,17 @@ void JitRuntime::generateEnterJIT(JSContext* cx, MacroAssembler& masm,
 
     Register scratch = regs.takeAny();
 
+    // Call into the OSR entry frame prologue, so that the Baseline frame's
+    // return address comes from a real call. It returns to a jump to the OSR
+    // cleanup code.
+    Label osrEntry;
+    masm.call(&osrEntry);
+    masm.jump(&osrReturnPoint);
+
+    masm.bind(&osrEntry);
+
     // Frame prologue.
-    masm.Adr(ARMRegister(scratch, 64), &osrReturnPoint);
-    masm.push(scratch, FramePointer);
+    masm.push(lr, FramePointer);
     masm.moveStackPtrTo(FramePointer);
 
     // Reserve frame.
@@ -404,8 +412,8 @@ void JitRuntime::generateEnterJIT(JSContext* cx, MacroAssembler& masm,
   masm.pop(d11, d10, d9, d8);
 
   // Restore callee-save integer registers.
-  // Also restore x7 (reg_vp) and x30 (lr).
-  masm.pop(r30, r7, r28, r27);
+  // Also restore x7 (reg_vp).
+  masm.pop(r8, r7, r28, r27);
   masm.pop(r26, r25, r24, r23);
   masm.pop(r22, r21, r20, r19);
 
@@ -584,32 +592,30 @@ bool JitRuntime::generateVMWrapper(JSContext* cx, MacroAssembler& masm,
   //  [space for out-param, if necessary]]
   //  [alignment padding, if necessary]
   //
-  // To minimize PSP overhead, we compute the final stack size and update the
-  // stack pointer all in one go. Then we use the PSP to "push" the required
+  // The return address and frame pointer are pushed first, with a regular push,
+  // which signs the return address when pac-ret is enabled. To minimize PSP
+  // overhead, we then compute the size of the rest of the frame and update the
+  // stack pointer all in one go, and use the PSP to "push" the remaining
   // values into the pre-allocated stack space.
-  size_t stackAdjustment = 0;
-
-  // The descriptor was already pushed.
-  stackAdjustment += ExitFrameLayout::SizeWithFooter() - sizeof(uintptr_t);
-  stackAdjustment += f.sizeOfOutParamStackSlot();
-
-  masm.SetStackPointer64(sp);
-
-  // First, update the actual stack pointer to its final aligned value.
-  masm.Sub(ARMRegister(temp, 64), masm.GetStackPointer64(),
-           Operand(stackAdjustment));
-  masm.And(sp, ARMRegister(temp, 64), ~(uint64_t(JitStackAlignment) - 1));
 
   // On link-register platforms, it is the responsibility of the VM *callee* to
   // push the return address, while the caller must ensure that the address
   // is stored in lr on entry. This allows the VM wrapper to work with both
   // direct calls and tail calls.
-  masm.str(ARMRegister(lr, 64),
-           MemOperand(PseudoStackPointer64, -8, vixl::PreIndex));
+  masm.push(lr, FramePointer);
 
-  // Push the frame pointer using the PSP.
-  masm.str(ARMRegister(FramePointer, 64),
-           MemOperand(PseudoStackPointer64, -8, vixl::PreIndex));
+  size_t stackAdjustment = 0;
+
+  // The descriptor, return address and frame pointer were already pushed.
+  stackAdjustment += ExitFrameLayout::SizeWithFooter() - 3 * sizeof(uintptr_t);
+  stackAdjustment += f.sizeOfOutParamStackSlot();
+
+  masm.SetStackPointer64(sp);
+
+  // Update the actual stack pointer to its final aligned value.
+  masm.Sub(ARMRegister(temp, 64), masm.GetStackPointer64(),
+           Operand(stackAdjustment));
+  masm.And(sp, ARMRegister(temp, 64), ~(uint64_t(JitStackAlignment) - 1));
 
   // Because we've been moving the PSP as we fill in the frame, we can set the
   // frame pointer for this frame directly from the PSP.
@@ -763,9 +769,9 @@ uint32_t JitRuntime::generatePreBarrier(JSContext* cx, MacroAssembler& masm,
       LiveRegisterSet(GeneralRegisterSet(Registers::VolatileMask),
                       FloatRegisterSet(FloatRegisters::VolatileMask));
 
-  // Also preserve the return address.
-  regs.add(lr);
-
+  // Also preserve the return address. It is pushed separately from regs so that
+  // it is signed, which PushRegsInMask doesn't do.
+  masm.push(lr);
   masm.PushRegsInMask(regs);
 
   masm.movePtr(ImmPtr(cx->runtime()), r3);
@@ -777,6 +783,7 @@ uint32_t JitRuntime::generatePreBarrier(JSContext* cx, MacroAssembler& masm,
 
   // Pop the volatile regs and restore LR.
   masm.PopRegsInMask(regs);
+  masm.pop(lr);
   masm.abiret();
 
   masm.bind(&noBarrier);

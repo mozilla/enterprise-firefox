@@ -96,8 +96,29 @@ where
     /// separate methods because of lifetime requirements on the
     /// Rkv environment.
     pub fn import(&'env self) -> Result<(), ImporterError> {
+        self.import_inner(false)
+    }
+
+    /// Like [`RkvImporter::import`], but does nothing if an earlier call
+    /// already imported into this store. The import and its marker are
+    /// committed in one transaction.
+    pub(crate) fn import_once(&'env self) -> Result<(), ImporterError> {
+        self.import_inner(true)
+    }
+
+    fn import_inner(&'env self, once: bool) -> Result<(), ImporterError> {
         let writer = self.store.writer()?;
         writer.write(|tx| {
+            if once {
+                let imported: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM meta WHERE key = 'rkv-imported')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if imported {
+                    return Ok(());
+                }
+            }
             for (db, store) in &self.sources {
                 let importer = RkvSingleStoreImporter {
                     name: &db.name,
@@ -108,6 +129,9 @@ where
                 };
                 importer.import()?;
             }
+            if once {
+                tx.execute("INSERT INTO meta(key, value) VALUES('rkv-imported', 1)", [])?;
+            }
             Ok(())
         })
     }
@@ -116,7 +140,7 @@ where
     pub fn cleanup(mut self) {
         for (db, store) in self.sources {
             match db.cleanup_policy {
-                CleanupPolicy::Keep => continue,
+                CleanupPolicy::Keep => {}
                 CleanupPolicy::Delete => {
                     let _ = store.clear(&mut self.writer);
                 }
@@ -136,7 +160,7 @@ struct RkvSingleStoreImporter<'a, 'rkv, 'conn, R, D> {
     conflict_policy: ConflictPolicy,
 }
 
-impl<'env, 'a, 'rkv: 'env, 'conn, R, D> RkvSingleStoreImporter<'a, 'rkv, 'conn, R, D>
+impl<'env, 'rkv: 'env, R, D> RkvSingleStoreImporter<'_, 'rkv, '_, R, D>
 where
     R: Readable<'env, Database = D>,
     D: BackendDatabase,
@@ -145,7 +169,7 @@ where
         self.ensure_database_exists()?;
         for result in self.store.iter_start(self.reader)? {
             let (key, value) = result?;
-            self.import_pair(key, value)?;
+            self.import_pair(key, &value)?;
         }
         Ok(())
     }
@@ -160,11 +184,11 @@ where
         Ok(())
     }
 
-    fn import_pair(&self, key: &[u8], value: rkv::Value) -> Result<(), ImporterError> {
+    fn import_pair(&self, key: &[u8], value: &rkv::Value) -> Result<(), ImporterError> {
         let key = SkvKey::from(
             std::str::from_utf8(key).map_err(|err| ImporterError::RkvKey(err.into()))?,
         );
-        let value = <SkvValue as From<serde_json::Value>>::from(match value {
+        let value = <SkvValue as From<serde_json::Value>>::from(match *value {
             Value::Bool(b) => b.into(),
             Value::I64(n) => n.into(),
             Value::F64(n) => n.into_inner().into(),

@@ -2979,6 +2979,17 @@
 #endif
   mirror: always
 
+# ProcessingInstruction attribute accessors
+# (https://dom.spec.whatwg.org/#interface-processinginstruction).
+- name: dom.processing-instruction-attributes.enabled
+  type: RelaxedAtomicBool
+#ifdef FUZZING
+  value: true
+#else
+  value: false
+#endif
+  mirror: always
+
 
 # Whether the commandfor "toggle" and "open" details commands are enabled
 - name: dom.element.commandfor.on_details.enabled
@@ -8614,6 +8625,12 @@
   value: true
   mirror: always
 
+# edgeMode is not currently supported by WebRender.
+- name: gfx.webrender.svg-filter-effects.fegaussianblur-edgemode
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
 - name: gfx.webrender.svg-filter-effects.feimage
   type: RelaxedAtomicBool
   value: false
@@ -8987,12 +9004,6 @@
 #endif
   mirror: once
 
-# Whether or not to fallback from WebRender to Software WebRender.
-- name: gfx.webrender.fallback.software
-  type: bool
-  value: true
-  mirror: once
-
 #ifdef XP_WIN
   # Use IDCompositionFilterEffect to color manage dcomp surfaces.
 -   name: gfx.webrender.dcomp.color-manage-with-filters
@@ -9057,12 +9068,6 @@
   value: @IS_NIGHTLY_BUILD@
   mirror: once
 #endif
-
-# Whether or not fallback to Software WebRender requires the GPU process.
-- name: gfx.webrender.fallback.software.requires-gpu-process
-  type: bool
-  value: false
-  mirror: once
 
 - name: gfx.webrender.program-binary-disk
   type: bool
@@ -10935,7 +10940,7 @@
 #if defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID) || defined(XP_MACOSX)
   value: true
 #elif defined(MOZ_X11)
-  value: @IS_NIGHTLY_BUILD@
+  value: false  # we'd like this to be @IS_NIGHTLY_BUILD@, see Bug 1927058
 #else
   value: false
 #endif
@@ -18091,7 +18096,8 @@
 
 # Use Happy Eyeballs to establish the inner connection through a CONNECT
 # tunnel, instead of creating the tunnel synchronously and letting the real
-# transaction drive the CONNECT.
+# transaction drive the CONNECT. Has no effect unless
+# network.http.happy_eyeballs_proxy_enabled is also true.
 - name: network.http.happy_eyeballs_tunnel_enabled
   type: RelaxedAtomicBool
   value: @IS_NIGHTLY_BUILD@
@@ -19639,6 +19645,21 @@
   value: 0
 #endif
   mirror: always
+
+#if defined(XP_MACOSX)
+# Whether the process is launched with TCC responsibility disclaimed when
+# the parent process is not responsible for itself, e.g. when launched from a
+# terminal.
+- name: security.sandbox.gpu.disclaim-inherited-tcc
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+- name: security.sandbox.gmp.disclaim-inherited-tcc
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+#endif
 
 # Enrollment preferences for the win32k experiment, set and managed by Normandy
 - name: security.sandbox.content.win32k-experiment.enrollmentStatus

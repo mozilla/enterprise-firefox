@@ -25,6 +25,12 @@ import {
   actionTypes as at,
   actionCreators as ac,
 } from "resource://newtab/common/Actions.mjs";
+import {
+  WIDGET_REGISTRY,
+  resolveWidgetSize,
+} from "resource://newtab/common/WidgetsRegistry.mjs";
+
+const WEATHER_WIDGET = WIDGET_REGISTRY.find(widget => widget.id === "weather");
 
 const CACHE_KEY = "weather_feed";
 const WEATHER_UPDATE_TIME = 10 * 60 * 1000; // 10 minutes
@@ -37,7 +43,6 @@ const MERINO_LOCATION_SEARCH_CLIENT_KEY = "HNT_WEATHER_LOCATION_SEARCH";
 const MERINO_LOCATION_DETECT_CLIENT_KEY = "HNT_WEATHER_LOCATION_DETECT";
 
 const PREF_WEATHER_QUERY = "weather.query";
-const PREF_SHOW_WEATHER = "showWeather";
 const PREF_SYSTEM_SHOW_WEATHER = "system.showWeather";
 const PREF_WIDGETS_WEATHER_ENABLED = "widgets.weather.enabled";
 
@@ -100,11 +105,7 @@ export class WeatherFeed {
 
   isEnabled() {
     const { values } = this.store.getState().Prefs;
-    // @nova-cleanup(remove-conditional): Nova is always on; replace userValue with values[PREF_WIDGETS_WEATHER_ENABLED] directly
-    const novaEnabled = true;
-    const userValue = novaEnabled
-      ? values[PREF_WIDGETS_WEATHER_ENABLED]
-      : values[PREF_SHOW_WEATHER];
+    const userValue = values[PREF_WIDGETS_WEATHER_ENABLED];
     const systemValue = values[PREF_SYSTEM_SHOW_WEATHER];
     const experimentValue =
       values.trainhopConfig?.widgetWeather?.visible ||
@@ -253,8 +254,6 @@ export class WeatherFeed {
       case PREF_WEATHER_QUERY:
         await this.fetch();
         break;
-      // @nova-cleanup(remove-conditional): Remove case PREF_SHOW_WEATHER; keep only PREF_WIDGETS_WEATHER_ENABLED
-      case PREF_SHOW_WEATHER:
       case PREF_WIDGETS_WEATHER_ENABLED:
       case PREF_SYSTEM_SHOW_WEATHER:
       case "trainhopConfig": {
@@ -426,7 +425,7 @@ export class WeatherFeed {
         // The size guard short-circuits for "small" (sidebar) regardless of the
         // other flags, since that variant never shows hourly data.
         const weatherForecastWidgetEnabled =
-          values["widgets.weather.size"] !== "small" &&
+          resolveWidgetSize(WEATHER_WIDGET, values) !== "small" &&
           ((values["weather.display"] === "detailed" &&
             (values["widgets.system.weatherForecast.enabled"] ||
               values.trainhopConfig?.widgets?.weatherForecastEnabled)) ||

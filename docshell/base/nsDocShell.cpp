@@ -10295,16 +10295,8 @@ nsresult nsDocShell::DoURILoad(nsDocShellLoadState* aLoadState,
     uriModified = false;
   }
 
-  bool isEmbeddingBlockedError = false;
-  if (mFailedChannel) {
-    nsresult status;
-    mFailedChannel->GetStatus(&status);
-    isEmbeddingBlockedError = status == NS_ERROR_XFO_VIOLATION ||
-                              status == NS_ERROR_CSP_FRAME_ANCESTOR_VIOLATION;
-  }
-
-  nsLoadFlags loadFlags = aLoadState->CalculateChannelLoadFlags(
-      mBrowsingContext, uriModified, Some(isEmbeddingBlockedError));
+  nsLoadFlags loadFlags =
+      aLoadState->CalculateChannelLoadFlags(mBrowsingContext, uriModified);
 
   nsCOMPtr<nsIChannel> channel;
   if (DocumentChannel::CanUseDocumentChannel(uri)) {
@@ -10315,8 +10307,7 @@ nsresult nsDocShell::DoURILoad(nsDocShellLoadState* aLoadState,
       doc->MaybeUpdateOutboundViewTransitionOptIn();
     }
     channel = DocumentChannel::CreateForDocument(
-        aLoadState, loadInfo, loadFlags, this, cacheKey, uriModified,
-        isEmbeddingBlockedError);
+        aLoadState, loadInfo, loadFlags, this, cacheKey, uriModified);
     MOZ_ASSERT(channel);
 
     // Disable keyword fixup when using DocumentChannel, since

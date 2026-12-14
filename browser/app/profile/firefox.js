@@ -1060,6 +1060,14 @@ pref("browser.search.separatePrivateDefault.ui.banner.max", 0);
 // Enables search SERP telemetry page categorization.
 pref("browser.search.serpEventTelemetryCategorization.enabled", true);
 
+// Enables an additional, telemetry-only categorization of SERP components
+// after DOMContentLoaded, to compare against the one done after load.
+#ifdef NIGHTLY_BUILD
+pref("browser.search.serpEventTelemetry.dclCategorization.enabled", true);
+#else
+pref("browser.search.serpEventTelemetry.dclCategorization.enabled", false);
+#endif
+
 // A count of Glean SERP categorization event metrics that have been recorded
 // but not yet submitted in a ping. Needed to prevent sending a ping with only
 // experiment info (and not actual SERP categorizations) at startup.
@@ -2744,6 +2752,7 @@ pref("browser.smartwindow.conversationHistory.logLevel", "Error");
 pref("browser.smartwindow.conversationStore.logLevel", "Error");
 pref("browser.smartwindow.monitorAgent.logLevel", "Error");
 pref("browser.smartwindow.monitorStore.logLevel", "Error");
+pref("browser.smartwindow.research.logLevel", "Error");
 pref("browser.smartwindow.smartbarMentions.logLevel", "Error");
 pref("browser.smartwindow.smartformfill.logLevel", "Error");
 pref("browser.smartwindow.tabManagement.logLevel", "Error");
@@ -3148,8 +3157,7 @@ pref("privacy.userContext.extension", "");
 // tab in the default container
 pref("privacy.userContext.newTabContainerOnLeftClick.enabled", false);
 
-// Set to true to allow the user to silence all notifications when
-// sharing the screen.
+// Set to true to silence all notifications when sharing the screen.
 pref("privacy.webrtc.allowSilencingNotifications", true);
 pref("privacy.webrtc.hideGlobalIndicator", false);
 
@@ -4161,7 +4169,6 @@ pref("browser.ipProtection.optedOut", false);
 pref("browser.ipProtection.features.autoStart", false);
 // Prefs to track the user turning on autostart preference
 pref("browser.ipProtection.autoStartEnabled", false);
-pref("browser.ipProtection.autoStartPrivateEnabled", false);
 pref("browser.ipProtection.autoRestoreEnabled", false);
 // Pref to track whether the user has turned IP protection on
 pref("browser.ipProtection.userEnabled", false);
@@ -4171,20 +4178,6 @@ pref("browser.ipProtection.userEnableCount", 0);
 pref("browser.ipProtection.everOpenedPanel", false);
 // Pref to track if the user has opened the panel since release 160
 pref("browser.ipProtection.openedPanelSince160", false);
-// Pref to track if the VPN UI has ever been exposed to the user. Once it is
-// true the UI is shown regardless of the l10n coverage of
-// browser/ipProtection.ftl. A profile data upgrade sets it to true on profiles
-// that predate the gate, so the gate only applies to new profiles. On Nightly
-// the gate is off: translations always lag there.
-#ifdef NIGHTLY_BUILD
-pref("browser.ipProtection.hasSeenFeature", true);
-#else
-pref("browser.ipProtection.hasSeenFeature", false);
-#endif
-// Firefox major version that the l10n coverage gate was last enforced for, 0
-// when it never hid the feature. The gate stops applying as soon as the browser
-// is updated to a different major version.
-pref("browser.ipProtection.l10nGateVersion", 0);
 // Pref to enable support for site exceptions
 pref("browser.ipProtection.features.siteExceptions", true);
 // Pref to enable support for site inclusions

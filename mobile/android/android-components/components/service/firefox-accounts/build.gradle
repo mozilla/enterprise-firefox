@@ -13,6 +13,7 @@ android {
 }
 
 dependencies {
+    api project(':components:concept-firefox-accounts')
     api project(':components:concept-storage')
     // Types defined in concept-sync are part of the public API of this module.
     api project(':components:concept-sync')

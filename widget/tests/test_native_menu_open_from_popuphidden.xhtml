@@ -1,0 +1,88 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="chrome://global/skin" type="text/css"?>
+<?xml-stylesheet href="chrome://mochikit/content/tests/SimpleTest/test.css"
+                 type="text/css"?>
+
+<window title="Open a native menu from popuphidden while another one opens"
+  onload="runTests()"
+  xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul">
+
+<script src="chrome://mochikit/content/tests/SimpleTest/SimpleTest.js"/>
+
+<popupset>
+  <menupopup id="firstMenupopup">
+    <menuitem label="First"/>
+  </menupopup>
+  <menupopup id="fromPopuphiddenMenupopup">
+    <menuitem label="Opened from popuphidden"/>
+  </menupopup>
+  <menupopup id="replacementMenupopup">
+    <menuitem label="Replacement"/>
+  </menupopup>
+</popupset>
+
+<script>
+<![CDATA[
+SimpleTest.waitForExplicitFinish();
+
+function waitForEvent(target, type) {
+  return new Promise(resolve => {
+    target.addEventListener(type, resolve, { once: true });
+  });
+}
+
+// Opening a native menu while another native menu is open rolls up the open
+// one. Rolling it up dispatches popuphidden synchronously. Here, the
+// popuphidden handler opens a third native menu. Every menu must still get its
+// closing notifications, so that no popup is left in a non-closed state.
+async function runTests() {
+  const first = document.getElementById("firstMenupopup");
+  const fromPopuphidden = document.getElementById("fromPopuphiddenMenupopup");
+  const replacement = document.getElementById("replacementMenupopup");
+  const popups = [first, fromPopuphidden, replacement];
+
+  const firstShown = waitForEvent(first, "popupshown");
+  first.openPopupAtScreen(100, 100, true);
+  await firstShown;
+
+  let openedFromPopuphidden = false;
+  first.addEventListener(
+    "popuphidden",
+    () => {
+      fromPopuphidden.openPopupAtScreen(150, 150, true);
+      openedFromPopuphidden = true;
+    },
+    { once: true }
+  );
+
+  replacement.openPopupAtScreen(200, 200, true);
+  ok(openedFromPopuphidden, "The popuphidden handler of the first menu ran");
+  is(first.state, "closed", "The first menu was rolled up");
+
+  await SimpleTest.promiseWaitForCondition(
+    () =>
+      popups.every(p => p.state == "open" || p.state == "closed") &&
+      popups.some(p => p.state == "open"),
+    "Waiting for the remaining native menus to settle"
+  );
+
+  const openPopups = popups.filter(p => p.state == "open");
+  is(openPopups.length, 1, "Only one native menu is open");
+
+  for (const popup of openPopups) {
+    const hidden = waitForEvent(popup, "popuphidden");
+    popup.hidePopup();
+    await hidden;
+  }
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  for (const popup of popups) {
+    is(popup.state, "closed", `${popup.id} is closed`);
+  }
+
+  SimpleTest.finish();
+}
+]]>
+</script>
+
+</window>

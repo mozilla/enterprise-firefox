@@ -858,7 +858,7 @@ export const GenAI = {
     const isCalloutOpen = () =>
       !!calloutPanel && calloutPanel.state != "closed";
     const calloutTarget = () =>
-      [searchActionButton, aiActionButton, copyActionButton].find(
+      [searchActionButton, copyActionButton, aiActionButton].find(
         button => !button.hidden
       ) ?? moreActionsButton;
 

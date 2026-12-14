@@ -48,12 +48,11 @@ class IMEContentObserver final : public nsStubMutationObserver,
  public:
   using SelectionChangeData = widget::IMENotification::SelectionChangeData;
   using TextChangeData = widget::IMENotification::TextChangeData;
-  using TextChangeDataBase = widget::IMENotification::TextChangeDataBase;
   using IMENotificationRequest = widget::IMENotificationRequest;
   using IMENotificationRequests = widget::IMENotificationRequests;
   using IMEMessage = widget::IMEMessage;
 
-  IMEContentObserver();
+  IMEContentObserver() = default;
 
   NS_DECL_CYCLE_COLLECTING_ISUPPORTS_FINAL
   NS_DECL_CYCLE_COLLECTION_CLASS_AMBIGUOUS(IMEContentObserver,
@@ -308,16 +307,16 @@ class IMEContentObserver final : public nsStubMutationObserver,
   void PostFocusSetNotification();
   void MaybeNotifyIMEOfFocusSet();
   void PostTextChangeNotification();
-  void MaybeNotifyIMEOfTextChange(const TextChangeDataBase& aTextChangeData);
+  void MaybeNotifyIMEOfTextChange(const TextChangeData&);
   void CancelNotifyingIMEOfTextChange();
   void PostSelectionChangeNotification();
   void MaybeNotifyIMEOfSelectionChange(bool aCausedByComposition,
                                        bool aCausedBySelectionEvent,
                                        bool aOccurredDuringComposition);
   enum class Immediately : bool { No, Yes };
-  void PostPositionChangeNotification(Immediately aImmediately);
-  void MaybeNotifyIMEOfPositionChange(Immediately aImmediately);
-  void CancelNotifyingIMEOfPositionChange();
+  void PostLayoutChangeNotification(Immediately aImmediately);
+  void MaybeNotifyIMEOfLayoutChange(Immediately aImmediately);
+  void CancelNotifyingIMEOfLayoutChange();
   void PostCompositionEventHandledNotification();
 
   void ContentAdded(nsINode* aContainer, nsIContent* aFirstContent,
@@ -355,7 +354,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
   /**
    * Merge aTextChangeData into mTextChangeData without posting a notification.
    */
-  void MergeTextChangeData(const TextChangeDataBase& aTextChangeData);
+  void MergeTextChangeData(const TextChangeData& aTextChangeData);
 
   void ObserveEditableNode();
   /**
@@ -371,16 +370,16 @@ class IMEContentObserver final : public nsStubMutationObserver,
     return mIMENotificationRequests && mIMENotificationRequests->contains(
                                            IMENotificationRequest::TextChange);
   }
-  bool NeedsPositionChangeNotification() const {
+  bool NeedsLayoutChangeNotification() const {
     return mIMENotificationRequests &&
            mIMENotificationRequests->contains(
-               IMENotificationRequest::PositionChange);
+               IMENotificationRequest::LayoutChange);
   }
   void ClearPendingNotifications() {
     mNeedsToNotifyIMEOfFocusSet = false;
     mNeedsToNotifyIMEOfTextChange = false;
     mNeedsToNotifyIMEOfSelectionChange = false;
-    mTicksUntilNotifyIMEOfPositionChange = 0;
+    mTicksUntilNotifyIMEOfLayoutChange = 0;
     mNeedsToNotifyIMEOfCompositionEventHandled = false;
     mTextChangeData.Clear();
     mPendingTextChange.Clear();
@@ -388,7 +387,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
   bool NeedsToNotifyIMEOfSomething() const {
     return mNeedsToNotifyIMEOfFocusSet || mNeedsToNotifyIMEOfTextChange ||
            mNeedsToNotifyIMEOfSelectionChange ||
-           mTicksUntilNotifyIMEOfPositionChange ||
+           mTicksUntilNotifyIMEOfLayoutChange ||
            mNeedsToNotifyIMEOfCompositionEventHandled;
   }
 
@@ -428,9 +427,8 @@ class IMEContentObserver final : public nsStubMutationObserver,
    protected:
     enum ChangeEventType {
       eChangeEventType_Focus,
-      eChangeEventType_Selection,
-      eChangeEventType_Text,
-      eChangeEventType_Position,
+      eChangeEventType_Content,
+      eChangeEventType_ContentLayoutChangeOnly,
       eChangeEventType_CompositionEventHandled
     };
 
@@ -472,9 +470,13 @@ class IMEContentObserver final : public nsStubMutationObserver,
 
    private:
     MOZ_CAN_RUN_SCRIPT void SendFocusSet();
-    MOZ_CAN_RUN_SCRIPT void SendSelectionChange();
-    void SendTextChange();
-    void SendPositionChange();
+    enum class ContentChangeEventType {
+      Text,
+      Selection,
+      Layout,
+    };
+    using ContentChangeEventTypes = EnumSet<ContentChangeEventType>;
+    MOZ_CAN_RUN_SCRIPT void SendContentChange(ContentChangeEventTypes);
     void SendCompositionEventHandled();
 
     bool mIsRunning;
@@ -644,7 +646,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
 
     /**
      * Merge the composition state of a mutation into the members below with
-     * the same rules as TextChangeDataBase::MergeWith().
+     * the same rules as TextChangeData::MergeWith().
      */
     void MergeCompositionState(bool aCausedByComposition,
                                bool aOccurredDuringComposition);
@@ -654,7 +656,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
     // New flattened text length minus old flattened text length.
     int64_t mDifference = 0;
     // The composition state of the merged changes.  See the members of
-    // TextChangeDataBase which have the same names.
+    // TextChangeData which have the same names.
     bool mCausedOnlyByComposition = true;
     bool mIncludingChangesDuringComposition = false;
     bool mIncludingChangesWithoutComposition = false;
@@ -691,7 +693,7 @@ class IMEContentObserver final : public nsStubMutationObserver,
 
   // If this is set to non-zero, we need to notify IME of a position change when
   // it becomes 0.
-  uint8_t mTicksUntilNotifyIMEOfPositionChange = 0;
+  uint8_t mTicksUntilNotifyIMEOfLayoutChange = 0;
 
   bool mIsObserving = false;
   bool mIsTextControl = false;

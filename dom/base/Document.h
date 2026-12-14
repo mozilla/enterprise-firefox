@@ -3038,10 +3038,9 @@ class Document : public nsINode,
    * Returns whether this document should perform image loads.
    */
   bool ShouldLoadImages() const {
-    // We check IsBeingUsedAsImage() so that SVG documents loaded as
+    // We check IsResourceDoc() so that SVG documents loaded as resources or
     // images can themselves have data: URL image references.
-    return IsCurrentActiveDocument() || IsBeingUsedAsImage() ||
-           IsStaticDocument();
+    return IsCurrentActiveDocument() || IsResourceDoc() || IsStaticDocument();
   }
 
   void SetHasPrintCallbacks() {
@@ -3470,6 +3469,7 @@ class Document : public nsINode,
   // Makes the images on this document capable of having their animation
   // active or suspended. An Image will animate as long as at least one of its
   // owning Documents needs it to animate; otherwise it can suspend.
+  bool ImageAnimationState() const { return mAnimatingImages; }
   void SetImageAnimationState(bool);
   void PropagateMediaFeatureChangeToTrackedImages(const MediaFeatureChange&);
 

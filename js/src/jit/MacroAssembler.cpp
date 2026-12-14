@@ -258,6 +258,30 @@ void MacroAssembler::loadFromTypedBigIntArray(Scalar::Type arrayType,
   tagValue(JSVAL_TYPE_BIGINT, bigInt, dest);
 }
 
+void MacroAssembler::maybeSleepForConcurrentMarkingMutatorDelays(
+    LiveRegisterSet save, Register temp) {
+#ifdef JS_GC_ZEAL
+  Label done;
+  const uint32_t* ptrZealModeBits = runtime()->addressOfGCZealModeBits();
+  branchTest32(
+      Assembler::Zero, AbsoluteAddress(ptrZealModeBits),
+      Imm32(1 << uint32_t(gc::ZealMode::ConcurrentMarkingMutatorDelays)),
+      &done);
+
+  save.addUnchecked(temp);
+  PushRegsInMask(save);
+
+  using Fn = void (*)(JSContext* cx);
+  setupUnalignedABICall(temp);
+  loadJSContext(temp);
+  passABIArg(temp);
+  callWithABI<Fn, MaybeSleepForConcurrentMarkingMutatorDelays>();
+
+  PopRegsInMask(save);
+  bind(&done);
+#endif
+}
+
 // Inlined version of gc::CheckAllocatorState that checks the bare essentials
 // and bails for anything that cannot be handled with our jit allocators.
 void MacroAssembler::checkAllocatorState(Register temp, gc::AllocKind allocKind,
@@ -10173,10 +10197,11 @@ void MacroAssembler::registerIterator(Register enumeratorsList, Register iter,
   storePtr(iter, Address(enumeratorsList, NativeIterator::offsetOfPrev()));
 }
 
-void MacroAssembler::prepareOOBStoreElement(Register object, Register index,
-                                            Register elements,
-                                            Register maybeTemp, Label* failure,
-                                            LiveRegisterSet volatileLiveRegs) {
+void MacroAssembler::storeOOBElement(Register object, Register index,
+                                     Register elements,
+                                     const ConstantOrRegister& value,
+                                     Register maybeTemp, Label* failure,
+                                     LiveRegisterSet volatileLiveRegs) {
   Address length(elements, ObjectElements::offsetOfLength());
   Address initLength(elements, ObjectElements::offsetOfInitializedLength());
   Address capacity(elements, ObjectElements::offsetOfCapacity());
@@ -10242,6 +10267,14 @@ void MacroAssembler::prepareOOBStoreElement(Register object, Register index,
   branch32(Assembler::NotEqual, temp, index, &loop);
 
   bind(&noHoles);
+
+  // Store the value before updating initLength so that concurrent marking
+  // cannot observe an uninitialized element.
+  storeConstantOrRegister(value, BaseObjectElementIndex(elements, index));
+
+  LiveRegisterSet delaySave = volatileLiveRegs;
+  delaySave.addUnchecked(temp);
+  maybeSleepForConcurrentMarkingMutatorDelays(delaySave, elements);
 
   // The new initLength is index + 1. Update it.
   add32(Imm32(1), temp);

@@ -18,6 +18,10 @@ const { UIState } = ChromeUtils.importESModule(
 
 const WIDGETS_VIEW = "viewWidgetsSidebar";
 
+registerCleanupFunction(() => {
+  Services.prefs.clearUserPref("browser.widgets.studio.expandedGroups");
+});
+
 let gUIStateGet;
 let gGetSignedInUser;
 
@@ -271,7 +275,8 @@ async function installGeneratedWidget({ name, prompt = name }) {
 }
 
 /**
- * Uninstalls all generated widgets and waits for their removal.
+ * Uninstalls all generated widgets, waits for their removal, and clears the
+ * Custom Widgets sidebar's expanded groups pref.
  */
 async function uninstallGeneratedWidgets() {
   let { GeneratedWidgetsProvider } = ChromeUtils.importESModule(
@@ -289,6 +294,7 @@ async function uninstallGeneratedWidgets() {
     () => !WidgetManager.getWidgets().filter(widget => widget.generated).length,
     "Generated widgets removed"
   );
+  Services.prefs.clearUserPref("browser.widgets.studio.expandedGroups");
 }
 
 /**
@@ -299,13 +305,9 @@ async function uninstallGeneratedWidgets() {
  */
 async function openCardMenu(card) {
   let menu = card.querySelector(':scope > panel-list[slot="menu"]');
-  let host = card;
-  if (card.collapsed) {
-    host = card.querySelector(":scope > moz-widget-header");
-  }
-  await host.updateComplete;
+  await card.updateComplete;
   let shown = BrowserTestUtils.waitForEvent(menu, "shown");
-  host.shadowRoot.querySelector("#menu-button").focus();
+  card.shadowRoot.querySelector("#menu-button").focus();
   EventUtils.synthesizeKey("KEY_Enter", {}, window);
   await shown;
   return menu;
@@ -323,23 +325,62 @@ function cardFor(panel, id) {
 }
 
 /**
- * Clicks a view in the widgets sidebar's picker and waits for the panel to
- * show it.
+ * Returns a group's card in the widgets sidebar.
  *
  * @param {Element} panel - the sidebar-widget-studio
- * @param {string} view - "all" or "homepage"
+ * @param {string} group - "homepage" or "sidebar"
+ * @returns {?Element} the group's moz-card, or null when it isn't rendered
  */
-async function selectView(panel, view) {
-  await TestUtils.waitForCondition(() => panel.picker, "Picker shown");
-  await panel.picker.updateComplete;
-  let item = panel.picker.querySelector(
-    `moz-segmented-control-item[value="${view}"]`
+function groupFor(panel, group) {
+  return panel.shadowRoot.querySelector(`moz-card[data-group="${group}"]`);
+}
+
+/**
+ * Returns the slot a group renders for a widget.
+ *
+ * @param {Element} panel - the sidebar-widget-studio
+ * @param {string} id - the widget's id
+ * @param {string} group - "homepage" or "sidebar"
+ * @returns {?Element} the slot, or null when the widget isn't in that group
+ */
+function widgetSlotInGroup(panel, id, group) {
+  return groupFor(panel, group)?.querySelector(`slot[name="widget-${id}"]`);
+}
+
+/**
+ * Whether focus is on a group's heading.
+ *
+ * @param {Element} panel - the sidebar-widget-studio
+ * @param {string} group - "homepage" or "sidebar"
+ * @returns {boolean}
+ */
+function groupHeadingFocused(panel, group) {
+  let card = groupFor(panel, group);
+  return (
+    !!card &&
+    panel.ownerDocument.activeElement == panel &&
+    card.shadowRoot.activeElement == card.summaryEl
   );
-  await item.updateComplete;
-  EventUtils.synthesizeMouseAtCenter(item, {}, panel.documentGlobal);
+}
+
+/**
+ * Folds or unfolds a group without clicking, so focus doesn't move.
+ *
+ * @param {Element} panel - the sidebar-widget-studio
+ * @param {string} group - "homepage" or "sidebar"
+ * @param {boolean} expanded - whether the group should be open
+ */
+async function setGroupExpanded(panel, group, expanded) {
+  let card = groupFor(panel, group);
+  await card.updateComplete;
+  card.expanded = expanded;
+  await card.updateComplete;
   await TestUtils.waitForCondition(
-    () => panel.view == view,
-    `View changed to ${view}`
+    () =>
+      Services.prefs
+        .getStringPref("browser.widgets.studio.expandedGroups", "sidebar")
+        .split(",")
+        .includes(group) == expanded,
+    "Custom Widgets sidebar saves the group's expansion state"
   );
-  await panel.updateComplete;
 }

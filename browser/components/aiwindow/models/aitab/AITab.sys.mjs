@@ -24,6 +24,7 @@ import {
 import { AITabValidation } from "moz-src:///browser/components/aiwindow/models/aitab/AITabValidation.sys.mjs";
 import {
   DEFAULT_AITAB_PAGE_TYPE,
+  doesAITabPageOwnConversation,
   getAITabPageType,
 } from "moz-src:///browser/components/aiwindow/ui/modules/AITabPageTypes.sys.mjs";
 
@@ -62,6 +63,7 @@ const lazy = XPCOMUtils.declareLazy({
       maxLogLevelPref: "browser.smartwindow.conversation.logLevel",
     }),
   l10n: () => new Localization(["preview/aiWindow.ftl"], true),
+  aiSchemeEnabled: { pref: "browser.smartwindow.aitab.ai-scheme.enabled" },
 });
 
 // Heading for the `modifyInstructions` section. A modification continues the
@@ -153,15 +155,17 @@ const HISTORY_LIMIT_ERROR = "No more modifications are supported";
  */
 export class AITab {
   /**
-   * Build the viewer URL for a stored page. The page data stays in the
-   * database and is loaded from the slug, so nothing about the page travels
-   * in the URL.
+   * Build the viewer URL for a stored page: its ai: origin when pages are
+   * stored there, about:smartpage otherwise. Nothing about the page travels in
+   * the URL.
    *
    * @param {string} slug - The persisted page's slug.
    * @returns {string}
    */
   static buildViewerURL(slug) {
-    return `${AITAB_VIEWER_BASE}${slug}`;
+    return lazy.aiSchemeEnabled
+      ? `ai://${slug}/`
+      : `${AITAB_VIEWER_BASE}${slug}`;
   }
 
   /**
@@ -188,12 +192,23 @@ export class AITab {
     await lazy.AITabStore.deleteBySlug(page.slug);
 
     // Delete the generation conversation because it holds the text extracted
-    // from every source page. Leave the chat named by `convId` because it is the
-    // user's own conversation, which outlives the page. Pages stored before
-    // `toolConvId` was recorded have no generation conversation to delete.
+    // from every source page. Leave `convId` intact for page types backed by
+    // the user's own chat, and delete it when the page type declares ownership
+    // (such as RESEARCH).
+    const convIdsToDelete = [];
     if (page.toolConvId) {
+      convIdsToDelete.push(page.toolConvId);
+    }
+    if (
+      page.convId &&
+      page.convId !== page.toolConvId &&
+      doesAITabPageOwnConversation(page.pageType)
+    ) {
+      convIdsToDelete.push(page.convId);
+    }
+    for (const convId of convIdsToDelete) {
       try {
-        await lazy.ConversationStore.deleteConversationById(page.toolConvId);
+        await lazy.ConversationStore.deleteConversationById(convId);
       } catch (error) {
         lazy.console.error(
           "Deleted an AI Tab page but could not delete its conversation",
@@ -204,7 +219,11 @@ export class AITab {
 
     try {
       await lazy.PlacesUtils.history.remove([
-        ...new Set([this.buildViewerURL(page.slug), ...historyUrls]),
+        ...new Set([
+          `${AITAB_VIEWER_BASE}${page.slug}`,
+          `ai://${page.slug}/`,
+          ...historyUrls,
+        ]),
       ]);
     } catch (error) {
       lazy.console.error(

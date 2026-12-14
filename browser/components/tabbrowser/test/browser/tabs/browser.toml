@@ -532,6 +532,8 @@ tags = "vertical-tabs"
 ["browser_tab_groups_a11y.js"]
 tags = "vertical-tabs"
 
+["browser_tab_groups_fitts.js"]
+
 ["browser_tab_groups_insertAfterCurrent.js"]
 tags = "vertical-tabs"
 
@@ -575,6 +577,8 @@ tags = "vertical-tabs"
 
 ["browser_tab_move_to_new_window_reload.js"]
 tags = "vertical-tabs"
+
+["browser_tab_moved_while_opening.js"]
 
 ["browser_tab_note_preview.js"]
 skip-if = [

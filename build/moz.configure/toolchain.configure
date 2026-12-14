@@ -486,6 +486,19 @@ def try_preprocess(
     )
 
 
+def minimum_gcc_version():
+    return Version("11.1.0")
+
+
+# This version can be no higher than the newest version get_compiler_info
+# resolves Xcode clang versions to, which it checks.
+# This version can be no higher than the version used in
+# src/bootstrap/src/core/build_steps/llvm.rs's check_llvm_version in the source
+# code of the minimum supported Rust version.
+def minimum_clang_version():
+    return Version("20.0")
+
+
 @imports(_from="mozbuild.configure.constants", _import="CompilerType")
 @imports(_from="mozbuild.configure.constants", _import="CPU_preprocessor_checks")
 @imports(_from="mozbuild.configure.constants", _import="kernel_preprocessor_checks")
@@ -595,39 +608,37 @@ def get_compiler_info(configure_cache, compiler, language, wrapper=[]):
         if data.get("XCODE"):
             # Derived from https://en.wikipedia.org/wiki/Xcode#Toolchain_versions
             # with enough granularity for major.minor version checks further
-            # down the line. `version` is compared against the version in the
-            # "clang version string" column, and the resolved version is the
-            # value from the "LLVM version" column.
-            if version < "9.1":
-                version = Version("4.0.0.or.less")
-            elif version < "10.0":
-                version = Version("5.0.2")
-            elif version < "10.0.1":
-                version = Version("6.0.1")
-            elif version < "11.0":
-                version = Version("7.0.0")
-            elif version < "11.0.3":
-                version = Version("8.0.0")
-            elif version < "12.0":
-                version = Version("9.0.0")
-            elif version < "12.0.5":
-                version = Version("10.0.0")
-            elif version < "13.0":
-                version = Version("11.1.0")
-            elif version < "13.0.1":
-                version = Version("12.0.0")
-            elif version < "14.0":
-                version = Version("13.0.0")
-            elif version < "14.3":
-                version = Version("14.0.0")
-            elif version < "15.0":
-                version = Version("15.0.0")
-            elif version < "16.0":
-                version = Version("16.0.0")
-            elif version < "17.0":
-                version = Version("17.0.6")
-            else:
-                version = Version("19.1.4.or.more")
+            # down the line. Each entry gives the first version in the "clang
+            # version string" column for a value in the "LLVM version" column.
+            xcode_llvm_versions = (
+                ("9.1", "5.0.2"),
+                ("10.0", "6.0.1"),
+                ("10.0.1", "7.0.0"),
+                ("11.0", "8.0.0"),
+                ("11.0.3", "9.0.0"),
+                ("12.0", "10.0.0"),
+                ("12.0.5", "11.1.0"),
+                ("13.0", "12.0.0"),
+                ("13.0.1", "13.0.0"),
+                ("14.0", "14.0.0"),
+                ("14.0.3", "15.0.0"),
+                ("15.0", "16.0.0"),
+                ("16.0", "17.0.6"),
+                ("17.0", "19.1.4"),
+                ("21.0", "21.1.6.or.more"),
+            )
+            if Version(xcode_llvm_versions[-1][1]) < minimum_clang_version():
+                configure_error(
+                    f"The minimum clang version ({minimum_clang_version()}) is"
+                    " newer than the newest Xcode clang version"
+                    " get_compiler_info knows about."
+                )
+            apple_clang_version = version
+            version = Version("4.0.0.or.less")
+            for clang_version, llvm_version in xcode_llvm_versions:
+                if apple_clang_version < clang_version:
+                    break
+                version = Version(llvm_version)
 
     return namespace(
         type=type,
@@ -1404,10 +1415,6 @@ compiler_cache_environment = compiler_cache_config(
 )
 
 
-def minimum_gcc_version():
-    return Version("11.1.0")
-
-
 option(
     "--enable-clang-plugin",
     env="ENABLE_CLANG_PLUGIN",
@@ -1711,15 +1718,17 @@ def compiler(
         ):
             raise FatalCheckError("Unknown compiler or compiler not supported.")
 
-        # If you want to bump the version check here ensure the version
-        # is known for Xcode in get_compiler_info.
-        # This version can be no higher than the version used in
-        # src/bootstrap/src/core/build_steps/llvm.rs's check_llvm_version in the source
-        # code of the minimum supported Rust version.
-        if info.type in ("clang", "clang-cl") and info.version < "19.0":
+        if (
+            info.type in ("clang", "clang-cl")
+            and info.version < minimum_clang_version()
+        ):
             raise FatalCheckError(
-                "Only %s 19.0 or newer is supported (found version %s)."
-                % (("clang/llvm" if info.type == "clang" else "clang-cl"), info.version)
+                "Only %s %s or newer is supported (found version %s)."
+                % (
+                    ("clang/llvm" if info.type == "clang" else "clang-cl"),
+                    minimum_clang_version(),
+                    info.version,
+                )
             )
 
         if host_or_target.kernel == "WASI" and info.type != "clang":
@@ -2994,14 +3003,14 @@ def security_hardening_cflags(
             # the guard page.  clang doesn't support it on Windows/macOS/iOS/
             # OpenBSD.  The table gives, per target CPU, the minimum clang and
             # gcc version supporting the flag: the common CPUs are covered by the
-            # minimum compilers we accept (clang 19, gcc 11.1), while riscv64 and
+            # minimum compilers we accept (clang 20, gcc 11.1), while riscv64 and
             # loongarch64 gained support later.
             clash_protection_min_version = {
-                "x86": {"clang": "19", "gcc": "11.1"},
-                "x86_64": {"clang": "19", "gcc": "11.1"},
-                "ppc64": {"clang": "19", "gcc": "11.1"},
-                "s390x": {"clang": "19", "gcc": "11.1"},
-                "aarch64": {"clang": "19", "gcc": "11.1"},
+                "x86": {"clang": "20", "gcc": "11.1"},
+                "x86_64": {"clang": "20", "gcc": "11.1"},
+                "ppc64": {"clang": "20", "gcc": "11.1"},
+                "s390x": {"clang": "20", "gcc": "11.1"},
+                "aarch64": {"clang": "20", "gcc": "11.1"},
                 "riscv64": {"clang": "22.1.8", "gcc": "14"},
                 "loongarch64": {"clang": "23.1.0", "gcc": "14"},
             }

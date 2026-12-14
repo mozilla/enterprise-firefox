@@ -14,6 +14,7 @@
 #include "gfxContext.h"
 #include "gfxPlatform.h"
 #include "gfxUtils.h"
+#include "mozilla/CachedWrPath.h"
 #include "mozilla/PresShell.h"
 #include "mozilla/RefPtr.h"
 #include "mozilla/SVGContentUtils.h"
@@ -724,14 +725,15 @@ static wr::StrokeStyle ToWrStrokeStyle(
   return style;
 }
 
-// Pushes the stroke of the path recorded in aRecorder as a rect clipped by a
-// WebRender stroke clip. aStyle is in the space of the recorded points.
+// Pushes the stroke of aPath, mapped by aTransform, as a rect clipped by a
+// WebRender stroke clip. aStyle is in the space that aTransform maps to.
 static void PushPathStroke(wr::DisplayListBuilder& aBuilder,
-                           WrPathRecorder& aRecorder,
-                           const wr::StrokeStyle& aStyle, bool aBackfaceVisible,
+                           const CachedWrPath& aPath,
+                           const wr::StrokeStyle& aStyle,
+                           const Matrix& aTransform, bool aBackfaceVisible,
                            const wr::ColorF& aColor) {
-  Maybe<WrPathRecorder::StrokeClip> clip =
-      aRecorder.DefineStrokeClip(aBuilder, aStyle);
+  Maybe<CachedWrPath::StrokeClip> clip =
+      aPath.DefineStrokeClip(aBuilder, aStyle, aTransform);
   if (!clip) {
     return;
   }
@@ -960,33 +962,35 @@ WebRenderCommandsResult SVGGeometryFrame::CreateWebRenderCommands(
   const bool backfaceVisible = !aBackfaceHidden;
   const bool antialias = ShouldAntiAlias();
 
-  // Records the path in user space, mapped to device space relative to the
-  // reference frame. The fill and the stroke each record it, since defining a
-  // clip moves the recorded points.
-  auto recordPath = [&]() {
-    RefPtr<WrPathRecorder> recorder = MakeRefPtr<WrPathRecorder>();
-    RefPtr<Path> unused = element->BuildPath(recorder);
-    unused = recorder->Finish();
-    recorder->Transform(Matrix::Scaling(cssToDev.scale, cssToDev.scale)
-                            .PostTranslate(offset.x, offset.y));
-    return recorder;
-  };
+  // The path, mapped from user space to device space relative to the
+  // reference frame. The fill and the stroke share it.
+  const Matrix pathToDevice = Matrix::Scaling(cssToDev.scale, cssToDev.scale)
+                                  .PostTranslate(offset.x, offset.y);
+  RefPtr<CachedWrPath> path;
+  if (usePath) {
+    path = element->GetCachedWrPath();
+    if (!path || !path->Matches(pathToDevice)) {
+      RefPtr<WrPathRecorder> recorder = MakeRefPtr<WrPathRecorder>();
+      RefPtr<Path> unused = element->BuildPath(recorder);
+      unused = recorder->Finish();
+      path = recorder->TakeCachedPath(pathToDevice);
+      element->SetCachedWrPath(path);
+    }
+  }
 
   // A path is filled by a rect covering it, clipped by a path clip. The clip
   // only applies to the fill.
   wr::LayoutRect pathRect{};
   Maybe<wr::WrClipChainId> pathFillClipChain;
-  if (usePath && hasFill) {
-    RefPtr<WrPathRecorder> recorder = recordPath();
-    if (!recorder->IsEmptyOrNonFinite()) {
-      pathRect = recorder->ClipRect();
-      wr::WrClipId clipId = recorder->DefineClip(
-          aBuilder, style->mFillRule == StyleFillRule::Nonzero
-                        ? wr::FillRule::Nonzero
-                        : wr::FillRule::Evenodd);
-      pathFillClipChain = Some(aBuilder.DefineClipChain(
-          {&clipId, 1}, aBuilder.CurrentClipChainIdIfNotRoot()));
-    }
+  if (path && hasFill && path->IsValid()) {
+    pathRect = path->ClipRect(pathToDevice);
+    wr::WrClipId clipId = path->DefineClip(
+        aBuilder,
+        style->mFillRule == StyleFillRule::Nonzero ? wr::FillRule::Nonzero
+                                                   : wr::FillRule::Evenodd,
+        pathToDevice);
+    pathFillClipChain = Some(aBuilder.DefineClipChain(
+        {&clipId, 1}, aBuilder.CurrentClipChainIdIfNotRoot()));
   }
 
   // Fills the shape with a solid color. A rounded shape is a rect with a
@@ -1105,9 +1109,9 @@ WebRenderCommandsResult SVGGeometryFrame::CreateWebRenderCommands(
     }
 
     if (usePath) {
-      PushPathStroke(aBuilder, *recordPath(),
+      PushPathStroke(aBuilder, *path,
                      ToWrStrokeStyle(strokeOptions, cssToDev.scale),
-                     backfaceVisible, color);
+                     pathToDevice, backfaceVisible, color);
       return;
     }
 

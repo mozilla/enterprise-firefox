@@ -1392,24 +1392,19 @@ wr::WrClipId DisplayListBuilder::DefineRoundedRectClip(
       aAntiAliased);
 }
 
-wr::WrClipId DisplayListBuilder::DefinePathClip(
-    Span<const wr::PathCommand> aCommands, Span<const wr::LayoutPoint> aPoints,
-    const wr::LayoutRect& aAabb, const wr::LayoutRect& aRect,
-    wr::FillRule aFillRule) {
+wr::WrClipId DisplayListBuilder::DefinePathClip(const wr::WrPath& aPath,
+                                                const wr::LayoutRect& aRect,
+                                                const wr::LayoutPoint& aOrigin,
+                                                wr::FillRule aFillRule) {
   return wr_dp_define_path_clip(mWrState, mCurrentSpaceAndClipChain.space,
-                                aCommands.Elements(), aCommands.Length(),
-                                aPoints.Elements(), aPoints.Length(), aAabb,
-                                aRect, aFillRule);
+                                &aPath, aRect, aOrigin, aFillRule);
 }
 
 wr::WrClipId DisplayListBuilder::DefineStrokeClip(
-    Span<const wr::PathCommand> aCommands, Span<const wr::LayoutPoint> aPoints,
-    const wr::LayoutRect& aAabb, const wr::LayoutRect& aRect,
-    const wr::StrokeStyle& aStyle) {
+    const wr::WrPath& aPath, const wr::LayoutRect& aRect,
+    const wr::LayoutPoint& aOrigin, const wr::StrokeStyle& aStyle) {
   return wr_dp_define_stroke_clip(mWrState, mCurrentSpaceAndClipChain.space,
-                                  aCommands.Elements(), aCommands.Length(),
-                                  aPoints.Elements(), aPoints.Length(), aAabb,
-                                  aRect, aStyle);
+                                  &aPath, aRect, aOrigin, aStyle);
 }
 
 wr::WrClipId DisplayListBuilder::DefineBorderClip(

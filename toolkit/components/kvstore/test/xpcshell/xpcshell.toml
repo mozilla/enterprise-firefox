@@ -1,10 +1,19 @@
 [DEFAULT]
+head = "head.js"
 skip-if = [
   "os == 'android'",
 ]
 support-files = ["data/**"]
 
 ["test_kvstore.js"]
+
+["test_migrate_rkv.js"]
+
+["test_shutdown_instances.js"]
+
+["test_shutdown_registration.js"]
+
+["test_shutdown_write.js"]
 
 ["test_sqlite_kvstore.js"]
 # Bug 1996558: exercises the SQLite kvstore backend directly; obfsvfs would

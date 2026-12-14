@@ -33,7 +33,7 @@ download-wpt-manifest:
 	$(call py_action,download_wpt_manifest)
 
 define package_archive
-package-tests-$(1): stage-all package-tests-prepare-dest download-wpt-manifest
+package-tests-$(1): stage-all package-tests-prepare-dest
 	$$(call py_action,test_archive, \
 		$(1) \
 		'$$(abspath $$(test_archive_dir))/$$(PKG_BASENAME).$(1).tests.$(2)')
@@ -41,6 +41,11 @@ package-tests: package-tests-$(1)
 endef
 
 $(foreach name,$(TEST_PKGS_TARZST),$(eval $(call package_archive,$(name),tar.zst)))
+
+# In automation, the automation-parallel target already updated the manifest.
+ifndef WPT_MANIFEST_UPDATED
+package-tests-web-platform: download-wpt-manifest
+endif
 
 # Prepare _tests before any of the other staging/packaging steps.
 # make-stage-dir is a prerequisite to all the stage-* targets in testsuite-targets.mk.
@@ -63,8 +68,13 @@ stage-mach: make-stage-dir
 	cp $(topsrcdir)/testing/tools/mach_test_package_initialize.py $(PKG_STAGE)/tools/mach_initialize.py
 	cp $(topsrcdir)/mach $(PKG_STAGE)
 
-stage-jstests: make-stage-dir
+stage-jstests: make-stage-dir jsreftest-manifests
 	$(MAKE) -C $(DEPTH)/js/src/tests stage-package
+
+jsreftest-manifests:
+	$(MAKE) -C $(DEPTH)/js/src/tests jsreftest-manifests
+
+package-tests-jsreftest: jsreftest-manifests
 
 ifdef OBJCOPY
 ifneq ($(OBJCOPY), :) # see build/autoconf/toolchain.m4:102 for why this is necessary
@@ -144,6 +154,7 @@ stage-extensions: make-stage-dir
   stage-all \
   stage-config \
   stage-jstests \
+  jsreftest-manifests \
   test-packages-manifest \
   check \
   $(NULL)

@@ -72,6 +72,8 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/aiwindow/models/memories/MemoriesSchedulers.sys.mjs",
   MonitorAgent:
     "moz-src:///browser/components/aiwindow/models/agents/MonitorAgent.sys.mjs",
+  ResearchAgent:
+    "moz-src:///browser/components/aiwindow/models/agents/ResearchAgent.sys.mjs",
   SmartActionsToolbar:
     "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsToolbar.sys.mjs",
   SmartWindowLocation:
@@ -298,6 +300,7 @@ export const AIWindow = {
       this._onAccountLogout();
     }
     lazy.MonitorAgent.onBlockedStateChanged().catch(console.error);
+    lazy.ResearchAgent.onBlockedStateChanged().catch(console.error);
   },
 
   get isDefaultWindow() {
@@ -1071,7 +1074,7 @@ export const AIWindow = {
 
   // AIFeature interface implementation
   // (see toolkit/components/ml/AIFeature.sys.mjs and
-  // browser/components/preferences/OnDeviceModelManager.mjs)
+  // browser/components/preferences/OnDeviceModelManager.sys.mjs)
   /**
    * Returns the unique identifier
    *

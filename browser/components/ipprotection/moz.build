@@ -12,7 +12,6 @@ if CONFIG["MOZ_ENTERPRISE"]:
     BROWSER_CHROME_MANIFESTS += ["tests/browser/enterprise/browser.toml"]
 
 MOZ_SRC_FILES += [
-    "IPPL10nHelper.sys.mjs",
     "IPPOnboardingMessageHelper.sys.mjs",
     "IPPOptOutHelper.sys.mjs",
     "IPProtection.sys.mjs",

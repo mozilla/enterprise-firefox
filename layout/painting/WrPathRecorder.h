@@ -15,12 +15,12 @@
 #include "nsTArray.h"
 
 namespace mozilla {
+class CachedWrPath;
 namespace wr {
 class DisplayListBuilder;
 }
 
-// Records the commands of a path, to define a WebRender path or stroke clip
-// with them.
+// Records the commands of a path, to define a WebRender path clip with them.
 class WrPathRecorder final : public gfx::PathBuilder {
  public:
   MOZ_DECLARE_REFCOUNTED_VIRTUAL_TYPENAME(WrPathRecorder, override)
@@ -54,31 +54,26 @@ class WrPathRecorder final : public gfx::PathBuilder {
   // inside of such a path.
   bool IsEmptyOrNonFinite() const { return mPoints.IsEmpty() || !mAllFinite; }
 
-  // The rect that positions the clip defined by DefineClip. It contains the
-  // path and its anti-aliasing. Only valid if !IsEmptyOrNonFinite().
-  wr::LayoutRect ClipRect() const { return ClipRect(0.0f); }
+  // The rect that positions a clip to the inside of the recorded path. It
+  // contains the path and its anti-aliasing. Only valid if
+  // !IsEmptyOrNonFinite().
+  wr::LayoutRect ClipRect() const { return InflatedClipRect(Bounds(), 0.0f); }
 
-  // Defines a clip to the inside of the recorded path. Makes the points
-  // relative to the clip rect's origin in place, so that a path that only
-  // moves keeps interning to the same WebRender path.
-  wr::WrClipId DefineClip(wr::DisplayListBuilder& aBuilder,
-                          wr::FillRule aFillRule);
+  // The rect that positions a path or stroke clip around points within
+  // aBounds, inflated by aOutset on top of the anti-aliasing.
+  static wr::LayoutRect InflatedClipRect(const wr::LayoutRect& aBounds,
+                                         float aOutset);
 
-  struct StrokeClip {
-    wr::WrClipId mClipId;
-    // Contains the stroke, in the same space as the recorded points.
-    wr::LayoutRect mRect;
-  };
-
-  // Defines a clip to the stroke of the recorded path, positioned like
-  // DefineClip. aStyle is in the space of the recorded points. Returns
-  // Nothing() if there is nothing to stroke.
-  Maybe<StrokeClip> DefineStrokeClip(wr::DisplayListBuilder& aBuilder,
-                                     const wr::StrokeStyle& aStyle);
+  // Applies aTransform to the recorded path and moves it into a CachedWrPath,
+  // with the points relative to the origin of ClipRect().
+  already_AddRefed<CachedWrPath> TakeCachedPath(
+      const gfx::Matrix& aTransform = gfx::Matrix());
 
  private:
-  // ClipRect(), inflated by aOutset on top of the anti-aliasing.
-  wr::LayoutRect ClipRect(float aOutset) const;
+  wr::LayoutRect Bounds() const {
+    return wr::LayoutRect{wr::LayoutPoint{mMin.x, mMin.y},
+                          wr::LayoutPoint{mMax.x, mMax.y}};
+  }
   // Makes the points relative to aRect's origin, and returns their bounds
   // relative to it.
   wr::LayoutRect MakeRelativeTo(const wr::LayoutRect& aRect);

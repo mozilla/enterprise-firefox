@@ -235,7 +235,7 @@ void gfxPlatformGtk::InitDmabufConfig() {
 }
 
 bool gfxPlatformGtk::CheckWaylandAndDmabuf(FeatureState& aFeature) {
-  if (!GdkIsWaylandDisplay()) {
+  if (!IsWaylandDisplay()) {
     aFeature.ForceDisable(FeatureStatus::Unavailable, "Requires Wayland",
                           "FEATURE_FAILURE_REQUIRES_WAYLAND"_ns);
     return false;
@@ -312,16 +312,12 @@ void gfxPlatformGtk::InitPlatformGPUProcessPrefs() {
   FeatureState& feature = gfxConfig::GetFeature(Feature::GPU_PROCESS);
 
   // GPU process uses WebRender compositor and dmabuf on Wayland.
-  if (GdkIsWaylandDisplay() && !CheckWaylandAndDmabuf(feature)) {
+  if (IsWaylandDisplay() && !CheckWaylandAndDmabuf(feature)) {
     return;
   }
 
   // GPU process also needs WEBRENDER_COMPOSITOR but we configure that
   // together with HDR setup at InitHDRConfig().
-
-  if (StaticPrefs::layers_gpu_process_force_enabled_AtStartup()) {
-    feature.UserForceEnable("Force enabled by pref");
-  }
 }
 
 void gfxPlatformGtk::InitPlatformHardwareVideoConfig() {
