@@ -277,7 +277,9 @@ def verify_task_graph_symbol_enterprise(
             group_symbol = treeherder.get("groupSymbol")
             symbol = treeherder.get("symbol")
 
-            if "enterprise" in task.label:
+            # Android Components modules (e.g. feature-enterprise, bug 2105241)
+            # don't use the same structure as desktop Enterprise tasks.
+            if "enterprise" in task.label and "component" not in task.attributes:
                 if not "enterprise" in platform:
                     raise Exception(
                         f"Enterprise job `{task.label}` should have enterprise platform: {platform}"
