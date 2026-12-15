@@ -73,6 +73,13 @@ elif cmd == "close_pipes_and_wait_for_stdin":
     os.close(sys.stdout.fileno())
     os.close(sys.stderr.fileno())
     sys.stdin.buffer.read(1)
+elif cmd == "write_inherited_handle":
+    # For test_subprocess_inherited_handles.js: writes to the file descriptor
+    # (Unix) or HANDLE (Windows) whose number is the argument.
+    handle = int(sys.argv[2])
+    if sys.platform == "win32":
+        handle = msvcrt.open_osfhandle(handle, 0)
+    os.write(handle, b"ok")
 elif cmd == "print":
     output(sys.argv[2], stream=sys.stdout, print_only=True)
     output(sys.argv[3], stream=sys.stderr, print_only=True)

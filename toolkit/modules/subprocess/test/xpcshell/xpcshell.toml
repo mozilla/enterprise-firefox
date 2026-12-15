@@ -19,6 +19,8 @@ support-files = [
 
 ["test_subprocess_getEnvironment.js"]
 
+["test_subprocess_inherited_handles.js"]
+
 ["test_subprocess_pathSearch.js"]
 
 ["test_subprocess_perf.js"]
