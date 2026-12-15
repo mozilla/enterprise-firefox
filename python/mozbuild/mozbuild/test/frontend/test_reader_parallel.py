@@ -5,8 +5,10 @@
 import functools
 import multiprocessing
 import os
+import tempfile
 import unittest
 from concurrent.futures import ProcessPoolExecutor
+from io import BytesIO
 from unittest import mock
 
 import mozpack.path as mozpath
@@ -18,7 +20,9 @@ from mozbuild.frontend.reader import (
     BuildReader,
     BuildReaderError,
     _ContextPickler,
+    _ContextUnpickler,
 )
+from mozbuild.frontend.sandbox import CodeCache
 from mozbuild.test.common import MockConfig
 
 data_path = mozpath.join(mozpath.abspath(mozpath.dirname(__file__)), "data")
@@ -89,11 +93,12 @@ class TestParallelBuildReader(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self._old_env)
 
-    def reader(self, name):
+    def reader(self, name, code_cache=None):
         return BuildReader(
             MockConfig(
                 mozpath.join(data_path, name), extra_substs={"ENABLE_TESTS": "1"}
-            )
+            ),
+            code_cache=code_cache,
         )
 
     def start_method(self, method):
@@ -164,6 +169,40 @@ class TestParallelBuildReader(unittest.TestCase):
                 # deeper and leaves deep/deeper2, [d2] and [d3, d4], and the
                 # worker reading d3 leaves d4.
                 self.assertEqual(receive_subtree.call_count, 8)
+
+    def test_code_cache(self):
+        serial = list(self.reader("reader-parallel").read_topsrcdir())
+        all_paths = sorted({p for c in serial for p in c.all_paths})
+        for method in START_METHODS:
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "code.marshal")
+                code_cache = CodeCache(path)
+                reader = self.reader("reader-parallel", code_cache=code_cache)
+                reader.PARALLEL_READ_SPLIT_TIME = 0
+                self.read_parallel(reader, method)
+                code_cache.save()
+                self.assertEqual(
+                    sorted(p for p, _ in CodeCache(path)._cached), all_paths
+                )
+
+    def test_context_pickler_shared(self):
+        shared = [[i] for i in range(300)]
+        shared.insert(5, shared[0])
+        new = ["new"]
+        obj = [shared[0], shared[150], shared[300], new, new]
+        data = BytesIO()
+        pickler = _ContextPickler(data, shared)
+        pickler.dump(obj)
+        pickler.dump(obj)
+        data.seek(0)
+        for _ in range(2):
+            result = _ContextUnpickler(data, shared).load()
+            self.assertIs(result[0], shared[0])
+            self.assertIs(result[1], shared[150])
+            self.assertIs(result[2], shared[300])
+            self.assertEqual(result[3], new)
+            self.assertIsNot(result[3], new)
+            self.assertIs(result[4], result[3])
 
     def test_gyp_in_subtree(self):
         def reader():

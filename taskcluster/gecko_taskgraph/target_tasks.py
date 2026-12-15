@@ -1099,12 +1099,12 @@ def target_tasks_general_perf_testing(full_task_graph, parameters, graph_config)
     Select tasks required for running performance tests 3 times a week.
     """
 
-    def filter(task):
+    def filter(task):  # noqa: PLR0912
         platform = task.attributes.get("test_platform")
         attributes = task.attributes
         if attributes.get("unittest_suite") != "raptor":
             return False
-        if attributes.get("ab_profiles"):
+        if attributes.get("ab_profiles") or attributes.get("ab_task"):
             return False
 
         try_name = attributes.get("raptor_try_name")

@@ -110,6 +110,43 @@ def _future_result(future):
             pass
 
 
+@contextmanager
+def _open_tar_stream(filename):
+    """Open a tar archive for sequential reading.
+
+    An xz archive is decompressed by the xz tool when it is available: it
+    decompresses the blocks of multi-block archives, such as the ones automation
+    produces, on several cores, and runs in parallel with the reading.
+    """
+    xz = shutil.which("xz") if filename.endswith(".xz") else None
+    if not xz:
+        with tarfile.open(filename, mode="r|*", bufsize=1024 * 1024) as reader:
+            yield reader
+        return
+
+    proc = subprocess.Popen(
+        [xz, "--decompress", "--stdout", "--threads=0", filename],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        with tarfile.open(
+            fileobj=proc.stdout, mode="r|", bufsize=1024 * 1024
+        ) as reader:
+            yield reader
+        # Read the padding after the end of the archive, so that xz exits
+        # normally.
+        while proc.stdout.read(1024 * 1024):
+            pass
+    except BaseException:
+        proc.kill()
+        raise
+    finally:
+        proc.stdout.close()
+        returncode = proc.wait()
+    if returncode:
+        raise subprocess.CalledProcessError(returncode, proc.args)
+
+
 def _dmg_tools(log):
     """Return the libdmg-hfsplus tools that let mozinstall extract a DMG instead
     of mounting it, which needs access to /Volumes."""
@@ -802,7 +839,7 @@ class LinuxArtifactJob(ArtifactJob):
         with self.get_writer(file=processed_filename, compress=False) as writer:
             # None of the files we want are inside jars, so read the archive
             # sequentially, which only requires decompressing it once.
-            with tarfile.open(filename, mode="r|*", bufsize=1024 * 1024) as reader:
+            with _open_tar_stream(filename) as reader:
                 for info in reader:
                     if not info.isfile() or not any(
                         mozpath.match(info.name, pat) for pat in patterns
@@ -1037,31 +1074,49 @@ class WinArtifactJob(ArtifactJob):
     )
 
     def process_package_artifact(self, filename, processed_filename):
-        added_entry = False
-        with self.get_writer(file=processed_filename, compress=False) as writer:
-            for p, f in UnpackFinder(JarFinder(filename, JarReader(filename))):
-                if not any(
-                    mozpath.match(p, pat) for pat in self.package_artifact_patterns
-                ):
-                    continue
+        reader = JarReader(filename)
+        patterns = self.package_artifact_patterns
+        # None of the files we want are inside jars.
+        names = [
+            name
+            for name in reader.entries
+            if any(mozpath.match(name, pat) for pat in patterns)
+        ]
+        if not names:
+            raise ValueError(
+                f'Archive format changed! No pattern from "{patterns}" '
+                "matched an archive path."
+            )
 
-                # strip off the relative "firefox/" bit from the path:
-                basename = mozpath.relpath(p, self.product)
-                basename = mozpath.join("bin", basename)
+        def extract(name):
+            # strip off the relative "firefox/" bit from the path:
+            basename = mozpath.join("bin", mozpath.relpath(name, self.product))
+            with build_marker("ArtifactExtract", basename, log=self.log):
+                return basename, reader[name].read()
+
+        # zlib releases the GIL while inflating, so the members are
+        # extracted on several cores. The largest ones, which take the longest,
+        # start first; the processed archive keeps the original order.
+        with self.get_writer(
+            file=processed_filename, compress=False
+        ) as writer, ThreadPoolExecutor() as executor:
+            futures = {
+                name: executor.submit(extract, name)
+                for name in sorted(
+                    names,
+                    key=lambda name: reader.entries[name]["compressed_size"],
+                    reverse=True,
+                )
+            }
+            for name in names:
+                basename, data = _future_result(futures.pop(name))
                 self.log(
                     logging.DEBUG,
                     "artifact",
                     {"basename": basename},
                     "Adding {basename} to processed archive",
                 )
-                writer.add(basename.encode("utf-8"), f.open(), mode=f.mode)
-                added_entry = True
-
-        if not added_entry:
-            raise ValueError(
-                f'Archive format changed! No pattern from "{self.artifact_patterns}"'
-                "matched an archive path."
-            )
+                writer.add(basename.encode("utf-8"), data)
 
 
 class UnfilteredProjectPackageArtifactJob(ArtifactJob):
@@ -1383,7 +1438,7 @@ class TaskCache(CacheManager):
 class Artifacts:
     """Maintain state to efficiently fetch build artifacts from a Firefox tree."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         tree,
         substs,

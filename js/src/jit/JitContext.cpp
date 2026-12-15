@@ -139,10 +139,11 @@ bool jit::InitializeJit() {
   if (!MacroAssembler::SupportsFloatingPoint()) {
     JitOptions.disableJitBackend = true;
   }
-
-  bool supportsUnaligned = MacroAssembler::SupportsUnalignedAccesses();
-  JitOptions.supportsUnalignedAccesses = supportsUnaligned;
-  JitOptions.enable_regexp_unaligned_accesses = supportsUnaligned;
+#ifdef JS_CODEGEN_ARM
+  if (!ARMFlags::HasARMv7()) {
+    JitOptions.disableJitBackend = true;
+  }
+#endif
 
   JitOptions.js_regexp_buffer_boundaries =
       JS::Prefs::experimental_regexp_buffer_boundaries();
@@ -168,17 +169,5 @@ bool jit::JitSupportsWasmSimd() {
   return js::jit::MacroAssembler::SupportsWasmSimd();
 #else
   return false;
-#endif
-}
-
-bool jit::JitSupportsAtomics() {
-#if defined(JS_CODEGEN_ARM)
-  // Bug 1146902, bug 1077318: Enable Ion inlining of Atomics
-  // operations on ARM only when the CPU has byte, halfword, and
-  // doubleword load-exclusive and store-exclusive instructions,
-  // until we can add support for systems that don't have those.
-  return js::jit::ARMFlags::HasLDSTREXBHD();
-#else
-  return true;
 #endif
 }

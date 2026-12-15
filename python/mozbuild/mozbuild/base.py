@@ -830,7 +830,7 @@ class MozbuildObject(ProcessExecutionMixin):
 
         return num_jobs
 
-    def _run_make(
+    def _run_make(  # noqa: PLR0913
         self,
         directory=None,
         filename=None,
@@ -1287,4 +1287,7 @@ class ExecutionSummary(dict):
         return self._summary_format.format(**self)
 
     def __getattr__(self, key):
-        return self[key]
+        try:
+            return self[key]
+        except KeyError:
+            raise AttributeError(key) from None

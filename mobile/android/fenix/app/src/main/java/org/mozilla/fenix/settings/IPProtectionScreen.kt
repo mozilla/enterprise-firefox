@@ -383,9 +383,13 @@ private fun MessageCard(message: Message, messageController: MessageController) 
                 .fillMaxWidth(),
         message = vpnMessage,
         onAction = {
-            messageController.onMessagePressed(it.id, MessageController.ActionName.PRIMARY_BUTTON, it.messageAction)
+            messageController.onMessagePressed(
+                message.id,
+                MessageController.ActionName.PRIMARY_BUTTON,
+                message.messageAction,
+            )
         },
-        onDismiss = { messageController.onMessageDismissed(it.id) },
+        onDismiss = { messageController.onMessageDismissed(message.id) },
     )
 }
 
@@ -780,7 +784,6 @@ private fun IPProtectionScreenMessagePreview(@PreviewParameter(PreviewThemeProvi
                             title = StringHolder(null, "Boost your VPN data limit to 50 GB"),
                             buttonLabel = StringHolder(null, "Sign in"),
                         ),
-                    action = "",
                     style = StyleData(),
                     triggerIfAll = emptyList(),
                     metadata = Message.Metadata(id = "id"),

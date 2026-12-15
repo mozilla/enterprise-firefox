@@ -1242,8 +1242,10 @@ smart_window:
       recorded, never memory, history, chat or journey content.
     bugs:
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2091519
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2101092
     data_reviews:
       - https://phabricator.services.mozilla.com/D341594
+      - https://phabricator.services.mozilla.com/D348636
     data_sensitivity:
       - technical
     notification_emails:
@@ -1298,6 +1300,13 @@ smart_window:
           memories that already have a journey are not processed. When the
           run stopped early on an error, only the batches reached are
           counted. Absent when no journey was generated to save.
+      journeys_with_followups:
+        type: quantity
+        unit: journeys
+        description: >
+          Number of saved journeys that have at least one suggested follow-up
+          query. Only prompt versions that ask for follow-ups produce them.
+          Absent when no journey was generated to save.
       journeys_eligible_after:
         type: quantity
         unit: count
@@ -4337,9 +4346,11 @@ smart_window:
     bugs: &aitab_complete_bugs
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2069132
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2088273
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2088277
     data_reviews: &aitab_complete_data_reviews
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2069132
       - https://bugzilla.mozilla.org/show_bug.cgi?id=2088273
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=2088277
     data_sensitivity:
       - interaction
     notification_emails: *emails
@@ -4357,6 +4368,12 @@ smart_window:
           conversation_unavailable, pages_unreadable, pages_access_denied,
           nothing_to_change, history_limit, empty_response, invalid_json,
           content_related, invalid_format, or generation_failed
+      retry_reason:
+        type: string
+        description: >
+          Why the model was asked to correct its first reply: invalid_json or
+          invalid_format. Absent when the model was not asked. With
+          is_success, it shows if the correction gave a valid page.
       components_used:
         type: string
         description: >
@@ -4378,12 +4395,14 @@ smart_window:
         unit: characters
         description: >
           Number of characters sent to the model outside of the prompt
-          template (page content, focus and modification instructions)
+          template (page content, focus, modification instructions and the
+          correction request, if there was one)
       num_chars_out:
         type: quantity
         unit: characters
         description: >
-          Number of characters returned by the model
+          Number of characters returned by the model. When the model was
+          asked to correct its first reply, the sum of the two replies.
       seconds_elapsed:
         type: quantity
         unit: seconds

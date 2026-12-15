@@ -59,6 +59,8 @@ HARNESS_TIMEOUT = 30
 # itself on Linux/macOS), before giving up and letting postCheck SIGKILL it.
 TIMEOUT_MINIDUMP_WAIT = 30
 TBPL_RETRY = 4  # defined in mozharness
+# 0xc007001a, seen when CreateProcess fails on MSIX test workers.
+MSIX_LAUNCH_WINERROR = -1073283046
 
 # Based on recent benchmarking on highcpu pools, this value gives the best
 # balance between runtime and memory usage
@@ -97,10 +99,11 @@ from manifestparser.expression import parse
 from manifestparser.filters import failures, pathprefix, tags
 from manifestparser.util import normsep, split_manifest_list
 from mozleak.asan import ASanErrorParser
-from mozlog import commandline
+from mozlog import commandline, set_default_logger
 from mozprofile import Profile
 from mozprofile.cli import parse_key_value, parse_preferences
 from mozrunner.utils import get_stack_fixer_function
+from mozsystemmonitor.resourcemonitor import SystemResourceMonitor
 from moztest.assertions import AssertionFailureParser
 from moztest.ubsan import UBSanErrorParser
 
@@ -259,10 +262,6 @@ class XPCShellTestThread(Thread):
     def run(self):
         try:
             self.run_test()
-        except PermissionError as e:
-            self.infra = True
-            self.exception = e
-            self.traceback = traceback.format_exc()
         except Exception as e:
             self.exception = e
             self.traceback = traceback.format_exc()
@@ -996,7 +995,7 @@ class XPCShellTestThread(Thread):
         elif action == "log" and line_object["message"] == "CHILD-TEST-COMPLETED":
             self.saw_proc_end = True
 
-    def run_test(self):
+    def run_test(self):  # noqa: PLR0912, PLR0915
         """Run an individual xpcshell test."""
         global gotSIGINT
 
@@ -1180,15 +1179,31 @@ class XPCShellTestThread(Thread):
                 self.logCommand(name, self.command, test_dir)
 
             launch_time = time.monotonic()
-            proc = self.launchProcess(
-                self.command,
-                stdout=self.pStdout,
-                stderr=self.pStderr,
-                env=self.env,
-                cwd=test_dir,
-                timeout=testTimeoutInterval,
-                test_name=name,
-            )
+            try:
+                proc = self.launchProcess(
+                    self.command,
+                    stdout=self.pStdout,
+                    stderr=self.pStderr,
+                    env=self.env,
+                    cwd=test_dir,
+                    timeout=testTimeoutInterval,
+                    test_name=name,
+                )
+            except OSError as e:
+                # A worker that denies launching any process is broken: retrying
+                # the test can't help, but retrying the task can. Other launch
+                # errors, like a missing binary, are real failures.
+                if (
+                    isinstance(e, PermissionError)
+                    or getattr(e, "winerror", None) == MSIX_LAUNCH_WINERROR
+                ):
+                    self.infra = True
+                    self.retry = False
+                with self.lock:
+                    if self.timer:
+                        self.timer.cancel()
+                        self.timer = None
+                raise
 
             if hasattr(proc, "pid"):
                 self.proc_ident = proc.pid
@@ -1833,7 +1848,8 @@ class XPCShellTests:
         serverOptions["isWin"] = sys.platform == "win32"
 
         self.mozHttp2Server = MozHttp2Server(serverOptions, node_env, self.log)
-        self.mozHttp2Server.start()
+        with SystemResourceMonitor.marker("xpcshell", "start moz-http2 server"):
+            self.mozHttp2Server.start()
 
         for key, value in self.mozHttp2Server.ports().items():
             self.env[key] = value
@@ -1845,7 +1861,8 @@ class XPCShellTests:
         if not self.ownsTempDir:
             return
         try:
-            shutil.rmtree(self.tempDir)
+            with SystemResourceMonitor.marker("xpcshell", "remove temp dir"):
+                shutil.rmtree(self.tempDir)
         except Exception:
             self.log.info(f"{self.tempDir} could not be cleaned up.")
 
@@ -1854,7 +1871,8 @@ class XPCShellTests:
         Shut down our node process, if it exists
         """
         if self.mozHttp2Server is not None:
-            self.mozHttp2Server.stop()
+            with SystemResourceMonitor.marker("xpcshell", "stop moz-http2 server"):
+                self.mozHttp2Server.stop()
             self.mozHttp2Server = None
 
     def startHttp3Server(self):
@@ -1900,7 +1918,8 @@ class XPCShellTests:
         if serverLog is not None:
             serverEnv["RUST_LOG"] = serverLog
         self.http3Server = Http3Server(options, serverEnv, self.log)
-        self.http3Server.start()
+        with SystemResourceMonitor.marker("xpcshell", "start http3 server"):
+            self.http3Server.start()
         for key, value in self.http3Server.ports().items():
             self.env[key] = value
         self.env["MOZHTTP3_ECH"] = self.http3Server.echConfig()
@@ -1910,7 +1929,8 @@ class XPCShellTests:
     def shutdownHttp3Server(self):
         if self.http3Server is None:
             return
-        self.http3Server.stop()
+        with SystemResourceMonitor.marker("xpcshell", "stop http3 server"):
+            self.http3Server.stop()
         self.http3Server = None
 
     def buildXpcsRunArgs(self):
@@ -2064,12 +2084,12 @@ class XPCShellTests:
                             test_name = test_result["name"]
                             if result_obj.failures:
                                 self.log.error(f"FAIL: {test_name}")
-                                for test, traceback in result_obj.failures:
-                                    self.log.error(f"  Failure: {traceback}")
+                                for test, tb in result_obj.failures:
+                                    self.log.error(f"  Failure: {tb}")
                             if result_obj.errors:
                                 self.log.error(f"ERROR: {test_name}")
-                                for test, traceback in result_obj.errors:
-                                    self.log.error(f"  Error: {traceback}")
+                                for test, tb in result_obj.errors:
+                                    self.log.error(f"  Error: {tb}")
 
                     except Exception as e:
                         self.log.error(f"Exception in test execution: {e}")
@@ -2081,6 +2101,9 @@ class XPCShellTests:
             # The self tests modify mozinfo, so we need to reset it.
             mozinfo.info.clear()
             mozinfo.update(old_info)
+            # Each self test's setup_logging() call made its buffered logger
+            # mozlog's default logger, which mozgeckoprofiler and mozcrash use.
+            set_default_logger(self.log)
 
             self.log.group_end(name="selftests")
             self.log.suite_end()
@@ -2102,7 +2125,7 @@ class XPCShellTests:
         finally:
             self.removeOwnedTempDir()
 
-    def _runTests(self, options, testClass, mobileArgs):
+    def _runTests(self, options, testClass, mobileArgs):  # noqa: PLR0912, PLR0915
         # Number of times to repeat test(s) in --verify mode
         VERIFY_REPEAT = 10
 
@@ -2309,14 +2332,15 @@ class XPCShellTests:
             if npm_executable:
                 command = [npm_executable, "ci"]
                 working_directory = os.path.join(SCRIPT_DIR, "moz-http2")
-                result = subprocess.run(
-                    command,
-                    cwd=working_directory,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                with SystemResourceMonitor.marker("xpcshell", "npm ci"):
+                    result = subprocess.run(
+                        command,
+                        cwd=working_directory,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
 
                 # Print the output
                 self.log.info("npm output: " + result.stdout)
@@ -2629,7 +2653,7 @@ class XPCShellTests:
         while not test.done:
             test.join(1)
 
-    def runTestList(
+    def runTestList(  # noqa: PLR0912, PLR0915
         self, tests_queue, sequential_tests, testClass, mobileArgs, **kwargs
     ):
         if self.sequential:
@@ -2641,7 +2665,7 @@ class XPCShellTests:
         # tests in the queue at most threadCount at a time
         running_tests = set()
         keep_going = True
-        infra_abort = False
+        infra_failure = None
         exceptions = []
         tracebacks = []
         self.try_again_list = []
@@ -2715,7 +2739,8 @@ class XPCShellTests:
                         # we won't add any more tests, will just wait for
                         # the currently running ones to finish
                         keep_going = False
-                    infra_abort = infra_abort and test.infra
+                    if test.infra:
+                        infra_failure = test
                     keep_going = keep_going and test.keep_going
                     self.addTestResults(test)
 
@@ -2725,9 +2750,6 @@ class XPCShellTests:
         # End group for parallel test execution
         if parallel_group_started:
             self.log.group_end(name="parallel")
-
-        if infra_abort:
-            return TBPL_RETRY  # terminate early
 
         if keep_going:
             # run the other tests sequentially
@@ -2751,6 +2773,9 @@ class XPCShellTests:
                     test.log_full_output(mark_failures_as_expected=True)
                     continue
                 self.addTestResults(test)
+                if test.infra:
+                    infra_failure = test
+                    break
                 # did the test encounter any exception?
                 if test.exception:
                     exceptions.append(test.exception)
@@ -2762,14 +2787,15 @@ class XPCShellTests:
                 self.log.group_end(name="sequential")
 
         # retry tests that failed when run in parallel
-        if self.try_again_list:
+        retry_list = [] if infra_failure else self.try_again_list
+        if retry_list:
             self.log.info("Retrying tests that failed when run in parallel.")
             self.log.group_start(name="retry")
 
         try_again_kwargs = kwargs.copy()
         try_again_kwargs["retry"] = False
         try_again_kwargs["is_retry"] = True
-        for test_object in self.try_again_list:
+        for test_object in retry_list:
             test = testClass(
                 test_object,
                 verbose=self.verbose,
@@ -2780,6 +2806,9 @@ class XPCShellTests:
             self.join_test(test)
             self.test_ended(test)
             self.addTestResults(test)
+            if test.infra:
+                infra_failure = test
+                break
             # did the test encounter any exception?
             if test.exception:
                 exceptions.append(test.exception)
@@ -2787,7 +2816,7 @@ class XPCShellTests:
                 break
             keep_going = test.keep_going
 
-        if self.try_again_list:
+        if retry_list:
             self.log.group_end(name="retry")
 
         # restore default SIGINT behaviour
@@ -2803,6 +2832,18 @@ class XPCShellTests:
                 shutil.rmtree(directory)
             except Exception:
                 self.log.info("%s could not be cleaned up." % directory)
+
+        if infra_failure:
+            # mozharness only marks the task for retry when it sees "INFRA-ERROR";
+            # outside automation nothing retries, so the launch failure is a failure.
+            in_automation = os.environ.get("MOZ_AUTOMATION") == "1"
+            prefix = "INFRA-ERROR" if in_automation else "TEST-UNEXPECTED-FAIL"
+            self.log.error(
+                f"{prefix} | {infra_failure.test_object['id']} | "
+                f"Failed to launch xpcshell: {infra_failure.exception}"
+            )
+            self.log.info(infra_failure.traceback)
+            return TBPL_RETRY if in_automation else False
 
         if exceptions:
             self.log.info("Following exceptions were raised:")
@@ -2840,8 +2881,13 @@ class XPCShellTests:
 
 
 def main():
-    parser = parser_desktop()
-    options = parser.parse_args()
+    with SystemResourceMonitor.marker(
+        "xpcshell",
+        "load runxpcshelltests.py and parse arguments",
+        start=SystemResourceMonitor.process_start_time(),
+    ):
+        parser = parser_desktop()
+        options = parser.parse_args()
 
     log = commandline.setup_logging("XPCShell", options, {"raw": sys.stdout})
 
@@ -2866,7 +2912,8 @@ def main():
     result = xpcsh.runTests(options)
 
     if "MOZ_AUTOMATION" in os.environ:
-        symbolicate_profiles(symbol_dir=options.symbolsPath)
+        with SystemResourceMonitor.marker("xpcshell", "symbolicate profiles"):
+            symbolicate_profiles(symbol_dir=options.symbolsPath)
 
     if result == TBPL_RETRY:
         sys.exit(4)

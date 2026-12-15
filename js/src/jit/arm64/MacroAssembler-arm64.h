@@ -2363,7 +2363,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     Mov(scratch64, reg);
     Tst(scratch64, Operand(StackAlignment - 1));
     B(Zero, &aligned);
-    breakpoint();
+    crash();
     bind(&aligned);
     Mov(scratch64, vixl::xzr);  // Clear the scratch register for sanity.
 #endif
@@ -2397,7 +2397,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     Str(scratch32, mem);
   }
 
-  void breakpoint();
+  void resumableBreakpoint();
   void crash();
 
   // Emits a simulator directive to save the current sp on an internal stack.

@@ -26,20 +26,11 @@ from mach.site import (
     MachSiteManager,
     MozSiteMetadata,
 )
+from mach.util import resource_marker
 from mozbuild.backend.configenvironment import PartialConfigEnvironment
 from mozbuild.configure import TRACE, ConfigureSandbox
 from mozbuild.pythonutil import iter_modules_in_path
 from mozbuild.util import FileAvoidWrite
-
-if "MOZ_CONFIGURE_BUILDSTATUS" in os.environ:
-
-    def buildstatus(message):
-        print("BUILDSTATUS", message)
-
-else:
-
-    def buildstatus(message):
-        return
 
 
 def main(argv):
@@ -154,9 +145,8 @@ def main(argv):
                 file=sys.stderr,
             )
             return 1
-        buildstatus("START_configure activate virtualenv")
-        _activate_build_virtualenv()
-        buildstatus("END_configure activate virtualenv")
+        with resource_marker("configure", "activate virtualenv"):
+            _activate_build_virtualenv()
 
     clobber_file = "CLOBBER"
     if not os.path.exists(clobber_file):
@@ -167,19 +157,16 @@ def main(argv):
     if os.environ.get("MOZ_CONFIGURE_TRACE"):
         sandbox._logger.setLevel(TRACE)
 
-    buildstatus("START_configure read moz.configure")
-    sandbox.include_file(os.path.join(os.path.dirname(__file__), "moz.configure"))
-    buildstatus("END_configure read moz.configure")
-    buildstatus("START_configure run moz.configure")
-    sandbox.run()
-    buildstatus("END_configure run moz.configure")
+    with resource_marker("configure", "read moz.configure"):
+        sandbox.include_file(os.path.join(os.path.dirname(__file__), "moz.configure"))
+    with resource_marker("configure", "run moz.configure"):
+        sandbox.run()
 
     if sandbox._help:
         return 0
 
-    buildstatus("START_configure config.status")
     logging.getLogger("moz.configure").info("Creating config.status")
-    try:
+    with resource_marker("configure", "config.status"):
         js_config = config.copy()
         pwd = os.getcwd()
         try:
@@ -189,14 +176,12 @@ def main(argv):
             # to have $objdir/js/src as topobjdir.
             # We want forward slashes on all platforms.
             js_config["TOPOBJDIR"] += "/js/src"
-            ret = config_status(js_config, execute=False)
+            ret = config_status(js_config, execute=False, path="js/src/")
             if ret:
                 return ret
         finally:
             os.chdir(pwd)
         return config_status(config)
-    finally:
-        buildstatus("END_configure config.status")
 
 
 def check_unicode(obj):
@@ -220,7 +205,20 @@ def check_unicode(obj):
     return True
 
 
-def config_status(config, execute=True):
+def config_status(config, execute=True, path=""):
+    with resource_marker("configure", f"write {path}config.status files"):
+        sanitized_config = write_config_status(config, execute)
+    if sanitized_config is None:
+        return 1
+    if execute:
+        with resource_marker("configure", "import mozbuild.config_status"):
+            from mozbuild.config_status import config_status
+
+        return config_status(args=[], **sanitized_config)
+    return 0
+
+
+def write_config_status(config, execute):
     # Sanitize config data to feed config.status
     # Ideally, all the backend and frontend code would handle the booleans, but
     # there are so many things involved, that it's easier to keep config.status
@@ -257,7 +255,7 @@ def config_status(config, execute=True):
     if not check_unicode(sanitized_config):
         print("Configuration should be all unicode.", file=sys.stderr)
         print("Please file a bug for the above.", file=sys.stderr)
-        return 1
+        return None
 
     # Create config.status. Eventually, we'll want to just do the work it does
     # here, when we're able to skip configure tests/use cached results/not rely
@@ -320,11 +318,7 @@ def config_status(config, execute=True):
     # Other things than us are going to run this file, so we need to give it
     # executable permissions.
     os.chmod("config.status", 0o755)
-    if execute:
-        from mozbuild.config_status import config_status
-
-        return config_status(args=[], **sanitized_config)
-    return 0
+    return sanitized_config
 
 
 def _activate_build_virtualenv():

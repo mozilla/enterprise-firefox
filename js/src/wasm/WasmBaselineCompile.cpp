@@ -349,14 +349,12 @@ void BaseCompiler::checkDivideSignedOverflow(RegI64 rhs, RegI64 srcDest,
 }
 
 void BaseCompiler::jumpTable(const LabelVector& labels, Label* theTable) {
-  // Flush constant pools to ensure that the table is never interrupted by
-  // constant pool entries.
-  masm.flush();
-
 #if defined(JS_CODEGEN_ARM) || defined(JS_CODEGEN_ARM64) || \
     defined(JS_CODEGEN_RISCV64)
-  // Prevent nop sequences to appear in the jump table.
-  AutoForbidNops afn(&masm);
+  // Prevent constant pools and nop sequences from appearing in the jump table,
+  // which is empty if br_table only has a default target.
+  size_t tableInsts = labels.length() * (sizeof(void*) / sizeof(uint32_t));
+  AutoForbidPoolsAndNops afp(&masm, std::max<size_t>(tableInsts, 1));
 #endif
   masm.bind(theTable);
 
@@ -794,8 +792,7 @@ bool BaseCompiler::endFunction() {
   masm.crash();
 
   // Patch the add in the prologue so that it checks against the correct
-  // frame size. Flush the constant pool in case it needs to be patched.
-  masm.flush();
+  // frame size.
 
   // Precondition for patching.
   if (masm.oom()) {
@@ -13114,8 +13111,6 @@ FuncOffsets BaseCompiler::finish() {
   MOZ_ASSERT(iter_.done());
   MOZ_ASSERT(stk_.empty());
   MOZ_ASSERT(stackMapGenerator_.memRefsOnStk == 0);
-
-  masm.flushBuffer();
 
   return offsets_;
 }

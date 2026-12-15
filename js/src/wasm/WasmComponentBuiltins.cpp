@@ -18,6 +18,7 @@
 #  include "js/friend/ErrorMessages.h"  // js::GetErrorMessage, JSMSG_*
 #  include "util/Unicode.h"
 #  include "vm/BigIntType.h"
+#  include "vm/Interpreter.h"
 #  include "vm/Iteration.h"
 #  include "vm/SharedMem.h"
 #  include "vm/TypedArrayObject.h"
@@ -427,6 +428,37 @@ int32_t wasm::ComponentJSObjectSet(Instance* instance, void* objectRef,
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// Variants.
+
+void* wasm::ComponentNewVariantJSObject(Instance* instance, void* kindRef,
+                                        void* valueRef, int32_t hasValue) {
+  MOZ_ASSERT(SASigComponentNewVariantJSObject.failureMode ==
+             FailureMode::FailOnInvalidRef);
+  JSContext* cx = instance->cx();
+  RootedValue kind(cx, AnyRef::fromCompiledCode(kindRef).toJSValue());
+  RootedValue value(cx, AnyRef::fromCompiledCode(valueRef).toJSValue());
+
+  // Allocate an object, and set the `kind` and `value` properties.
+  RootedObject obj(cx, NewPlainObjectWithProto(cx, nullptr));
+  if (!obj ||
+      !DefineDataProperty(cx, obj, cx->names().kind, kind, JSPROP_ENUMERATE) ||
+      (hasValue && !DefineDataProperty(cx, obj, cx->names().value, value,
+                                       JSPROP_ENUMERATE))) {
+    return AnyRef::invalid().forCompiledCode();
+  }
+
+  return AnyRef::fromJSObject(*obj).forCompiledCode();
+}
+
+int32_t wasm::ComponentIsJSValueNullOrUndefined(Instance* instance,
+                                                void* valueRef) {
+  MOZ_ASSERT(SASigComponentIsJSValueNullOrUndefined.failureMode ==
+             FailureMode::Infallible);
+  return AnyRef::fromCompiledCode(valueRef).toJSValue().isNullOrUndefined();
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // Scalar lists.
 
 static JSObject* NewTypedArray(JSContext* cx, Scalar::Type type,
@@ -818,6 +850,9 @@ int32_t wasm::ComponentTrap(Instance* instance, int32_t reason) {
     case AdapterTrap::ImportException:
       ReportTrapError(instance->cx(), JSMSG_WASM_COMPONENT_IMPORT_EXCEPTION);
       break;
+    case AdapterTrap::BadDiscriminant:
+      ReportTrapError(instance->cx(), JSMSG_WASM_COMPONENT_BAD_DISCRIMINANT);
+      break;
   }
   return -1;
 }
@@ -832,6 +867,47 @@ int32_t wasm::ComponentThrowTypeError(Instance* instance, int32_t reason) {
       break;
   }
   return -1;
+}
+
+int32_t wasm::ComponentThrowError(Instance* instance, void* dataRef) {
+  MOZ_ASSERT(SASigComponentThrowError.failureMode == FailureMode::FailOnNegI32);
+  JSContext* cx = instance->cx();
+  RootedValue data(cx, AnyRef::fromCompiledCode(dataRef).toJSValue());
+
+  // Manually call the constructor for ComponentError.
+  // TODO(wasm-cm): There should be a better way to do this.
+  JSObject* ctor =
+      GlobalObject::getOrCreateConstructor(cx, JSProto_ComponentError);
+  if (!ctor) {
+    return -1;
+  }
+  RootedValue ctorValue(cx, ObjectValue(*ctor));
+  ConstructArgs ctorArgs(cx);
+  if (!ctorArgs.init(cx, 2)) {
+    return -1;
+  }
+  ctorArgs[0].setString(cx->names().empty_);
+  ctorArgs[1].set(data);
+  RootedObject error(cx);
+  if (!Construct(cx, ctorValue, ctorArgs, ctorValue, &error)) {
+    return -1;
+  }
+
+  // Set the pending exception to the ComponentError.
+  RootedValue errorValue(cx, ObjectValue(*error));
+  JS_SetPendingException(cx, errorValue);
+  return -1;
+}
+
+void* wasm::ComponentExceptionJSValue(Instance* instance, void* exnRef) {
+  MOZ_ASSERT(SASigComponentExceptionJSValue.failureMode ==
+             FailureMode::FailOnInvalidRef);
+  JSContext* cx = instance->cx();
+  RootedValue value(cx, AnyRef::fromCompiledCode(exnRef)
+                            .toJSObject()
+                            .as<WasmExceptionObject>()
+                            .toJSValue());
+  return AnyRef::fromJSValueOrInvalid(cx, value).forCompiledCode();
 }
 
 #endif  // ENABLE_WASM_COMPONENTS

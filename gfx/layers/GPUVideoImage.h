@@ -6,6 +6,7 @@
 #define GFX_GPU_VIDEO_IMAGE_H
 
 #include "ImageContainer.h"
+#include "mozilla/Maybe.h"
 #include "mozilla/Mutex.h"
 #include "mozilla/RefPtr.h"
 #include "mozilla/ThreadSafeWeakPtr.h"
@@ -28,14 +29,29 @@ class IGPUVideoSurfaceManager {
 
   virtual already_AddRefed<gfx::SourceSurface> Readback(
       const SurfaceDescriptorGPUVideo& aSD) = 0;
+  // Returns the remote image's planes as a PlanarYCbCrImage, or nullptr if it
+  // has none.
+  virtual already_AddRefed<Image> ReadbackYCbCr(
+      const SurfaceDescriptorGPUVideo& aSD) = 0;
   virtual already_AddRefed<Image> TransferToImage(
       const SurfaceDescriptorGPUVideo& aSD, const gfx::IntSize& aSize,
-      const gfx::ColorDepth& aColorDepth, gfx::YUVColorSpace aYUVColorSpace,
-      gfx::ColorSpace2 aColorPrimaries, gfx::TransferFunction aTransferFunction,
-      gfx::ColorRange aColorRange) = 0;
+      const gfx::ColorDepth& aColorDepth,
+      const Maybe<gfx::ChromaSubsampling>& aChromaSubsampling,
+      gfx::YUVColorSpace aYUVColorSpace, gfx::ColorSpace2 aColorPrimaries,
+      gfx::TransferFunction aTransferFunction, gfx::ColorRange aColorRange) = 0;
   virtual void DeallocateSurfaceDescriptor(
       const SurfaceDescriptorGPUVideo& aSD) = 0;
   virtual void OnSetCurrent(const SurfaceDescriptorGPUVideo& aSD) = 0;
+};
+
+// The planes a GPUVideoImage reads back, shared while anyone holds them.
+class GPUVideoPlanes final : public SupportsThreadSafeWeakPtr<GPUVideoPlanes> {
+ public:
+  MOZ_DECLARE_REFCOUNTED_TYPENAME(GPUVideoPlanes)
+
+  explicit GPUVideoPlanes(already_AddRefed<Image> aImage) : mImage(aImage) {}
+
+  const RefPtr<Image> mImage;
 };
 
 // Represents an animated Image that is known to the GPU process.
@@ -46,6 +62,7 @@ class GPUVideoImage final : public Image {
   GPUVideoImage(IGPUVideoSurfaceManager* aManager,
                 const SurfaceDescriptorGPUVideo& aSD, const gfx::IntSize& aSize,
                 const gfx::ColorDepth& aColorDepth,
+                const Maybe<gfx::ChromaSubsampling>& aChromaSubsampling,
                 gfx::YUVColorSpace aYUVColorSpace,
                 gfx::ColorSpace2 aColorPrimaries,
                 gfx::TransferFunction aTransferFunction,
@@ -53,6 +70,7 @@ class GPUVideoImage final : public Image {
       : Image(ImageFormat::GPU_VIDEO),
         mSize(aSize),
         mColorDepth(aColorDepth),
+        mChromaSubsampling(aChromaSubsampling),
         mColorSpace(aColorPrimaries),
         mYUVColorSpace(aYUVColorSpace),
         mManager(aManager),
@@ -77,6 +95,11 @@ class GPUVideoImage final : public Image {
   gfx::IntSize GetSize() const override { return mSize; }
 
   gfx::ColorDepth GetColorDepth() const override { return mColorDepth; }
+  // Subsampling of the packed planar YCbCr data the remote process holds for
+  // this frame; Nothing() for any other image.
+  const Maybe<gfx::ChromaSubsampling>& GetChromaSubsampling() const {
+    return mChromaSubsampling;
+  }
   gfx::ColorSpace2 GetColorPrimaries() const { return mColorSpace; }
   gfx::YUVColorSpace GetYUVColorSpace() const { return mYUVColorSpace; }
   gfx::TransferFunction GetTransferFunction() const {
@@ -110,6 +133,24 @@ class GPUVideoImage final : public Image {
     return surface.forget();
   }
 
+  // Returns nullptr if the remote image has no YCbCr planes.
+  already_AddRefed<GPUVideoPlanes> ReadbackYCbCr() {
+    if (!mManager) {
+      return nullptr;
+    }
+    MutexAutoLock lock(mReadbackPlanesMutex);
+    RefPtr<GPUVideoPlanes> planes(mReadbackPlanes);
+    if (!planes) {
+      RefPtr<Image> image = mManager->ReadbackYCbCr(mSD);
+      if (!image) {
+        return nullptr;
+      }
+      planes = new GPUVideoPlanes(image.forget());
+      mReadbackPlanes = planes;
+    }
+    return planes.forget();
+  }
+
   TextureClient* GetTextureClient(KnowsCompositor* aKnowsCompositor) override {
     MOZ_ASSERT(aKnowsCompositor == ImageBridgeChild::GetSingleton(),
                "Must only use GPUVideo on ImageBridge");
@@ -119,6 +160,7 @@ class GPUVideoImage final : public Image {
  private:
   const gfx::IntSize mSize;
   const gfx::ColorDepth mColorDepth;
+  const Maybe<gfx::ChromaSubsampling> mChromaSubsampling;
   const gfx::ColorSpace2 mColorSpace;
   const gfx::YUVColorSpace mYUVColorSpace;
   const RefPtr<IGPUVideoSurfaceManager> mManager;
@@ -129,6 +171,9 @@ class GPUVideoImage final : public Image {
   Mutex mReadbackMutex{"GPUVideoImage::mReadbackMutex"};
   ThreadSafeWeakPtr<gfx::SourceSurface> mReadbackSurface
       MOZ_GUARDED_BY(mReadbackMutex);
+  Mutex mReadbackPlanesMutex{"GPUVideoImage::mReadbackPlanesMutex"};
+  ThreadSafeWeakPtr<GPUVideoPlanes> mReadbackPlanes
+      MOZ_GUARDED_BY(mReadbackPlanesMutex);
 };
 
 }  // namespace layers

@@ -165,7 +165,7 @@ class MacroAssemblerARM : public Assembler {
   // To be used with Iter := InstructionIterator or BufferInstructionIterator.
   template <class Iter>
   static void ma_mov_patch(Imm32 imm, Register dest, Assembler::Condition c,
-                           RelocStyle rs, Iter iter);
+                           Iter iter);
 
   // ALU based ops
   // mov
@@ -1339,10 +1339,7 @@ class MacroAssemblerARMCompat : public MacroAssemblerARM {
 
   void setStackArg(Register reg, uint32_t arg);
 
-  void breakpoint();
-  // Conditional breakpoint.
-  void breakpoint(Condition cc);
-
+  void resumableBreakpoint();
   void crash();
 
   // Trigger the simulator's interactive read-eval-print loop.

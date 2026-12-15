@@ -2239,6 +2239,29 @@ void MacroAssembler::loadInt32ToStringWithBase(
   bind(&done);
 }
 
+void MacroAssembler::unboxObjectChain(Register obj, int32_t offset,
+                                      unsigned hops) {
+  Address link(obj, offset);
+#ifdef JS_CODEGEN_X64
+  // Without the tag pool, each unbox needs the object tag in the scratch
+  // register, because the source address uses the destination. Load it once
+  // for the whole walk.
+  if (hops > 1 && !tagPoolAllowed()) {
+    ScratchRegisterScope scratch(*this);
+    MOZ_ASSERT(obj != scratch);
+    movePtr(ImmShiftedTag(JSVAL_TYPE_OBJECT), scratch);
+    for (; hops; hops--) {
+      loadPtr(link, obj);
+      xorPtr(scratch, obj);
+    }
+    return;
+  }
+#endif
+  for (; hops; hops--) {
+    unboxObject(link, obj);
+  }
+}
+
 void MacroAssembler::loadBigIntDigits(Register bigInt, Register digits) {
   MOZ_ASSERT(digits != bigInt);
 
@@ -2247,11 +2270,9 @@ void MacroAssembler::loadBigIntDigits(Register bigInt, Register digits) {
                           digits);
 
   // If inline digits aren't used, load the heap digits. Use a conditional move
-  // to prevent speculative execution. On x86, AboveOrEqual is a CMOVAE, which
-  // is one uop on cores where CMOVA is two.
-  cmp32LoadPtr(Assembler::AboveOrEqual,
-               Address(bigInt, BigInt::offsetOfLength()),
-               Imm32(int32_t(BigInt::inlineDigitsLength() + 1)),
+  // to prevent speculative execution.
+  cmp32LoadPtr(Assembler::Above, Address(bigInt, BigInt::offsetOfLength()),
+               Imm32(int32_t(BigInt::inlineDigitsLength())),
                Address(bigInt, BigInt::offsetOfHeapDigits()), digits);
 }
 
@@ -2834,6 +2855,30 @@ MacroAssembler::ContextFieldAddress MacroAssembler::contextField(
 #endif
 }
 
+Register MacroAssembler::wasmJSContext(Register instance, Register scratch) {
+  MOZ_ASSERT(instance != scratch);
+#ifdef JS_USE_CONTEXT_REGISTER
+#  ifdef DEBUG
+  Label ok;
+  loadPtr(Address(instance, wasm::Instance::offsetOfCx()), scratch);
+  branchPtr(Assembler::Equal, scratch, ContextReg, &ok);
+  crash();
+  bind(&ok);
+#  endif
+  return ContextReg;
+#else
+  loadPtr(Address(instance, wasm::Instance::offsetOfCx()), scratch);
+  return scratch;
+#endif
+}
+
+void MacroAssembler::loadWasmJSContext(Register instance, Register dest) {
+  Register cx = wasmJSContext(instance, dest);
+  if (cx != dest) {
+    movePtr(cx, dest);
+  }
+}
+
 void MacroAssembler::loadGlobalObjectData(Register dest) {
   loadPtr(contextField(JSContext::offsetOfRealm()), dest);
   loadPtr(Address(dest, Realm::offsetOfActiveGlobal()), dest);
@@ -2885,9 +2930,9 @@ void MacroAssembler::switchToBaselineFrameRealm(Register scratch) {
 
 void MacroAssembler::switchToWasmInstanceRealm(Register scratch1,
                                                Register scratch2) {
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()), scratch1);
+  Register cx = wasmJSContext(InstanceReg, scratch1);
   loadPtr(Address(InstanceReg, wasm::Instance::offsetOfRealm()), scratch2);
-  storePtr(scratch2, Address(scratch1, JSContext::offsetOfRealm()));
+  storePtr(scratch2, Address(cx, JSContext::offsetOfRealm()));
 }
 
 template <typename ValueType>
@@ -5329,21 +5374,18 @@ void MacroAssembler::setupAlignedABICall() {
 #ifdef JS_CHECK_UNSAFE_CALL_WITH_ABI
 void MacroAssembler::wasmCheckUnsafeCallWithABIPre() {
   // Set the JSContext::inUnsafeCallWithABI flag.
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()),
-          ABINonArgReturnReg0);
-  Address flagAddr(ABINonArgReturnReg0,
-                   JSContext::offsetOfInUnsafeCallWithABI());
+  Register cx = wasmJSContext(InstanceReg, ABINonArgReturnReg0);
+  Address flagAddr(cx, JSContext::offsetOfInUnsafeCallWithABI());
   store32(Imm32(1), flagAddr);
 }
 
 void MacroAssembler::wasmCheckUnsafeCallWithABIPost() {
   // Check JSContext::inUnsafeCallWithABI was cleared as expected.
   Label ok;
-  // InstanceReg is invariant in the system ABI, so we can use it here.
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()),
-          ABINonArgReturnReg0);
-  Address flagAddr(ABINonArgReturnReg0,
-                   JSContext::offsetOfInUnsafeCallWithABI());
+  // InstanceReg and the context register, where there is one, are invariant
+  // in the system ABI, so we can use them here.
+  Register cx = wasmJSContext(InstanceReg, ABINonArgReturnReg0);
+  Address flagAddr(cx, JSContext::offsetOfInUnsafeCallWithABI());
   branch32(Assembler::Equal, flagAddr, Imm32(0), &ok);
   assumeUnreachable("callWithABI: callee did not use AutoUnsafeCallWithABI");
   bind(&ok);
@@ -6442,7 +6484,9 @@ FaultingCodeRange MacroAssembler::wasmTrap(
 uint32_t MacroAssembler::wasmReserveStackChecked(uint32_t amount, Label* fail) {
   Register scratch1 = ABINonArgReg0;
   Register scratch2 = ABINonArgReg1;
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()), scratch2);
+  Register cx = wasmJSContext(InstanceReg, scratch2);
+  Address stackLimit(
+      cx, JSContext::offsetOfWasm() + wasm::Context::offsetOfStackLimit());
 
   if (amount > MAX_UNCHECKED_LEAF_FRAME_SIZE) {
     // The frame is large.  Don't bump sp until after the stack limit check so
@@ -6450,20 +6494,14 @@ uint32_t MacroAssembler::wasmReserveStackChecked(uint32_t amount, Label* fail) {
     moveStackPtrTo(scratch1);
     branchPtr(Assembler::Below, scratch1, Imm32(amount), fail);
     subPtr(Imm32(amount), scratch1);
-    branchPtr(Assembler::AboveOrEqual,
-              Address(scratch2, JSContext::offsetOfWasm() +
-                                    wasm::Context::offsetOfStackLimit()),
-              scratch1, fail);
+    branchPtr(Assembler::AboveOrEqual, stackLimit, scratch1, fail);
     reserveStack(amount);
     // The stack amount was reserved after branching to the fail label.
     return 0;
   }
 
   reserveStack(amount);
-  branchStackPtrRhs(Assembler::AboveOrEqual,
-                    Address(scratch2, JSContext::offsetOfWasm() +
-                                          wasm::Context::offsetOfStackLimit()),
-                    fail);
+  branchStackPtrRhs(Assembler::AboveOrEqual, stackLimit, fail);
   // The stack amount was reserved before branching to the fail label.
   return amount;
 }
@@ -6708,8 +6746,8 @@ CodeOffset MacroAssembler::wasmCallImport(const wasm::CallSiteDesc& desc,
                                instanceDataOffset +
                                offsetof(wasm::FuncImportInstanceData, realm))),
       ABINonArgReg1);
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()), ABINonArgReg2);
-  storePtr(ABINonArgReg1, Address(ABINonArgReg2, JSContext::offsetOfRealm()));
+  Register cx = wasmJSContext(InstanceReg, ABINonArgReg2);
+  storePtr(ABINonArgReg1, Address(cx, JSContext::offsetOfRealm()));
 
   // Switch to the callee's instance and pinned registers and make the call.
   loadPtr(Address(InstanceReg,
@@ -6750,8 +6788,8 @@ void MacroAssembler::wasmReturnCallImport(
                                instanceDataOffset +
                                offsetof(wasm::FuncImportInstanceData, realm))),
       ABINonArgReg1);
-  loadPtr(Address(InstanceReg, wasm::Instance::offsetOfCx()), ABINonArgReg2);
-  storePtr(ABINonArgReg1, Address(ABINonArgReg2, JSContext::offsetOfRealm()));
+  Register cx = wasmJSContext(InstanceReg, ABINonArgReg2);
+  storePtr(ABINonArgReg1, Address(cx, JSContext::offsetOfRealm()));
 
   // Switch to the callee's instance and pinned registers and make the call.
   loadPtr(Address(InstanceReg,
@@ -8257,12 +8295,12 @@ void MacroAssembler::wasmBumpPointerAllocateDynamic(
   // Replaces MOZ_ASSERT(size >= gc::MinCellSize);
   Label ok1;
   branch32(Assembler::AboveOrEqual, size, Imm32(gc::MinCellSize), &ok1);
-  breakpoint();
+  crash();
   bind(&ok1);
 
   Label ok2;
   branch32(Assembler::BelowOrEqual, size, Imm32(JSObject::MAX_BYTE_SIZE), &ok2);
-  breakpoint();
+  crash();
   bind(&ok2);
 #endif
 
@@ -8719,7 +8757,7 @@ void MacroAssembler::debugAssertCanonicalInt32(Register r) {
 #    if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_ARM64)
     Label ok;
     branchPtr(Assembler::BelowOrEqual, r, ImmWord(UINT32_MAX), &ok);
-    breakpoint();
+    crash();
     bind(&ok);
 #    elif defined(JS_CODEGEN_MIPS64) || defined(JS_CODEGEN_LOONG64) || \
         defined(JS_CODEGEN_RISCV64)
@@ -8728,7 +8766,7 @@ void MacroAssembler::debugAssertCanonicalInt32(Register r) {
     Register scratch = temps.Acquire();
     move32SignExtendToPtr(r, scratch);
     branchPtr(Assembler::Equal, r, scratch, &ok);
-    breakpoint();
+    crash();
     bind(&ok);
 #    else
     MOZ_CRASH("IMPLEMENT ME");

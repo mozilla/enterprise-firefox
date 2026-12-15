@@ -187,7 +187,7 @@ def mock_mozinfo():
         dict: Dictionary mimickign the results from guess_mozinfo_from_task.
     """
 
-    def inner(
+    def inner(  # noqa: PLR0913
         os,
         processor,
         asan=False,
@@ -277,6 +277,7 @@ def test_guess_mozinfo_from_task(params, exception, mock_task_definition):
         assert ("asan" in setting["build"]) == result["asan"]
         assert ("tsan" in setting["build"]) == result["tsan"]
         assert ("ccov" in setting["build"]) == result["ccov"]
+        assert result["sync"] == (result["os"] != "android")
         assert ("enterprise" in setting["build"]) == result["enterprise"]
 
         # Ensure runtime variants match

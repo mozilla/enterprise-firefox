@@ -803,6 +803,19 @@ class MOZ_STACK_CLASS StatefulMicroTask {
   bool mWillPerform = false;
 };
 
+// Extract the (possibly null) WebTaskSchedulingState from a task's
+// optionalHostDefinedData.
+static WebTaskSchedulingState* SchedulingStateFromHostDefinedData(
+    JSObject* aOptionalHostDefinedData) {
+  if (!aOptionalHostDefinedData) {
+    return nullptr;
+  }
+
+  MOZ_ASSERT(JS::GetClass(aOptionalHostDefinedData) == &sSchedulingStateClass);
+  return static_cast<WebTaskSchedulingState*>(
+      JS::GetObjectISupports<nsISupports>(aOptionalHostDefinedData));
+}
+
 // Given a (possibly null) incumbent global JS object and
 // optionalHostDefinedData extract the nsIGlobalObject native global and
 // WebTaskSchedulingState.
@@ -817,13 +830,8 @@ void ExtractIncumbentAndSchedulingState(
   if (aIncumbentGlobalObj) {
     // hostDefinedData is only created when incumbent global exists.
     aIncumbentGlobal = xpc::NativeGlobal(aIncumbentGlobalObj);
-
-    if (aOptionalHostDefinedData) {
-      MOZ_ASSERT(JS::GetClass(aOptionalHostDefinedData) ==
-                 &sSchedulingStateClass);
-      aSchedulingState = static_cast<WebTaskSchedulingState*>(
-          JS::GetObjectISupports<nsISupports>(aOptionalHostDefinedData));
-    }
+    aSchedulingState =
+        SchedulingStateFromHostDefinedData(aOptionalHostDefinedData);
   }
 }
 
@@ -891,8 +899,13 @@ static bool CanRunJSCallback(nsIGlobalObject* aGlobalObject,
   return true;
 }
 
+// User input handling state only exists on the main thread.
 static bool ShouldPropagateUserInputEventHandlingState(
-    JS::Handle<MayConsumeMicroTask> aMicroTask) {
+    bool aIsMainThread, JS::Handle<MayConsumeMicroTask> aMicroTask) {
+  if (!aIsMainThread) {
+    return false;
+  }
+
   JSObject* maybePromise = AsJSMicroTask(aMicroTask).maybeGetPromise();
 
   // User Input State propagation.
@@ -901,6 +914,30 @@ static bool ShouldPropagateUserInputEventHandlingState(
                    : JS::PromiseUserInputEventHandlingState::DontCare;
   return state ==
          JS::PromiseUserInputEventHandlingState::HadUserInteractionAtCreation;
+}
+
+// Run a JS microtask with its incumbent global's WebTaskSchedulingState set to
+// the task's.
+static bool RunAndConsumeJSMicroTaskWithSchedulingState(
+    JSContext* aCx, JS::MutableHandle<MustConsumeMicroTask> aMicroTask,
+    nsIGlobalObject* aIncumbentGlobal,
+    WebTaskSchedulingState* aSchedulingState) {
+  if (aIncumbentGlobal) {
+    // https://wicg.github.io/scheduling-apis/#sec-patches-html-hostcalljobcallback
+    // 2. Set event loop’s current scheduling state to
+    // callback.[[HostDefined]].[[SchedulingState]].
+    aIncumbentGlobal->SetWebTaskSchedulingState(aSchedulingState);
+  }
+
+  bool ret = RunAndConsumeJSMicroTask(aCx, aMicroTask);
+
+  // (The step after step 7): Set event loop’s current scheduling
+  // state to null
+  if (aIncumbentGlobal) {
+    aIncumbentGlobal->SetWebTaskSchedulingState(nullptr);
+  }
+
+  return ret;
 }
 
 // Return true if semantically we can try to drain more microtasks from
@@ -1023,28 +1060,13 @@ void RunJSMicroTask(JSContext* aCx, CycleCollectedJSContext* aCCJS,
       mozilla::Maybe<AutoHandlingUserInputStatePusher> userInputStateSwitcher;
       // A new scope is used to make sure the UserInputState is reset before
       // potentially draining more microtasks.
-      if (isMainThread) {
-        bool propagate = ShouldPropagateUserInputEventHandlingState(aMicroTask);
-        userInputStateSwitcher.emplace(propagate);
+      if (ShouldPropagateUserInputEventHandlingState(isMainThread,
+                                                     aMicroTask)) {
+        userInputStateSwitcher.emplace(/* aIsHandlingUserInput = */ true);
       }
 
-      if (incumbentGlobal) {
-        // https://wicg.github.io/scheduling-apis/#sec-patches-html-hostcalljobcallback
-        // 2. Set event loop’s current scheduling state to
-        // callback.[[HostDefined]].[[SchedulingState]].
-        incumbentGlobal->SetWebTaskSchedulingState(schedulingState);
-      }
-
-      // Note: We're dropping the return value on the floor here, however
-      // cleanup and exception handling are done as part of the CallSetup
-      // destructor if necessary.
-      bool ret = RunAndConsumeJSMicroTask(aCx, aMicroTask);
-
-      // (The step after step 7): Set event loop’s current scheduling
-      // state to null
-      if (incumbentGlobal) {
-        incumbentGlobal->SetWebTaskSchedulingState(nullptr);
-      }
+      bool ret = RunAndConsumeJSMicroTaskWithSchedulingState(
+          aCx, aMicroTask, incumbentGlobal, schedulingState);
 
       // If we failed to execute, we should not attempt to execute more
       // tasks without running cleanup.
@@ -1095,21 +1117,18 @@ void RunJSMicroTask(JSContext* aCx, CycleCollectedJSContext* aCCJS,
         break;
       }
 
-      nsIGlobalObject* peekedIncumbentGlobal = nullptr;
-      WebTaskSchedulingState* peekedSchedulingState = nullptr;
-      ExtractIncumbentAndSchedulingState(
-          peekedIncumbentGlobalObj, peekedOptionalHostDefinedData,
-          peekedIncumbentGlobal, peekedSchedulingState);
-
-      // Change of global
-      if (peekedIncumbentGlobal != incumbentGlobal) {
+      // Change of incumbent global.
+      if (peekedIncumbentGlobalObj != incumbentGlobalObj) {
         break;
       }
+
+      WebTaskSchedulingState* peekedSchedulingState =
+          SchedulingStateFromHostDefinedData(peekedOptionalHostDefinedData);
 
       // Validate the global -- this also checks if JS execution continues to be
       // allowed.
       nsIGlobalObject* peekedGlobal = GetCheckedGlobalObject(
-          peekedCallbackGlobal, isMainThread, peekedIncumbentGlobal);
+          peekedCallbackGlobal, isMainThread, incumbentGlobal);
       if (!peekedGlobal || peekedGlobal != globalObject) {
         break;
       }
@@ -1123,29 +1142,16 @@ void RunJSMicroTask(JSContext* aCx, CycleCollectedJSContext* aCCJS,
         JS::JobQueueIsEmpty(aCx);
       }
 
-      if (incumbentGlobal) {
-        // https://wicg.github.io/scheduling-apis/#sec-patches-html-hostcalljobcallback
-        // 2. Set event loop's current scheduling state to
-        // callback.[[HostDefined]].[[SchedulingState]].
-        incumbentGlobal->SetWebTaskSchedulingState(peekedSchedulingState);
-      }
-
       mozilla::Maybe<AutoHandlingUserInputStatePusher> userInputStateSwitcher;
-      if (isMainThread) {
-        bool propagate = ShouldPropagateUserInputEventHandlingState(aMicroTask);
-        userInputStateSwitcher.emplace(propagate);
+      if (ShouldPropagateUserInputEventHandlingState(isMainThread,
+                                                     aMicroTask)) {
+        userInputStateSwitcher.emplace(/* aIsHandlingUserInput = */ true);
       }
 
       // If this task fails we need cleanup code, which is in AutoJSAPI's
       // destructor to run, so abort execution.
-      bool ret = RunAndConsumeJSMicroTask(aCx, aMicroTask);
-
-      // (The step after step 7): Set event loop’s current scheduling
-      // state to null
-      if (incumbentGlobal) {
-        incumbentGlobal->SetWebTaskSchedulingState(nullptr);
-      }
-
+      bool ret = RunAndConsumeJSMicroTaskWithSchedulingState(
+          aCx, aMicroTask, incumbentGlobal, peekedSchedulingState);
       if (!ret) {
         break;
       }

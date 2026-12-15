@@ -1297,10 +1297,6 @@ class Assembler : public AssemblerShared {
     }
   }
 
-  enum RelocBranchStyle { B_MOVWT, B_LDR_BX, B_LDR, B_MOVW_ADD };
-
-  enum RelocStyle { L_MOVWT, L_LDR };
-
  public:
   // Given the start of a Control Flow sequence, grab the value that is
   // finally branched to given the start of a function that loads an address
@@ -1310,8 +1306,7 @@ class Assembler : public AssemblerShared {
 
   static uintptr_t GetPointer(uint8_t*);
   template <class Iter>
-  static const uint32_t* GetPtr32Target(Iter iter, Register* dest = nullptr,
-                                        RelocStyle* rs = nullptr);
+  static const uint32_t* GetPtr32Target(Iter iter, Register* dest = nullptr);
 
   bool oom() const;
 
@@ -1499,9 +1494,6 @@ class Assembler : public AssemblerShared {
   BufferOffset as_dtm(LoadStore ls, Register rn, uint32_t mask, DTMMode mode,
                       DTMWriteBack wb, Condition c = Always);
 
-  // Overwrite a pool entry with new data.
-  static void WritePoolEntry(Instruction* addr, Condition c, uint32_t data);
-
   // Load a 32 bit immediate from a pool into a register.
   BufferOffset as_Imm32Pool(Register dest, uint32_t value,
                             Condition c = Always);
@@ -1515,12 +1507,6 @@ class Assembler : public AssemblerShared {
 
   // Atomic instructions: ldrexd, ldrex, ldrexh, ldrexb, strexd, strex, strexh,
   // strexb.
-  //
-  // The doubleword, halfword, and byte versions are available from ARMv6K
-  // forward.
-  //
-  // The word versions are available from ARMv6 forward and can be used to
-  // implement the halfword and byte versions on older systems.
 
   // LDREXD rt, rt2, [rn].  Constraint: rt even register, rt2=rt+1.
   BufferOffset as_ldrexd(Register rt, Register rt2, Register rn,
@@ -1551,11 +1537,6 @@ class Assembler : public AssemblerShared {
   BufferOffset as_dmb(BarrierOption option = BarrierSY);
   BufferOffset as_dsb(BarrierOption option = BarrierSY);
   BufferOffset as_isb();
-
-  // Memory synchronization for architectures before ARMv7.
-  BufferOffset as_dsb_trap();
-  BufferOffset as_dmb_trap();
-  BufferOffset as_isb_trap();
 
   // Speculation barrier
   BufferOffset as_csdb();
@@ -1720,8 +1701,7 @@ class Assembler : public AssemblerShared {
 #endif
   }
 
-  static bool SupportsFloatingPoint() { return ARMFlags::HasVFP(); }
-  static bool SupportsUnalignedAccesses() { return ARMFlags::HasARMv7(); }
+  static bool SupportsFloatingPoint() { return ARMFlags::HasVFPv3(); }
   // Note, returning false here is technically wrong, but one has to go via the
   // as_vldr_unaligned and as_vstr_unaligned instructions to get proper behavior
   // and those are NEON-specific and have to be asked for specifically.

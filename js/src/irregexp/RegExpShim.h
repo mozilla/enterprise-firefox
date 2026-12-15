@@ -112,6 +112,7 @@ class Handle;
 #define SBXCHECK_GE(lhs, rhs) MOZ_ASSERT((lhs) >= (rhs))
 #define SBXCHECK_LT(lhs, rhs) MOZ_ASSERT((lhs) < (rhs))
 #define SBXCHECK_LE(lhs, rhs) MOZ_ASSERT((lhs) <= (rhs))
+#define SBXCHECK_IMPLIES(lhs, rhs) MOZ_ASSERT(!(lhs) || (rhs))
 
 // GET_NTH_ARG(N, ...) returns the Nth argument in the list of arguments
 // following. Currently, up to N=8 is supported.
@@ -166,20 +167,6 @@ class Handle;
 #  define V8PRIuPTRDIFF "tu"
 #endif
 
-// The arraysize(arr) macro returns the # of elements in an array arr.
-// The expression is a compile-time constant, and therefore can be
-// used in defining new arrays, for example.  If you use arraysize on
-// a pointer by mistake, you will get a compile-time error.
-#define arraysize(array) (sizeof(ArraySizeHelper(array)))
-
-// This template function declaration is used in defining arraysize.
-// Note that the function doesn't need an implementation, as we only
-// use its type.
-template <typename T, size_t N>
-char (&ArraySizeHelper(T (&array)[N]))[N];
-template <typename T, size_t N>
-char (&ArraySizeHelper(const T (&array)[N]))[N];
-
 // Explicitly declare the assignment operator as deleted.
 #define DISALLOW_ASSIGN(TypeName) TypeName& operator=(const TypeName&) = delete
 
@@ -199,9 +186,7 @@ char (&ArraySizeHelper(const T (&array)[N]))[N];
 
 #define ZONE_NAME __func__
 
-#if defined(JS_CODEGEN_ARM)
-#  define kUnalignedReadSupported !js::jit::ARMFlags::HasAlignmentFault
-#elif defined(JS_CODEGEN_MIPS64)
+#if defined(JS_CODEGEN_MIPS64) || defined(JS_CODEGEN_NONE)
 #  define kUnalignedReadSupported false
 #else
 #  define kUnalignedReadSupported true
@@ -922,7 +907,6 @@ class ByteArray : public HeapObject {
   SafeHeapObjectSize length() const {
     return SafeHeapObjectSize(inner()->length());
   }
-  SafeHeapObjectSize ulength() const { return length(); }
   uint8_t* begin() { return inner()->data(); }
   uint8_t* end() { return inner()->data() + inner()->length(); }
 

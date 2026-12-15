@@ -103,6 +103,17 @@ int32_t ComponentJSObjectSet(Instance* instance, void* objectRef, void* nameRef,
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// Variants.
+
+// Creates a null-prototype object with a `kind` and optional `value` property.
+void* ComponentNewVariantJSObject(Instance* instance, void* kindRef,
+                                  void* valueRef, int32_t hasValue);
+
+// Whether a value is null or undefined.
+int32_t ComponentIsJSValueNullOrUndefined(Instance* instance, void* valueRef);
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // Scalar lists.
 
 // Copies from (ptr, length) into a JS typed array. Traps if the source list
@@ -171,6 +182,7 @@ void* ComponentStringToJSString(Instance* instance, int32_t ptr,
 enum class AdapterTrap : int32_t {
   UncaughtException,
   ImportException,
+  BadDiscriminant,
 };
 
 // Traps for the given AdapterTrap reason. Always fails.
@@ -183,6 +195,12 @@ enum class AdapterTypeError : int32_t {
 
 // Throws a TypeError for the given AdapterTypeError reason. Always fails.
 int32_t ComponentThrowTypeError(Instance* instance, int32_t reason);
+
+// The JS-API's "create a component error" with `data`, which is then thrown.
+int32_t ComponentThrowError(Instance* instance, void* dataRef);
+
+// Convert an exnref into the unwrapped JS value it represents.
+void* ComponentExceptionJSValue(Instance* instance, void* exnRef);
 
 }  // namespace wasm
 }  // namespace js
