@@ -3773,7 +3773,11 @@ pref("toolkit.aboutProcesses.profileDuration", 5);
 // user profile directory for these stylesheets:
 //  * userContent.css
 //  * userChrome.css
+#ifdef MOZ_ENTERPRISE
+pref("toolkit.legacyUserProfileCustomizations.stylesheets", false, locked);
+#else
 pref("toolkit.legacyUserProfileCustomizations.stylesheets", false);
+#endif
 
 #ifdef MOZ_DATA_REPORTING
   pref("datareporting.policy.dataSubmissionEnabled", true);
