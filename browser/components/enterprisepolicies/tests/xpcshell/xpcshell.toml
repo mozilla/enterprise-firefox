@@ -59,6 +59,8 @@ skip-if = ["enterprise"] # Applies Extensions, unsupported on enterprise (x-comp
 
 ["test_extensionsettings_runtime_blocked_hosts.js"]
 
+["test_extensionsettings_system_signed.js"]
+
 ["test_extensionsettings_update_url.js"]
 
 ["test_import_enterprise_roots.js"]
