@@ -1048,7 +1048,7 @@ def expand_repackage_config_per_locale(repackage_config, locales, fetches):
     return expanded
 
 
-def _generate_download_config(
+def _generate_download_config(  # noqa: PLR0913
     config,
     task,
     build_platform,

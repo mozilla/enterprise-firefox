@@ -451,7 +451,7 @@ class ConsoleHttpHandler(LocalHttpRequestHandler):
 
         return True
 
-    def do_GET(self):
+    def do_GET(self):  # noqa: PLR0912, PLR0915
         print("GET", self.path)
         m = None
         contentType = None
@@ -850,7 +850,7 @@ class ConsoleHttpHandler(LocalHttpRequestHandler):
         self.not_found(path)
 
 
-def serve(
+def serve(  # noqa: PLR0913
     classname,
     sso_port,
     console_port,

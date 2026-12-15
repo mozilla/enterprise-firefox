@@ -315,7 +315,7 @@ def getBouncerProduct(partner, partner_distro):
 
 
 class RepackBase:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         build: str,
         partner_dir: Path,
