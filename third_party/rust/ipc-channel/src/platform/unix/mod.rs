@@ -29,7 +29,7 @@ use std::hash::BuildHasherDefault;
 use std::io;
 use std::mem;
 use std::ops::{Deref, RangeFrom};
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -256,6 +256,42 @@ impl OsIpcSender {
         // SAFETY: the `Arc<SharedFileDescriptor>` held by `self` keeps the fd
         // open for the duration of the call.
         unsafe { socket_peer_pid(self.fd.0) }
+    }
+
+    /// Export the underlying socket fd without closing it.
+    ///
+    /// Only succeeds when this sender uniquely owns the fd (no outstanding
+    /// clones share the `Arc`); otherwise the sender is handed back unchanged
+    /// via `Err`, since the other clones would be left with a dangling
+    /// reference once the returned fd is closed.
+    pub fn into_owned_fd(self) -> Result<OwnedFd, OsIpcSender> {
+        match Arc::try_unwrap(self.fd) {
+            Ok(shared) => {
+                let fd = shared.0;
+                mem::forget(shared);
+                Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+            },
+            Err(fd) => Err(OsIpcSender { fd }),
+        }
+    }
+
+    /// Reconstruct a sender from a socket fd created by this crate's
+    /// `channel()`. Where `channel()` creates its fds close-on-exec, the flag
+    /// is set again, so the fd is not passed on to processes the caller
+    /// spawns.
+    pub fn from_owned_fd(fd: OwnedFd) -> io::Result<OsIpcSender> {
+        if SOCK_FLAGS & libc::SOCK_CLOEXEC != 0 {
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+            if flags < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let res =
+                unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+            if res < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(OsIpcSender::from_fd(fd.into_raw_fd()))
     }
 
     /// Maximum size of the kernel buffer used for transfers over this channel.
