@@ -5309,6 +5309,13 @@ class MacroAssembler : public MacroAssemblerSpecific {
                                  bool lowerCase, Label* fail);
 
   /**
+   * Follow |hops| links starting from the object in |obj|, where each link is
+   * the object Value at |offset| in the current object, and leave the last
+   * object in |obj|.
+   */
+  void unboxObjectChain(Register obj, int32_t offset, unsigned hops);
+
+  /**
    * Load the BigInt digits from |bigInt| into |digits|.
    */
   void loadBigIntDigits(Register bigInt, Register digits);
@@ -5397,6 +5404,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
   using ContextFieldAddress = AbsoluteAddress;
 #endif
   ContextFieldAddress contextField(size_t offset);
+
+  // For wasm code, which is not compiled for a particular JSContext. Returns a
+  // register that holds the JSContext. This is ContextReg when the platform has
+  // one, or else |scratch| loaded from |instance|. The caller must not write to
+  // the returned register because it may be the pinned ContextReg.
+  Register wasmJSContext(Register instance, Register scratch);
+
+  // As wasmJSContext, for callers that need the JSContext in |dest|.
+  void loadWasmJSContext(Register instance, Register dest);
 
   void loadGlobalObjectData(Register dest);
 

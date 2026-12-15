@@ -6391,6 +6391,12 @@
   value: @IS_NIGHTLY_BUILD@
   mirror: always
 
+# Whether ML-DSA in WebCrypto is enabled.
+- name: dom.webcrypto.mldsa.enabled
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+
 # Is support for the WebGPU API enabled?
 #
 # When this condition changes, be sure to update the `run-if` / `skip-if`
@@ -8423,18 +8429,6 @@
   mirror: always
 
 #ifdef MOZ_X11
-# Whether to force using GLX over EGL.
-- name: gfx.x11-egl.force-disabled
-  type: bool
-  value: false
-  mirror: once
-
-# Whether to force using EGL over GLX.
-- name: gfx.x11-egl.force-enabled
-  type: bool
-  value: false
-  mirror: once
-
 - name: gfx.x11.glx_sgi_video_sync
   type: bool
   value: false
@@ -15649,17 +15643,6 @@
   value: 2
   mirror: always
 
-# Set the default Referrer Policy applied to third-party trackers when the
-# default cookie policy is set to reject third-party trackers, to be used
-# unless overriden by the site.
-# 0=no-referrer, 1=same-origin, 2=strict-origin-when-cross-origin,
-# 3=no-referrer-when-downgrade.
-# Trim referrers from trackers to origins by default.
-- name: network.http.referer.defaultPolicy.trackers
-  type: uint32_t
-  value: 2
-  mirror: always
-
 # Set the Private Browsing Default Referrer Policy, to be used
 # unless overriden by the site.
 # 0=no-referrer, 1=same-origin, 2=strict-origin-when-cross-origin,
@@ -15697,18 +15680,6 @@
 - name: network.http.referer.disallowCrossSiteRelaxingDefault.pbmode.top_navigation
   type: bool
   value: true
-  mirror: always
-
-# Set the Private Browsing Default Referrer Policy applied to third-party
-# trackers when the default cookie policy is set to reject third-party
-# trackers, to be used unless overriden by the site.
-# 0=no-referrer, 1=same-origin, 2=strict-origin-when-cross-origin,
-# 3=no-referrer-when-downgrade.
-# No need to change this pref for trimming referrers from trackers since in
-# private windows we already trim all referrers to origin only.
-- name: network.http.referer.defaultPolicy.trackers.pbmode
-  type: uint32_t
-  value: 2
   mirror: always
 
 # Whether certain http header values should be censored out in logs.
@@ -20563,6 +20534,13 @@
 - name: svg.use-element.block-inline-event-handlers
   type: bool
   value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# Whether external resource documents (e.g. the documents referenced by
+# <svg:use href="other.svg#id">) may only load data: URL subresources.
+- name: svg.external-resource-document.only-allow-data-urls
+  type: bool
+  value: true
   mirror: always
 
 #---------------------------------------------------------------------------

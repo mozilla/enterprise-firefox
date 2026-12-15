@@ -1,0 +1,49 @@
+<!--
+  Any copyright is dedicated to the Public Domain.
+  http://creativecommons.org/publicdomain/zero/1.0/
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>IndexedDB database filename identity</title>
+<script src="/tests/SimpleTest/SimpleTest.js"></script>
+<link rel="stylesheet" href="/tests/SimpleTest/test.css">
+<script type="text/javascript">
+async function testSteps() {
+  // These names exercise the existing on-disk filename compatibility format.
+  // They are built in such a way that the underlying hash will collide.
+  // Should the hash algorithm change, this test will start failing and would
+  // need to be updated (either removed or updated to collide on the new hash).
+  // This is unlikely to happen soon, since the hash is used to determine the
+  // DB file path, so it cannot be changed unless we migrate files to use a new
+  // naming scheme (see HashName function dom/indexedDB/ActorsParent.cpp)
+  const name = "AAAAAAAAAAA0xd043aaac1a17d4aAAAAAAAAAA";
+  const other = "AAAAAAAAAAA0x5884455bb0e4655AAAAAAAAAA";
+
+  {
+    let request = indexedDB.open(name, /*version*/ 1);
+    let event = await expectingUpgrade(request);
+    let db = event.target.result;
+    db.createObjectStore("store").put("saved", 1);
+    await expectingSuccess(request);
+    await expectingError(indexedDB.deleteDatabase(other), "NotReadableError");
+    db.close();
+  }
+
+  {
+    let request = indexedDB.open(name);
+    let event = await expectingSuccess(request);
+    let db = event.target.result;
+    ok(db.objectStoreNames.contains("store"), "The original database is retained");
+    event = await expectingSuccess(db.transaction("store").objectStore("store").get(1));
+    let value = event.target.result;
+    is(value, "saved", "The original data is retained");
+  }
+}
+</script>
+<script type="text/javascript" src="helpers.js"></script>
+</head>
+<body onload="runTest()">
+</body>
+
+</html>

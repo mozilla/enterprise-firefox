@@ -81,15 +81,6 @@ using namespace mozilla::widget;
 
 static FT_Library gPlatformFTLibrary = nullptr;
 
-#if defined(MOZ_X11)
-// TODO(aosmond): The envvar is deprecated. We should remove it once EGL is the
-// default in release.
-static bool IsX11EGLEnvvarEnabled() {
-  const char* eglPref = PR_GetEnv("MOZ_X11_EGL");
-  return (eglPref && *eglPref);
-}
-#endif
-
 gfxPlatformGtk::gfxPlatformGtk() {
   if (!gfxPlatform::IsHeadless()) {
     if (!gtk_init_check(nullptr, nullptr)) {
@@ -103,10 +94,6 @@ gfxPlatformGtk::gfxPlatformGtk() {
 
   mIsX11Display = gfxPlatform::IsHeadless() ? false : GdkIsX11Display();
   if (XRE_IsParentProcess()) {
-    InitX11EGLConfig();
-    if (IsWaylandDisplay() || gfxConfig::IsEnabled(Feature::X11_EGL)) {
-      gfxVars::SetUseEGL(true);
-    }
     InitDmabufConfig();
     if (gfxConfig::IsEnabled(Feature::DMABUF)) {
       gfxVars::SetUseDMABuf(true);
@@ -139,46 +126,6 @@ void gfxPlatformGtk::InitAcceleration() {
   }
 }
 
-void gfxPlatformGtk::InitX11EGLConfig() {
-  FeatureState& feature = gfxConfig::GetFeature(Feature::X11_EGL);
-#ifdef MOZ_X11
-  feature.EnableByDefault();
-
-  if (StaticPrefs::gfx_x11_egl_force_enabled_AtStartup()) {
-    feature.UserForceEnable("Force enabled by pref");
-  } else if (IsX11EGLEnvvarEnabled()) {
-    feature.UserForceEnable("Force enabled by envvar");
-  } else if (StaticPrefs::gfx_x11_egl_force_disabled_AtStartup()) {
-    feature.UserDisable("Force disabled by pref",
-                        "FEATURE_FAILURE_USER_FORCE_DISABLED"_ns);
-  }
-
-  nsCString failureId;
-  int32_t status;
-  nsCOMPtr<nsIGfxInfo> gfxInfo = components::GfxInfo::Service();
-  if (NS_FAILED(gfxInfo->GetFeatureStatus(nsIGfxInfo::FEATURE_X11_EGL,
-                                          failureId, &status))) {
-    feature.Disable(FeatureStatus::BlockedNoGfxInfo, "gfxInfo is broken",
-                    "FEATURE_FAILURE_NO_GFX_INFO"_ns);
-  } else if (status != nsIGfxInfo::FEATURE_STATUS_OK) {
-    feature.Disable(FeatureStatus::Blocklisted, "Blocklisted by gfxInfo",
-                    failureId);
-  }
-
-  nsAutoString testType;
-  gfxInfo->GetTestType(testType);
-  // We can only use X11/EGL if we actually found the EGL library and
-  // successfully use it to determine system information in glxtest.
-  if (testType != u"EGL") {
-    feature.ForceDisable(FeatureStatus::Broken, "glxtest could not use EGL",
-                         "FEATURE_FAILURE_GLXTEST_NO_EGL"_ns);
-  }
-#else
-  feature.DisableByDefault(FeatureStatus::Unavailable, "X11 support missing",
-                           "FEATURE_FAILURE_NO_X11"_ns);
-#endif
-}
-
 void gfxPlatformGtk::InitDmabufConfig() {
   FeatureState& feature = gfxConfig::GetFeature(Feature::DMABUF);
   feature.EnableByDefault();
@@ -200,11 +147,6 @@ void gfxPlatformGtk::InitDmabufConfig() {
   } else if (!StaticPrefs::widget_dmabuf_enabled_AtStartup()) {
     feature.UserDisable("Force disable by pref",
                         "FEATURE_FAILURE_USER_FORCE_DISABLED"_ns);
-  }
-
-  if (!gfxVars::UseEGL()) {
-    feature.ForceDisable(FeatureStatus::Unavailable, "Requires EGL",
-                         "FEATURE_FAILURE_REQUIRES_EGL"_ns);
   }
 
   if (!gfxVars::WebglUseHardware()) {
@@ -234,12 +176,7 @@ void gfxPlatformGtk::InitDmabufConfig() {
   }
 }
 
-bool gfxPlatformGtk::CheckWaylandAndDmabuf(FeatureState& aFeature) {
-  if (!IsWaylandDisplay()) {
-    aFeature.ForceDisable(FeatureStatus::Unavailable, "Requires Wayland",
-                          "FEATURE_FAILURE_REQUIRES_WAYLAND"_ns);
-    return false;
-  }
+bool gfxPlatformGtk::CheckDmabuf(FeatureState& aFeature) {
   if (!gfxConfig::IsEnabled(Feature::DMABUF)) {
     aFeature.ForceDisable(FeatureStatus::Unavailable, "Requires Dmabuf",
                           "FEATURE_FAILURE_REQUIRES_DMABUF"_ns);
@@ -250,6 +187,12 @@ bool gfxPlatformGtk::CheckWaylandAndDmabuf(FeatureState& aFeature) {
 
 void gfxPlatformGtk::InitHDRConfig() {
   FeatureState& featureHDR = gfxConfig::GetFeature(Feature::VIDEO_HDR);
+
+  if (!IsWaylandDisplay()) {
+    featureHDR.ForceDisable(FeatureStatus::Unavailable, "Requires Wayland",
+                            "FEATURE_FAILURE_REQUIRES_WAYLAND"_ns);
+    return;
+  }
 
   auto setPref = MakeScopeExit([&]() {
     gfxVars::SetVideoHDR(featureHDR.IsEnabled());
@@ -267,7 +210,7 @@ void gfxPlatformGtk::InitHDRConfig() {
     }
   });
 
-  if (!CheckWaylandAndDmabuf(featureHDR)) {
+  if (!CheckDmabuf(featureHDR)) {
     return;
   }
 
@@ -312,7 +255,7 @@ void gfxPlatformGtk::InitPlatformGPUProcessPrefs() {
   FeatureState& feature = gfxConfig::GetFeature(Feature::GPU_PROCESS);
 
   // GPU process uses WebRender compositor and dmabuf on Wayland.
-  if (IsWaylandDisplay() && !CheckWaylandAndDmabuf(feature)) {
+  if (IsWaylandDisplay() && !CheckDmabuf(feature)) {
     return;
   }
 
@@ -326,13 +269,7 @@ void gfxPlatformGtk::InitPlatformHardwareVideoConfig() {
 
   FeatureState& featureDec =
       gfxConfig::GetFeature(Feature::HARDWARE_VIDEO_DECODING);
-  if (!gfxVars::UseEGL()) {
-    featureDec.ForceDisable(FeatureStatus::Unavailable, "Requires EGL",
-                            "FEATURE_FAILURE_REQUIRES_EGL"_ns);
-    gfxConfig::ForceDisable(Feature::HARDWARE_VIDEO_ENCODING,
-                            FeatureStatus::Unavailable, "Requires EGL",
-                            "FEATURE_FAILURE_REQUIRES_EGL"_ns);
-  }
+
   if (!gfxVars::UseDMABuf()) {
     featureDec.ForceDisable(FeatureStatus::Unavailable, "Requires DMABUF",
                             "FEATURE_FAILURE_REQUIRES_DMABUF"_ns);
@@ -450,7 +387,7 @@ void gfxPlatformGtk::InitMesaThreading() {
   }
 
   // Enabling glthread crashes on X11/EGL, see bug 1670545
-  if (gfxConfig::IsEnabled(Feature::X11_EGL) && IsX11Display()) {
+  if (IsX11Display()) {
     featureMesaThreading.Disable(FeatureStatus::Failed,
                                  "No glthread with EGL and X11",
                                  "FEATURE_FAILURE_EGL_X11"_ns);
@@ -1027,12 +964,10 @@ gfxPlatformGtk::CreateGlobalHardwareVsyncSource() {
   // is not worth it when using basic composition. Do not use it on Xwayland, as
   // Xwayland will give us a software timer as we are listening for the root
   // window, which does not have a Wayland equivalent. Don't call
-  // gl::sGLXLibrary.SupportsVideoSync() when EGL is used as NVIDIA drivers
-  // refuse to use EGL GL context when GLX was initialized first and fail
-  // silently.
+  // gl::sGLXLibrary.SupportsVideoSync() on NVIDIA drivers as they refuse to use
+  // EGL GL context when GLX was initialized first and fail silently.
   if (StaticPrefs::gfx_x11_glx_sgi_video_sync_AtStartup() &&
-      gfxConfig::IsEnabled(Feature::HW_COMPOSITING) && !isXwayland &&
-      (!gfxVars::UseEGL() || isMesa) &&
+      gfxConfig::IsEnabled(Feature::HW_COMPOSITING) && !isXwayland && isMesa &&
       gl::sGLXLibrary.SupportsVideoSync(DefaultXDisplay())) {
     RefPtr<GtkVsyncSource> vsyncSource = new GtkVsyncSource();
     if (!vsyncSource->Setup()) {

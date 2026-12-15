@@ -813,6 +813,35 @@
   fail_mode: FailOnNegI32
   uses_memory: false
 
+# Variants.
+- op: ComponentNewVariantJSObject
+  symbolic_address:
+    name: ComponentNewVariantJSObject
+    type: Args_General_GeneralGeneralGeneralInt32
+    needs_thunk: true
+  entry: ComponentNewVariantJSObject
+  export: componentNewVariantJSObject
+  params:
+    - 'externref'
+    - 'externref'
+    - 'i32'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
+  uses_memory: false
+
+- op: ComponentIsJSValueNullOrUndefined
+  symbolic_address:
+    name: ComponentIsJSValueNullOrUndefined
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentIsJSValueNullOrUndefined
+  export: componentIsJSValueNullOrUndefined
+  params:
+    - 'externref'
+  result: 'i32'
+  fail_mode: Infallible
+  uses_memory: false
+
 # Scalar lists.
 - op: ComponentScalarListToJSTypedArray
   symbolic_address:
@@ -1009,6 +1038,31 @@
   params:
     - 'i32'
   fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentThrowError
+  symbolic_address:
+    name: ComponentThrowError
+    type: Args_Int32_GeneralGeneral
+    needs_thunk: true
+  entry: ComponentThrowError
+  export: componentThrowError
+  params:
+    - 'externref'
+  fail_mode: FailOnNegI32
+  uses_memory: false
+
+- op: ComponentExceptionJSValue
+  symbolic_address:
+    name: ComponentExceptionJSValue
+    type: Args_General2
+    needs_thunk: true
+  entry: ComponentExceptionJSValue
+  export: componentExceptionJSValue
+  params:
+    - 'exnref'
+  result: 'externref'
+  fail_mode: FailOnInvalidRef
   uses_memory: false
 
 #endif // ENABLE_WASM_COMPONENTS

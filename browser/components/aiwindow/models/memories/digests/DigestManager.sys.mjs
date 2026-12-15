@@ -180,16 +180,17 @@ export const DigestManager = {
    *    2. comparator: A comparator name from MEMORY_FILTER_COMPARATOR.
    *    3. value: The value to compare the field against.
    *   Supported comparators and fields:
-   *    - EQUAL_TO: status, unread, memory_id, ai_tab_slug, schedule.type,
-   *      last_run_time, last_read_time, next_run_time, created_at, and
-   *      updated_at. The value must be a primitive other than undefined; use
-   *      null to find an unset time, ai_tab_slug, or schedule.type.
-   *    - IN: status, unread, memory_id, ai_tab_slug, and schedule.type. The
-   *      value must be an array.
+   *    - EQUAL_TO: status, unread, memory_id, schedule.type, last_run_time,
+   *      last_read_time, next_run_time, enabled_at, created_at, and
+   *      updated_at. The value
+   *      must be a primitive other than undefined; use null to find an unset
+   *      time or schedule.type.
+   *    - IN: status, unread, memory_id, and schedule.type. The value must be
+   *      an array.
    *    - GREATER_THAN, LESS_THAN, GREATER_THAN_OR_EQUAL_TO, and
    *      LESS_THAN_OR_EQUAL_TO: last_run_time, last_read_time, next_run_time,
-   *      created_at, and updated_at. The value must be a finite number; a null
-   *      time never matches.
+   *      enabled_at, created_at, and updated_at. The value must be a finite
+   *      number; a null time never matches.
    * @returns {Promise<Digest[]>} Independent copies of the matching digests,
    *   in stored order.
    * @throws {TypeError} Rejects a digestIds that is not a Set, an
@@ -327,6 +328,7 @@ export const DigestManager = {
       ...fields,
       status: lazy.DIGEST_STATUS.ENABLED,
       next_run_time: this.computeNextRunTime(fields.schedule),
+      enabled_at: Date.now(),
     });
   },
 
@@ -370,7 +372,8 @@ export const DigestManager = {
   },
 
   /**
-   * Enable a digest and schedule its next run after now.
+   * Enable a digest and schedule its next run after now. enabled_at is set to
+   * now unless the digest is already enabled.
    *
    * On-demand digests are left unscheduled because they do not have schedules.
    *
@@ -393,15 +396,21 @@ export const DigestManager = {
       status: lazy.DIGEST_STATUS.ENABLED,
       schedule: enabledSchedule,
       next_run_time: this.computeNextRunTime(enabledSchedule),
+      enabled_at:
+        digest.status === lazy.DIGEST_STATUS.ENABLED
+          ? digest.enabled_at
+          : Date.now(),
     });
   },
 
   /**
-   * Disable a digest, clear its next run and delete its AI tab page.
+   * Disable a digest, clear its next run and enabled_at, and delete its AI tab
+   * pages.
    *
-   * The digest record is kept so its memory isn't suggested again. The page
-   * is deleted first, so a failed delete leaves the digest unchanged rather
-   * than disabled and still pointing at its page.
+   * The digest record is kept so its memory isn't suggested again. The pages
+   * are deleted first, so a failed delete leaves the digest unchanged rather
+   * than disabled and still pointing at its pages. Pages deleted before the
+   * failure are skipped when disabling again.
    *
    * @param {string} id - Digest ID
    * @returns {Promise<Digest|null>} The disabled digest, or null if no digest
@@ -412,13 +421,14 @@ export const DigestManager = {
     if (!digest) {
       return null;
     }
-    if (digest.ai_tab_slug) {
-      await lazy.AITab.deletePage(digest.ai_tab_slug);
+    for (const { slug } of digest.ai_tab_slug) {
+      await lazy.AITab.deletePage(slug);
     }
     return lazy.DigestStore.updateDigest(id, {
       status: lazy.DIGEST_STATUS.DISABLED,
       next_run_time: null,
-      ai_tab_slug: null,
+      enabled_at: null,
+      ai_tab_slug: [],
     });
   },
 

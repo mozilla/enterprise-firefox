@@ -6,6 +6,7 @@
 
 import { ADDITIONAL_LOCATIONS_AVAILABLE } from "chrome://browser/content/ipprotection/ipprotection-constants.mjs";
 import { DefaultBrowserHelper } from "chrome://browser/content/preferences/DefaultBrowserHelper.mjs";
+import { DEFAULT_BROWSER_SETTING_ID } from "chrome://browser/content/preferences/settings/default-browser-state.mjs";
 import { SettingGroupManager } from "chrome://browser/content/preferences/config/SettingGroupManager.mjs";
 import { SAVE_PASSWORDS } from "chrome://browser/content/preferences/settings/passwords.mjs";
 import {
@@ -1978,17 +1979,6 @@ Preferences.addSetting({
   visible: ipProtectionNotOptedInVisible(true),
   onUserClick: enrollFromIPProtectionSettings,
 });
-Preferences.addSetting({
-  id: "ipProtectionIsDefaultBrowser",
-  setup: emitChange => {
-    if (!DefaultBrowserHelper.canCheck) {
-      return undefined;
-    }
-    return DefaultBrowserHelper.pollForDefaultChanges(emitChange);
-  },
-  get: () =>
-    DefaultBrowserHelper.canCheck && DefaultBrowserHelper.isBrowserDefault,
-});
 /**
  * Returns setting config members that record promo_seen the first time the
  * promo is at least half on screen. An IntersectionObserver is used because the
@@ -2036,7 +2026,7 @@ Preferences.addSetting({
     "ipProtectionNotOptedIn",
     "ipProtectionSubscribedToVpn",
     "ipProtectionUpgradeNotAvailable",
-    "ipProtectionIsDefaultBrowser",
+    DEFAULT_BROWSER_SETTING_ID,
   ],
   ...recordPromoSeenWhenOnScreen("mozillavpn"),
   visible: ({
@@ -2044,13 +2034,13 @@ Preferences.addSetting({
     ipProtectionNotOptedIn,
     ipProtectionSubscribedToVpn,
     ipProtectionUpgradeNotAvailable,
-    ipProtectionIsDefaultBrowser,
+    isDefaultBrowser,
   }) =>
     ipProtectionVisible.value &&
     !ipProtectionNotOptedIn.value &&
     !ipProtectionSubscribedToVpn.value &&
     !ipProtectionUpgradeNotAvailable.value &&
-    (!DefaultBrowserHelper.canCheck || ipProtectionIsDefaultBrowser.value),
+    (!DefaultBrowserHelper.canCheck || isDefaultBrowser.value),
 });
 Preferences.addSetting({
   id: "ipProtectionSetToDefaultPromo",
@@ -2058,20 +2048,20 @@ Preferences.addSetting({
     "ipProtectionVisible",
     "ipProtectionNotOptedIn",
     "ipProtectionSubscribedToVpn",
-    "ipProtectionIsDefaultBrowser",
+    DEFAULT_BROWSER_SETTING_ID,
   ],
   ...recordPromoSeenWhenOnScreen("defaultbrowser"),
   visible: ({
     ipProtectionVisible,
     ipProtectionNotOptedIn,
     ipProtectionSubscribedToVpn,
-    ipProtectionIsDefaultBrowser,
+    isDefaultBrowser,
   }) =>
     ipProtectionVisible.value &&
     !ipProtectionNotOptedIn.value &&
     !ipProtectionSubscribedToVpn.value &&
     DefaultBrowserHelper.canCheck &&
-    !ipProtectionIsDefaultBrowser.value &&
+    !isDefaultBrowser.value &&
     Services.policies.isAllowed("setDefaultBrowser") &&
     !Services.prefs.prefIsLocked("pref.general.disable_button.default_browser"),
 });
@@ -2090,15 +2080,13 @@ Preferences.addSetting({
 });
 Preferences.addSetting({
   id: "setToDefaultPromoButton",
-  deps: ["ipProtectionIsDefaultBrowser"],
-  onUserClick(_, { ipProtectionIsDefaultBrowser }) {
+  deps: [DEFAULT_BROWSER_SETTING_ID],
+  onUserClick(_, { isDefaultBrowser }) {
     Glean.ipprotection.promoClicked.record({
       promo: "defaultbrowser",
       entrypoint: "settings",
     });
-    DefaultBrowserHelper.setDefaultBrowser().then(
-      ipProtectionIsDefaultBrowser.onChange
-    );
+    DefaultBrowserHelper.setDefaultBrowser().then(isDefaultBrowser.onChange);
   },
 });
 
@@ -2978,10 +2966,17 @@ Preferences.addSetting({
     // overwriting prefs
     lazy.Sanitizer.maybeMigratePrefs("clearOnShutdown");
   },
-  disabled({ privateBrowsingAutoStart, cookieBehavior }) {
+  disabled({
+    privateBrowsingAutoStart,
+    cookieBehavior,
+    clearOnCloseCookies,
+    clearOnCloseCache,
+  }) {
     return (
       privateBrowsingAutoStart.value ||
-      cookieBehavior.value == Ci.nsICookieService.BEHAVIOR_REJECT
+      cookieBehavior.value == Ci.nsICookieService.BEHAVIOR_REJECT ||
+      clearOnCloseCookies.locked ||
+      clearOnCloseCache.locked
     );
   },
   get(_, { privateBrowsingAutoStart }) {

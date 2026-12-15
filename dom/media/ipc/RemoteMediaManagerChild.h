@@ -106,10 +106,14 @@ class RemoteMediaManagerChild final
   // internally and will be ignored if the IPDL actor has been destroyed.
   already_AddRefed<gfx::SourceSurface> Readback(
       const SurfaceDescriptorGPUVideo& aSD) override;
+  already_AddRefed<layers::Image> ReadbackYCbCr(
+      const SurfaceDescriptorGPUVideo& aSD) override;
   already_AddRefed<layers::Image> TransferToImage(
       const SurfaceDescriptorGPUVideo& aSD, const gfx::IntSize& aSize,
-      const gfx::ColorDepth& aColorDepth, gfx::YUVColorSpace aYUVColorSpace,
-      gfx::ColorSpace2 aColorPrimaries, gfx::TransferFunction aTransferFunction,
+      const gfx::ColorDepth& aColorDepth,
+      const Maybe<gfx::ChromaSubsampling>& aChromaSubsampling,
+      gfx::YUVColorSpace aYUVColorSpace, gfx::ColorSpace2 aColorPrimaries,
+      gfx::TransferFunction aTransferFunction,
       gfx::ColorRange aColorRange) override;
   void DeallocateSurfaceDescriptor(
       const SurfaceDescriptorGPUVideo& aSD) override;
@@ -190,6 +194,10 @@ class RemoteMediaManagerChild final
 
   // The location for decoding, Rdd or Gpu process.
   const RemoteMediaIn mLocation;
+
+  // Buffers of ReadbackYCbCr images, reused across readbacks.
+  const RefPtr<layers::BufferRecycleBin> mReadbackRecycleBin =
+      MakeRefPtr<layers::BufferRecycleBin>();
 };
 
 }  // namespace mozilla

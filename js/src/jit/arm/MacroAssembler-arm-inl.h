@@ -418,8 +418,7 @@ void MacroAssembler::patchSub32FromStackPtr(CodeOffset offset, Imm32 imm) {
   ScratchRegisterScope scratch(*this);
   BufferInstructionIterator iter(BufferOffset(offset.offset()), &m_buffer);
   iter.maybeSkipAutomaticInstructions();
-  ma_mov_patch(imm, scratch, Always, ARMFlags::HasMOVWT() ? L_MOVWT : L_LDR,
-               iter);
+  ma_mov_patch(imm, scratch, Always, iter);
 }
 
 void MacroAssembler::addDouble(FloatRegister src, FloatRegister dest) {
@@ -2579,15 +2578,10 @@ void MacroAssembler::branchToComputedAddress(const BaseIndex& addr) {
       "NYI: offsets from pc should be shifted by the number of instructions.");
 
   Register base = addr.base;
+  MOZ_RELEASE_ASSERT(base != pc);
   uint32_t scale = Imm32::ShiftOf(addr.scale).value;
 
   ma_ldr(DTRAddr(base, DtrRegImmShift(addr.index, LSL, scale)), pc);
-
-  if (base == pc) {
-    // When loading from pc, the pc is shifted to the next instruction, we
-    // add one extra instruction to accomodate for this shifted offset.
-    breakpoint();
-  }
 }
 
 void MacroAssembler::cmp32Move32(Condition cond, Register lhs, Imm32 rhs,
@@ -2785,7 +2779,6 @@ FaultingCodeRange MacroAssembler::storeFloat16(FloatRegister src,
 }
 
 void MacroAssembler::memoryBarrier(MemoryBarrier barrier) {
-  // On ARMv6 the optional argument (BarrierST, etc) is ignored.
   if (barrier.isSyncStoreStore()) {
     ma_dsb(BarrierST);
   } else if (barrier.hasSync()) {

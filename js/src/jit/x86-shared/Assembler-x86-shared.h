@@ -1215,11 +1215,11 @@ class AssemblerX86Shared : public AssemblerShared {
     X86Encoding::BaseAssembler::patchCallToFiveByteNop(callsite);
   }
 
-  void breakpoint() { masm.int3(); }
+  void resumableBreakpoint() { masm.int3(); }
 
   void crash() {
 #ifdef DEBUG
-    breakpoint();
+    resumableBreakpoint();
 #endif
     masm.ud2();
   }
@@ -1255,7 +1255,6 @@ class AssemblerX86Shared : public AssemblerShared {
   static bool HasLZCNT() { return CPUInfo::IsLZCNTPresent(); }
   static bool HasF16C() { return CPUInfo::IsF16CPresent(); }
   static bool SupportsFloatingPoint() { return CPUInfo::IsSSE2Present(); }
-  static bool SupportsUnalignedAccesses() { return true; }
   static bool SupportsFastUnalignedFPAccesses() { return true; }
   static bool SupportsWasmSimd() { return CPUInfo::IsSSE41Present(); }
   static bool SupportsFloat64To16() { return false; }

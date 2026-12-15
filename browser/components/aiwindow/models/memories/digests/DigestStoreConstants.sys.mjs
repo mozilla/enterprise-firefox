@@ -9,7 +9,6 @@ const FILTER_EQUALITY_FIELDS = [
   "status",
   "unread",
   "memory_id",
-  "ai_tab_slug",
   "schedule.type",
 ];
 
@@ -19,6 +18,7 @@ const FILTER_TIME_FIELDS = [
   "last_run_time",
   "last_read_time",
   "next_run_time",
+  "enabled_at",
   "created_at",
   "updated_at",
 ];

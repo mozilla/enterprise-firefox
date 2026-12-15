@@ -169,6 +169,8 @@ class OutputParser {
     options.supportsColor =
       this.#cssProperties.supportsType(name, "color") ||
       this.#cssProperties.supportsType(name, "gradient") ||
+      // link-parameters takes `param()` functions that can reference to color values.
+      name === "link-parameters" ||
       // Parse colors for CSS variables declaration if the declaration value or the computed
       // value are valid colors.
       (options.isVariable &&
@@ -565,6 +567,8 @@ class OutputParser {
       parts = this.#onCloseParenthesisForLightDark(stackEntry, options);
     } else if (lowerCaseFunctionName === "linear") {
       parts = this.#onCloseParenthesisForLinear(stackEntry, options);
+    } else if (lowerCaseFunctionName === "param") {
+      parts = this.#onCloseParenthesisForParam(stackEntry);
     } else if (
       lowerCaseFunctionName === "sibling-count" &&
       Number.isInteger(options.siblingCount)
@@ -1661,6 +1665,41 @@ class OutputParser {
         pointPartsIndexes.at(-1) - pointPartsIndexes[0] + 1,
         shapePointNode
       );
+    }
+
+    return stackEntry.parts;
+  }
+
+  /**
+   * Called when we got the closing parenthesis for `param()`.
+   *
+   * @param {object} stackEntry
+   *        The last item in this.#stack
+   * @returns {Array<string|Element>} The updated parts for the stack entry that is being closed.
+   */
+  #onCloseParenthesisForParam(stackEntry) {
+    for (let i = 0; i < stackEntry.parts.length; i++) {
+      const part = stackEntry.parts[i];
+      const token = stackEntry.tokensByPart.get(part);
+
+      // The param name is the first ident. it can be a dashed ident (e.g. `--foo`),
+      // `color` or `accent-color` (those are not supported yet, see Bug 2104363)
+      if (token.tokenType === "Ident") {
+        const paramNameNode = this.#createNode(
+          "span",
+          { class: "inspector-param-name" },
+          token.text
+        );
+        stackEntry.parts.splice(i, 1, paramNameNode);
+        break;
+      }
+
+      // There might be cases where we don't encounter an Ident token, for example
+      // `param(var(--param-name): 4`.
+      // In such case, we don't have anything to do, so break outside of the loop.
+      if (token.tokenType === "Colon") {
+        break;
+      }
     }
 
     return stackEntry.parts;

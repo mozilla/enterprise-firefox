@@ -38,6 +38,7 @@ from .parameters import (
     get_release_type,
     get_version,
 )
+from .util.ab import resolve_ab_base_builds
 from .util.attributes import ENTERPRISE_PROMOTION_PROJECTS
 from .util.backstop import ANDROID_PERFTEST_BACKSTOP_INDEX, BACKSTOP_INDEX, is_backstop
 from .util.bugbug import (
@@ -605,6 +606,9 @@ def get_decision_parameters(graph_config, options):
             f"`mach try auto` requires bugbug, which doesn't support the "
             f"'{parameters['project']}' project. Use another selector."
         )
+
+    if parameters["try_task_config"].get("ab"):
+        resolve_ab_base_builds(parameters, graph_config)
 
     result = Parameters(**parameters)
     result.check()

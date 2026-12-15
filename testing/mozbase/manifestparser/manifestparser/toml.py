@@ -2,6 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this file,
 # You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import functools
 import os
 import re
 
@@ -56,10 +57,8 @@ def sort_paths(paths):
     return sorted(paths, key=sort_paths_keyfn)
 
 
-def parse_toml_str(contents):
-    """
-    Parse TOML contents using rtoml (fastest), tomllib, or toml
-    """
+@functools.cache
+def _toml_parser():
     try:
         import rtoml
 
@@ -70,8 +69,20 @@ def parse_toml_str(contents):
             from tomllib import TOMLDecodeError
             from tomllib import loads as TOMLloads
         except ImportError:
-            from toml import TomlDecodeError as TOMLDecodeError
-            from toml import loads as TOMLloads
+            try:
+                from tomli import TOMLDecodeError
+                from tomli import loads as TOMLloads
+            except ImportError:
+                from toml import TomlDecodeError as TOMLDecodeError
+                from toml import loads as TOMLloads
+    return TOMLloads, TOMLDecodeError
+
+
+def parse_toml_str(contents):
+    """
+    Parse TOML contents using rtoml (fastest), tomllib, tomli, or toml
+    """
+    TOMLloads, TOMLDecodeError = _toml_parser()
 
     error = None
     manifest = None
@@ -213,7 +224,7 @@ def unused_condition(condition: str) -> bool:
     return False
 
 
-def idiomatic_condition(cond: str, condition: str) -> TupleOptStrListStr:
+def idiomatic_condition(cond: str, condition: str) -> TupleOptStrListStr:  # noqa: PLR0912, PLR0915
     """
     Given the cond (skip-if, run-if)...
     Converts a manifest condtiion into an idiomatic form
@@ -515,7 +526,7 @@ def add_unique_condition(
     return conds
 
 
-def alphabetize_toml_str(manifest, fix: bool = False):
+def alphabetize_toml_str(manifest, fix: bool = False):  # noqa: PLR0912, PLR0915
     """
     Will take a TOMLkit manifest document (i.e. from a previous invocation
     of read_toml(..., document=True) and accessing the document
@@ -836,7 +847,7 @@ class Carry:
         return False
 
 
-def add_skip_if(
+def add_skip_if(  # noqa: PLR0912
     manifest: TOMLDocument,
     filename: str,
     condition: str,

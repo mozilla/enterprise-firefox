@@ -391,6 +391,10 @@ using ValTypeRangeVector = mozilla::Vector<ValTypeRange, 4, SystemAllocPolicy>;
 [[nodiscard]] bool FlattenType(const ComponentType& type,
                                ValTypeVector* results, bool* hasStringsOrLists,
                                bool* tooDeep, uint32_t depth);
+// Alternative for flattening a type that is already validated. Used in the
+// adapter builders.
+[[nodiscard]] bool FlattenType(const ComponentType& type,
+                               ValTypeVector* results);
 [[nodiscard]] bool FlattenRecord(const ComponentRecordFieldVector& fields,
                                  ValTypeVector* results,
                                  bool* hasStringsOrLists, bool* tooDeep,
@@ -428,7 +432,11 @@ uint32_t CanonAlignment(const ComponentType& type);
 uint32_t CanonElemSize(const ComponentType& type);
 
 // The size in bytes of the discriminant of a variant-like type.
-uint32_t CanonDiscriminantSize(const ComponentType& type);
+uint32_t CanonVariantDiscriminantSize(const ComponentType& type);
+
+// The offset of the payload in a variant-like type (variant, enum, option, or
+// result) in memory.
+uint32_t CanonVariantPayloadOffset(const ComponentType& type);
 
 enum class ComponentNameAttribute : uint8_t {
   Constructor,
@@ -482,8 +490,9 @@ struct ComponentName {
 };
 
 // Converts a label to a JS identifier with the JS-API's PascalCase (for types)
-// or CamelCase (for everything else).
-enum class ComponentJSCase : uint8_t { Pascal, Camel };
+// or CamelCase (for everything else), or leaves it as is (for enum/variant
+// labels).
+enum class ComponentJSCase : uint8_t { Pascal, Camel, Verbatim };
 JSAtom* ComponentLabelToJS(JSContext* cx, mozilla::Span<const char> label,
                            ComponentJSCase jsCase);
 

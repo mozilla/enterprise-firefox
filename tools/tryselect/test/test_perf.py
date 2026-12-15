@@ -3,6 +3,7 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import contextlib
+import copy
 import json
 import os
 import pathlib
@@ -33,6 +34,10 @@ from tryselect.selectors.perfselector.classification import (
     perftest_test_finder,
     raptor_test_finder,
     talos_test_finder,
+)
+from tryselect.selectors.perfselector.perfcomparators import (
+    ABComparator,
+    NoComparableTasks,
 )
 from tryselect.selectors.perfselector.perfpushinfo import PerfPushInfo
 
@@ -2596,6 +2601,162 @@ def test_selection_saved_on_push(selection_history_file, tmp_path, dry_run):
     assert len(history) == 1
     assert history[0]["tasks"] == sorted(TASKS[:2])
     assert history[0]["categories"] == make_categories(1, {"rebuild": 4})
+
+
+AB_LABEL = "test-linux2404-64-shippable/opt-browsertime-benchmark-firefox-speedometer3"
+AB_BUILD = "build-linux64-shippable/opt"
+OTHER_LABEL = "test-linux2404-64-shippable/opt-browsertime-amazon"
+
+
+def test_drop_ab_tasks():
+    tasks = [AB_LABEL, f"{AB_LABEL}-ab", f"{AB_LABEL}-ba", OTHER_LABEL, "foo-ab"]
+    assert PerfParser.drop_ab_tasks(tasks) == [AB_LABEL, OTHER_LABEL, "foo-ab"]
+
+
+def write_full_task_set(path):
+    path.write_text(
+        json.dumps({
+            AB_LABEL: {"dependencies": {"build": AB_BUILD}},
+            f"{AB_LABEL}-ab": {},
+            f"{AB_LABEL}-ba": {},
+            OTHER_LABEL: {"dependencies": {"build": AB_BUILD}},
+        })
+    )
+    return path
+
+
+def test_ab_comparator_select_tasks(tmp_path):
+    full_task_set = write_full_task_set(tmp_path / "full_task_set")
+    comparator = ABComparator(None, None, None, [])
+    try_config_params = {"try_task_config": {"rebuild": 4}}
+    assert comparator.select_tasks(
+        [AB_LABEL, OTHER_LABEL], try_config_params, full_task_set
+    ) == (
+        sorted([AB_BUILD, OTHER_LABEL]),
+        sorted([OTHER_LABEL, f"{AB_LABEL}-ab", f"{AB_LABEL}-ba"]),
+    )
+    assert try_config_params["try_task_config"]["rebuild"] == {OTHER_LABEL: 4}
+    comparator.setup_new_try_config(try_config_params, None)
+    assert try_config_params["try_task_config"]["rebuild"] == {
+        OTHER_LABEL: 4,
+        f"{AB_LABEL}-ab": 2,
+        f"{AB_LABEL}-ba": 2,
+    }
+    with pytest.raises(NoComparableTasks):
+        comparator.select_tasks([OTHER_LABEL], {}, full_task_set)
+
+
+@pytest.mark.parametrize(
+    "repo, new_only, rejected",
+    [
+        ("firefox-dev", [], False),
+        ("try", [], True),
+        ("firefox-dev", ["t-linux=pool"], True),
+    ],
+)
+def test_ab_comparator_check_options(repo, new_only, rejected):
+    error = ABComparator.check_options(
+        PerfPushInfo(repo=repo), worker_override_new_only=new_only
+    )
+    assert bool(error) == rejected
+
+
+def test_ab_adds_profiling_variant():
+    variants = ["base"]
+    with mock.patch.object(
+        PerfParser, "push_info", PerfPushInfo(repo="firefox-dev")
+    ), mock.patch("tryselect.selectors.perf.fzf_bootstrap", return_value=None):
+        PerfParser.run(ab=True, requested_variants=variants)
+    assert variants == ["base", "profiling"]
+
+
+@pytest.mark.parametrize(
+    "rebuild, expected_base, expected_new",
+    [
+        (None, None, None),
+        (
+            10,
+            {OTHER_LABEL: 10},
+            {OTHER_LABEL: 10, f"{AB_LABEL}-ab": 5, f"{AB_LABEL}-ba": 5},
+        ),
+        (
+            3,
+            {OTHER_LABEL: 3},
+            {OTHER_LABEL: 3, f"{AB_LABEL}-ab": 2, f"{AB_LABEL}-ba": 2},
+        ),
+        ({AB_LABEL: 4}, None, {f"{AB_LABEL}-ab": 2, f"{AB_LABEL}-ba": 2}),
+    ],
+)
+def test_ab_comparator_split_rebuild(rebuild, expected_base, expected_new):
+    counts = ABComparator._split_rebuild(rebuild, [OTHER_LABEL], [AB_LABEL])
+    for push_counts, expected in zip(counts, (expected_base, expected_new)):
+        try_config = {}
+        ABComparator._set_rebuild(try_config, push_counts)
+        assert try_config.get("rebuild") == expected
+
+
+def test_ab_rejects_comparator():
+    with mock.patch("tryselect.selectors.perf.fzf_bootstrap") as fzf:
+        PerfParser.run(ab=True, comparator="BenchmarkComparator")
+    fzf.assert_not_called()
+
+
+@pytest.mark.parametrize("single_run", [False, True])
+def test_perf_push_to_try_ab(single_run, tmp_path):
+    full_task_set = write_full_task_set(tmp_path / "full_task_set")
+    with mock.patch("tryselect.selectors.perf.get_repository_object"), mock.patch(
+        "tryselect.selectors.perf.PerfParser.get_revisions_to_run",
+        return_value=("base", "new"),
+    ), mock.patch(
+        "tryselect.selectors.perf.PerfParser.check_cached_revision", return_value=None
+    ) as check_cache, mock.patch(
+        "tryselect.selectors.perf.PerfParser.save_revision_treeherder"
+    ) as save_cache, mock.patch(
+        "tryselect.selectors.perf.push_to_try",
+        side_effect=[{"revision": "b" * 40}, {"revision": "n" * 40}],
+    ) as ptt, mock.patch(
+        "tryselect.selectors.perf.generate_try_task_config",
+        side_effect=lambda method, tasks, params=None: {
+            "tasks": list(tasks),
+            "params": copy.deepcopy(params),
+        },
+    ), mock.patch.object(PerfParser, "push_info", PerfPushInfo()):
+        PerfParser.perf_push_to_try(
+            [AB_LABEL, OTHER_LABEL],
+            [],
+            [],
+            {"try_task_config": {"rebuild": 4}},
+            False,
+            single_run,
+            [],
+            "ABComparator",
+            [],
+            None,
+            True,
+            None,
+            full_task_set_path=full_task_set,
+        )
+
+    pushed = [call.kwargs["try_task_config"] for call in ptt.call_args_list]
+    new = pushed[-1]
+    assert new["params"]["try_task_config"]["rebuild"] == {
+        OTHER_LABEL: 4,
+        f"{AB_LABEL}-ab": 2,
+        f"{AB_LABEL}-ba": 2,
+    }
+    assert new["tasks"] == sorted([OTHER_LABEL, f"{AB_LABEL}-ab", f"{AB_LABEL}-ba"])
+    if single_run:
+        assert len(pushed) == 1
+        assert "ab" not in new["params"]["try_task_config"]
+    else:
+        base = pushed[0]
+        assert base["tasks"] == sorted([OTHER_LABEL, AB_BUILD])
+        assert "ab" not in base["params"]["try_task_config"]
+        assert base["params"]["try_task_config"]["rebuild"] == {OTHER_LABEL: 4}
+        assert new["params"]["try_task_config"]["ab"] == {"base-revision": "b" * 40}
+        # The cache records what the base push ran: the builds, not the tests.
+        assert check_cache.call_args.args[0] == base["tasks"]
+        assert save_cache.call_args.args[0] == base["tasks"]
 
 
 if __name__ == "__main__":

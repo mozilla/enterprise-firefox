@@ -21,6 +21,7 @@ import functools
 import gc
 import inspect
 import logging
+import marshal
 import os
 import pickle
 import re
@@ -65,6 +66,7 @@ from .context import (
     TemplateContext,
 )
 from .sandbox import (
+    CodeCache,
     Sandbox,
     SandboxError,
     SandboxExecutionError,
@@ -109,11 +111,36 @@ def _call_class_factory(factory, args, kwargs):
     return factory(*args, **kwargs)
 
 
+def _unique(objects):
+    return list({id(o): o for o in objects}.values())
+
+
+@functools.cache
+def _slot_names(cls):
+    """Returns the names of the slots of the instances of a class that
+    _ContextPickler rebuilds without their constructor, or None for other
+    classes."""
+    if cls is TemplateFunction or not cls.__module__.startswith((
+        "mozbuild.",
+        "mozpack.",
+    )):
+        return None
+    result = []
+    for c in cls.__mro__:
+        names = c.__dict__.get("__slots__", ())
+        for name in (names,) if isinstance(names, str) else names:
+            if name not in ("__dict__", "__weakref__"):
+                result.append(name)
+    return tuple(result)
+
+
 class _ContextPickler(pickle.Pickler):
     """Pickler for the contexts a worker process reads.
 
     Objects that both processes have (the config, the finder, ...) are sent
-    as their index in ``shared``. Classes created by ``class_factory``
+    as references to the memo, which each pickle starts by filling with them
+    in the order of ``shared`` without duplicates, so the unpickler must get
+    the same ``shared``. Classes created by ``class_factory``
     functions are sent as the call that created them. Other mozbuild objects
     are rebuilt without calling their constructors or their overridden
     mutators, which validate, normalize or have side effects, all of which
@@ -122,10 +149,25 @@ class _ContextPickler(pickle.Pickler):
 
     def __init__(self, file, shared):
         super().__init__(file, protocol=pickle.HIGHEST_PROTOCOL)
-        self._shared = {id(o): i for i, o in enumerate(shared)}
+        shared = _unique(shared)
+        self._file = file
+        self._shared_memo = {id(o): (i, o) for i, o in enumerate(shared)}
+        self._prologue = b"".join(
+            pickle.BININT
+            + i.to_bytes(4, "little", signed=True)
+            + pickle.BINPERSID
+            + pickle.MEMOIZE
+            + pickle.POP
+            for i in range(len(shared))
+        )
 
-    def persistent_id(self, obj):
-        return self._shared.get(id(obj))
+    def dump(self, obj):
+        # The unpickler memoizes the shared objects at the indices they have
+        # in self.memo, so that they are pickled as references to the memo,
+        # without the cost of a persistent_id call for every object.
+        self.memo = dict(self._shared_memo)
+        self._file.write(self._prologue)
+        super().dump(obj)
 
     def reducer_override(self, obj):
         cls = type(obj)
@@ -137,7 +179,7 @@ class _ContextPickler(pickle.Pickler):
             # Contexts have weak references to the sandbox that filled them,
             # which doesn't outlive the reading.
             return type(None), ()
-        if not cls.__module__.startswith(("mozbuild.", "mozpack.")):
+        if (slot_names := _slot_names(cls)) is None:
             return NotImplemented
         attrs = getattr(obj, "__dict__", None)
         items = None
@@ -160,22 +202,18 @@ class _ContextPickler(pickle.Pickler):
         else:
             args = (cls, None, None, None)
         slots = {}
-        for c in cls.__mro__:
-            names = c.__dict__.get("__slots__", ())
-            for name in (names,) if isinstance(names, str) else names:
-                if name in ("__dict__", "__weakref__"):
-                    continue
-                try:
-                    slots[name] = object.__getattribute__(obj, name)
-                except AttributeError:
-                    pass
+        for name in slot_names:
+            try:
+                slots[name] = object.__getattribute__(obj, name)
+            except AttributeError:
+                pass
         return _new_object, args, (attrs, slots, items), None, None, _set_object_state
 
 
 class _ContextUnpickler(pickle.Unpickler):
     def __init__(self, file, shared):
         super().__init__(file)
-        self._shared = shared
+        self._shared = _unique(shared)
 
     def persistent_load(self, pid):
         return self._shared[pid]
@@ -283,10 +321,10 @@ class MozbuildSandbox(Sandbox):
     evaluation.
     """
 
-    def __init__(self, context, metadata={}, finder=default_finder):
+    def __init__(self, context, metadata={}, finder=default_finder, code_cache=None):
         assert isinstance(context, Context)
 
-        Sandbox.__init__(self, context, finder=finder)
+        Sandbox.__init__(self, context, finder=finder, code_cache=code_cache)
 
         self._log = logging.getLogger(__name__)
 
@@ -510,6 +548,15 @@ class MozbuildSandbox(Sandbox):
         return template_wrapper
 
 
+def _rebuild_template_function(path, name, code, defaults, global_name):
+    template = object.__new__(TemplateFunction)
+    template.path = path
+    template.name = name
+    template._global_name = global_name
+    template._func = types.FunctionType(marshal.loads(code), {}, name, defaults)
+    return template
+
+
 class TemplateFunction:
     def __init__(self, func, sandbox):
         self.path = func.__code__.co_filename
@@ -579,6 +626,18 @@ class TemplateFunction:
             self._func.__closure__,
         )
         sandbox.exec_function(func, args, kwargs, self.path, becomes_current_path=False)
+
+    def __reduce__(self):
+        return (
+            _rebuild_template_function,
+            (
+                self.path,
+                self.name,
+                marshal.dumps(self._func.__code__),
+                self._func.__defaults__,
+                self._global_name,
+            ),
+        )
 
     class RewriteName(ast.NodeTransformer):
         """AST Node Transformer to rewrite variable accesses to go through
@@ -957,13 +1016,14 @@ class BuildReader:
     each sandbox evaluation. Its return value is ignored.
     """
 
-    def __init__(self, config, finder=default_finder):
+    def __init__(self, config, finder=default_finder, code_cache=None):
         self.config = config
 
         self._log = logging.getLogger(__name__)
         self._read_files = {}
         self._execution_stack = []
         self.finder = finder
+        self._code_cache = code_cache
 
         # Finder patterns to ignore when searching for moz.build files.
         # Keep this logic in sync with `all_mozbuild_paths`
@@ -1293,10 +1353,14 @@ class BuildReader:
     _worker_reader = None
 
     @staticmethod
-    def _init_worker(config, finder, gyp_env, process, split_time, split_count):
+    def _init_worker(
+        config, finder, gyp_env, process, split_time, split_count, code_cache_path
+    ):
         _init_gyp_worker(gyp_env)
         reader = BuildReader._worker_reader = BuildReader(
-            config, finder or default_finder
+            config,
+            finder or default_finder,
+            code_cache=code_cache_path and CodeCache(code_cache_path),
         )
         reader.PARALLEL_READ_SPLIT_TIME = split_time
         reader.PARALLEL_READ_SPLIT_COUNT = split_count
@@ -1399,7 +1463,8 @@ class BuildReader:
             self._read_files,
             self._file_count,
         ))
-        return data.getvalue(), self._split_reads
+        code_cache_used = self._code_cache and self._code_cache.take_used()
+        return data.getvalue(), self._split_reads, code_cache_used
 
     def _split_parent(self, index, descent):
         """Returns the context of the moz.build file whose DIRS has the last
@@ -1451,6 +1516,7 @@ class BuildReader:
                 process,
                 self.PARALLEL_READ_SPLIT_TIME,
                 self.PARALLEL_READ_SPLIT_COUNT,
+                self._code_cache and self._code_cache.path,
             ),
         )
         # The GYP processors use the same pool, as forking the workers of a
@@ -1493,21 +1559,22 @@ class BuildReader:
 
     def _submit_subtree(self, pool, index, descent, count):
         """Submits _read_subtree(index, descent, count) to the pool. Returns a
-        future giving the pickled contexts and the futures of the subtrees the
-        worker left to read, which are submitted as soon as it returns, or the
-        error message and None."""
+        future giving the pickled contexts, the futures of the subtrees the
+        worker left to read, which are submitted as soon as it returns, and the
+        code cache entries the worker used, or the error message and None."""
         future = Future()
 
         def done(worker_future):
             try:
                 result = worker_future.result()
                 if isinstance(result, str):
-                    future.set_result((result, None))
+                    future.set_result((result, None, None))
                     return
-                data, splits = result
+                data, splits, code_cache_used = result
                 future.set_result((
                     data,
                     [self._submit_subtree(pool, index, d, c) for d, c in splits],
+                    code_cache_used,
                 ))
             except BaseException as e:
                 # Including the pool being shut down after an error.
@@ -1522,9 +1589,11 @@ class BuildReader:
         """Yields the contexts of a subtree read by a worker process, and of
         the subtrees it left to read as subtrees of their own."""
         start = time.monotonic()
-        result, split_futures = future.result()
+        result, split_futures, code_cache_used = future.result()
         if isinstance(result, str):
             raise _SubtreeError(result)
+        if code_cache_used:
+            self._code_cache.update_used(code_cache_used)
         # Unpickling only creates objects that stay alive, but the garbage
         # collections it triggers go through all the objects of the contexts
         # received before, which makes it 5 times slower.
@@ -1770,7 +1839,12 @@ class BuildReader:
             config.topobjdir = topobjdir
 
         context = Context(VARIABLES, config, self.finder)
-        sandbox = MozbuildSandbox(context, metadata=metadata, finder=self.finder)
+        sandbox = MozbuildSandbox(
+            context,
+            metadata=metadata,
+            finder=self.finder,
+            code_cache=self._code_cache,
+        )
         sandbox.exec_file(path)
         hook = config.substs.get("MOZ_BUILD_HOOK")
         if hook:

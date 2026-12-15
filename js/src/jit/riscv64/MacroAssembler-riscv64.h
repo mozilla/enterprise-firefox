@@ -141,7 +141,6 @@ class MacroAssemblerRiscv64 : public Assembler {
   MoveResolver moveResolver_;
 
   static bool SupportsFloatingPoint() { return true; }
-  static bool SupportsUnalignedAccesses() { return true; }
   static bool SupportsFastUnalignedFPAccesses() { return true; }
   static bool SupportsFloat64To16() { return HasZfhminExtension(); }
   static bool SupportsFloat32To16() { return HasZfhminExtension(); }
@@ -1323,7 +1322,7 @@ class MacroAssemblerRiscv64Compat : public MacroAssemblerRiscv64 {
 
   void convertUInt64ToDouble(Register src, FloatRegister dest);
 
-  void breakpoint(uint32_t value = 0);
+  void resumableBreakpoint(uint32_t value = 0);
   void crash();
 
   void checkStackAlignment() {
@@ -1333,7 +1332,7 @@ class MacroAssemblerRiscv64Compat : public MacroAssemblerRiscv64 {
     Register scratch = temps.Acquire();
     andi(scratch, sp, ABIStackAlignment - 1);
     ma_b(scratch, zero, &aligned, Equal, ShortJump);
-    breakpoint();
+    crash();
     bind(&aligned);
 #endif
   };

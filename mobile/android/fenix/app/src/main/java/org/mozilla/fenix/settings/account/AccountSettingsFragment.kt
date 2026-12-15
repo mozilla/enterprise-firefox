@@ -14,10 +14,20 @@ import android.text.InputFilter
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.preference.EditTextPreference
@@ -27,8 +37,10 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.TwoStatePreference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import mozilla.appservices.syncmanager.SyncTelemetry
+import mozilla.components.concept.fxa.FxaService
 import mozilla.components.concept.sync.AccountObserver
 import mozilla.components.concept.sync.AuthType
 import mozilla.components.concept.sync.ConstellationState
@@ -39,8 +51,12 @@ import mozilla.components.concept.sync.SyncEngine
 import mozilla.components.lib.state.ext.consumeFrom
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.fragmentStore
 import mozilla.components.service.fxa.manager.FxaAccountManager
+import mozilla.components.service.fxa.manager.SCOPE_PROFILE
+import mozilla.components.service.fxa.manager.SCOPE_SYNC
 import mozilla.components.service.fxa.manager.SyncEnginesStorage
 import mozilla.components.service.fxa.store.SyncStatus
+import mozilla.components.service.fxa.sync.ConnectResult
+import mozilla.components.service.fxa.sync.SyncConnectionState
 import mozilla.components.service.fxa.sync.SyncReason
 import mozilla.components.service.fxa.sync.SyncStatusObserver
 import mozilla.components.service.fxa.sync.getLastSynced
@@ -65,6 +81,7 @@ import org.mozilla.fenix.settings.SupportUtils
 import org.mozilla.fenix.settings.requirePreference
 import org.mozilla.fenix.settings.scrollToPreferenceWithHighlight
 import org.mozilla.fenix.settings.showCustomEditTextPreferenceDialog
+import org.mozilla.fenix.theme.FirefoxTheme
 
 /** Settings screen allowing users to manage their Firefox account and what data to sync through it. */
 @SuppressWarnings("TooManyFunctions", "LargeClass")
@@ -72,6 +89,11 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
     private lateinit var accountManager: FxaAccountManager
     private lateinit var accountSettingsStore: AccountSettingsFragmentStore
     private lateinit var accountSettingsInteractor: AccountSettingsInteractor
+    private var syncConnectionJob: Job? = null
+    private var isStartingSyncAuthentication = false
+    @VisibleForTesting
+    internal var showTurnOffSyncDialog by mutableStateOf(false)
+        private set
 
     private val deviceConstellation by lazy {
         accountManager.authenticatedAccount()?.deviceConstellation()
@@ -151,6 +173,7 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
 
     override fun onResume() {
         super.onResume()
+        isStartingSyncAuthentication = false
         showToolbar(getString(R.string.preferences_account_and_sync_settings))
         updateAccountErrorPreference()
         args.preferenceToScrollTo?.let {
@@ -159,11 +182,13 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // PreferenceFragmentCompat calls onCreatePreferences from super.onCreate.
+        accountManager = requireComponents.backgroundServices.accountManager
         super.onCreate(savedInstanceState)
+        showTurnOffSyncDialog = savedInstanceState?.getBoolean(SHOW_TURN_OFF_SYNC_DIALOG) == true
         SyncTelemetry.processOpenSyncSettingsMenuTelemetry()
         SyncAccount.opened.record(NoExtras())
 
-        accountManager = requireComponents.backgroundServices.accountManager
         accountManager.register(accountStateObserver, this, true)
     }
 
@@ -195,6 +220,10 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        if (isNewUiEnabled && isSyncDecouplingEnabled) {
+            bindTurnOffSyncDialog(view as ViewGroup)
+        }
 
         if (isNewUiEnabled) {
             listView.itemAnimator = null
@@ -242,6 +271,11 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
                 updateSyncErrorPreference(isVisible = it.status == SyncStatus.Error)
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SHOW_TURN_OFF_SYNC_DIALOG, showTurnOffSyncDialog)
     }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -404,17 +438,91 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
     private fun setupDeviceSyncPreferenceListener() {
         if (isNewUiEnabled && isSyncDecouplingEnabled) {
             requirePreference<TwoStatePreference>(R.string.pref_key_sync_enable_sync).apply {
-                updateDeviceSyncState(isChecked)
-
                 setOnPreferenceChangeListener { _, checked ->
-                    updateDeviceSyncState(checked as Boolean)
-                    true
+                    if (checked as Boolean) {
+                        updateSyncConnection(connect = true)
+                    } else {
+                        showTurnOffSyncDialog = true
+                    }
+                    false
+                }
+            }
+
+            viewLifecycleOwner.lifecycleScope.launch {
+                viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    accountManager.syncConnectionState.collect(::updateDeviceSyncPreference)
                 }
             }
         }
     }
 
+    private fun bindTurnOffSyncDialog(container: ViewGroup) {
+        val dialogHost =
+            ComposeView(container.context).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    FirefoxTheme {
+                        if (showTurnOffSyncDialog) {
+                            TurnOffSyncDialog(
+                                onConfirm = ::onTurnOffSyncConfirmed,
+                                onDismiss = ::onTurnOffSyncDismissed,
+                            )
+                        }
+                    }
+                }
+            }
+        container.addView(dialogHost, WRAP_CONTENT, WRAP_CONTENT)
+    }
+
+    @VisibleForTesting
+    internal fun onTurnOffSyncConfirmed() {
+        showTurnOffSyncDialog = false
+        updateSyncConnection(connect = false)
+    }
+
+    @VisibleForTesting
+    internal fun onTurnOffSyncDismissed() {
+        showTurnOffSyncDialog = false
+    }
+
+    private fun updateDeviceSyncPreference(state: SyncConnectionState) {
+        requirePreference<TwoStatePreference>(R.string.pref_key_sync_enable_sync).apply {
+            val needsReauth = accountManager.accountNeedsReauth()
+            val hasSyncScope = accountManager.authenticatedAccount()?.hasScope(SCOPE_SYNC) == true
+            isEnabled = !needsReauth && state != SyncConnectionState.Uninitialized
+            isChecked = !needsReauth && state == SyncConnectionState.Connected && hasSyncScope
+            updateDeviceSyncState(isChecked)
+        }
+        updateSyncEngineStates()
+    }
+
+    private fun updateSyncConnection(connect: Boolean) {
+        if (syncConnectionJob?.isCompleted == false || isStartingSyncAuthentication) return
+
+        syncConnectionJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                if (connect) {
+                    val result = accountManager.connectSync()
+                    if (result is ConnectResult.Failure) {
+                        isStartingSyncAuthentication = true
+                        requireComponents.services.accountsAuthFeature.beginAuthentication(
+                            activity = requireActivity(),
+                            entrypoint = FenixFxAEntryPoint.SettingsMenu,
+                            service = FxaService.Sync.identifier,
+                            scopes = setOf(SCOPE_PROFILE, SCOPE_SYNC),
+                        )
+                    }
+                } else {
+                    accountManager.disconnectSync()
+                }
+            }
+    }
+
     private fun updateDeviceSyncPreference(needsReauth: Boolean) {
+        if (isSyncDecouplingEnabled) {
+            updateDeviceSyncPreference(accountManager.syncConnectionState.value)
+            return
+        }
         requirePreference<TwoStatePreference>(R.string.pref_key_sync_enable_sync).apply {
             val syncEnabled = sharedPreferences?.getBoolean(key, true) ?: true
             val wasPersistent = isPersistent
@@ -422,11 +530,7 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
             isChecked = !needsReauth && syncEnabled
             isPersistent = wasPersistent
             isEnabled = !needsReauth
-            if (isSyncDecouplingEnabled) {
-                updateDeviceSyncState(isChecked)
-            } else {
-                setDeviceSyncSummary(isChecked)
-            }
+            setDeviceSyncSummary(isChecked)
         }
     }
 
@@ -598,7 +702,7 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
         SyncEngineUiData.entries.forEach { engineUiData ->
             requirePreference<TwoStatePreference>(engineUiData.prefId).apply {
                 isEnabled = syncEnginesStatus.containsKey(engineUiData.engine)
-                isChecked = syncEnginesStatus.getOrElse(engineUiData.engine) { true }
+                isChecked = syncEnginesStatus.getOrElse(engineUiData.engine) { false }
             }
         }
         updateSyncedDataSectionDescription()
@@ -781,5 +885,6 @@ class AccountSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFr
 
     companion object {
         private const val DEVICE_NAME_MAX_LENGTH = 128
+        private const val SHOW_TURN_OFF_SYNC_DIALOG = "showTurnOffSyncDialog"
     }
 }

@@ -307,6 +307,7 @@ moz-input-text::part(label) {
 }
 
 .is-hidden {
+  /* Overrides the display set by the more specific rules of the elements it hides. */
   display: none !important;
 }
 
