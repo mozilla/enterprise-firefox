@@ -10,8 +10,14 @@ support-files = [
 ]
 
 ["test_accounts.js"]
+skip-if = [
+  "enterprise", # Bug 2049098
+]
 
 ["test_accounts_config.js"]
+skip-if = [
+  "enterprise", # Bug 2049098
+]
 
 ["test_accounts_device_registration.js"]
 
@@ -29,6 +35,9 @@ skip-if = [
 ["test_credentials.js"]
 
 ["test_device.js"]
+skip-if = [
+  "enterprise", # Bug 2049098
+]
 
 ["test_keys.js"]
 
@@ -52,12 +61,19 @@ skip-if = [
 ["test_push_service.js"]
 
 ["test_storage_manager.js"]
+skip-if = [
+  "enterprise", # Bug 2049098
+]
 
 ["test_sync_warning_dialogs.js"]
 skip-if = [
   "appname == 'thunderbird'",
+  "enterprise", # Bug 2049098
 ]
 
 ["test_telemetry.js"]
 
 ["test_web_channel.js"]
+skip-if = [
+  "enterprise", # Bug 2049098
+]
