@@ -18,11 +18,6 @@ run-if = [
   "buildapp == 'browser'",
 ]
 
-["test_felt_browser_pid_announcement.js"]
-run-if = [
-  "os == 'win' && buildapp == 'browser'",
-]
-
 ["test_felt_command_line_flags.js"]
 run-if = [
   "os != 'win' && buildapp == 'browser'", # Windows reports startup errors in a message box

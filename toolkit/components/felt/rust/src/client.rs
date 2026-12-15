@@ -14,9 +14,12 @@ use xpcom::RefPtr;
 
 use log::{error, trace};
 
+#[cfg(target_os = "macos")]
 use crate::components::peer_is_authorized;
 use crate::message::{nsICookieWrapper, FeltMessage, FELT_IPC_VERSION};
 use crate::utils::{self, Tokens, TOKENS};
+
+type BootstrapSender = ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>;
 
 /// Once set, IPC failures are expected because the managed app is quitting.
 static MANAGED_APP_SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -75,6 +78,7 @@ pub struct FeltIpcClient {
 #[derive(Debug)]
 pub(crate) enum HandshakeError {
     Connect(std::io::Error),
+    #[cfg(target_os = "macos")]
     Refused { owner: Option<u32>, expected: u32 },
     Send(ipc_channel::IpcError),
     Receive(ipc_channel::IpcError),
@@ -84,7 +88,8 @@ pub(crate) enum HandshakeError {
 impl std::fmt::Display for HandshakeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Connect(err) => write!(f, "could not connect to the endpoint: {}", err),
+            Self::Connect(err) => write!(f, "could not open the endpoint: {}", err),
+            #[cfg(target_os = "macos")]
             Self::Refused { owner, expected } => write!(
                 f,
                 "endpoint owned by pid {:?}, expected the felt process {}",
@@ -98,26 +103,23 @@ impl std::fmt::Display for HandshakeError {
 }
 
 impl FeltIpcClient {
-    /// Connects to the felt endpoint named on the command line and completes
-    /// the channel exchange. On `Err` nothing has been trusted and the caller
-    /// must not continue; `Refused` means another process sits at felt's
-    /// endpoint (see `verify_from_felt_pid`).
-    pub fn new(felt_server_name: String, felt_pid: u32) -> Result<Self, HandshakeError> {
-        trace!("FeltIpcClient::new({})", felt_server_name);
+    /// Opens the felt endpoint given on the command line and completes the
+    /// channel exchange. On `Err` nothing has been trusted and the caller must
+    /// not continue; `Refused` means another process sits at felt's endpoint
+    /// (see `receive_reply`).
+    pub fn new(felt_endpoint: String, felt_pid: u32) -> Result<Self, HandshakeError> {
+        trace!("FeltIpcClient::new({})", felt_endpoint);
+        let tx0 = Self::open_endpoint(&felt_endpoint).map_err(HandshakeError::Connect)?;
+        trace!("FeltIpcClient::new() endpoint open");
 
         let (tx_felt_to_firefox, rx_firefox_to_felt): (
             ipc_channel::ipc::IpcSender<FeltMessage>,
             ipc_channel::ipc::IpcReceiver<FeltMessage>,
         ) = ipc_channel::ipc::channel().unwrap();
-        let tx0 = ipc_channel::ipc::IpcSender::connect(felt_server_name)
-            .map_err(HandshakeError::Connect)?;
-        trace!("FeltIpcClient::new() connected!");
-
-        Self::verify_from_felt_pid(&tx0, felt_pid)?;
 
         tx0.send(tx_felt_to_firefox).map_err(HandshakeError::Send)?;
 
-        match Self::receive_reply_from(&rx_firefox_to_felt, felt_pid)? {
+        match Self::receive_reply(&rx_firefox_to_felt, felt_pid)? {
             FeltMessage::ClientChannel(tx_firefox_to_felt) => {
                 trace!("FeltIpcClient::new() rx_firefox_to_felt.recv() OK");
                 Ok(Self {
@@ -129,50 +131,65 @@ impl FeltIpcClient {
         }
     }
 
-    /// AUTHORIZATION of the endpoint. Any same-user process could have claimed
-    /// the endpoint name given on the command line, so the endpoint is only
-    /// trusted if the process at its other end is the felt process whose pid
-    /// was given next to it. The pid comes from the connected socket or pipe
-    /// (`SO_PEERCRED`, `GetNamedPipeServerProcessId`), which the kernel fills
-    /// in and the peer cannot forge, and it is checked before anything is sent.
-    /// A mismatch is logged and refused.
-    #[cfg(not(target_os = "macos"))]
-    fn verify_from_felt_pid(
-        tx0: &ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>,
-        felt_pid: u32,
-    ) -> Result<(), HandshakeError> {
-        let peer_pid = tx0.peer_pid();
-        if peer_is_authorized(peer_pid, felt_pid) {
-            return Ok(());
-        }
-        error!(
-            "FeltIpcClient::new() refused endpoint: owned by pid {:?}, expected felt pid {}",
-            peer_pid, felt_pid
-        );
-        Err(HandshakeError::Refused {
-            owner: peer_pid,
-            expected: felt_pid,
+    /// macOS: the endpoint is the name of felt's one-shot server.
+    #[cfg(target_os = "macos")]
+    fn open_endpoint(name: &str) -> std::io::Result<BootstrapSender> {
+        ipc_channel::ipc::IpcSender::connect(name.to_owned())
+    }
+
+    /// Linux: the endpoint is the number of the fd this process inherited from
+    /// felt.
+    #[cfg(target_os = "linux")]
+    fn open_endpoint(fd: &str) -> std::io::Result<BootstrapSender> {
+        use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+        let fd = fd
+            .parse::<RawFd>()
+            .ok()
+            .filter(|fd| *fd > libc::STDERR_FILENO)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: felt created this fd for this process and nothing else in it
+        // owns the fd.
+        ipc_channel::ipc::IpcSender::from_owned_fd(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// Windows: the endpoint is the value of the pipe HANDLE this process
+    /// inherited from felt, through the launcher process if there is one.
+    #[cfg(target_os = "windows")]
+    fn open_endpoint(handle: &str) -> std::io::Result<BootstrapSender> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+        let handle = handle
+            .parse::<usize>()
+            .ok()
+            .filter(|handle| *handle != 0)
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // SAFETY: felt created this handle for this process and nothing else in
+        // it owns the handle.
+        ipc_channel::ipc::IpcSender::from_owned_handle(unsafe {
+            OwnedHandle::from_raw_handle(handle as RawHandle)
         })
     }
 
-    /// On macOS the endpoint is a Mach send right, which has no attestable
-    /// owner, so the check happens on felt's reply instead, in
-    /// `receive_reply_from`. Until then the browser has only handed out a send
-    /// right to its own fresh receiver, which an impostor can do nothing with.
-    #[cfg(target_os = "macos")]
-    fn verify_from_felt_pid(
-        _tx0: &ipc_channel::ipc::IpcSender<ipc_channel::ipc::IpcSender<FeltMessage>>,
+    /// Receives felt's reply to the browser's channel. The endpoint was
+    /// inherited from felt, which alone holds its other end, so the reply needs
+    /// no check.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn receive_reply(
+        rx: &ipc_channel::ipc::IpcReceiver<FeltMessage>,
         _felt_pid: u32,
-    ) -> Result<(), HandshakeError> {
-        Ok(())
+    ) -> Result<FeltMessage, HandshakeError> {
+        rx.recv().map_err(HandshakeError::Receive)
     }
 
-    /// Receives felt's reply to the browser's channel. On macOS this is where
-    /// the endpoint is verified: the kernel's audit trailer on the reply names
-    /// the task that sent it, which must be `felt_pid`. Any other sender is
-    /// logged and refused, and the connection attempt ends.
+    /// Receives felt's reply to the browser's channel and verifies the
+    /// endpoint. Any same-user process could have claimed the endpoint name
+    /// given on the command line, and a Mach send right has no attestable
+    /// owner, so the check is made on the reply: the kernel's audit trailer
+    /// names the task that sent it, which must be `felt_pid`. Until then the
+    /// browser has only handed out a send right to its own fresh receiver,
+    /// which an impostor can do nothing with. Any other sender is logged and
+    /// refused, and the connection attempt ends.
     #[cfg(target_os = "macos")]
-    fn receive_reply_from(
+    fn receive_reply(
         rx: &ipc_channel::ipc::IpcReceiver<FeltMessage>,
         felt_pid: u32,
     ) -> Result<FeltMessage, HandshakeError> {
@@ -190,17 +207,6 @@ impl FeltIpcClient {
             }
             Err(err) => Err(HandshakeError::Receive(err)),
         }
-    }
-
-    /// Receives felt's reply to the browser's channel. The endpoint was already
-    /// verified by `verify_from_felt_pid` before anything was sent, so the
-    /// reply needs no check of its own here.
-    #[cfg(not(target_os = "macos"))]
-    fn receive_reply_from(
-        rx: &ipc_channel::ipc::IpcReceiver<FeltMessage>,
-        _felt_pid: u32,
-    ) -> Result<FeltMessage, HandshakeError> {
-        rx.recv().map_err(HandshakeError::Receive)
     }
 
     pub fn send_felt_ready(&self) {
@@ -309,16 +315,14 @@ pub struct FeltClientThread {
 }
 
 impl FeltClientThread {
-    pub fn new(felt_server_name: String, felt_pid: u32) -> Result<Self, ()> {
-        trace!(
-            "FeltClientThread::new(): connecting to {}",
-            felt_server_name.clone()
-        );
-        let felt_client = match FeltIpcClient::new(felt_server_name, felt_pid) {
+    pub fn new(felt_endpoint: String, felt_pid: u32) -> Result<Self, ()> {
+        trace!("FeltClientThread::new(): connecting to {}", felt_endpoint);
+        let felt_client = match FeltIpcClient::new(felt_endpoint, felt_pid) {
             Ok(client) => client,
             // Another process at felt's endpoint means something on the device
             // is impersonating felt, so abort instead of exiting like an
             // ordinary failure.
+            #[cfg(target_os = "macos")]
             Err(HandshakeError::Refused { owner, expected }) => panic!(
                 "FELT endpoint owned by pid {:?}, expected the felt process {}",
                 owner, expected
@@ -334,7 +338,7 @@ impl FeltClientThread {
                 startup_ready: Arc::new(AtomicBool::new(false)),
             })
         } else {
-            trace!("FeltClientThread::new(): failure to report version");
+            error!("FeltClientThread::new(): failure to report version");
             Err(())
         }
     }
@@ -700,7 +704,9 @@ impl FeltClientThread {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use ipc_channel::ipc::{channel, IpcOneShotServer, IpcSender};
+    #[cfg(target_os = "macos")]
     use std::thread;
     use std::sync::atomic::AtomicUsize;
     use std::sync::MutexGuard;
@@ -920,6 +926,7 @@ mod tests {
     // Plays the endpoint the browser is told about: accepts the browser's
     // connection and answers with the channel the browser talks back on, as
     // FeltXPCOM::ipc_channel does. Reports whether it got to answer the browser.
+    #[cfg(target_os = "macos")]
     fn endpoint() -> (thread::JoinHandle<bool>, String) {
         let (server, name) = IpcOneShotServer::<IpcSender<FeltMessage>>::new().unwrap();
         let felt = thread::spawn(move || match server.accept() {
@@ -935,6 +942,8 @@ mod tests {
 
     // Bug 2073022: the browser must only complete the handshake with the felt
     // process that spawned it, whatever process the endpoint name resolves to.
+    // Only macOS has a named endpoint; elsewhere the browser inherits its end.
+    #[cfg(target_os = "macos")]
     #[test]
     fn browser_connects_to_the_endpoint_of_the_expected_pid() {
         let (felt, name) = endpoint();
@@ -944,6 +953,7 @@ mod tests {
         assert!(client.tx.lock().unwrap().is_some() && client.rx.is_some());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn browser_refuses_an_endpoint_of_another_pid() {
         let (impostor, name) = endpoint();
@@ -953,8 +963,8 @@ mod tests {
             matches!(client, Err(HandshakeError::Refused { .. })),
             "the browser refuses the impostor"
         );
-        // Everywhere but macOS the browser sends nothing to a refused endpoint;
-        // on macOS it needs the reply to decide.
-        assert_eq!(impostor_was_answered, cfg!(target_os = "macos"));
+        // A Mach send right has no attestable owner, so the browser needs the
+        // reply to decide.
+        assert!(impostor_was_answered);
     }
 }
