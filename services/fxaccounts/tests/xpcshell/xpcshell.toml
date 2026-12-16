@@ -39,6 +39,9 @@ skip-if = [
   "enterprise", # Bug 2049098
 ]
 
+["test_enterprise_storage_manager.js"]
+run-if = ["enterprise"]
+
 ["test_keys.js"]
 
 ["test_loginmgr_storage.js"]
