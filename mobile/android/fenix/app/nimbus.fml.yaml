@@ -945,15 +945,6 @@ features:
         type: Boolean
         default: false
 
-  app-links:
-    no-lint: [MISSING_CONTACTS]
-    description: Control behavior of app links handling in the browser.
-    variables:
-      show-new-prompt:
-        description: Whether to show the new AppLinksPromptFragment dialog when an app link is detected. If false, the old dialog is used.
-        type: Boolean
-        default: true
-
   browser-first:
     no-lint: [MISSING_CONTACTS]
     description: Feature to enable browser-first handling for YouTube.
@@ -1423,6 +1414,19 @@ features:
     variables:
       enabled:
         description: If true, trending and recent searches are shown on the Homepage Search.
+        type: Boolean
+        default: true
+
+  homepage-shortcuts-remember-expanded:
+    no-lint: [MISSING_CONTACTS]
+    description: >
+      Feature to keep the homepage shortcuts expanded across homepage visits and app restarts
+      after the user taps "Show all", for users on Firefox for Android.
+    variables:
+      enabled:
+        description: >
+          If true, the homepage shortcuts stay expanded or collapsed as the user last left them.
+          If false, every homepage starts with the shortcuts collapsed.
         type: Boolean
         default: true
 

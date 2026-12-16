@@ -1189,6 +1189,7 @@ void arena_t::DemoteChunkToSpare(arena_chunk_t* aChunk) {
   MOZ_ASSERT(!mChunksDirty.ElementProbablyInList(aChunk));
   MOZ_ASSERT(!mSpares.ElementProbablyInList(aChunk));
   mSpares.pushFront(aChunk);
+  mNumSpares++;
 }
 
 arena_run_t* arena_t::AllocRun(size_t aSize, bool aLarge, bool aZero) {
@@ -1214,7 +1215,9 @@ arena_run_t* arena_t::AllocRun(size_t aSize, bool aLarge, bool aZero) {
     }
     return run;
   } else if (!mSpares.isEmpty()) {
+    MOZ_ASSERT(mNumSpares != 0);
     arena_chunk_t* chunk = mSpares.popFront();
+    mNumSpares--;
     MOZ_ASSERT(!chunk->mIsPurging);
 
     arena_run_t* run = (arena_run_t*)(uintptr_t(chunk) +
@@ -1361,11 +1364,15 @@ size_t arena_t::ExtraCommitPages(size_t aReqPages, size_t aRemainingPages) {
 arena_chunk_t* arena_t::PurgeGetSpareChunk(PurgeStats& aStats)
     MOZ_REQUIRES(mLock) {
   if (mSpares.isEmpty()) {
+    MOZ_ASSERT(mNumSpares == 0);
     return nullptr;
   }
 
+  MOZ_ASSERT(mNumSpares != 0);
+
   // Start flushing our cache of spare chunks.
   arena_chunk_t* chunk = mSpares.popBack();
+  mNumSpares--;
 
   // This is not possible. Not because another thread won't be purging
   // memory because that is possible (but rare).  But because it'd need
@@ -1383,8 +1390,9 @@ arena_chunk_t* arena_t::PurgeGetSpareChunk(PurgeStats& aStats)
 }
 
 arena_chunk_t* arena_t::GetExcessSpareChunk() MOZ_REQUIRES(mLock) {
-  if (!mSpares.isEmpty() && !mSpares.isSingle()) {
+  if (mNumSpares > kMaxSpareChunksPerArena) {
     arena_chunk_t* chunk = mSpares.popBack();
+    mNumSpares--;
     MOZ_ASSERT(!chunk->mIsPurging);
     RemoveChunk(chunk);
     return chunk;
@@ -1402,9 +1410,12 @@ arena_chunk_t* arena_t::PurgeGetDirtyChunk(PurgeStats& aStats)
   }
 
   // Spare chunks don't appear in mChunksDirty.
+  size_t num_spares = 0;
   for (auto& chunk : mSpares) {
     ndirty += chunk.mNumDirty;
+    num_spares++;
   }
+  MOZ_ASSERT(num_spares == mNumSpares);
 
   // Not all dirty chunks are in mChunksDirty as some may not have enough
   // dirty pages for purging or might currently be being purged.
@@ -1643,7 +1654,7 @@ ArenaPurgeResult arena_t::PurgeLoop(PurgeCondition aCond, const char* aCaller,
     // likely reuse more soon. A target purge only releases pages that were
     // unused since the last purge, so this does not stop it.
     if (aCond != PurgeToTarget && aReuseGraceMS &&
-        GetTimestampNS() - mLastPageReuseNS < reuseGraceNS) {
+        GetTimestampNS() - LastPageReuseNS() < reuseGraceNS) {
       break;
     }
 
@@ -2293,7 +2304,6 @@ void* arena_t::MallocSmall(size_t aSize, bool aZero) {
   }
   MOZ_DIAGNOSTIC_ASSERT(aSize == bin->mSizeClass);
 
-  size_t num_dirty_before, num_dirty_after;
   {
     MaybeMutexAutoLock lock(mLock);
 
@@ -2312,12 +2322,14 @@ void* arena_t::MallocSmall(size_t aSize, bool aZero) {
     MOZ_ASSERT(!mRandomizeSmallAllocations || mPRNG ||
                (mIsPRNGInitializing && !isInitializingThread));
 
-    num_dirty_before = mNumDirty;
+    size_t num_dirty_before = mNumDirty;
     run = GetNonFullBinRun(bin);
-    num_dirty_after = mNumDirty;
-    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
     if (MOZ_UNLIKELY(!run)) {
       return nullptr;
+    }
+    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
+    if (mNumDirty < num_dirty_before) {
+      NotifyPageReuse();
     }
     MOZ_DIAGNOSTIC_ASSERT(run->mMagic == ARENA_RUN_MAGIC);
     MOZ_DIAGNOSTIC_ASSERT(run->mNumFree > 0);
@@ -2330,9 +2342,6 @@ void* arena_t::MallocSmall(size_t aSize, bool aZero) {
 
     mStats.allocated_small += aSize;
     mStats.operations++;
-  }
-  if (num_dirty_after < num_dirty_before) {
-    NotifyPageReuse();
   }
   if (!aZero) {
     ApplyZeroOrJunk(ret, aSize);
@@ -2349,21 +2358,19 @@ void* arena_t::MallocLarge(size_t aSize, bool aZero) {
   // Large allocation.
   aSize = PAGE_CEILING(aSize);
 
-  size_t num_dirty_before, num_dirty_after;
   {
     MaybeMutexAutoLock lock(mLock);
-    num_dirty_before = mNumDirty;
+    size_t num_dirty_before = mNumDirty;
     ret = AllocRun(aSize, true, aZero);
-    num_dirty_after = mNumDirty;
-    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
     if (!ret) {
       return nullptr;
     }
+    mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
+    if (mNumDirty < num_dirty_before) {
+      NotifyPageReuse();
+    }
     mStats.allocated_large += aSize;
     mStats.operations++;
-  }
-  if (num_dirty_after < num_dirty_before) {
-    NotifyPageReuse();
   }
 
   if (!aZero) {
@@ -2395,10 +2402,9 @@ void* arena_t::PallocLarge(size_t aAlignment, size_t aSize, size_t aAllocSize) {
   MOZ_ASSERT((aSize & gPageSizeMask) == 0);
   MOZ_ASSERT((aAlignment & gPageSizeMask) == 0);
 
-  size_t num_dirty_before, num_dirty_after;
   {
     MaybeMutexAutoLock lock(mLock);
-    num_dirty_before = mNumDirty;
+    size_t num_dirty_before = mNumDirty;
     ret = AllocRun(aAllocSize, true, false);
     if (!ret) {
       return nullptr;
@@ -2428,14 +2434,13 @@ void* arena_t::PallocLarge(size_t aAlignment, size_t aSize, size_t aAllocSize) {
         TrimRunTail(chunk, (arena_run_t*)ret, aSize + trailsize, aSize, false);
       }
     }
-    num_dirty_after = mNumDirty;
     mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
+    if (mNumDirty < num_dirty_before) {
+      NotifyPageReuse();
+    }
 
     mStats.allocated_large += aSize;
     mStats.operations++;
-  }
-  if (num_dirty_after < num_dirty_before) {
-    NotifyPageReuse();
   }
   // Note that since Bug 1488780we don't attempt purge dirty memory on this code
   // path. In general there won't be dirty memory above the threshold after an
@@ -2931,13 +2936,16 @@ void arena_t::RestartMaxPurgeDelay() {
   mLastPurgeNS = GetTimestampNS();
 }
 
-inline void arena_t::NotifyPageReuse() {
-  // Note that there is a chance here for a race between threads calling
-  // GetTimeStampNS in a different order than writing it to the Atomic,
-  // resulting in mLastPageReuseNS going potentially backwards.
-  // Our use case is not sensitive to small deviations, the worse that can
-  // happen is a slightly earlier purge.
+void arena_t::NotifyPageReuse() {
+  // mLastPageReuseNS is updated while holding the lock.
   mLastPageReuseNS = GetTimestampNS();
+}
+
+uint64_t arena_t::LastPageReuseNS() const {
+  // mLastPageReuseNS can be read without the lock.
+  MOZ_PUSH_IGNORE_THREAD_SAFETY
+  return mLastPageReuseNS;
+  MOZ_POP_THREAD_SAFETY
 }
 
 void arena_t::RallocShrinkLarge(arena_chunk_t* aChunk, void* aPtr, size_t aSize,
@@ -2964,7 +2972,6 @@ bool arena_t::RallocGrowLarge(arena_chunk_t* aChunk, void* aPtr, size_t aSize,
   size_t pageind = (uintptr_t(aPtr) - uintptr_t(aChunk)) >> gPageSize2Pow;
   size_t npages = aOldSize >> gPageSize2Pow;
 
-  size_t num_dirty_before, num_dirty_after;
   {
     MaybeMutexAutoLock lock(mLock);
     MOZ_DIAGNOSTIC_ASSERT(aOldSize ==
@@ -2977,7 +2984,7 @@ bool arena_t::RallocGrowLarge(arena_chunk_t* aChunk, void* aPtr, size_t aSize,
          (CHUNK_MAP_ALLOCATED | CHUNK_MAP_BUSY)) == 0 &&
         (aChunk->mPageMap[pageind + npages].bits & ~gPageSizeMask) >=
             aSize - aOldSize) {
-      num_dirty_before = mNumDirty;
+      size_t num_dirty_before = mNumDirty;
       // The next run is available and sufficiently large.  Split the
       // following run, then merge the first part with the existing
       // allocation.
@@ -2997,14 +3004,13 @@ bool arena_t::RallocGrowLarge(arena_chunk_t* aChunk, void* aPtr, size_t aSize,
 
       mStats.allocated_large += aSize - aOldSize;
       mStats.operations++;
-      num_dirty_after = mNumDirty;
       mMinimumNumDirty = std::min(mMinimumNumDirty, mNumDirty);
+      if (mNumDirty < num_dirty_before) {
+        NotifyPageReuse();
+      }
     } else {
       return false;
     }
-  }
-  if (num_dirty_after < num_dirty_before) {
-    NotifyPageReuse();
   }
   return true;
 }
@@ -3186,7 +3192,9 @@ arena_t::~arena_t() {
   MOZ_RELEASE_ASSERT(!mStats.allocated_small && !mStats.allocated_large,
                      "Arena is not empty");
   while (!mSpares.isEmpty()) {
+    MOZ_ASSERT(mNumSpares != 0);
     arena_chunk_t* spare = mSpares.popFront();
+    mNumSpares--;
     arena_chunk_dealloc(mChunkAllocator, spare, kChunkSize);
   }
   for (i = 0; i < NUM_SMALL_CLASSES; i++) {
@@ -4395,7 +4403,7 @@ may_purge_now_result_t ArenaCollection::MayPurgeSteps(
       return may_purge_now_result_t::Done;
     }
     for (arena_t& arena : mOutstandingPurges) {
-      if (now - arena.mLastPageReuseNS >= minPurgeDelayNS) {
+      if (now - arena.LastPageReuseNS() >= minPurgeDelayNS) {
         found = &arena;
         break;
       }

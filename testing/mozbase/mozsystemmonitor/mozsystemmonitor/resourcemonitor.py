@@ -150,6 +150,11 @@ _MARKER_SCHEMAS = [
                 "format": "string",
             },
             {
+                "key": "known_intermittent",
+                "label": "Known intermittent",
+                "format": "string",
+            },
+            {
                 "key": "unexpected_subtests",
                 "label": "Unexpected subtests",
                 "format": "integer",
@@ -189,6 +194,11 @@ _MARKER_SCHEMAS = [
             {
                 "key": "subtest",
                 "label": "Subtest",
+                "format": "string",
+            },
+            {
+                "key": "expected",
+                "label": "Expected",
                 "format": "string",
             },
             {
@@ -1089,6 +1099,11 @@ class SystemResourceMonitor(BaseResourceMonitor):
             expected = data.get("expected")  # None if result was as expected
             if expected is not None:
                 marker_data["expected"] = expected
+            test_outcome = Outcome.from_log(data)
+            if test_outcome == Outcome.KNOWN_INTERMITTENT:
+                marker_data["known_intermittent"] = ", ".join(
+                    data["known_intermittent"]
+                )
             unexpected_subtests = sum(
                 1
                 for subtest_outcome in subtest_outcomes
@@ -1099,15 +1114,17 @@ class SystemResourceMonitor(BaseResourceMonitor):
 
             # A test with subtests ends OK when the harness ran it fine: its
             # subtests decide whether it passed.
-            outcome = max([Outcome.from_log(data), *subtest_outcomes])
-            if status in ("SKIP", "TIMEOUT"):
+            outcome = max([test_outcome, *subtest_outcomes])
+            if status == "SKIP":
+                marker_data["color"] = "grey"
+            elif status == "TIMEOUT" and test_outcome != Outcome.KNOWN_INTERMITTENT:
                 marker_data["color"] = "yellow"
             elif status in ("CRASH", "ERROR"):
                 marker_data["color"] = "red"
             elif outcome in (Outcome.UNEXPECTED, Outcome.WILL_RETRY):
                 marker_data["color"] = "orange"
             elif outcome == Outcome.KNOWN_INTERMITTENT:
-                marker_data["color"] = "yellow"
+                marker_data["color"] = "grey"
             else:
                 marker_data["color"] = "green"
             message = data.get("message", "")
@@ -1160,11 +1177,13 @@ class SystemResourceMonitor(BaseResourceMonitor):
                 marker_data["color"] = "red"
             elif outcome == Outcome.KNOWN_INTERMITTENT:
                 marker_name = f"KNOWN-INTERMITTENT-{status}"
-                marker_data["color"] = "yellow"
+                marker_data["color"] = "grey"
             elif outcome == Outcome.EXPECTED:
                 if status == "PASS":
                     marker_data["color"] = "green"
-                elif status != "SKIP":
+                elif status == "SKIP":
+                    marker_data["color"] = "grey"
+                else:
                     marker_name = f"KNOWN-{status}"
                     marker_data["color"] = "yellow"
             elif outcome is not None:
@@ -1175,6 +1194,9 @@ class SystemResourceMonitor(BaseResourceMonitor):
 
             if subtest := data.get("subtest"):
                 marker_data["subtest"] = subtest
+
+            if (expected := data.get("expected")) is not None:
+                marker_data["expected"] = expected
 
             message = data.get("message")
 
@@ -1207,8 +1229,8 @@ class SystemResourceMonitor(BaseResourceMonitor):
                 marker_type == "test"
                 and (marker_data.get("subsuite") or "", marker_data.get("test")) == key
                 and marker_start <= timestamp <= marker_end
-                and marker_data.get("color") in ("green", "yellow")
-                and marker_data.get("status") not in ("SKIP", "TIMEOUT")
+                and marker_data.get("color") in ("green", "grey")
+                and marker_data.get("status") != "SKIP"
             ):
                 marker_data["color"] = "orange"
                 marker_data["unexpected_subtests"] = (

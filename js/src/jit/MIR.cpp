@@ -30,6 +30,7 @@
 #include "js/Conversions.h"
 #include "js/Date.h"
 #include "js/experimental/JitInfo.h"  // JSJitInfo, JSTypedMethodJitInfo
+#include "js/friend/DOMProxy.h"       // JS::ExpandoAndGeneration
 #include "js/ScalarType.h"            // js::Scalar::Type
 #include "util/PortableMath.h"
 #include "util/Text.h"
@@ -38,6 +39,7 @@
 #include "vm/Float16.h"
 #include "vm/Iteration.h"    // js::NativeIterator
 #include "vm/PlainObject.h"  // js::PlainObject
+#include "vm/Realm.h"
 #include "vm/Uint8Clamped.h"
 
 #include "vm/BytecodeUtil-inl.h"
@@ -1959,6 +1961,14 @@ MDefinition* MStringLength::foldsTo(TempAllocator& alloc) {
   return this;
 }
 
+#ifdef DEBUG
+void MConcat::assertValid() const {
+  // At least one input should be definitely string
+  MOZ_ASSERT(left()->type() == MIRType::String ||
+             right()->type() == MIRType::String);
+}
+#endif
+
 MDefinition* MConcat::foldsTo(TempAllocator& alloc) {
   if (lhs()->isConstant() && lhs()->toConstant()->toString()->empty()) {
     return rhs();
@@ -2395,6 +2405,13 @@ MGoto* MGoto::New(TempAllocator::Fallible alloc, MBasicBlock* target) {
 }
 
 MGoto* MGoto::New(TempAllocator& alloc) { return new (alloc) MGoto(nullptr); }
+
+#ifdef DEBUG
+void MBox::assertValid() const {
+  // Cannot box a box.
+  MOZ_ASSERT(input()->type() != MIRType::Value);
+}
+#endif
 
 MDefinition* MBox::foldsTo(TempAllocator& alloc) {
   if (input()->isUnbox()) {
@@ -6991,6 +7008,13 @@ MDefinition::AliasType MLoadElement::mightAlias(const MDefinition* def) const {
   return AliasType::MayAlias;
 }
 
+#ifdef DEBUG
+void MStoreElementHole::assertValid() const {
+  MOZ_ASSERT(index()->type() == MIRType::Int32);
+  MOZ_ASSERT(value()->type() != MIRType::MagicHole);
+}
+#endif
+
 MDefinition* MLoadElement::foldsTo(TempAllocator& alloc) {
   if (MDefinition* def = foldsToStore(alloc)) {
     return def;
@@ -7185,6 +7209,10 @@ bool MResizableDataViewByteLength::congruentTo(const MDefinition* ins) const {
   return congruentIfOperandsEqual(ins);
 }
 
+#ifdef DEBUG
+void MAdjustDataViewLength::assertValid() const { MOZ_ASSERT(byteSize() > 1); }
+#endif
+
 MDefinition* MGuardNumberToIntPtrIndex::foldsTo(TempAllocator& alloc) {
   MDefinition* input = this->input();
 
@@ -7277,6 +7305,47 @@ MDefinition* MGuardIsNotObject::foldsTo(TempAllocator& alloc) {
   return input;
 }
 
+static MDefinition::AliasType PrototypeLoadMightAlias(const MDefinition* def) {
+  // These instructions never modify the [[Prototype]].
+  if (def->isAddAndStoreSlot() || def->isAllocateAndStoreSlot()) {
+    return MDefinition::AliasType::NoAlias;
+  }
+  return MDefinition::AliasType::MayAlias;
+}
+
+MDefinition::AliasType MGuardNullProto::mightAlias(
+    const MDefinition* def) const {
+  return PrototypeLoadMightAlias(def);
+}
+
+#ifdef DEBUG
+void MGuardProto::assertValid() const {
+  MOZ_ASSERT(expected()->isConstant() || expected()->isNurseryObject());
+}
+#endif
+
+MDefinition::AliasType MGuardProto::mightAlias(const MDefinition* def) const {
+  return PrototypeLoadMightAlias(def);
+}
+
+#ifdef DEBUG
+void MGuardFunctionFlags::assertValid() const {
+  MOZ_ASSERT((expectedFlags() & unexpectedFlags()) == 0,
+             "Can't guard inconsistent flags");
+  MOZ_ASSERT((expectedFlags() | unexpectedFlags()) != 0,
+             "Can't guard zero flags");
+}
+#endif
+
+MDefinition::AliasType MObjectStaticProto::mightAlias(
+    const MDefinition* def) const {
+  // StoreElementHole and ArrayPush also never modify the [[Prototype]].
+  if (def->isStoreElementHole() || def->isArrayPush()) {
+    return AliasType::NoAlias;
+  }
+  return PrototypeLoadMightAlias(def);
+}
+
 MDefinition* MGuardObjectIdentity::foldsTo(TempAllocator& alloc) {
   if (object()->isConstant() && expected()->isConstant()) {
     JSObject* obj = &object()->toConstant()->toObject();
@@ -7303,6 +7372,12 @@ MDefinition* MGuardObjectIdentity::foldsTo(TempAllocator& alloc) {
 
   return this;
 }
+
+#ifdef DEBUG
+void MGuardSpecificFunction::assertValid() const {
+  MOZ_ASSERT(expected()->isConstant() || expected()->isNurseryObject());
+}
+#endif
 
 MDefinition* MGuardSpecificFunction::foldsTo(TempAllocator& alloc) {
   if (function()->isConstant() && expected()->isConstant()) {
@@ -7582,6 +7657,12 @@ MDefinition* MGuardToClass::foldsTo(TempAllocator& alloc) {
   return object();
 }
 
+#ifdef DEBUG
+void MGuardToFunction::assertValid() const {
+  MOZ_ASSERT(object()->type() == MIRType::Object);
+}
+#endif
+
 MDefinition* MGuardToFunction::foldsTo(TempAllocator& alloc) {
   if (GetObjectKnownClass(object()) != KnownClass::Function) {
     return this;
@@ -7591,14 +7672,20 @@ MDefinition* MGuardToFunction::foldsTo(TempAllocator& alloc) {
   return object();
 }
 
+#ifdef DEBUG
+void MHasClass::assertValid() const {
+  MOZ_ASSERT(object()->type() == MIRType::Object);
+}
+#endif
+
 MDefinition* MHasClass::foldsTo(TempAllocator& alloc) {
-  const JSClass* clasp = GetObjectKnownJSClass(object());
-  if (!clasp) {
+  const JSClass* knownClasp = GetObjectKnownJSClass(object());
+  if (!knownClasp) {
     return this;
   }
 
   AssertKnownClass(alloc, this, object());
-  return MConstant::NewBoolean(alloc, getClass() == clasp);
+  return MConstant::NewBoolean(alloc, clasp() == knownClasp);
 }
 
 MDefinition* MIsCallable::foldsTo(TempAllocator& alloc) {

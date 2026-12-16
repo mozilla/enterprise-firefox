@@ -53,7 +53,16 @@
           "value": {
             "light": "{color.white.@base}",
             "dark": "rgb(66, 65, 77)",
-            "nativeTheme": "Field"
+            "nativeTheme": "Field",
+            "nova": {
+              "comment": "The panel background, since the results panel overlays the window; the popup background under forced colors, which is Canvas, so the links in the address bar and its results pair with it",
+              "value": {
+                "nativeTheme": "{panel.background.color.@base}",
+                "default": "{panel.background.color.@base}",
+                "prefersContrast": "{panel.background.color.@base}",
+                "forcedColors": "{popup.background.color}"
+              }
+            }
           }
         }
       }
@@ -65,14 +74,32 @@
             "light": "{color.gray.100}",
             "dark": "{color.gray.0}",
             "nativeTheme": "inherit",
-            "prefersContrast": "FieldText"
+            "prefersContrast": "FieldText",
+            "nova": {
+              "comment": "FieldText under forced colors, on the Field background",
+              "value": {
+                "nativeTheme": "inherit",
+                "light": "{color.violet-desaturated.70}",
+                "dark": "{color.violet-desaturated.10}",
+                "forcedColors": "FieldText"
+              }
+            }
           }
         },
         "focus": {
           "value": {
             "light": "{color.black.@base}",
             "dark": "{color.gray.0}",
-            "nativeTheme": "FieldText"
+            "nativeTheme": "FieldText",
+            "nova": {
+              "comment": "The panel text color, except in the default theme; the popup text color under forced colors, on the popup background",
+              "value": {
+                "nativeTheme": "{panel.text.color.@base}",
+                "default": "{toolbar.field.text.color.@base}",
+                "prefersContrast": "{panel.text.color.@base}",
+                "forcedColors": "{popup.text.color}"
+              }
+            }
           }
         }
       }

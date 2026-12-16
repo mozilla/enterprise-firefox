@@ -11862,11 +11862,6 @@
   value: 0.750f
   mirror: always
 
-- name: layout.css.scroll-snap.snap-event.enabled
-  type: bool
-  value: false
-  mirror: always
-
 # Whether container scroll-state queries are enabled.
 - name: layout.css.scroll-state.enabled
   type: RelaxedAtomicBool
@@ -19248,18 +19243,6 @@
   value: true
   mirror: always
 
-# Enable the heuristic to allow storage access for recent visited pages
-- name: privacy.restrict3rdpartystorage.heuristic.recently_visited
-  type: bool
-  value: false
-  mirror: always
-
-# Valid time gap since last visit
-- name: privacy.restrict3rdpartystorage.heuristic.recently_visited_time
-  type: uint32_t
-  value: 600    # 10 minutes
-  mirror: always
-
 # Whether to exclude third-party trackers from the storage access heuristics.
 - name: privacy.restrict3rdpartystorage.heuristic.exclude_third_party_trackers
   type: bool
@@ -21767,6 +21750,20 @@
 - name: widget.macos.pip-player-accessibility-frontmost.enabled
   type: bool
   value: true
+  mirror: always
+
+# Whether releasing a force click which shows the dictionary popup doesn't
+# cause a click, like in Safari.
+- name: widget.macos.force-click-lookup-prevents-click
+  type: bool
+  value: true
+  mirror: always
+
+# For tests: skip showing the dictionary popup, and notify
+# "test-dictionary-popup-skipped" observers with the looked up text instead.
+- name: widget.macos.test.skip-dictionary-popup
+  type: bool
+  value: false
   mirror: always
 #endif
 

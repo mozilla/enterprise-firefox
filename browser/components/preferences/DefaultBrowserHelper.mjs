@@ -29,10 +29,21 @@ if (Cc["@mozilla.org/gio-service;1"]) {
   lazy.gGIOService = null;
 }
 
+function canPoll() {
+  return (
+    (location.hash == "" ||
+      location.hash == "#general" ||
+      location.hash == "#home" ||
+      location.hash == "#sync" ||
+      location.hash == "#browserIcon" ||
+      location.hash == "#privacy") &&
+    document.visibilityState == "visible"
+  );
+}
+
 /**
  * A helper object containing all logic related to detecting and setting the
- * browser as the user's default, including a shared poll that notifies
- * subscribers when the default-browser state changes.
+ * browser as the user's default, including polling for changes in Preferences.
  */
 export const DefaultBrowserHelper = {
   /**
@@ -41,24 +52,16 @@ export const DefaultBrowserHelper = {
   _backoffIndex: 0,
 
   /**
-   * @type {number | undefined}
-   */
-  _pollingTimer: undefined,
-
-  /**
-   * Keeps track of the last known browser
-   * default value set to compare while polling.
+   * The current setting's refresh function, cleared on teardown.
    *
-   * @type {boolean | undefined}
+   * @type {(() => void) | null}
    */
-  _lastPolledIsDefault: undefined,
+  _refresh: null,
 
-  /**
-   * Callbacks notified when the default-browser state changes while polling.
-   *
-   * @type {Set<Function>}
-   */
-  _changeListeners: new Set(),
+  /** Take a fresh sample if the default-browser setting is active. */
+  refreshDefaultBrowser() {
+    return this._refresh?.();
+  },
 
   /**
    * @type {typeof import('../shell/ShellService.sys.mjs').ShellService | undefined}
@@ -75,81 +78,87 @@ export const DefaultBrowserHelper = {
   },
 
   /**
-   * Subscribes to default-browser state changes. The polling timer starts on
-   * the first subscriber and every registered callback is invoked when the
-   * state flips; polling stops once the last subscriber unsubscribes.
+   * Poll while the shared default-browser setting is active. Only that setting
+   * calls this; other code depends on the setting, so a window has one session
+   * and one result.
    *
-   * @param {Function} hasChanged Called when the default-browser state changes.
-   * @returns {() => void} Unsubscribe function.
+   * @param {(isDefault: boolean) => void} onChange Called with the new state
+   *   when it changes, starting with the first check.
+   * @param {AbortSignal} signal Aborted when the setting is torn down.
    */
-  pollForDefaultChanges(hasChanged) {
-    this._changeListeners.add(hasChanged);
-
-    if (!this._pollingTimer) {
-      this._lastPolledIsDefault = this.isBrowserDefault;
-
-      // Exponential backoff mechanism will delay the polling times if user doesn't
-      // trigger SetDefaultBrowser for a long time.
-      const backoffTimes = [
-        1000, 1000, 1000, 1000, 2000, 2000, 2000, 5000, 5000, 10000,
-      ];
-
-      const pollForDefaultBrowser = () => {
-        if (
-          (location.hash == "" ||
-            location.hash == "#general" ||
-            location.hash == "#home" ||
-            location.hash == "#sync" ||
-            location.hash == "#browserIcon" ||
-            location.hash == "#privacy") &&
-          document.visibilityState == "visible"
-        ) {
-          const { isBrowserDefault } = this;
-          if (isBrowserDefault !== this._lastPolledIsDefault) {
-            this._lastPolledIsDefault = isBrowserDefault;
-            for (let listener of this._changeListeners) {
-              listener();
-            }
-          }
-        }
-
-        if (!this._pollingTimer) {
-          return;
-        }
-
-        // approximately a "requestIdleInterval"
-        this._pollingTimer = window.setTimeout(
-          () => {
-            window.requestIdleCallback(pollForDefaultBrowser);
-          },
-          backoffTimes[
-            this._backoffIndex + 1 < backoffTimes.length
-              ? this._backoffIndex++
-              : backoffTimes.length - 1
-          ]
-        );
-      };
-
-      this._pollingTimer = window.setTimeout(() => {
-        window.requestIdleCallback(pollForDefaultBrowser);
-      }, backoffTimes[this._backoffIndex]);
+  pollForDefaultChanges(onChange, signal) {
+    if (signal.aborted) {
+      return;
     }
-
-    return () => {
-      this._changeListeners.delete(hasChanged);
-      if (!this._changeListeners.size) {
-        this.clearPollingForDefaultChanges();
+    /** @type {boolean | null} */
+    let lastIsDefault = null;
+    const refresh = () => {
+      const isDefault = this.isBrowserDefault;
+      if (isDefault !== lastIsDefault) {
+        lastIsDefault = isDefault;
+        onChange(isDefault);
       }
     };
-  },
+    this._refresh = refresh;
 
-  /**
-   * Stops timer for polling changes.
-   */
-  clearPollingForDefaultChanges() {
-    if (this._pollingTimer) {
-      clearTimeout(this._pollingTimer);
-      this._pollingTimer = undefined;
+    const backoffTimes = [
+      1000, 1000, 1000, 1000, 2000, 2000, 2000, 5000, 5000, 10000,
+    ];
+    /** @type {number | undefined} */
+    let timer;
+    /** @param {number} delay */
+    const schedule = delay => {
+      timer = window.setTimeout(() => {
+        window.requestIdleCallback(pollForDefaultBrowser);
+      }, delay);
+    };
+    const pollForDefaultBrowser = () => {
+      // The timeout may already have queued this idle callback before teardown.
+      if (signal.aborted) {
+        return;
+      }
+      if (canPoll()) {
+        refresh();
+      }
+
+      // Notifying the setting may have stopped this poll.
+      if (!signal.aborted) {
+        schedule(backoffTimes[this._backoffIndex]);
+        this._backoffIndex = Math.min(
+          this._backoffIndex + 1,
+          backoffTimes.length - 1
+        );
+      }
+    };
+    signal.addEventListener(
+      "abort",
+      () => {
+        window.clearTimeout(timer);
+        // Leave the helper alone if a newer session has replaced this one.
+        if (this._refresh === refresh) {
+          this._refresh = null;
+        }
+      },
+      { once: true }
+    );
+
+    // Refresh once when returning to a relevant pane or revealing its tab.
+    let activePane = canPoll() ? location.hash : null;
+    const onPaneOrVisibilityChange = () => {
+      const pane = canPoll() ? location.hash : null;
+      const enteredPane = pane !== null && pane !== activePane;
+      activePane = pane;
+      if (enteredPane) {
+        refresh();
+      }
+    };
+    for (const type of ["paneshown", "visibilitychange"]) {
+      document.addEventListener(type, onPaneOrVisibilityChange, { signal });
+    }
+    refresh();
+    // Notifying the setting may have stopped this poll.
+    if (!signal.aborted) {
+      schedule(backoffTimes[this._backoffIndex]);
     }
   },
 
@@ -178,6 +187,8 @@ export const DefaultBrowserHelper = {
     } catch (e) {
       console.error(e);
     }
+    // The OS may have opened a chooser without changing the default.
+    this.refreshDefaultBrowser();
   },
 
   /**

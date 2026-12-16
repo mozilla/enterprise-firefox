@@ -238,9 +238,13 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
   // fallback vs. a plain retry), then detach and abandon this one. aLogTag
   // names the caller in log messages.
   void DoRetry(bool aRetryWithoutTRR, const char* aLogTag);
-  // True when every failure was a local-peer refusal while speculative and the
-  // attempt has since been claimed (mAllow1918 became true).
+  // True when a local-peer refusal happened while speculative and the attempt
+  // has since been claimed (mAllow1918 became true).
   bool ShouldRetryForLocalAddress(happy_eyeballs::FailureReason aReason) const;
+  // Called after a claim when a local (RFC1918) peer was refused while this
+  // attempt was speculative, to reconsider that peer now the claim has lifted
+  // the restriction.
+  void ScheduleRetryForLocalAddressAfterClaim();
   // Hand the transaction to a new HappyEyeballsConnectionAttempt that allows
   // local addresses, and abandon this one without closing the transaction.
   void RetryForLocalAddress();
@@ -398,12 +402,10 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
   uint64_t mClientAuthHolderId = 0;
 
   // Set when a speculative attempt refused a local (RFC1918) peer. If it is
-  // later claimed and every attempt was such a refusal, we retry.
+  // later claimed, that peer is reconsidered.
   bool mLocalAddrRefused = false;
-  // Cleared once any establisher does something other than refuse a local peer
-  // (i.e. actually attempts a connection). With mLocalAddrRefused, means "every
-  // attempt refused a local peer".
-  bool mAllAttemptsRefusedLocal = true;
+  // A claim already scheduled RetryForLocalAddress; don't schedule twice.
+  bool mLocalAddrRetryScheduled = false;
 };
 
 }  // namespace net

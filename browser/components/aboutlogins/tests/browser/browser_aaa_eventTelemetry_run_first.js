@@ -46,8 +46,9 @@ add_setup(async function () {
 add_task(async function test_telemetry_events() {
   await SpecialPowers.spawn(gBrowser.selectedBrowser, [], async function () {
     let loginList = content.document.querySelector("login-list");
-    let loginListItem = loginList.shadowRoot.querySelector(
-      "login-list-item.breached"
+    let loginListItem = await ContentTaskUtils.waitForCondition(
+      () => loginList.shadowRoot.querySelector("login-list-item.breached"),
+      "waiting for the breached login list item"
     );
     loginListItem.click();
   });
@@ -102,7 +103,10 @@ add_task(async function test_telemetry_events() {
 
   let promiseNewTab = BrowserTestUtils.waitForNewTab(
     gBrowser,
-    TEST_LOGIN3.origin + "/"
+    TEST_LOGIN3.origin + "/",
+    true /*waitForLoad*/,
+    false /*waitForAnyTab*/,
+    true /*maybeErrorPage*/
   );
   await SpecialPowers.spawn(gBrowser.selectedBrowser, [], async function () {
     let loginItem = content.document.querySelector("login-item");
@@ -182,6 +186,12 @@ add_task(async function test_telemetry_events() {
         ".save-changes-button"
       );
       saveButton.click();
+      // Deleting looks the login up by its credentials, so it needs the
+      // login-item to have received the modified login.
+      await ContentTaskUtils.waitForCondition(
+        () => usernameField.defaultValue == "user1-modified",
+        "waiting for the modified login to be shown"
+      );
     });
     await Services.fog.testFlushAllChildren();
     Assert.equal(
@@ -190,9 +200,6 @@ add_task(async function test_telemetry_events() {
       "One save event"
     );
   }
-
-  // TODO: We have to sleep a bit here or else the following delete errors with "No matching logins".
-  await new Promise(resolve => setTimeout(resolve, 100)); // eslint-disable-line mozilla/no-arbitrary-setTimeout
 
   await SpecialPowers.spawn(gBrowser.selectedBrowser, [], async function () {
     let loginItem = content.document.querySelector("login-item");

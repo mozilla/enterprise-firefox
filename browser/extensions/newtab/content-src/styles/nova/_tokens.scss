@@ -273,11 +273,12 @@
     /** panel **/
     --panel-background-color: var(--popup-background-color);
     --panel-menuitem-border-radius: var(--border-radius-large);
-    --panel-text-color: var(--text-color);
+    --panel-text-color: var(--popup-text-color);
 
     /** popup **/
     --popup-border-color: var(--border-color-deemphasized);
     --popup-border-radius: var(--border-radius-xlarge);
+    --popup-text-color: var(--text-color);
 
     /** sidebar **/
     --sidebar-border-color: var(--chrome-content-separator-color, var(--card-border-color));
@@ -295,8 +296,8 @@
 
     /** toolbar **/
     --toolbar-background-color: light-dark(rgba(255, 255, 255, 40%), rgba(0, 0, 0, 20%));
-    --toolbar-field-background-color-focus: var(--background-color-box);
     --toolbar-field-background-color: light-dark(var(--color-white-alpha-40), var(--color-black-alpha-20));
+    --toolbar-field-background-color-focus: var(--panel-background-color);
     --toolbar-field-border-color: light-dark(var(--color-gray-20), var(--color-gray-60));
     --toolbar-field-border-color-focus: var(--focus-outline-color);
     --toolbar-field-text-color: light-dark(var(--color-violet-desaturated-70), var(--color-violet-desaturated-10));
@@ -345,7 +346,9 @@
 
       /** toolbar **/
       --toolbar-field-background-color: Field;
+      --toolbar-field-background-color-focus: var(--panel-background-color);
       --toolbar-field-border-color-focus: var(--focus-outline-color);
+      --toolbar-field-text-color-focus: var(--panel-text-color);
     }
   }
 }
@@ -435,8 +438,10 @@
 
       /** toolbar **/
       --toolbar-background-color: Canvas;
+      --toolbar-field-background-color-focus: var(--popup-background-color);
       --toolbar-field-border-color: ButtonText;
-      --toolbar-field-text-color: var(--text-color);
+      --toolbar-field-text-color: FieldText;
+      --toolbar-field-text-color-focus: var(--popup-text-color);
 
       /** toolbarbutton **/
       --toolbarbutton-background-color-hover: var(--button-background-color-ghost-hover);
