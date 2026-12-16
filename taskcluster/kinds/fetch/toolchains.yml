@@ -365,11 +365,11 @@ clang-20:
         revision: 87f0227cb60147a26a1eeb4fb06e3b505e9c7261
 
 clang-23:
-    description: clang 23.1.6 source code
+    description: clang 23.1.8 source code
     fetch:
         type: git
         repo: https://github.com/llvm/llvm-project
-        revision: 5b10d2d74929eae78912771222c9855af97496f4
+        revision: 8bd1f7f0e77138b8a5a310dd1d74e74510aa32a3
 
 clang-trunk:
     description: clang main branch source code
@@ -403,11 +403,11 @@ rust-nightly:
 
 # Keep WASI_SDK_VERSION in taskcluster/scripts/misc/build-wasi-sdk.sh in sync.
 wasi-sdk:
-    description: wasi-sdk-34 source code
+    description: wasi-sdk-35 source code
     fetch:
         type: git
         repo: https://github.com/WebAssembly/wasi-sdk
-        revision: 5a0bf653a1a06e1c18867567c5937006d3394a69
+        revision: cd0673eeb91c404ee808e4215dbc157ee9a5cca4
 
 macosx64-ninja:
     description: ninja 1.13.2
@@ -908,7 +908,7 @@ firefox-profiler:
     fetch:
         type: git
         repo: https://github.com/firefox-devtools/profiler
-        revision: e8f3149158a30636f263c307c4f3755d38078c68
+        revision: 2ef76ec9336574c4019450fb1a1c6d78a0200424
 
 # See https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads
 # We can't catch regressions from these updates in CI. Testing should focus on

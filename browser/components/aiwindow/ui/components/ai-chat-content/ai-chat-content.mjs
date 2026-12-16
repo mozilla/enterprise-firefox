@@ -166,6 +166,10 @@ export class AIChatContent extends MozLitElement {
   #scrollPositions = new Map();
   #actionResultExpandState = new Map();
   #uiRenderMap = null;
+
+  /** @type {{requestId: string, previousTextUpdateAt: number | null, maxTextUpdateGap: number | null} | null} */
+  #replyTextGapMeasurement = null;
+
   // English fallback until connectedCallback()'s l10n lookup resolves.
   #defaultTabGroupLabel = "Tab Group";
   // Identity of the agent-monitor "create" card we have already auto-focused
@@ -238,6 +242,7 @@ export class AIChatContent extends MozLitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.#replyTextGapMeasurement = null;
     this.#overflowObserver?.disconnect();
     this.#overflowObserver = null;
     if (this.#overflowRafId) {
@@ -709,6 +714,7 @@ export class AIChatContent extends MozLitElement {
   #handleSetGenerating(event) {
     this.assistantIsLoading = !!event.detail?.isGenerating;
     if (!this.assistantIsLoading) {
+      this.#replyTextGapMeasurement = null;
       this.isSearching = false;
     }
     this.requestUpdate();
@@ -887,7 +893,7 @@ export class AIChatContent extends MozLitElement {
     );
 
     if (assistantLastMessage) {
-      assistantLastMessage.isLastChunk = true;
+      assistantLastMessage.isFinalChunk = true;
       // Freeze the message's own snapshot from the completion event so it
       // matches the URLs it lists; later searches won't alter it.
       const records = message.historyResults;
@@ -935,6 +941,7 @@ export class AIChatContent extends MozLitElement {
 
     // If the conversation ID has changed, reset the conversation state
     if (convIdChanged || isReloadingSameConvo) {
+      this.#replyTextGapMeasurement = null;
       this.conversationState = [];
       this.followUpSuggestions = [];
       this.#clearAssistantResponseAnnouncement();
@@ -967,7 +974,7 @@ export class AIChatContent extends MozLitElement {
       this.assistantIsLoading ||
       this.isSearching ||
       lastMessage.role !== "assistant" ||
-      !lastMessage.isLastChunk;
+      !lastMessage.isFinalChunk;
 
     this.#scrollPositions.set(lastMessage.convId, {
       scrollTop: wrapper.scrollTop,
@@ -1103,6 +1110,8 @@ export class AIChatContent extends MozLitElement {
       historyResults = [],
       citations = [],
       modelName,
+      replyTextUpdateKind,
+      replyTextTimingRequestId,
     } = event.detail;
 
     const hasRenderableResponse = this.#isAIResponseValid(content, toolUIData);
@@ -1125,8 +1134,9 @@ export class AIChatContent extends MozLitElement {
       ? []
       : followUpSuggestions.slice(0, FOLLOW_UP_QTY);
 
-    const isLastChunk =
-      !!isPreviousMessage || !!this.conversationState[ordinal]?.isLastChunk;
+    const previousMessageState = this.conversationState[ordinal];
+    const isFinalChunk =
+      !!isPreviousMessage || !!previousMessageState?.isFinalChunk;
 
     // History results travel on the message, build this message's snapshot Map
     // from the records the parent dispatched, keyed by URL.
@@ -1136,9 +1146,9 @@ export class AIChatContent extends MozLitElement {
 
     // Later updates to the same message omit the callout flag because the
     // parent has already marked it as seen. Preserve the flag set earlier.
-    const previous = this.conversationState[ordinal];
     const keepCallout =
-      previous?.messageId === messageId && !!previous.showCallout;
+      previousMessageState?.messageId === messageId &&
+      !!previousMessageState.showCallout;
 
     this.conversationState[ordinal] = {
       role: "assistant",
@@ -1155,7 +1165,7 @@ export class AIChatContent extends MozLitElement {
         : null,
       appliedMemories: memoriesApplied ?? [],
       showCallout: !!showMemoriesCallout || keepCallout,
-      isLastChunk,
+      isFinalChunk,
       toolUIData,
       toolUIDraft,
       historyResultsMap,
@@ -1173,6 +1183,74 @@ export class AIChatContent extends MozLitElement {
     }
 
     this.requestUpdate();
+
+    if (replyTextUpdateKind) {
+      this.#trackReplyTextUpdate(
+        replyTextUpdateKind,
+        content.body !== previousMessageState?.body,
+        replyTextTimingRequestId
+      );
+    }
+  }
+
+  /**
+   * Measures gaps within a model stream and keeps the maximum for the turn.
+   *
+   * @param {"first-in-stream" | "subsequent-in-stream"} updateKind - Whether this is the first text update in the stream.
+   * @param {boolean} textChanged - Whether this update changes the reply text.
+   * @param {string} [requestId] - The initiating user message, supplied on the turn's first text update.
+   * @returns {void}
+   */
+  #trackReplyTextUpdate(updateKind, textChanged, requestId) {
+    if (requestId) {
+      this.#replyTextGapMeasurement = {
+        requestId,
+        previousTextUpdateAt: null,
+        maxTextUpdateGap: null,
+      };
+    }
+
+    const measurement = this.#replyTextGapMeasurement;
+
+    if (!measurement) {
+      return;
+    }
+
+    if (updateKind === "first-in-stream") {
+      measurement.previousTextUpdateAt = null;
+    }
+
+    if (!textChanged) {
+      return;
+    }
+
+    const now = performance.now();
+
+    if (measurement.previousTextUpdateAt !== null) {
+      measurement.maxTextUpdateGap = Math.max(
+        measurement.maxTextUpdateGap ?? 0,
+        now - measurement.previousTextUpdateAt
+      );
+    }
+
+    measurement.previousTextUpdateAt = now;
+  }
+
+  /**
+   * Returns and clears the largest observed text update gap for the completed turn.
+   *
+   * @param {string} requestId - The user message that initiated the turn.
+   * @returns {number | null} The observed maximum in milliseconds, if any.
+   */
+  takeMaxReplyTextUpdateGap(requestId) {
+    if (this.#replyTextGapMeasurement?.requestId !== requestId) {
+      return null;
+    }
+
+    const { maxTextUpdateGap } = this.#replyTextGapMeasurement;
+    this.#replyTextGapMeasurement = null;
+
+    return maxTextUpdateGap;
   }
 
   /**
@@ -1945,7 +2023,7 @@ export class AIChatContent extends MozLitElement {
           .messageL10n=${msg.messageL10n}
           .role=${msg.role}
           .messageId=${msg.messageId}
-          .complete=${msg.role === "assistant" && !!msg.isLastChunk}
+          .complete=${msg.role === "assistant" && !!msg.isFinalChunk}
           .conversationId=${this.conversationId}
           .seenUrls=${this.seenUrls}
           .historyResults=${msg.historyResultsMap}
@@ -1955,12 +2033,12 @@ export class AIChatContent extends MozLitElement {
               .filter(part => part.toolUIData && !isRetryComponent(part))
               .map(part => this.#renderToolUI(part))
           : nothing}
-        ${msg.role === "assistant" && msg.isLastChunk && msg.citations?.length
+        ${msg.role === "assistant" && msg.isFinalChunk && msg.citations?.length
           ? html`<chat-assistant-citations
               .citations=${msg.citations}
             ></chat-assistant-citations>`
           : nothing}
-        ${msg.role === "assistant" && msg.isLastChunk
+        ${msg.role === "assistant" && msg.isFinalChunk
           ? // TODO(Bug 2066269): remove hideRetry once resume-activity has
             // its own retry path.
             html`

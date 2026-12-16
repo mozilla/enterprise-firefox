@@ -324,6 +324,8 @@ var allowlist = [
   { file: "resource://gre/localization/en-US/dom/dialogs.ftl" },
   { file: "resource://gre/localization/en-US/dom/form-validation.ftl" },
   { file: "resource://gre/localization/en-US/dom/htmlparser.ftl" },
+  { file: "resource://gre/localization/en-US/dom/csp.ftl" },
+  { file: "resource://gre/localization/en-US/dom/security.ftl" },
 
   // accessible/basetypes/Accessible.cpp
   { file: "resource://gre/localization/en-US/dom/accessible.ftl" },
@@ -336,6 +338,8 @@ var allowlist = [
   {
     file: "moz-src:///browser/components/backup/resources/CookiesBackupResource.sys.mjs",
   },
+  // Bug 2094826: The PDF viewer will use this info bar.
+  { file: "chrome://global/content/pdf-default-info-bar.mjs" },
 ];
 
 if (AppConstants.NIGHTLY_BUILD) {

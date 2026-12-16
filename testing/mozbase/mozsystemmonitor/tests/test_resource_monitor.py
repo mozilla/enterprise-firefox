@@ -56,6 +56,66 @@ def no_forwarding(monkeypatch):
 
 @unittest.skipIf(psutil is None, "Resource monitor requires psutil.")
 class TestResourceMonitor(unittest.TestCase):
+    def wait_for_measurements(self, monitor):
+        deadline = time.monotonic() + 10
+        while not list(monitor.range_usage()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+    def test_range_usage_while_running(self):
+        monitor = SystemResourceMonitor(poll_interval=0.05)
+        self.assertEqual(list(monitor.range_usage()), [])
+
+        monitor.start()
+        try:
+            self.wait_for_measurements(monitor)
+            self.assertTrue(list(monitor.range_usage()))
+            self.assertIsInstance(monitor.aggregate_cpu_percent(per_cpu=False), float)
+        finally:
+            monitor.stop()
+
+    def test_range_usage_forwarding(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            forward_path = os.path.join(tmpdir, "forward.jsonl")
+            open(forward_path, "w").close()
+            monitor = SystemResourceMonitor(forward_to=forward_path)
+            monitor.start()
+            try:
+                self.assertEqual(list(monitor.range_usage()), [])
+            finally:
+                monitor.stop()
+
+    def test_restart_streaming(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            first = os.path.join(tmpdir, "first.jsonl")
+            second = os.path.join(tmpdir, "second.jsonl")
+            monitor = SystemResourceMonitor(poll_interval=0.05)
+            monitor.start()
+            try:
+                monitor.start_streaming(first)
+                SystemResourceMonitor.record_event("before")
+                monitor.begin_phase("phase before")
+                monitor.finish_phase("phase before")
+                self.wait_for_measurements(monitor)
+                monitor.start_streaming(second)
+                SystemResourceMonitor.record_event("after")
+            finally:
+                monitor.stop()
+
+            with open(second) as fh:
+                lines = [json.loads(line) for line in fh]
+            self.assertEqual(lines[0]["type"], "meta")
+            self.assertEqual(lines[1]["type"], "thread")
+            markers = [l for l in lines if l["type"] == "marker"]
+            texts = [m["data"].get("text") for m in markers]
+            self.assertIn("before", texts)
+            self.assertIn("after", texts)
+            phases = [m["data"].get("phase") for m in markers if m["name"] == "Phase"]
+            self.assertEqual(phases, ["phase before"])
+            names = [m["name"] for m in markers]
+            self.assertIn("CPU Use", names)
+            before = [m for m in markers if m["data"].get("text") == "before"]
+            self.assertEqual(len(before), 1)
+
     def test_lsan_events(self):
         monitor = SystemResourceMonitor(poll_interval=0.25)
 
@@ -647,6 +707,7 @@ class TestResourceMonitor(unittest.TestCase):
         self._test_status(
             monitor, status="TIMEOUT", expected="PASS", message="a subtest timeout"
         )
+        self._test_status(monitor, status="SKIP", message="a skip")
         self._test_status(
             monitor, action="log", level="WARNING", message="a harness warning"
         )
@@ -657,7 +718,7 @@ class TestResourceMonitor(unittest.TestCase):
             for _, name, data in monitor.events
             if data and data.get("type") == "TestStatus"
         }
-        self.assertEqual(len(by_message), 8)
+        self.assertEqual(len(by_message), 9)
 
         name, data = by_message["a todo"]
         self.assertEqual(name, "KNOWN-FAIL")
@@ -681,11 +742,17 @@ class TestResourceMonitor(unittest.TestCase):
 
         name, data = by_message["a known intermittent"]
         self.assertEqual(name, "KNOWN-INTERMITTENT-FAIL")
-        self.assertEqual(data["color"], "yellow")
+        self.assertEqual(data["color"], "grey")
+        self.assertEqual(data["expected"], "PASS")
+        self.assertNotIn("expected", by_message["a pass"][1])
 
         name, data = by_message["a subtest timeout"]
         self.assertEqual(name, "TIMEOUT")
         self.assertEqual(data["color"], "orange")
+
+        name, data = by_message["a skip"]
+        self.assertEqual(name, "SKIP")
+        self.assertEqual(data["color"], "grey")
 
         name, data = by_message["a harness warning"]
         self.assertEqual(name, "WARNING")
@@ -748,6 +815,31 @@ class TestResourceMonitor(unittest.TestCase):
             expected="OK",
             message="Test timed out",
         )
+        self._begin_test(monitor, "intermittent_timeout.html")
+        self._end_test(
+            monitor,
+            "intermittent_timeout.html",
+            status="TIMEOUT",
+            expected="OK",
+            known_intermittent=["TIMEOUT"],
+        )
+        self._begin_test(monitor, "intermittent_timeout_fail.html")
+        self._test_status(
+            monitor,
+            test="intermittent_timeout_fail.html",
+            subtest="a",
+            status="FAIL",
+            expected="PASS",
+        )
+        self._end_test(
+            monitor,
+            "intermittent_timeout_fail.html",
+            status="TIMEOUT",
+            expected="OK",
+            known_intermittent=["TIMEOUT"],
+        )
+        self._begin_test(monitor, "skip.html")
+        self._end_test(monitor, "skip.html", status="SKIP", message="disabled: bug")
         self._begin_test(monitor, "unexpected_fail.html")
         self._end_test(monitor, "unexpected_fail.html", status="FAIL", expected="PASS")
         self._begin_test(monitor, "expected_fail.html")
@@ -773,20 +865,28 @@ class TestResourceMonitor(unittest.TestCase):
         monitor.stop()
 
         by_test = {data["test"]: data for data in self._test_markers(monitor)}
-        self.assertEqual(len(by_test), 9)
+        self.assertEqual(len(by_test), 12)
         self.assertEqual(by_test["ok.html"]["color"], "green")
         self.assertNotIn("unexpected_subtests", by_test["ok.html"])
         self.assertEqual(by_test["subtest_fail.html"]["color"], "orange")
         self.assertEqual(by_test["subtest_fail.html"]["status"], "OK")
         self.assertEqual(by_test["subtest_fail.html"]["unexpected_subtests"], 1)
-        self.assertEqual(by_test["subtest_intermittent.html"]["color"], "yellow")
+        self.assertEqual(by_test["subtest_intermittent.html"]["color"], "grey")
         self.assertNotIn("unexpected_subtests", by_test["subtest_intermittent.html"])
         self.assertEqual(by_test["timeout.html"]["color"], "yellow")
         self.assertEqual(by_test["timeout.html"]["message"], "Test timed out")
+        self.assertEqual(by_test["intermittent_timeout.html"]["color"], "grey")
+        intermittent_timeout_fail = by_test["intermittent_timeout_fail.html"]
+        self.assertEqual(intermittent_timeout_fail["color"], "orange")
+        self.assertEqual(intermittent_timeout_fail["unexpected_subtests"], 1)
+        self.assertEqual(by_test["skip.html"]["color"], "grey")
+        self.assertEqual(by_test["skip.html"]["message"], "disabled: bug")
         self.assertEqual(by_test["unexpected_fail.html"]["color"], "orange")
         self.assertEqual(by_test["unexpected_fail.html"]["expected"], "PASS")
         self.assertEqual(by_test["expected_fail.html"]["color"], "green")
-        self.assertEqual(by_test["intermittent.html"]["color"], "yellow")
+        self.assertEqual(by_test["intermittent.html"]["color"], "grey")
+        self.assertEqual(by_test["intermittent.html"]["known_intermittent"], "FAIL")
+        self.assertNotIn("known_intermittent", by_test["unexpected_fail.html"])
         self.assertEqual(by_test["retry.js"]["color"], "orange")
         self.assertEqual(by_test["crash.html"]["color"], "red")
 
@@ -848,8 +948,9 @@ class TestResourceMonitor(unittest.TestCase):
         monitor = SystemResourceMonitor(poll_interval=0.25)
         monitor.start()
         start = self._record_time(monitor)
-        self._begin_test(monitor, "intermittent.html", time=start)
-        self._begin_test(monitor, "timeout.html", time=start)
+        tests = ("intermittent.html", "intermittent_timeout.html", "timeout.html")
+        for test in (*tests, "skip.html"):
+            self._begin_test(monitor, test, time=start)
         time.sleep(0.01)
         end = self._record_time(monitor)
         self._end_test(
@@ -861,9 +962,18 @@ class TestResourceMonitor(unittest.TestCase):
             time=end,
         )
         self._end_test(
+            monitor,
+            "intermittent_timeout.html",
+            status="TIMEOUT",
+            expected="OK",
+            known_intermittent=["TIMEOUT"],
+            time=end,
+        )
+        self._end_test(
             monitor, "timeout.html", status="TIMEOUT", expected="OK", time=end
         )
-        for test in ("intermittent.html", "timeout.html"):
+        self._end_test(monitor, "skip.html", status="SKIP", time=end)
+        for test in (*tests, "skip.html"):
             self._test_status(
                 monitor,
                 test=test,
@@ -878,8 +988,12 @@ class TestResourceMonitor(unittest.TestCase):
         self.assertEqual(by_test["intermittent.html"]["color"], "orange")
         self.assertEqual(by_test["intermittent.html"]["status"], "FAIL")
         self.assertEqual(by_test["intermittent.html"]["unexpected_subtests"], 1)
+        self.assertEqual(by_test["intermittent_timeout.html"]["color"], "orange")
+        self.assertEqual(by_test["intermittent_timeout.html"]["unexpected_subtests"], 1)
         self.assertEqual(by_test["timeout.html"]["color"], "yellow")
         self.assertNotIn("unexpected_subtests", by_test["timeout.html"])
+        self.assertEqual(by_test["skip.html"]["color"], "grey")
+        self.assertNotIn("unexpected_subtests", by_test["skip.html"])
 
     def test_status_after_end_matches_the_subsuite(self):
         monitor = SystemResourceMonitor(poll_interval=0.25)

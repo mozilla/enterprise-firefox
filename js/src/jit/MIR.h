@@ -1417,6 +1417,8 @@ enum class StringCase {
   Upper,
 };
 
+enum class DOMObjectKind : uint8_t { Proxy, Native };
+
 #include "jit/MIROpClassesGenerated.h"
 
 // Truncation barrier. This is intended for protecting its input against
@@ -2391,8 +2393,6 @@ class WrappedFunction : public TempObject {
   JSFunction* rawNativeJSFunction() const { return nativeFun_; }
 };
 
-enum class DOMObjectKind : uint8_t { Proxy, Native };
-
 class MCallBase : public MVariadicInstruction, public CallPolicy::Data {
  protected:
   // The callee, this, and the actual arguments are all operands of MCall.
@@ -3099,31 +3099,6 @@ class MCompare : public MBinaryInstruction, public ComparePolicy::Data {
 #endif
 };
 
-// Takes a typed value and returns an untyped value.
-class MBox : public MUnaryInstruction, public NoTypePolicy::Data {
-  explicit MBox(MDefinition* ins) : MUnaryInstruction(classOpcode, ins) {
-    // Cannot box a box.
-    MOZ_ASSERT(ins->type() != MIRType::Value);
-
-    setResultType(MIRType::Value);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(Box)
-  TRIVIAL_NEW_WRAPPERS
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  ALLOW_CLONE(MBox)
-};
-
 // Note: the op may have been inverted during lowering (to put constants in a
 // position where they can be immediates), so it is important to use the
 // lir->jsop() instead of the mir->jsop() when it is present.
@@ -3572,39 +3547,6 @@ class MInt32ToIntPtr : public MUnaryInstruction,
   MDefinition* foldsTo(TempAllocator& alloc) override;
 
   bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-// Subtracts (byteSize - 1) from the input value. Bails out if the result is
-// negative. This is used to implement bounds checks for DataView accesses.
-class MAdjustDataViewLength : public MUnaryInstruction,
-                              public NoTypePolicy::Data {
-  const uint32_t byteSize_;
-
-  MAdjustDataViewLength(MDefinition* input, uint32_t byteSize)
-      : MUnaryInstruction(classOpcode, input), byteSize_(byteSize) {
-    MOZ_ASSERT(input->type() == MIRType::IntPtr);
-    MOZ_ASSERT(byteSize > 1);
-    setResultType(MIRType::IntPtr);
-    setMovable();
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(AdjustDataViewLength)
-  TRIVIAL_NEW_WRAPPERS
-
-  uint32_t byteSize() const { return byteSize_; }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isAdjustDataViewLength()) {
-      return false;
-    }
-    if (ins->toAdjustDataViewLength()->byteSize() != byteSize()) {
-      return false;
-    }
     return congruentIfOperandsEqual(ins);
   }
   AliasSet getAliasSet() const override { return AliasSet::None(); }
@@ -5957,36 +5899,6 @@ class MBigIntPtrRsh : public MBigIntPtrBinaryBitwiseInstruction {
   ALLOW_CLONE(MBigIntPtrRsh)
 };
 
-class MConcat : public MBinaryInstruction,
-                public MixPolicy<ConvertToStringPolicy<0>,
-                                 ConvertToStringPolicy<1>>::Data {
-  MConcat(MDefinition* left, MDefinition* right)
-      : MBinaryInstruction(classOpcode, left, right) {
-    // At least one input should be definitely string
-    MOZ_ASSERT(left->type() == MIRType::String ||
-               right->type() == MIRType::String);
-
-    setMovable();
-    setResultType(MIRType::String);
-  }
-
- public:
-  INSTRUCTION_HEADER(Concat)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MConcat)
-};
-
 // This is a 3 state flag used by FlagPhiInputsAsImplicitlyUsed to record and
 // propagate the information about the consumers of a Phi instruction. This is
 // then used to set ImplicitlyUsed flags on the inputs of such Phi instructions.
@@ -6371,27 +6283,6 @@ class MLexicalCheck : public MUnaryInstruction, public BoxPolicy<0>::Data {
   bool congruentTo(const MDefinition* ins) const override {
     return congruentIfOperandsEqual(ins);
   }
-};
-
-class MGetFirstDollarIndex : public MUnaryInstruction,
-                             public StringPolicy<0>::Data {
-  explicit MGetFirstDollarIndex(MDefinition* str)
-      : MUnaryInstruction(classOpcode, str) {
-    setResultType(MIRType::Int32);
-
-    // Codegen assumes string length > 0. Don't allow LICM to move this
-    // before the .length > 1 check in RegExpReplace in RegExp.js.
-    MOZ_ASSERT(!isMovable());
-  }
-
- public:
-  INSTRUCTION_HEADER(GetFirstDollarIndex)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, str))
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
 };
 
 class MStringReplace : public MTernaryInstruction,
@@ -6909,35 +6800,6 @@ class MStoreElement : public MTernaryInstruction,
   void setCanUseElementPostBarrier() { canUseElementPostBarrier_ = true; }
 
   ALLOW_CLONE(MStoreElement)
-};
-
-// Like MStoreElement, but also supports index == initialized length. The
-// downside is that we cannot hoist the elements vector and bounds check, since
-// this instruction may update the (initialized) length and reallocate the
-// elements vector.
-class MStoreElementHole
-    : public MQuaternaryInstruction,
-      public MixPolicy<SingleObjectPolicy, NoFloatPolicy<3>>::Data {
-  MStoreElementHole(MDefinition* object, MDefinition* elements,
-                    MDefinition* index, MDefinition* value)
-      : MQuaternaryInstruction(classOpcode, object, elements, index, value) {
-    MOZ_ASSERT(elements->type() == MIRType::Elements);
-    MOZ_ASSERT(index->type() == MIRType::Int32);
-    MOZ_ASSERT(value->type() != MIRType::MagicHole);
-  }
-
- public:
-  INSTRUCTION_HEADER(StoreElementHole)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, elements), (2, index), (3, value))
-
-  AliasSet getAliasSet() const override {
-    // StoreElementHole can update the initialized length, the array length
-    // or reallocate obj->elements.
-    return AliasSet::Store(AliasSet::ObjectFields | AliasSet::Element);
-  }
-
-  ALLOW_CLONE(MStoreElementHole)
 };
 
 // Array.prototype.pop or Array.prototype.shift on a dense array.
@@ -7478,29 +7340,6 @@ class MEffectiveAddress2 : public MUnaryInstruction, public NoTypePolicy::Data {
   ALLOW_CLONE(MEffectiveAddress2)
 };
 
-// Clamp input to range [0, 255] for Uint8ClampedArray.
-class MClampToUint8 : public MUnaryInstruction, public ClampPolicy::Data {
-  explicit MClampToUint8(MDefinition* input)
-      : MUnaryInstruction(classOpcode, input) {
-    setResultType(MIRType::Int32);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(ClampToUint8)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-  void computeRange(TempAllocator& alloc) override;
-
-  ALLOW_CLONE(MClampToUint8)
-};
-
 class MLoadFixedSlot : public MUnaryInstruction,
                        public SingleObjectPolicy::Data {
   size_t slot_;
@@ -7742,97 +7581,6 @@ class MStoreFixedSlotFromOffset
   ALLOW_CLONE(MStoreFixedSlotFromOffset)
 };
 
-class MGetPropertyCache : public MBinaryInstruction,
-                          public MixPolicy<BoxExceptPolicy<0, MIRType::Object>,
-                                           CacheIdPolicy<1>>::Data {
-  MGetPropertyCache(MDefinition* obj, MDefinition* id)
-      : MBinaryInstruction(classOpcode, obj, id) {
-    setResultType(MIRType::Value);
-  }
-
- public:
-  INSTRUCTION_HEADER(GetPropertyCache)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, value), (1, idval))
-};
-
-class MGetPropSuperCache
-    : public MTernaryInstruction,
-      public MixPolicy<ObjectPolicy<0>, BoxExceptPolicy<1, MIRType::Object>,
-                       CacheIdPolicy<2>>::Data {
-  MGetPropSuperCache(MDefinition* obj, MDefinition* receiver, MDefinition* id)
-      : MTernaryInstruction(classOpcode, obj, receiver, id) {
-    setResultType(MIRType::Value);
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(GetPropSuperCache)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, receiver), (2, idval))
-};
-
-// Guard the object's proto is |expected|.
-class MGuardProto : public MBinaryInstruction, public SingleObjectPolicy::Data {
-  MGuardProto(MDefinition* obj, MDefinition* expected)
-      : MBinaryInstruction(classOpcode, obj, expected) {
-    MOZ_ASSERT(expected->isConstant() || expected->isNurseryObject());
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Object);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardProto)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, expected))
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-
-  AliasSet getAliasSet() const override {
-    return AliasSet::Load(AliasSet::ObjectFields);
-  }
-  AliasType mightAlias(const MDefinition* def) const override {
-    // These instructions never modify the [[Prototype]].
-    if (def->isAddAndStoreSlot() || def->isAllocateAndStoreSlot()) {
-      return AliasType::NoAlias;
-    }
-    return AliasType::MayAlias;
-  }
-};
-
-// Guard the object has no proto.
-class MGuardNullProto : public MUnaryInstruction,
-                        public SingleObjectPolicy::Data {
-  explicit MGuardNullProto(MDefinition* obj)
-      : MUnaryInstruction(classOpcode, obj) {
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Object);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardNullProto)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object))
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override {
-    return AliasSet::Load(AliasSet::ObjectFields);
-  }
-  AliasType mightAlias(const MDefinition* def) const override {
-    // These instructions never modify the [[Prototype]].
-    if (def->isAddAndStoreSlot() || def->isAllocateAndStoreSlot()) {
-      return AliasType::NoAlias;
-    }
-    return AliasType::MayAlias;
-  }
-};
-
 // Guard on a specific Value.
 class MGuardValue : public MUnaryInstruction, public BoxInputsPolicy::Data {
   ValueOrNurseryValueIndex expected_;
@@ -7858,161 +7606,6 @@ class MGuardValue : public MUnaryInstruction, public BoxInputsPolicy::Data {
       return false;
     }
     if (expected() != ins->toGuardValue()->expected()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-// Guard on function flags
-class MGuardFunctionFlags : public MUnaryInstruction,
-                            public SingleObjectPolicy::Data {
-  // At least one of the expected flags must be set, but not necessarily all
-  // expected flags.
-  uint16_t expectedFlags_;
-
-  // None of the unexpected flags must be set.
-  uint16_t unexpectedFlags_;
-
-  explicit MGuardFunctionFlags(MDefinition* fun, uint16_t expectedFlags,
-                               uint16_t unexpectedFlags)
-      : MUnaryInstruction(classOpcode, fun),
-        expectedFlags_(expectedFlags),
-        unexpectedFlags_(unexpectedFlags) {
-    MOZ_ASSERT((expectedFlags & unexpectedFlags) == 0,
-               "Can't guard inconsistent flags");
-    MOZ_ASSERT((expectedFlags | unexpectedFlags) != 0,
-               "Can't guard zero flags");
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Object);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardFunctionFlags)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, function))
-
-  uint16_t expectedFlags() const { return expectedFlags_; };
-  uint16_t unexpectedFlags() const { return unexpectedFlags_; };
-
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isGuardFunctionFlags()) {
-      return false;
-    }
-    if (expectedFlags() != ins->toGuardFunctionFlags()->expectedFlags()) {
-      return false;
-    }
-    if (unexpectedFlags() != ins->toGuardFunctionFlags()->unexpectedFlags()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override {
-    return AliasSet::Load(AliasSet::ObjectFields);
-  }
-};
-
-// Guard on an object's identity, inclusively or exclusively.
-class MGuardObjectIdentity : public MBinaryInstruction,
-                             public SingleObjectPolicy::Data {
-  bool bailOnEquality_;
-
-  MGuardObjectIdentity(MDefinition* obj, MDefinition* expected,
-                       bool bailOnEquality)
-      : MBinaryInstruction(classOpcode, obj, expected),
-        bailOnEquality_(bailOnEquality) {
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Object);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardObjectIdentity)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, expected))
-
-  bool bailOnEquality() const { return bailOnEquality_; }
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isGuardObjectIdentity()) {
-      return false;
-    }
-    if (bailOnEquality() != ins->toGuardObjectIdentity()->bailOnEquality()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-// Guard on a specific JSFunction. Used instead of MGuardObjectIdentity,
-// so we can store some metadata related to the expected function.
-class MGuardSpecificFunction : public MBinaryInstruction,
-                               public SingleObjectPolicy::Data {
-  uint16_t nargs_;
-  FunctionFlags flags_;
-
-  MGuardSpecificFunction(MDefinition* obj, MDefinition* expected,
-                         uint16_t nargs, FunctionFlags flags)
-      : MBinaryInstruction(classOpcode, obj, expected),
-        nargs_(nargs),
-        flags_(flags) {
-    MOZ_ASSERT(expected->isConstant() || expected->isNurseryObject());
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Object);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardSpecificFunction)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, function), (1, expected))
-
-  uint16_t nargs() const { return nargs_; }
-  FunctionFlags flags() const { return flags_; }
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isGuardSpecificFunction()) {
-      return false;
-    }
-
-    auto* other = ins->toGuardSpecificFunction();
-    if (nargs() != other->nargs() ||
-        flags().toRaw() != other->flags().toRaw()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(other);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MGuardSpecificSymbol : public MUnaryInstruction,
-                             public SymbolPolicy<0>::Data {
-  CompilerGCPointer<JS::Symbol*> expected_;
-
-  MGuardSpecificSymbol(MDefinition* symbol, JS::Symbol* expected)
-      : MUnaryInstruction(classOpcode, symbol), expected_(expected) {
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Symbol);
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardSpecificSymbol)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, symbol))
-
-  JS::Symbol* expected() const { return expected_; }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isGuardSpecificSymbol()) {
-      return false;
-    }
-    if (expected() != ins->toGuardSpecificSymbol()->expected()) {
       return false;
     }
     return congruentIfOperandsEqual(ins);
@@ -8181,33 +7774,6 @@ class MStoreDynamicSlot : public MBinaryInstruction,
   ALLOW_CLONE(MStoreDynamicSlot)
 };
 
-class MStoreDynamicSlotFromOffset
-    : public MTernaryInstruction,
-      public MixPolicy<UnboxedInt32Policy<1>, NoFloatPolicy<2>>::Data {
-  MStoreDynamicSlotFromOffset(MDefinition* slots, MDefinition* offset,
-                              MDefinition* rval)
-      : MTernaryInstruction(classOpcode, slots, offset, rval) {
-    MOZ_ASSERT(slots->type() == MIRType::Slots);
-  }
-
- public:
-  INSTRUCTION_HEADER(StoreDynamicSlotFromOffset)
-  NAMED_OPERANDS((0, slots), (1, offset), (2, value))
-
-  static MStoreDynamicSlotFromOffset* New(TempAllocator& alloc,
-                                          MDefinition* slots,
-                                          MDefinition* offset,
-                                          MDefinition* rval) {
-    return new (alloc) MStoreDynamicSlotFromOffset(slots, offset, rval);
-  }
-
-  AliasSet getAliasSet() const override {
-    return AliasSet::Store(AliasSet::DynamicSlot);
-  }
-
-  ALLOW_CLONE(MStoreDynamicSlotFromOffset)
-};
-
 class MSetPropertyCache : public MTernaryInstruction,
                           public MixPolicy<SingleObjectPolicy, CacheIdPolicy<1>,
                                            NoFloatPolicy<2>>::Data {
@@ -8223,50 +7789,6 @@ class MSetPropertyCache : public MTernaryInstruction,
   NAMED_OPERANDS((0, object), (1, idval), (2, value))
 
   bool strict() const { return strict_; }
-};
-
-class MMegamorphicSetElement : public MTernaryInstruction,
-                               public MegamorphicSetElementPolicy::Data {
-  bool strict_;
-
-  MMegamorphicSetElement(MDefinition* object, MDefinition* index,
-                         MDefinition* value, bool strict)
-      : MTernaryInstruction(classOpcode, object, index, value),
-        strict_(strict) {}
-
- public:
-  INSTRUCTION_HEADER(MegamorphicSetElement)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, index), (2, value))
-
-  bool strict() const { return strict_; }
-
-  bool possiblyCalls() const override { return true; }
-};
-
-class MSetDOMProperty : public MBinaryInstruction,
-                        public MixPolicy<ObjectPolicy<0>, BoxPolicy<1>>::Data {
-  const JSJitSetterOp func_;
-  Realm* setterRealm_;
-  DOMObjectKind objectKind_;
-
-  MSetDOMProperty(const JSJitSetterOp func, DOMObjectKind objectKind,
-                  Realm* setterRealm, MDefinition* obj, MDefinition* val)
-      : MBinaryInstruction(classOpcode, obj, val),
-        func_(func),
-        setterRealm_(setterRealm),
-        objectKind_(objectKind) {}
-
- public:
-  INSTRUCTION_HEADER(SetDOMProperty)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, value))
-
-  JSJitSetterOp fun() const { return func_; }
-  Realm* setterRealm() const { return setterRealm_; }
-  DOMObjectKind objectKind() const { return objectKind_; }
-
-  bool possiblyCalls() const override { return true; }
 };
 
 class MGetDOMPropertyBase : public MVariadicInstruction,
@@ -8434,48 +7956,6 @@ class MGetDOMMember : public MGetDOMPropertyBase {
     }
 
     return baseCongruentTo(ins->toGetDOMMember());
-  }
-};
-
-class MLoadDOMExpandoValueGuardGeneration : public MUnaryInstruction,
-                                            public SingleObjectPolicy::Data {
-  JS::ExpandoAndGeneration* expandoAndGeneration_;
-  uint64_t generation_;
-
-  MLoadDOMExpandoValueGuardGeneration(
-      MDefinition* proxy, JS::ExpandoAndGeneration* expandoAndGeneration,
-      uint64_t generation)
-      : MUnaryInstruction(classOpcode, proxy),
-        expandoAndGeneration_(expandoAndGeneration),
-        generation_(generation) {
-    setGuard();
-    setMovable();
-    setResultType(MIRType::Value);
-  }
-
- public:
-  INSTRUCTION_HEADER(LoadDOMExpandoValueGuardGeneration)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, proxy))
-
-  JS::ExpandoAndGeneration* expandoAndGeneration() const {
-    return expandoAndGeneration_;
-  }
-  uint64_t generation() const { return generation_; }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isLoadDOMExpandoValueGuardGeneration()) {
-      return false;
-    }
-    const auto* other = ins->toLoadDOMExpandoValueGuardGeneration();
-    if (expandoAndGeneration() != other->expandoAndGeneration() ||
-        generation() != other->generation()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override {
-    return AliasSet::Load(AliasSet::DOMProxyExpando);
   }
 };
 
@@ -8701,20 +8181,6 @@ class MRoundToDouble : public MUnaryInstruction,
   ALLOW_CLONE(MRoundToDouble)
 };
 
-// Implementation for 'in' operator using instruction cache
-class MInCache : public MBinaryInstruction,
-                 public MixPolicy<CacheIdPolicy<0>, ObjectPolicy<1>>::Data {
-  MInCache(MDefinition* key, MDefinition* obj)
-      : MBinaryInstruction(classOpcode, key, obj) {
-    setResultType(MIRType::Boolean);
-  }
-
- public:
-  INSTRUCTION_HEADER(InCache)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, key), (1, object))
-};
-
 // Test whether the index is in the array bounds or a hole.
 class MInArray : public MTernaryInstruction, public NoTypePolicy::Data {
   bool needsNegativeIntCheck_ = true;
@@ -8754,76 +8220,6 @@ class MInArray : public MTernaryInstruction, public NoTypePolicy::Data {
     }
     return congruentIfOperandsEqual(other);
   }
-};
-
-class MCheckPrivateFieldCache
-    : public MBinaryInstruction,
-      public MixPolicy<BoxExceptPolicy<0, MIRType::Object>,
-                       CacheIdPolicy<1>>::Data {
-  MCheckPrivateFieldCache(MDefinition* obj, MDefinition* id)
-      : MBinaryInstruction(classOpcode, obj, id) {
-    setResultType(MIRType::Boolean);
-  }
-
- public:
-  INSTRUCTION_HEADER(CheckPrivateFieldCache)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, value), (1, idval))
-};
-
-class MHasOwnCache : public MBinaryInstruction,
-                     public MixPolicy<BoxExceptPolicy<0, MIRType::Object>,
-                                      CacheIdPolicy<1>>::Data {
-  MHasOwnCache(MDefinition* obj, MDefinition* id)
-      : MBinaryInstruction(classOpcode, obj, id) {
-    setResultType(MIRType::Boolean);
-  }
-
- public:
-  INSTRUCTION_HEADER(HasOwnCache)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, value), (1, idval))
-};
-
-// Given a value being written to another object, update the generational store
-// buffer if the value is in the nursery and object is in the tenured heap.
-class MPostWriteBarrier : public MBinaryInstruction,
-                          public ObjectPolicy<0>::Data {
-  MPostWriteBarrier(MDefinition* obj, MDefinition* value)
-      : MBinaryInstruction(classOpcode, obj, value) {
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(PostWriteBarrier)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, value))
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  ALLOW_CLONE(MPostWriteBarrier)
-};
-
-// Given a value being written to another object's elements at the specified
-// index, update the generational store buffer if the value is in the nursery
-// and object is in the tenured heap.
-class MPostWriteElementBarrier
-    : public MTernaryInstruction,
-      public MixPolicy<ObjectPolicy<0>, UnboxedInt32Policy<2>>::Data {
-  MPostWriteElementBarrier(MDefinition* obj, MDefinition* value,
-                           MDefinition* index)
-      : MTernaryInstruction(classOpcode, obj, value, index) {
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(PostWriteElementBarrier)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object), (1, value), (2, index))
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  ALLOW_CLONE(MPostWriteElementBarrier)
 };
 
 class MNewCallObject : public MUnaryInstruction,
@@ -9049,39 +8445,6 @@ class MResumePoint final : public MNode
 #endif
 };
 
-class MHasClass : public MUnaryInstruction, public SingleObjectPolicy::Data {
-  const JSClass* class_;
-
-  MHasClass(MDefinition* object, const JSClass* clasp)
-      : MUnaryInstruction(classOpcode, object), class_(clasp) {
-    MOZ_ASSERT(object->type() == MIRType::Object);
-    setResultType(MIRType::Boolean);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(HasClass)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object))
-
-  const JSClass* getClass() const { return class_; }
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  AliasSet getAliasSet() const override {
-    // ProxyObject::swap can change the JSClass of certain proxy objects.
-    return AliasSet::Load(AliasSet::ObjectFields);
-  }
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isHasClass()) {
-      return false;
-    }
-    if (getClass() != ins->toHasClass()->getClass()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-};
-
 class MGuardToClass : public MUnaryInstruction,
                       public SingleObjectPolicy::Data {
   const JSClass* class_;
@@ -9125,38 +8488,6 @@ class MGuardToClass : public MUnaryInstruction,
   }
 };
 
-class MGuardToFunction : public MUnaryInstruction,
-                         public SingleObjectPolicy::Data {
-  explicit MGuardToFunction(MDefinition* object)
-      : MUnaryInstruction(classOpcode, object) {
-    MOZ_ASSERT(object->type() == MIRType::Object);
-    setResultType(MIRType::Object);
-    setMovable();
-
-    // We will bail out if the class type is incorrect, so we need to ensure we
-    // don't eliminate this instruction
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardToFunction)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object))
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  AliasSet getAliasSet() const override {
-    // Note: this is different from MGuardToClass because functions can't be
-    // swapped.
-    return AliasSet::None();
-  }
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!ins->isGuardToFunction()) {
-      return false;
-    }
-    return congruentIfOperandsEqual(ins);
-  }
-};
-
 class MIsTypedArray : public MUnaryInstruction,
                       public SingleObjectPolicy::Data {
   bool possiblyWrapped_;
@@ -9186,46 +8517,6 @@ class MIsTypedArray : public MUnaryInstruction,
     }
     return AliasSet::None();
   }
-};
-
-class MMaybeExtractAwaitValue : public MBinaryInstruction,
-                                public BoxPolicy<0>::Data {
-  explicit MMaybeExtractAwaitValue(MDefinition* value, MDefinition* canSkip)
-      : MBinaryInstruction(classOpcode, value, canSkip) {
-    setResultType(MIRType::Value);
-  }
-
- public:
-  INSTRUCTION_HEADER(MaybeExtractAwaitValue)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, value), (1, canSkip))
-};
-
-class MAtomicIsLockFree : public MUnaryInstruction,
-                          public ConvertToInt32Policy<0>::Data {
-  explicit MAtomicIsLockFree(MDefinition* value)
-      : MUnaryInstruction(classOpcode, value) {
-    setResultType(MIRType::Boolean);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(AtomicIsLockFree)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MAtomicIsLockFree)
 };
 
 class MCompareExchangeTypedArrayElement
@@ -9335,38 +8626,6 @@ class MDebugger : public MNullaryInstruction {
  public:
   INSTRUCTION_HEADER(Debugger)
   TRIVIAL_NEW_WRAPPERS
-};
-
-// Used to load the prototype of an object known to have
-// a static prototype.
-class MObjectStaticProto : public MUnaryInstruction,
-                           public SingleObjectPolicy::Data {
-  explicit MObjectStaticProto(MDefinition* object)
-      : MUnaryInstruction(classOpcode, object) {
-    setResultType(MIRType::Object);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(ObjectStaticProto)
-  TRIVIAL_NEW_WRAPPERS
-  NAMED_OPERANDS((0, object))
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-
-  AliasSet getAliasSet() const override {
-    return AliasSet::Load(AliasSet::ObjectFields);
-  }
-  AliasType mightAlias(const MDefinition* def) const override {
-    // These instructions never modify the [[Prototype]].
-    if (def->isAddAndStoreSlot() || def->isAllocateAndStoreSlot() ||
-        def->isStoreElementHole() || def->isArrayPush()) {
-      return AliasType::NoAlias;
-    }
-    return AliasType::MayAlias;
-  }
 };
 
 class MConstantProto : public MUnaryInstruction,
@@ -9598,26 +8857,6 @@ class MFuzzilliHash : public MUnaryInstruction, public NoTypePolicy::Data {
                             AliasSet::UnboxedElement);
     }
     return AliasSet::None();
-  }
-};
-
-class MFuzzilliHashStore : public MUnaryInstruction, public NoTypePolicy::Data {
-  explicit MFuzzilliHashStore(MDefinition* obj)
-      : MUnaryInstruction(classOpcode, obj) {
-    MOZ_ASSERT(obj->type() == MIRType::Int32);
-
-    setResultType(MIRType::None);
-  }
-
- public:
-  INSTRUCTION_HEADER(FuzzilliHashStore);
-  TRIVIAL_NEW_WRAPPERS
-  ALLOW_CLONE(MFuzzilliHashStore)
-
-  // this is a store and hence effectful, however no other load can
-  // alias with the store
-  AliasSet getAliasSet() const override {
-    return AliasSet::Store(AliasSet::FuzzilliHash);
   }
 };
 #endif

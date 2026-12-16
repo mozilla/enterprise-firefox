@@ -52,12 +52,28 @@ CONTENT_ACCESSIBLE_FILES += [
     "shared/pictureinpicture/texttracks.css",
 ]
 
+CONTENT_ACCESSIBLE_FILES.dirListing += [
+    "shared/dirListing/dirListing.css",
+]
+
+if toolkit == "cocoa":
+    CONTENT_ACCESSIBLE_FILES.dirListing += [
+        "osx/global/dirListing/folder.png",
+        "osx/global/dirListing/up.png",
+    ]
+else:
+    CONTENT_ACCESSIBLE_FILES.dirListing += [
+        "shared/dirListing/folder.png",
+        "shared/dirListing/up.png",
+    ]
+
 if app == "mobile/android":
     CONTENT_ACCESSIBLE_FILES.media += [
         "shared/media/picture-in-picture-open-android.svg",
     ]
 else:
     CONTENT_ACCESSIBLE_FILES.illustrations += [
+        "shared/illustrations/kit-unplug-error.svg",
         "shared/illustrations/no-connection.svg",
         "shared/illustrations/security-error.svg",
     ]

@@ -275,7 +275,7 @@ export class AgentUI {
 
     conversation.addAssistantMessage(
       "text",
-      lazy.l10n.formatValueSync("smartwindow-tasks-chat-setup")
+      await lazy.l10n.formatValue("smartwindow-tasks-chat-setup")
     );
     conversation.addUIToolToCurrentMessage(`monitor-${crypto.randomUUID()}`, {
       uiType: AGENT_UI_TYPES.MONITOR_ITEM,
@@ -324,7 +324,7 @@ export class AgentUI {
 
     const monitorName =
       args.pageTitle ||
-      lazy.l10n.formatValueSync("smartwindow-tasks-chat-default-name");
+      (await lazy.l10n.formatValue("smartwindow-tasks-chat-default-name"));
     const watchUrlTitles = await lazy.MonitorUIUtils.resolveWatchUrlTitles(
       args.watchUrls
     );
@@ -426,6 +426,11 @@ export class AgentUI {
       return false;
     }
 
+    // The card has already left edit mode. Saving notifies the monitor
+    // observer whose re-render must not reopen the form from the stale draft.
+    // If the save fails, put the draft back so the user's edits aren't lost.
+    const draft = message.toolUIDraft;
+    message.toolUIDraft = null;
     try {
       await lazy.MonitorAgent.updateMonitor(id, {
         monitorPrompt: updateData.condition,
@@ -434,6 +439,7 @@ export class AgentUI {
         schedule: this.#buildSchedule(updateData.schedule),
       });
     } catch (error) {
+      message.toolUIDraft = draft;
       lazy.console.error("AgentUI: failed to update monitor", error);
       return false;
     }
@@ -442,7 +448,6 @@ export class AgentUI {
     const watchUrlTitles = await lazy.MonitorUIUtils.resolveWatchUrlTitles(
       updateData.watchUrls
     );
-    message.toolUIDraft = null;
     message.toolUIData = {
       ...message.toolUIData,
       properties: {
@@ -508,7 +513,7 @@ export class AgentUI {
     const agent = message?.toolUIData?.properties?.agent ?? {};
     const monitorName =
       agent.monitorName ||
-      lazy.l10n.formatValueSync("smartwindow-tasks-chat-default-name");
+      (await lazy.l10n.formatValue("smartwindow-tasks-chat-default-name"));
     this.#setMessageL10n(message, "smartwindow-tasks-chat-deleted", {
       monitorName,
     });

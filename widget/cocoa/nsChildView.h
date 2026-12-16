@@ -191,6 +191,14 @@ class WidgetRenderingContext;
 
   // Last pressure stage by trackpad's force click
   NSInteger mLastPressureStage;
+
+  // Whether a force click during the current mouse press requested a
+  // dictionary lookup.
+  BOOL mForceClickLookupRequested;
+
+  // Whether the dictionary popup was shown for a force click during the
+  // current mouse press, in which case releasing it shouldn't cause a click.
+  BOOL mForceClickConsumedClick;
 }
 
 // class initialization
@@ -246,6 +254,19 @@ class WidgetRenderingContext;
 - (void)endGestureWithEvent:(NSEvent*)anEvent;
 
 - (void)scrollWheel:(NSEvent*)anEvent;
+
+// Handles a pressure stage change of a press on a Force Touch trackpad.
+// aWindowPoint is in the window's coordinates.  If aIgnoreSystemSetting is
+// YES, a force click looks up the word even if the system setting to do so is
+// disabled.
+- (void)handlePressureStage:(NSInteger)aStage
+              atWindowPoint:(NSPoint)aWindowPoint
+                  timestamp:(NSTimeInterval)aTimestamp
+        ignoreSystemSetting:(BOOL)aIgnoreSystemSetting;
+
+// Called when the dictionary popup is about to be shown, so that a force click
+// which requested it doesn't also cause a click.
+- (void)willShowDictionaryPopup;
 
 - (NSEvent*)lastKeyDownEvent;
 

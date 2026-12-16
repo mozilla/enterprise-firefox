@@ -318,6 +318,8 @@ void ActivateMacAppAfterLaunch() {
   sShouldActivateAfterLaunch = true;
 }
 
+bool IsMacAppActivationPending() { return sShouldActivateAfterLaunch; }
+
 @implementation MacApplicationDelegate
 
 - (IBAction)undo:(id)aSender {

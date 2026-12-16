@@ -311,6 +311,7 @@ struct arena_t : public BaseAllocClass {
   // counted in mNumDirty and other counters.
   mozilla::DoublyLinkedList<arena_chunk_t, mozilla::DirtyChunkListTrait> mSpares
       MOZ_GUARDED_BY(mLock);
+  size_t mNumSpares MOZ_GUARDED_BY(mLock) = 0;
 
   // A per-arena opt-in to randomize the offset of small allocations
   // Needs no lock, read-only.
@@ -364,11 +365,10 @@ struct arena_t : public BaseAllocClass {
   // A page reuse is when a dirty page is used for a new allocation, it has the
   // CHUNK_MAP_DIRTY bit cleared and CHUNK_MAP_ALLOCATED set.
   //
-  // Timestamp of the last time we saw a page reuse (in ns).
-  // Note that this variable is written very often from many threads and read
-  // only sparsely on the main thread, but when we read it we need to see the
-  // chronologically latest write asap (so we cannot use Relaxed).
-  mozilla::Atomic<uint64_t> mLastPageReuseNS;
+  // Timestamp of the last time we saw a page reuse (in ns).  This variable
+  // is written while holding the lock but may be read without it.
+  mozilla::Atomic<uint64_t, mozilla::Relaxed> mLastPageReuseNS
+      MOZ_GUARDED_BY(mLock);
 
   // With deferred purge, every dirty page reuse postpones the arena's purge by
   // the reuse grace time, so an arena that keeps reusing a few pages would
@@ -702,7 +702,10 @@ struct arena_t : public BaseAllocClass {
   void RestartMaxPurgeDelay() MOZ_REQUIRES(mLock);
 
   // Update the last page reuse timestamp.
-  void NotifyPageReuse() MOZ_EXCLUDES(mLock);
+  void NotifyPageReuse() MOZ_REQUIRES(mLock);
+
+  // Read mLastPageReuseNS without a lock.
+  uint64_t LastPageReuseNS() const;
 
   bool IsMainThreadOnly() const { return !mLock.LockIsEnabled(); }
 

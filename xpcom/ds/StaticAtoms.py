@@ -524,7 +524,6 @@ STATIC_ATOMS = [
     Atom("grid", "grid"),
     Atom("group", "group"),
     Atom("groups", "groups"),
-    Atom("groupbox", "groupbox"),
     Atom("groupingSeparator", "grouping-separator"),
     Atom("groupingSize", "grouping-size"),
     Atom("grow", "grow"),
@@ -2073,8 +2072,6 @@ STATIC_ATOMS = [
     Atom("onmozshowdropdown_sourcetouch", "onmozshowdropdown-sourcetouch"),
     Atom("onprintPreviewUpdate", "onprintPreviewUpdate"),
     Atom("onscrollend", "onscrollend"),
-    Atom("onscrollsnapchange", "onscrollsnapchange"),
-    Atom("onscrollsnapchanging", "onscrollsnapchanging"),
     Atom("onbeforetoggle", "onbeforetoggle"),
     # WebExtensions
     Atom("moz_extension", "moz-extension"),

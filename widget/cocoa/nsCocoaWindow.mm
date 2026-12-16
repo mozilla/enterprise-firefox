@@ -678,6 +678,29 @@ nsresult nsCocoaWindow::SynthesizeNativeTouchpadPan(
       nsIWidget::NativeModifiers::NO_MODIFIERS, 0, aCallback);
 }
 
+nsresult nsCocoaWindow::SynthesizeNativeTouchpadPressureStage(
+    LayoutDeviceIntPoint aPoint, int32_t aStage,
+    nsISynthesizedEventCallback* aCallback) {
+  NS_OBJC_BEGIN_TRY_BLOCK_RETURN;
+
+  AutoSynthesizedEventCallbackNotifier notifier(aCallback);
+
+  NSPoint pt =
+      nsCocoaUtils::DevPixelsToCocoaPoints(aPoint, BackingScaleFactor());
+  NSPoint screenPoint = NSMakePoint(pt.x, nsCocoaUtils::FlippedScreenY(pt.y));
+  NSPoint windowPoint =
+      nsCocoaUtils::ConvertPointFromScreen([mChildView window], screenPoint);
+
+  [mChildView handlePressureStage:aStage
+                    atWindowPoint:windowPoint
+                        timestamp:[[NSProcessInfo processInfo] systemUptime]
+              ignoreSystemSetting:YES];
+
+  return NS_OK;
+
+  NS_OBJC_END_TRY_BLOCK_RETURN(NS_ERROR_FAILURE);
+}
+
 bool nsCocoaWindow::IsServedByHiddenWindowMenuBar() {
   return !mMenuBar && (mServedMenuBar || nsMenuUtilsX::UsesSingleMenuBar());
 }
@@ -1711,7 +1734,16 @@ void nsCocoaWindow::LookUpDictionary(
     }
   }
 
-  [mChildView showDefinitionForAttributedString:attrStr atPoint:pt];
+  [mChildView willShowDictionaryPopup];
+
+  if (StaticPrefs::widget_macos_test_skip_dictionary_popup()) {
+    if (nsCOMPtr<nsIObserverService> obs = services::GetObserverService()) {
+      obs->NotifyObservers(nullptr, "test-dictionary-popup-skipped",
+                           PromiseFlatString(aText).get());
+    }
+  } else {
+    [mChildView showDefinitionForAttributedString:attrStr atPoint:pt];
+  }
 
   NS_OBJC_END_TRY_IGNORE_BLOCK;
 }
@@ -2232,6 +2264,8 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
   [mPixelHostingView.layer addSublayer:mRootCALayer];
 
   mLastPressureStage = 0;
+  mForceClickLookupRequested = NO;
+  mForceClickConsumedClick = NO;
 
   // register for things we'll take from other applications
   [ChildView registerViewForDraggedTypes:self];
@@ -2862,6 +2896,9 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
     mLastMouseDownEvent = [theEvent retain];
   }
 
+  mForceClickLookupRequested = NO;
+  mForceClickConsumedClick = NO;
+
   [gLastDragMouseDownEvent release];
   gLastDragMouseDownEvent = [theEvent retain];
   gLastDragView = self;
@@ -2931,6 +2968,10 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
 
   gLastDragView = nil;
 
+  BOOL forceClickConsumedClick = mForceClickConsumedClick;
+  mForceClickLookupRequested = NO;
+  mForceClickConsumedClick = NO;
+
   if (!mGeckoChild || mBlockedLastMouseDown || mPerformedDrag) {
     // There is case that mouseUp event will be fired right after DnD on macOS.
     // As mPerformedDrag will be YES at end of DnD processing, ignore this
@@ -2953,6 +2994,11 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
     geckoEvent.mButton = MouseButton::eSecondary;
   } else {
     geckoEvent.mButton = MouseButton::ePrimary;
+  }
+
+  // Like Safari, don't activate what was force clicked to show the dictionary.
+  if (forceClickConsumedClick) {
+    geckoEvent.mClickEventPrevented = true;
   }
 
   // Remember the event's position before calling DispatchInputEvent, because
@@ -3746,6 +3792,12 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
 }
 
 - (void)quickLookWithEvent:(NSEvent*)event {
+  [self lookUpDictionaryAtWindowPoint:[event locationInWindow]
+                            timestamp:[event timestamp]];
+}
+
+- (void)lookUpDictionaryAtWindowPoint:(NSPoint)aWindowPoint
+                            timestamp:(NSTimeInterval)aTimestamp {
   if (!mGeckoChild) {
     return;
   }
@@ -3755,8 +3807,8 @@ static gfx::IntPoint GetIntegerDeltaForEvent(NSEvent* aEvent) {
     WidgetContentCommandEvent contentCommandEvent(
         true, eContentCommandLookUpDictionary, mGeckoChild);
     contentCommandEvent.mTimeStamp =
-        nsCocoaUtils::GetEventTimeStamp([event timestamp]);
-    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+        nsCocoaUtils::GetEventTimeStamp(aTimestamp);
+    NSPoint point = [self convertPoint:aWindowPoint fromView:nil];
     contentCommandEvent.mRefPoint = mGeckoChild->CocoaPointsToDevPixels(point);
     dispatcher->DispatchContentCommandEvent(contentCommandEvent);
   }
@@ -5041,18 +5093,38 @@ static NSURL* GetPasteLocation(NSPasteboard* aPasteboard, bool aUseFallback) {
 - (void)pressureChangeWithEvent:(NSEvent*)event {
   NS_OBJC_BEGIN_TRY_IGNORE_BLOCK
 
-  NSInteger stage = [event stage];
-  if (mLastPressureStage == 1 && stage == 2) {
-    NSUserDefaults* userDefaults = [NSUserDefaults standardUserDefaults];
-    if ([userDefaults integerForKey:@"com.apple.trackpad.forceClick"] == 1) {
-      // This is no public API to get configuration for current force click.
-      // This is filed as radar 29294285.
-      [self quickLookWithEvent:event];
-    }
-  }
-  mLastPressureStage = stage;
+  [self handlePressureStage:[event stage]
+              atWindowPoint:[event locationInWindow]
+                  timestamp:[event timestamp]
+        ignoreSystemSetting:NO];
 
   NS_OBJC_END_TRY_IGNORE_BLOCK
+}
+
+- (void)handlePressureStage:(NSInteger)aStage
+              atWindowPoint:(NSPoint)aWindowPoint
+                  timestamp:(NSTimeInterval)aTimestamp
+        ignoreSystemSetting:(BOOL)aIgnoreSystemSetting {
+  if (mLastPressureStage == 1 && aStage == 2) {
+    NSUserDefaults* userDefaults = [NSUserDefaults standardUserDefaults];
+    if (aIgnoreSystemSetting ||
+        [userDefaults integerForKey:@"com.apple.trackpad.forceClick"] == 1) {
+      // This is no public API to get configuration for current force click.
+      // This is filed as radar 29294285.
+      mForceClickLookupRequested = YES;
+      [self lookUpDictionaryAtWindowPoint:aWindowPoint timestamp:aTimestamp];
+    }
+  }
+  mLastPressureStage = aStage;
+}
+
+- (void)willShowDictionaryPopup {
+  // The lookup result for remote content arrives asynchronously, so it may come
+  // after the mouse-up, in which case the click has already been dispatched.
+  if (mForceClickLookupRequested &&
+      StaticPrefs::widget_macos_force_click_lookup_prevents_click()) {
+    mForceClickConsumedClick = YES;
+  }
 }
 
 nsresult nsCocoaWindow::GetSelectionAsPlaintext(nsAString& aResult) {
