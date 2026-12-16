@@ -955,6 +955,7 @@ export const NET_ERRORS = [
       titleL10nId: "fp-neterror-access-connector-error-title",
       whatCanYouDoL10nId: "fp-neterror-access-connector-error-contact-admin",
     },
+    image: NET_ERROR_ILLUSTRATIONS.noConnection,
     hasNoUserFix: false,
   },
   {
