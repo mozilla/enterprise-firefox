@@ -264,14 +264,6 @@ class BrowserAccessConnector(FeltTests):
             f"Expected access connector error title, got: {title_l10n_id}"
         )
 
-        self._logger.info("Checking error page illustration image")
-        image_src = card_root.find_element(
-            By.CSS_SELECTOR, ".img-container img"
-        ).get_attribute("src")
-        assert image_src.endswith("enterprise/access-connector-neterror.svg"), (
-            f"Expected access connector neterror image, got: {image_src}"
-        )
-
         self._logger.info("Checking Try Again button is present")
         try:
             card_root.find_element(By.ID, "tryAgainButton")

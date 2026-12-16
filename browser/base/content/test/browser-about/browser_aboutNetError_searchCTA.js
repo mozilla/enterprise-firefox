@@ -75,8 +75,11 @@ add_task(async function test_ctaRendersWhenEnabled() {
     await waitForSettledNetErrorCard(browser);
     await SpecialPowers.spawn(
       browser,
-      [REGISTRABLE_DOMAIN],
-      async registrableDomain => {
+      [
+        REGISTRABLE_DOMAIN,
+        Services.prefs.getBoolPref("browser.netError.illustration.enabled"),
+      ],
+      async (registrableDomain, illustrationsEnabled) => {
         const doc = content.document;
         const card = doc.querySelector("net-error-card").wrappedJSObject;
 
@@ -170,13 +173,15 @@ add_task(async function test_ctaRendersWhenEnabled() {
         ok(reloadKey, "Reload button has an accesskey");
         isnot(searchKey, reloadKey, "The two accesskeys do not collide");
 
-        is(
-          card.shadowRoot
-            .querySelector(".img-container img")
-            .getAttribute("src"),
-          "resource://content-accessible/illustrations/security-error.svg",
-          "The CTA page shows the security illustration"
-        );
+        if (illustrationsEnabled) {
+          is(
+            card.shadowRoot
+              .querySelector(".img-container img")
+              .getAttribute("src"),
+            "resource://content-accessible/illustrations/security-error.svg",
+            "The CTA page shows the security illustration"
+          );
+        }
       }
     );
   });
