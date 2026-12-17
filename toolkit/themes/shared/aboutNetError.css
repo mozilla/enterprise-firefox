@@ -61,6 +61,7 @@ body.blocked .title::before {
     radial-gradient(circle, var(--button-background-color) 60%, transparent 60%);
   color: var(--button-text-color);
   -moz-context-properties: fill;
+  /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens -- matches the error text color per FXENT-55 */
   fill: var(--text-color-error);
 }
 
