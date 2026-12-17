@@ -758,7 +758,7 @@ class LocalAccessible : public nsISupports, public Accessible {
   void SendCache(uint64_t aCacheDomain, CacheUpdateType aUpdate,
                  bool aAppendEventData = false);
 
-  void MaybeQueueCacheUpdateForStyleChanges();
+  virtual void ComputedStyleChanged();
 
   virtual nsAtom* TagName() const override;
 
@@ -970,6 +970,34 @@ class LocalAccessible : public nsISupports, public Accessible {
                                  int32_t* aPosInSet) const override;
 
   /**
+   * Flags passed between accessibles while an a11y subtree is created. See
+   * PreprocessSubtreeCreation() and PostprocessSubtreeCreation().
+   */
+  enum SubtreeFlags : int32_t {
+    eSubtreeNothing = 0,
+    eSubtreeInSelectPicker = 1,
+    eSubtreeInvalidSelectPickerContent = 1 << 2
+  };
+
+  /**
+   Read or modify the subtree flags that are passed from a parent accessible
+   during the creation of an a11y subtree. This could be used to modify the
+   bitfield by adding a bit to signal what kind of root this is, and descendants
+   could then read the bit to know what context they are being created within.
+  */
+  virtual uint32_t PreprocessSubtreeCreation(uint32_t aSubtreeFlags);
+
+  /**
+   Read or modify the subtree flags that are passed from descendant
+   accessibles during the creation of an a11y subtree. This could be used to
+   modify the bitfield by adding a bit to signal a certain kind of descendant in
+   the subtree, and ancestors could then read that bit to know the nature of
+   their subtree. An implementor can use this to alter its instance in light
+   of the kind of descendants.
+  */
+  virtual uint32_t PostprocessSubtreeCreation(uint32_t aSubtreeFlags);
+
+  /**
    * Traverses the accessible's parent chain in search of an accessible with
    * a frame. Returns the frame when found. Includes special handling for
    * OOP iframe docs and tab documents.
@@ -1001,7 +1029,7 @@ class LocalAccessible : public nsISupports, public Accessible {
    * nsIFrame::DidSetComputedStyle.
    * 2. Style changes for reconstructed frames are handled in
    * DocAccessible::PruneOrInsertSubtree.
-   * In both cases, we call into MaybeQueueCacheUpdateForStyleChanges. There, we
+   * In both cases, we call into ComputedStyleChanged. There, we
    * compare a11y-relevant properties in mOldComputedStyle with the current
    * ComputedStyle fetched from GetFrame()->Style(). Finally, we send cache
    * updates for attributes affected by the style change and update

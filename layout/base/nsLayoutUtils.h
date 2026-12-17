@@ -517,6 +517,8 @@ class nsLayoutUtils {
       const nsIFrame* aAncestorFrame, const nsIFrame* aFrame,
       const nsIFrame* aCommonAncestor = nullptr);
 
+  static bool IsAccessibleCaretFrame(const nsIFrame* aFrame);
+
   /**
    * Like IsProperAncestorFrame, but looks across document boundaries.
    *
@@ -2387,6 +2389,8 @@ class nsLayoutUtils {
     SFE_ORIENTATION_FROM_IMAGE = 1 << 7,
     /* Caller handles SFER::mCropRect.isSome() */
     SFE_ALLOW_UNCROPPED_UNSCALED = 1 << 8,
+    /* Convert images to sRGB rather than to the output profile. */
+    SFE_TO_SRGB_COLORSPACE = 1 << 9,
   };
 
   // This function can be called on any thread.

@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Size
 import android.view.Display
 import android.view.Surface
@@ -41,8 +42,10 @@ import io.mockk.verify
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 import kotlin.test.assertNotNull
 import mozilla.components.feature.qr.QrAnalyzer
+import mozilla.components.support.test.robolectric.testContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,8 +55,12 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowCameraCharacteristics
 import org.robolectric.shadows.ShadowLooper
+
+private const val ROBOLECTRIC_CAMERA_ID = "0"
 
 @RunWith(RobolectricTestRunner::class)
 // Lint reads the stubs and verifications on mocks below as real calls.
@@ -222,9 +229,10 @@ class LensCameraFragmentTest {
     // --- createCameraPreviewSession tests ---
 
     @Test
-    fun `GIVEN previewSize is null WHEN createCameraPreviewSession is called THEN it returns early`() {
+    fun `GIVEN previewSize is null WHEN createCameraPreviewSession is called THEN the camera is closed`() {
         val fragment = spyk(LensCameraFragment())
-        fragment.cameraDevice = mockk(relaxed = true)
+        val camera: CameraDevice = mockk(relaxed = true)
+        fragment.cameraDevice = camera
 
         val textureView: TextureView = mockk(relaxed = true)
         every { textureView.surfaceTexture } returns mockk(relaxed = true)
@@ -232,14 +240,18 @@ class LensCameraFragmentTest {
         fragment.previewSize = null
 
         fragment.createCameraPreviewSession()
+
+        verify { camera.close() }
+        assertNull(fragment.cameraDevice)
     }
 
     @Test
-    fun `GIVEN imageReader surface is null WHEN createCameraPreviewSession is called THEN it does not crash`() {
+    fun `GIVEN the image reader surface is gone WHEN createCameraPreviewSession is called THEN the camera is closed and no preview surface is built`() {
         val fragment = spyk(LensCameraFragment())
-        fragment.cameraDevice = mockk(relaxed = true)
+        val camera: CameraDevice = mockk(relaxed = true)
+        fragment.cameraDevice = camera
 
-        val imageReader: ImageReader = mockk()
+        val imageReader: ImageReader = mockk(relaxed = true)
         every { imageReader.surface } returns null
         fragment.imageReader = imageReader
 
@@ -254,6 +266,94 @@ class LensCameraFragmentTest {
         } catch (e: NullPointerException) {
             fail("NullPointerException should not have been thrown.")
         }
+
+        verify { camera.close() }
+        verify(exactly = 0) { fragment.createPreviewSurface(any()) }
+        assertNull(fragment.surface)
+    }
+
+    @Test
+    fun `GIVEN the QR image reader surface is gone WHEN createCameraPreviewSession is called THEN the camera is closed and no preview surface is built`() {
+        val fragment = spyk(LensCameraFragment())
+        val camera: CameraDevice = mockk(relaxed = true)
+        fragment.cameraDevice = camera
+        fragment.textureView = mockk(relaxed = true)
+        fragment.previewSize = Size(1920, 1080)
+        fragment.imageReader = ImageReader.newInstance(64, 64, ImageFormat.JPEG, 1)
+        val qrImageReader: ImageReader = mockk(relaxed = true)
+        every { qrImageReader.surface } returns null
+        fragment.qrImageReader = qrImageReader
+
+        fragment.createCameraPreviewSession()
+
+        verify { camera.close() }
+        verify(exactly = 0) { fragment.createPreviewSurface(any()) }
+        assertNull(fragment.surface)
+    }
+
+    @Test
+    fun `GIVEN the preview surface texture is gone WHEN the camera opens THEN the camera and both readers are closed`() {
+        val fragment = LensCameraFragment()
+        val camera: CameraDevice = mockk(relaxed = true)
+        val imageReader: ImageReader = mockk(relaxed = true)
+        val qrImageReader: ImageReader = mockk(relaxed = true)
+        fragment.imageReader = imageReader
+        fragment.qrImageReader = qrImageReader
+
+        val textureView: TextureView = mockk(relaxed = true)
+        every { textureView.surfaceTexture } returns null
+        fragment.textureView = textureView
+        fragment.previewSize = Size(1920, 1080)
+
+        fragment.stateCallback.onOpened(camera)
+
+        verify { camera.close() }
+        verify { imageReader.close() }
+        verify { qrImageReader.close() }
+        assertNull(fragment.cameraDevice)
+    }
+
+    @Test
+    fun `GIVEN the preview surface texture is released WHEN the camera opens THEN no capture request is built and the camera is closed`() {
+        val fragment = LensCameraFragment()
+        val camera: CameraDevice = mockk(relaxed = true)
+
+        val texture: SurfaceTexture = mockk(relaxed = true)
+        every { texture.isReleased } returns true
+        val textureView: TextureView = mockk(relaxed = true)
+        every { textureView.surfaceTexture } returns texture
+        fragment.textureView = textureView
+        fragment.previewSize = Size(1920, 1080)
+
+        val imageReader: ImageReader = mockk(relaxed = true)
+        every { imageReader.surface } returns mockk()
+        fragment.imageReader = imageReader
+        val qrImageReader: ImageReader = mockk(relaxed = true)
+        every { qrImageReader.surface } returns mockk()
+        fragment.qrImageReader = qrImageReader
+
+        fragment.stateCallback.onOpened(camera)
+
+        verify(exactly = 0) { camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW) }
+        verify { camera.close() }
+        assertNull(fragment.cameraDevice)
+    }
+
+    @Test
+    fun `GIVEN the preview surface cannot be built WHEN createCameraPreviewSession is called THEN the camera is closed`() {
+        val fragment = spyk(LensCameraFragment())
+        val camera: CameraDevice = mockk(relaxed = true)
+        fragment.cameraDevice = camera
+        fragment.textureView = mockk(relaxed = true)
+        fragment.previewSize = Size(1920, 1080)
+        fragment.imageReader = ImageReader.newInstance(64, 64, ImageFormat.JPEG, 1)
+        fragment.qrImageReader = ImageReader.newInstance(64, 64, ImageFormat.YUV_420_888, 2)
+        every { fragment.createPreviewSurface(any()) } throws IllegalArgumentException()
+
+        fragment.createCameraPreviewSession()
+
+        verify { camera.close() }
+        assertNull(fragment.cameraDevice)
     }
 
     // --- onSessionConfigureFailed tests ---
@@ -285,6 +385,62 @@ class LensCameraFragmentTest {
         verify { session.close() }
         verify(exactly = 0) { session.setRepeatingRequest(any(), any(), any<Handler>()) }
         assertNull(fragment.captureSession)
+    }
+
+    @Test
+    fun `GIVEN cameraDevice is null and the executor is shut down WHEN onSessionConfigured is called THEN it does not crash`() {
+        val request = openRobolectricCamera().createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).build()
+        val fragment = LensCameraFragment()
+        fragment.cameraDevice = null
+        val session = FakeCameraCaptureSession(closeError = RejectedExecutionException())
+
+        fragment.onSessionConfigured(session, request, object : CameraCaptureSession.CaptureCallback() {})
+
+        assertEquals(1, session.closeCount)
+        assertTrue(session.repeatingRequests.isEmpty())
+        assertNull(fragment.captureSession)
+    }
+
+    @Test
+    fun `GIVEN the thread is interrupted and the executor is shut down WHEN onSessionConfigured is called THEN it does not crash`() {
+        val camera = openRobolectricCamera()
+        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).build()
+        val fragment = LensCameraFragment()
+        fragment.cameraDevice = camera
+        val session = FakeCameraCaptureSession(closeError = RejectedExecutionException())
+
+        try {
+            Thread.currentThread().interrupt()
+            fragment.onSessionConfigured(session, request, object : CameraCaptureSession.CaptureCallback() {})
+
+            assertEquals(1, session.closeCount)
+            assertTrue(session.repeatingRequests.isEmpty())
+            assertNull(fragment.captureSession)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    /** Opens a camera backed by Robolectric's camera2 shadows, so tests can build real [CaptureRequest]s. */
+    private fun openRobolectricCamera(): CameraDevice {
+        val manager = testContext.getSystemService(CameraManager::class.java)
+        shadowOf(manager).addCamera(ROBOLECTRIC_CAMERA_ID, ShadowCameraCharacteristics.newCameraCharacteristics())
+        var opened: CameraDevice? = null
+        manager.openCamera(
+            ROBOLECTRIC_CAMERA_ID,
+            object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    opened = camera
+                }
+
+                override fun onDisconnected(camera: CameraDevice) = Unit
+
+                override fun onError(camera: CameraDevice, error: Int) = Unit
+            },
+            Handler(Looper.getMainLooper()),
+        )
+        ShadowLooper.idleMainLooper()
+        return checkNotNull(opened)
     }
 
     @Test

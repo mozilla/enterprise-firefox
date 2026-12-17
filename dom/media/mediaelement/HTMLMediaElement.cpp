@@ -3558,22 +3558,10 @@ MediaResult HTMLMediaElement::LoadResource(
     mChannelLoader = nullptr;
   }
 
-  // Set the media element's CORS mode only when loading a resource
-  mCORSMode = AttrValueToCORSMode(GetParsedAttr(nsGkAtoms::crossorigin));
-
-  HTMLMediaElement* other = LookupMediaElementURITable(mLoadingSrc);
-  if (other && other->mDecoder) {
-    // Clone it.
-    // TODO: remove the cast by storing ChannelMediaDecoder in the URI table.
-    nsresult rv = InitializeDecoderAsClone(
-        static_cast<ChannelMediaDecoder*>(other->mDecoder.get()));
-    if (NS_SUCCEEDED(rv)) {
-      return rv;
-    }
-  }
-
   LOG(LogLevel::Debug, ("{} LoadResource", fmt::ptr(this)));
   if (mMediaSource) {
+    mCORSMode = CORS_NONE;
+
     MediaDecoderInit decoderInit(
         this, this, mMuted ? 0.0 : mVolume, mPreservesPitch,
         ClampPlaybackRate(mPlaybackRate),
@@ -3601,6 +3589,20 @@ MediaResult HTMLMediaElement::LoadResource(
     return MediaResult(rv, "Failed to set up decoder");
   }
 
+  // Set the media element's CORS mode only when loading a resource
+  mCORSMode = AttrValueToCORSMode(GetParsedAttr(nsGkAtoms::crossorigin));
+
+  HTMLMediaElement* other = LookupMediaElementURITable(mLoadingSrc);
+  if (other && other->mDecoder) {
+    // Clone it.
+    // TODO: remove the cast by storing ChannelMediaDecoder in the URI table.
+    nsresult rv = InitializeDecoderAsClone(
+        static_cast<ChannelMediaDecoder*>(other->mDecoder.get()));
+    if (NS_SUCCEEDED(rv)) {
+      return rv;
+    }
+  }
+
   AssertReadyStateIsNothing();
 
   RefPtr<ChannelLoader> loader = new ChannelLoader(aCallingLocation);
@@ -3615,6 +3617,7 @@ nsresult HTMLMediaElement::LoadWithChannel(nsIChannel* aChannel,
                                            nsIStreamListener** aListener) {
   NS_ENSURE_ARG_POINTER(aChannel);
   NS_ENSURE_ARG_POINTER(aListener);
+  MOZ_ASSERT(mCORSMode == CORS_NONE);
 
   *aListener = nullptr;
 
@@ -7379,30 +7382,27 @@ void HTMLMediaElement::PrincipalChanged(MediaStreamTrack* aTrack) {
        fmt::ptr(this), fmt::ptr(aTrack->GetPrincipal()),
        fmt::ptr(mSrcStreamVideoPrincipal.get())));
 
-  if (mVideoFrameContainer) {
-    UpdateSrcStreamVideoPrincipal(
-        mVideoFrameContainer->GetLastPrincipalHandle());
-  }
+  UpdateSrcStreamVideoPrincipal();
 }
 
-void HTMLMediaElement::UpdateSrcStreamVideoPrincipal(
-    const PrincipalHandle& aPrincipalHandle) {
-  nsTArray<RefPtr<VideoStreamTrack>> videoTracks;
-  mSrcStream->GetVideoTracks(videoTracks);
+void HTMLMediaElement::UpdateSrcStreamVideoPrincipal() {
+  if (!mSelectedVideoStreamTrack || !mVideoFrameContainer) {
+    return;
+  }
 
-  for (const RefPtr<VideoStreamTrack>& track : videoTracks) {
-    if (PrincipalHandleMatches(aPrincipalHandle, track->GetPrincipal()) &&
-        !track->Ended()) {
-      // When the PrincipalHandle for the VideoFrameContainer changes to that of
-      // a live track in mSrcStream we know that a removed track was displayed
-      // but is no longer so.
-      LOG(LogLevel::Debug, ("HTMLMediaElement {} VideoFrameContainer's "
-                            "PrincipalHandle matches track {}. That's all we "
-                            "need.",
-                            fmt::ptr(this), fmt::ptr(track.get())));
-      mSrcStreamVideoPrincipal = track->GetPrincipal();
-      break;
-    }
+  // The settled handle only changes once every frame that came before the
+  // change has been flushed out of the VideoFrameContainer. When it matches the
+  // selected track's principal, everything it holds came after that principal
+  // was applied, so no frame from an earlier principal is left. The principals
+  // of other tracks say nothing about which frames are displayed.
+  if (PrincipalHandleMatches(mVideoFrameContainer->GetSettledPrincipalHandle(),
+                             mSelectedVideoStreamTrack->GetPrincipal())) {
+    LOG(LogLevel::Debug,
+        ("HTMLMediaElement {} VideoFrameContainer's "
+         "PrincipalHandle matches the selected track {}. "
+         "That's all we need.",
+         fmt::ptr(this), fmt::ptr(mSelectedVideoStreamTrack.get())));
+    mSrcStreamVideoPrincipal = mSelectedVideoStreamTrack->GetPrincipal();
   }
 }
 
@@ -7419,7 +7419,7 @@ void HTMLMediaElement::PrincipalHandleChangedForVideoFrameContainer(
                         "VideoFrameContainer.",
                         fmt::ptr(this)));
 
-  UpdateSrcStreamVideoPrincipal(aNewPrincipalHandle);
+  UpdateSrcStreamVideoPrincipal();
 }
 
 already_AddRefed<nsMediaEventRunner> HTMLMediaElement::GetEventRunner(

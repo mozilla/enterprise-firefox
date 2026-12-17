@@ -93,12 +93,13 @@ features:
         gecko-pref:
           pref: "gecko.nimbus.test"
           branch: "default"
-      test-preference-2:
-        description: "A second test gecko preference"
-        type: Option<Int>
-        gecko-pref:
-          pref: "gecko.nimbus.test.two"
-          branch: "user"
+      # TODO(bug 2066277): Re-add this variable when user branch prefs are fixed.
+      # test-preference-2:
+      #   description: "A second test gecko preference"
+      #   type: Option<Int>
+      #   gecko-pref:
+      #     pref: "gecko.nimbus.test.two"
+      #     branch: "user"
 
   onboarding:
     description: >
@@ -1545,6 +1546,15 @@ features:
     variables:
       enabled:
         description: If true, the flows for enabling sync & account decoupling are enabled.
+        type: Boolean
+        default: false
+
+  account-sync-per-device:
+    no-lint: [MISSING_CONTACTS]
+    description: Control whether the new "per device" sync semantics are enabled.
+    variables:
+      enabled:
+        description: If true, this device uses the new semantics. Once set to true this should never be set back to false.
         type: Boolean
         default: false
 

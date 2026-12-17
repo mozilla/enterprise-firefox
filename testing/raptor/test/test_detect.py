@@ -1,3 +1,4 @@
+import datetime
 import json
 import sys
 import threading
@@ -7,6 +8,7 @@ from unittest import mock
 
 import mozunit
 import pytest
+import yaml
 
 # need this so the raptor unit tests can find raptor/raptor classes
 here = Path(__file__).absolute().parent
@@ -148,21 +150,24 @@ def test_compare_matches_subtests():
 
 
 def test_compare_summarizes_browser_cycles():
-    # Each of the 8 browser cycles starts with a slow replicate.
+    warmup = detect.DETECT_WARMUP_CYCLES
+    cycles = warmup + 8
+    # Each of the browser cycles starts with a slow replicate, and the warm-up
+    # ones are slower than the 8 that follow them.
     base = perfherder_data([
-        subtest("per-cycle", [50 + cycle for cycle in range(8)]),
-        subtest("in-cycle", [90, 10, 11] * 8),
-        subtest("uneven", [90, 10, 11] * 8 + [10]),
+        subtest("per-cycle", [50 + cycle for cycle in range(cycles)]),
+        subtest("in-cycle", [99, 30, 31] * warmup + [90, 10, 11] * 8),
+        subtest("uneven", [90, 10, 11] * cycles + [10]),
     ])
     new = perfherder_data([
-        subtest("per-cycle", [60 + cycle for cycle in range(8)]),
-        subtest("in-cycle", [95, 12, 13] * 8),
-        subtest("uneven", [95, 12, 13] * 8 + [12]),
+        subtest("per-cycle", [60 + cycle for cycle in range(cycles)]),
+        subtest("in-cycle", [99, 32, 33] * warmup + [95, 12, 13] * 8),
+        subtest("uneven", [95, 12, 13] * cycles + [12]),
     ])
 
     comparisons = by_name(
         detect.DetectMode().compare(
-            base, new, detector=FakeDetector(), browser_cycles={"speedometer3": 8}
+            base, new, detector=FakeDetector(), browser_cycles={"speedometer3": cycles}
         )
     )
 
@@ -170,10 +175,30 @@ def test_compare_summarizes_browser_cycles():
     assert comparisons["in-cycle"]["base"] == [11] * 8
     assert comparisons["in-cycle"]["new"] == [13] * 8
     assert comparisons["per-cycle"]["compared"] == detect.BROWSER_CYCLES
-    assert comparisons["per-cycle"]["base"] == [50 + cycle for cycle in range(8)]
+    assert comparisons["per-cycle"]["base"] == [
+        50 + cycle for cycle in range(warmup, cycles)
+    ]
     # These can't be split evenly into the browser cycles.
     assert comparisons["uneven"]["compared"] == detect.REPLICATES
-    assert comparisons["uneven"]["base_count"] == 25
+    assert comparisons["uneven"]["base_count"] == 3 * cycles + 1
+
+
+@pytest.mark.parametrize(
+    "cycles, compared",
+    [(4, 4), (8, 8), (12, 8), (13, 8), (14, 9), (25, 20), (40, 35)],
+)
+def test_compare_leaves_enough_browser_cycles_after_the_warmup(cycles, compared):
+    base = perfherder_data([subtest("per-cycle", list(range(cycles)))])
+    new = perfherder_data([subtest("per-cycle", list(range(cycles)))])
+
+    comparisons = by_name(
+        detect.DetectMode().compare(
+            base, new, detector=FakeDetector(), browser_cycles={"speedometer3": cycles}
+        )
+    )
+
+    assert comparisons["per-cycle"]["base"] == list(range(cycles))[-compared:]
+    assert comparisons["per-cycle"]["new_count"] == compared
 
 
 @pytest.mark.parametrize("browser_cycles", [None, {}, {"speedometer3": 1}])
@@ -197,20 +222,21 @@ def test_compare_browser_cycles_with_mozdetect():
     # A 4% change, in replicates that spread by much more than that within
     # each of the browser cycles.
     spread = [30, -8, 4, -6, 9, -3, 7, -9, 2, -5]
+    cycles = detect.DETECT_BROWSER_CYCLES
     base_replicates = [
-        100 + cycle % 3 + offset for cycle in range(20) for offset in spread
+        100 + cycle % 3 + offset for cycle in range(cycles) for offset in spread
     ]
     base = perfherder_data([subtest("slower", base_replicates)])
     new = perfherder_data([subtest("slower", [value + 4 for value in base_replicates])])
 
     without_cycles = by_name(detect.DetectMode().compare(base, new))
     with_cycles = by_name(
-        detect.DetectMode().compare(base, new, browser_cycles={"speedometer3": 20})
+        detect.DetectMode().compare(base, new, browser_cycles={"speedometer3": cycles})
     )
 
     assert without_cycles["slower"]["direction"] == "no change"
     assert with_cycles["slower"]["direction"] == "regression"
-    assert with_cycles["slower"]["base_count"] == 20
+    assert with_cycles["slower"]["base_count"] == cycles - detect.DETECT_WARMUP_CYCLES
 
 
 def test_compare_only_matches_suites_with_same_options():
@@ -444,6 +470,104 @@ def test_compare_and_report_compares_with_the_mode(tmp_path):
     assert report["comparisons"] == []
 
 
+def report_expected_changes(tmp_path, monkeypatch, expected_changes_path, project=""):
+    monkeypatch.setenv("PERF_EXPECTED_CHANGES_PATH", str(expected_changes_path))
+    monkeypatch.setenv("RAPTOR_TASK_PROJECT", project)
+    monkeypatch.setenv(
+        "RAPTOR_TASK_LABEL",
+        "test-linux1804-64-shippable-qr/opt-browsertime-benchmark-firefox-speedometer3",
+    )
+    base = perfherder_data([subtest("fcp", [1, 2, 3]), subtest("lcp", [1, 2, 3])])
+    new = perfherder_data([subtest("fcp", [4, 5, 6]), subtest("lcp", [4, 5, 6])])
+    new["application"] = {"name": "firefox"}
+
+    with mock.patch(
+        "detect.base_detect_mode.get_detector", return_value=FakeDetector()
+    ):
+        failures = detect.compare_and_report(
+            base, new, str(tmp_path), {}, {}, detect.SequenceMode()
+        )
+    with (tmp_path / detect.DETECT_COMPARISON_FILE).open() as f:
+        return failures, by_name(json.load(f)["comparisons"])
+
+
+@pytest.mark.parametrize(
+    "entry, expected",
+    [
+        ({}, {}),
+        ({"test": "fcp"}, {"speedometer3": ["lcp"]}),
+        ({"platform": "linux1804-*", "application": "firefox"}, {}),
+        # The extra option of the detect mode is not one that the entries list.
+        ({"extra_options": ["fission", "webrender"]}, {}),
+        ({"platform": "windows11-*"}, {"speedometer3": ["fcp", "lcp"]}),
+        ({"application": "chrome"}, {"speedometer3": ["fcp", "lcp"]}),
+        ({"expires": datetime.date(2020, 1, 1)}, {"speedometer3": ["fcp", "lcp"]}),
+    ],
+)
+def test_expected_changes_do_not_fail(tmp_path, monkeypatch, entry, expected):
+    expected_changes_path = tmp_path / "expected_changes.yml"
+    expected_changes_path.write_text(
+        yaml.safe_dump([
+            {
+                "bug": 1234567,
+                "suite": "speedometer3",
+                "expires": datetime.date(2099, 1, 1),
+                **entry,
+            }
+        ])
+    )
+
+    failures, comparisons = report_expected_changes(
+        tmp_path, monkeypatch, expected_changes_path
+    )
+
+    assert failures == expected
+    for name, comparison in comparisons.items():
+        # The comparison still says that it's a regression.
+        assert comparison["direction"] == "regression"
+        if name in expected.get("speedometer3", []):
+            assert "expected_change" not in comparison
+        else:
+            assert comparison["expected_change"] == 1234567
+
+
+@pytest.mark.parametrize(
+    "push_time, expected",
+    [
+        ({"return_value": datetime.datetime(2019, 12, 31)}, {}),
+        # Without the push date, the entry is checked against today.
+        ({"side_effect": ValueError("no push")}, {"speedometer3": ["fcp", "lcp"]}),
+    ],
+)
+def test_expected_changes_expire_from_the_push_date(
+    tmp_path, monkeypatch, push_time, expected
+):
+    expected_changes_path = tmp_path / "expected_changes.yml"
+    expected_changes_path.write_text(
+        "[{bug: 1234567, suite: speedometer3, expires: 2020-01-01}]"
+    )
+    monkeypatch.setenv("MOZ_SOURCE_CHANGESET", "abcdef")
+
+    with mock.patch("detect.compare.PerfherderClient") as client:
+        client.return_value.get_push_time.configure_mock(**push_time)
+        failures, _ = report_expected_changes(
+            tmp_path, monkeypatch, expected_changes_path, project="try"
+        )
+
+    assert failures == expected
+    client.assert_called_once_with(repository="try")
+    client.return_value.get_push_time.assert_called_once_with("abcdef")
+
+
+def test_regressions_fail_when_expected_changes_cannot_be_loaded(tmp_path, monkeypatch):
+    failures, comparisons = report_expected_changes(
+        tmp_path, monkeypatch, tmp_path / "missing.yml"
+    )
+
+    assert failures == {"speedometer3": ["fcp", "lcp"]}
+    assert "expected_change" not in comparisons["fcp"]
+
+
 @pytest.mark.parametrize(
     "min_regressions, expected",
     [
@@ -460,12 +584,15 @@ def test_find_failures(min_regressions, expected):
         subtest("slowest", [100] * 8),
         subtest("faster", [100] * 8),
         subtest("same", [100] * 8),
+        subtest("cpuTime", [100] * 8),
     ])
     new = perfherder_data([
         subtest("slower", [150] * 8),
         subtest("slowest", [200] * 8),
         subtest("faster", [50] * 8),
         subtest("same", [100] * 8),
+        # A regression that doesn't count.
+        subtest("cpuTime", [150] * 8),
     ])
     comparisons = detect.DetectMode().compare(base, new, detector=FakeDetector())
 
@@ -782,6 +909,38 @@ def test_detect_fails_without_base_results(detect_browsertime, mock_test, tmp_pa
 
     assert not success
     assert not (tmp_path / detect.DETECT_COMPARISON_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    "env, link",
+    [
+        ({}, ""),
+        ({"TASK_ID": "abc", "RUN_ID": "1"}, ""),
+        (
+            {
+                "TASK_ID": "abc",
+                "RUN_ID": "1",
+                "TASKCLUSTER_ROOT_URL": "https://tc.example.com/",
+            },
+            ": https://tc.example.com/api/queue/v1/task/abc/runs/1/artifacts/"
+            "public/test_info/detect-comparison.json",
+        ),
+    ],
+)
+def test_get_failure_help(monkeypatch, env, link):
+    for name in ("TASK_ID", "RUN_ID", "TASKCLUSTER_ROOT_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    lines = detect.get_failure_help().splitlines()
+
+    assert "base build" in lines[0]
+    assert any(
+        line.endswith(f"in its public/test_info/detect-comparison.json artifact{link}")
+        for line in lines
+    )
+    assert "testing/performance/common/expected_changes.yml" in lines[-1]
 
 
 if __name__ == "__main__":

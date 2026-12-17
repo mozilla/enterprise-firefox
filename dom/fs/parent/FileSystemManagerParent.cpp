@@ -15,12 +15,14 @@
 #include "mozilla/dom/FileSystemCipherKeyManager.h"
 #include "mozilla/dom/FileSystemDataManager.h"
 #include "mozilla/dom/FileSystemLog.h"
+#include "mozilla/dom/FileSystemSnapshot.h"
 #include "mozilla/dom/FileSystemTypes.h"
 #include "mozilla/dom/FileSystemWritableFileStreamParent.h"
 #include "mozilla/dom/IPCBlobUtils.h"
 #include "mozilla/dom/QMResult.h"
 #include "mozilla/dom/quota/FileStreams.h"
 #include "mozilla/dom/quota/ForwardDecls.h"
+#include "mozilla/dom/quota/PrincipalUtils.h"
 #include "mozilla/dom/quota/QuotaCommon.h"
 #include "mozilla/dom/quota/ResultExtensions.h"
 #include "mozilla/ipc/BackgroundParent.h"
@@ -298,6 +300,11 @@ mozilla::ipc::IPCResult FileSystemManagerParent::RecvGetWritable(
           this, entryId, fileId, mode == fs::FileMode::EXCLUSIVE,
           std::move(writeLease));
 
+  if (mode == fs::FileMode::EXCLUSIVE) {
+    writableFileStreamParent->SetSnapshotGroup(
+        mDataManager->GetOrCreateSnapshotGroup(fileId));
+  }
+
   RandomAccessStreamParams streamParams =
       mozilla::ipc::SerializeRandomAccessStream(
           WrapMovingNotNullUnchecked(std::move(stream)),
@@ -325,20 +332,23 @@ IPCResult FileSystemManagerParent::RecvGetFile(
   AssertIsOnIOTarget();
   MOZ_ASSERT(mDataManager);
 
+  if (aRequest.live() && mDataManager->OriginMetadataRef().mOrigin !=
+                             quota::GetOriginForChrome()) {
+    return IPC_FAIL(this, "Live files are only for chrome");
+  }
+
   // TODO: The implementation should support PBM.
   if (mDataManager->OriginMetadataRef().mIsPrivate) {
     aResolver(NS_ERROR_DOM_NOT_SUPPORTED_ERR);
     return IPC_OK();
   }
 
-  // XXX Spec https://www.w3.org/TR/FileAPI/#dfn-file wants us to snapshot the
-  // state of the file at getFile() time
-
   // You can create a File with getFile() even if the file is locked
   // XXX factor out this part of the code for accesshandle/ and getfile
 
   QM_TRY_UNWRAP(auto properties,
-                GetFileProperties(aRequest.entryId(), /* aCreate */ false),
+                GetFileProperties(aRequest.entryId(), /* aCreate */ false,
+                                  aRequest.live()),
                 IPC_OK(),
                 [&aResolver](const auto& aRv) { aResolver(ToNSResult(aRv)); });
   if (properties) {
@@ -356,7 +366,8 @@ IPCResult FileSystemManagerParent::RecvGetFile(
                 reportError);
 
   QM_TRY_UNWRAP(properties,
-                GetFileProperties(aRequest.entryId(), /* aCreate */ true),
+                GetFileProperties(aRequest.entryId(), /* aCreate */ true,
+                                  aRequest.live()),
                 IPC_OK(), reportError);
   MOZ_ASSERT(properties);
   aResolver(std::move(*properties));
@@ -366,7 +377,7 @@ IPCResult FileSystemManagerParent::RecvGetFile(
 
 Result<Maybe<fs::FileSystemFileProperties>, nsresult>
 FileSystemManagerParent::GetFileProperties(const fs::EntryId& aEntryId,
-                                           bool aCreate) {
+                                           bool aCreate, bool aLive) {
   AssertIsOnIOTarget();
 
   auto* databaseManager = mDataManager->MutableDatabaseManagerPtr();
@@ -391,8 +402,9 @@ FileSystemManagerParent::GetFileProperties(const fs::EntryId& aEntryId,
   fs::TimeStamp lastModifiedMilliSeconds;
   fs::Path path;
   nsCOMPtr<nsIFile> fileObject;
+  const fs::FileId mainFileId = fileId.unwrap();
   const nsresult rv = databaseManager->GetFile(
-      aEntryId, fileId.unwrap(), fs::FileMode::EXCLUSIVE, type,
+      aEntryId, mainFileId, fs::FileMode::EXCLUSIVE, type,
       lastModifiedMilliSeconds, path, fileObject, aCreate);
   if (!aCreate && rv == NS_ERROR_FILE_NOT_FOUND) {
     return Maybe<FileSystemFileProperties>();
@@ -408,8 +420,25 @@ FileSystemManagerParent::GetFileProperties(const fs::EntryId& aEntryId,
 
   // TODO: Currently, there is no way to assign type and it is empty.
   // See bug 1826780.
-  RefPtr<BlobImpl> blob = MakeRefPtr<FileBlobImpl>(
-      fileObject, path.LastElement(), NS_ConvertUTF8toUTF16(type));
+  RefPtr<BlobImpl> blob;
+  if (aLive) {
+    blob = MakeRefPtr<FileBlobImpl>(fileObject, path.LastElement(),
+                                    NS_ConvertUTF8toUTF16(type));
+  } else {
+    // The holder of the exclusive lock invalidates the group before each
+    // write, so a File object created while a sync access handle is open
+    // stays readable until the handle writes next.
+    auto snapshotState = MakeRefPtr<fs::SnapshotState>();
+    mDataManager->RegisterSnapshot(mainFileId, snapshotState);
+
+    int64_t fileSize = 0;
+    QM_TRY(MOZ_TO_RESULT(fileObject->GetFileSize(&fileSize)));
+
+    blob = MakeRefPtr<fs::SnapshotBlobImpl>(
+        fileObject, path.LastElement(), NS_ConvertUTF8toUTF16(type),
+        static_cast<uint64_t>(fileSize), lastModifiedMilliSeconds,
+        std::move(snapshotState));
+  }
 
   IPCBlob ipcBlob;
   QM_TRY(MOZ_TO_RESULT(IPCBlobUtils::Serialize(blob, ipcBlob)));

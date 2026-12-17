@@ -9,6 +9,7 @@
 #include "LocalAccessible-inl.h"
 #include "States.h"
 #include "mozilla/a11y/Role.h"
+#include "mozilla/dom/HTMLButtonElement.h"
 #include "mozilla/dom/HTMLOptGroupElement.h"
 #include "mozilla/dom/HTMLOptionElement.h"
 #include "mozilla/dom/HTMLSelectElement.h"
@@ -19,6 +20,7 @@
 #include "nsContainerFrame.h"
 #include "nsContentUtils.h"
 #include "nsListControlFrame.h"
+#include "nsTextEquivUtils.h"
 
 using namespace mozilla::a11y;
 using namespace mozilla::dom;
@@ -164,48 +166,10 @@ uint64_t HTMLSelectOptionAccessible::NativeState() const {
   // because we don't want EDITABLE or SELECTABLE_TEXT
   uint64_t state = LocalAccessible::NativeState();
 
-  LocalAccessible* select = GetSelect();
-  if (!select) return state;
-
-  uint64_t selectState = select->State();
-  if (selectState & states::INVISIBLE) return state;
-
   // Are we selected?
   HTMLOptionElement* option = HTMLOptionElement::FromNode(mContent);
   bool selected = option && option->Selected();
   if (selected) state |= states::SELECTED;
-
-  if (selectState & states::OFFSCREEN) {
-    state |= states::OFFSCREEN;
-  } else if (selectState & states::COLLAPSED) {
-    // <select> is COLLAPSED: add OFFSCREEN, if not the currently
-    // visible option
-    if (!selected) {
-      state |= states::OFFSCREEN;
-      // Ensure the invisible state is removed. Otherwise, group info will skip
-      // this option. Furthermore, this gets cached and this doesn't get
-      // invalidated even once the select is expanded.
-      state &= ~states::INVISIBLE;
-    } else {
-      // Clear offscreen and invisible for currently showing option
-      state &= ~(states::OFFSCREEN | states::INVISIBLE);
-      state |= selectState & states::OPAQUE1;
-    }
-  } else {
-    // XXX list frames are weird, don't rely on LocalAccessible's general
-    // visibility implementation unless they get reimplemented in layout
-    state &= ~states::OFFSCREEN;
-    // <select> is not collapsed: compare bounds to calculate OFFSCREEN
-    LocalAccessible* listAcc = LocalParent();
-    if (listAcc) {
-      LayoutDeviceIntRect optionRect = Bounds();
-      LayoutDeviceIntRect listRect = listAcc->Bounds();
-      if (optionRect.Y() < listRect.Y() ||
-          optionRect.YMost() > listRect.YMost()) {
-        state |= states::OFFSCREEN;
-      }
-    }
-  }
 
   return state;
 }
@@ -213,16 +177,6 @@ uint64_t HTMLSelectOptionAccessible::NativeState() const {
 uint64_t HTMLSelectOptionAccessible::NativeInteractiveState() const {
   return NativelyUnavailable() ? states::UNAVAILABLE
                                : states::FOCUSABLE | states::SELECTABLE;
-}
-
-nsRect HTMLSelectOptionAccessible::RelativeBounds(
-    nsIFrame** aBoundingFrame) const {
-  LocalAccessible* combobox = GetCombobox();
-  if (combobox && (combobox->State() & states::COLLAPSED)) {
-    return combobox->RelativeBounds(aBoundingFrame);
-  }
-
-  return HyperTextAccessible::RelativeBounds(aBoundingFrame);
 }
 
 void HTMLSelectOptionAccessible::ActionNameAt(uint8_t aIndex,
@@ -262,6 +216,14 @@ uint64_t HTMLSelectOptGroupAccessible::NativeInteractiveState() const {
 }
 
 bool HTMLSelectOptGroupAccessible::IsAcceptableChild(nsIContent* aEl) const {
+  if (auto* optgroup = dom::HTMLOptGroupElement::FromNode(mContent)) {
+    if (dom::HTMLSelectElement* select = optgroup->GetSelect()) {
+      if (select->IsBaseSelectAppearance()) {
+        return true;
+      }
+    }
+  }
+
   return aEl->IsCharacterData() || aEl->IsHTMLElement(nsGkAtoms::option);
 }
 
@@ -276,6 +238,12 @@ HTMLComboboxAccessible::HTMLComboboxAccessible(nsIContent* aContent,
     : AccessibleWrap(aContent, aDoc) {
   mType = eHTMLComboboxType;
   mGenericTypes |= eCombobox;
+
+  HTMLSelectElement* select = HTMLSelectElement::FromNode(aContent);
+  MOZ_ASSERT(
+      select,
+      "HTMLComboboxAccessible should only be created for select elements.");
+  mIsBaseSelect = select && select->IsBaseSelectAppearance();
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -289,7 +257,7 @@ uint64_t HTMLComboboxAccessible::NativeState() const {
   // Get focus status from base class
   uint64_t state = LocalAccessible::NativeState();
 
-  if (Elm()->State().HasState(dom::ElementState::OPEN)) {
+  if (IsOpen()) {
     state |= states::EXPANDED;
   }
 
@@ -299,6 +267,13 @@ uint64_t HTMLComboboxAccessible::NativeState() const {
 
 void HTMLComboboxAccessible::Value(nsString& aValue) const {
   HTMLSelectElement* select = HTMLSelectElement::FromNode(mContent);
+  if (select->IsBaseSelectAppearance()) {
+    if (HTMLButtonElement* button = select->GetFirstButton()) {
+      nsTextEquivUtils::AppendFromDOMChildren(button, &aValue);
+      aValue.CompressWhitespace();
+      return;
+    }
+  }
 
   if (HTMLOptionElement* option = select->GetSelectedOption()) {
     option->GetRenderedLabel(aValue, AltText::Include);
@@ -310,10 +285,7 @@ bool HTMLComboboxAccessible::HasPrimaryAction() const { return true; }
 void HTMLComboboxAccessible::ActionNameAt(uint8_t aIndex, nsAString& aName) {
   if (aIndex != HTMLComboboxAccessible::eAction_Click) return;
 
-  nsComboboxControlFrame* comboFrame = do_QueryFrame(GetFrame());
-  if (!comboFrame) return;
-
-  if (comboFrame->IsDroppedDown()) {
+  if (IsOpen()) {
     aName.AssignLiteral("close");
   } else {
     aName.AssignLiteral("open");
@@ -325,6 +297,19 @@ bool HTMLComboboxAccessible::IsAcceptableChild(nsIContent* aEl) const {
          aEl->AsElement()->GetPseudoElementType() == PseudoStyleType::Picker;
 }
 
+void HTMLComboboxAccessible::ComputedStyleChanged() {
+  LocalAccessible::ComputedStyleChanged();
+
+  HTMLSelectElement* select = HTMLSelectElement::FromNode(mContent);
+  bool isBaseSelect = select && select->IsBaseSelectAppearance();
+  if (isBaseSelect != mIsBaseSelect) {
+    // If the <select> changes to or from custom select, its value may have
+    // changed too.
+    mDoc->FireDelayedEvent(nsIAccessibleEvent::EVENT_TEXT_VALUE_CHANGE, this);
+    mIsBaseSelect = isBaseSelect;
+  }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // HTMLComboboxAccessible: Widgets
 
@@ -334,10 +319,7 @@ bool HTMLComboboxAccessible::IsActiveWidget() const {
   return FocusMgr()->HasDOMFocus(mContent);
 }
 
-bool HTMLComboboxAccessible::AreItemsOperable() const {
-  nsComboboxControlFrame* comboboxFrame = do_QueryFrame(GetFrame());
-  return comboboxFrame && comboboxFrame->IsDroppedDown();
-}
+bool HTMLComboboxAccessible::AreItemsOperable() const { return IsOpen(); }
 
 LocalAccessible* HTMLComboboxAccessible::CurrentItem() const {
   if (AreItemsOperable()) {
@@ -398,59 +380,43 @@ void HTMLComboboxAccessible::SelectedOptionLabelMaybeChanged(
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// HTMLComboboxAccessible: private
+
+bool HTMLComboboxAccessible::IsOpen() const {
+  Element* el = Elm();
+  return el && el->State().HasState(dom::ElementState::OPEN);
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // HTMLComboboxListAccessible
 ////////////////////////////////////////////////////////////////////////////////
 
 ////////////////////////////////////////////////////////////////////////////////
 // HTMLComboboxAccessible: LocalAccessible
 
-role HTMLComboboxListAccessible::NativeRole() const {
-  return roles::COMBOBOX_LIST;
-}
-
-uint64_t HTMLComboboxListAccessible::NativeState() const {
-  // As a HTMLComboboxListAccessible we can have the following states:
-  // FOCUSED, FOCUSABLE, FLOATING, INVISIBLE
-  // Get focus status from base class
-  uint64_t state = LocalAccessible::NativeState();
-
-  LocalAccessible* comboAcc = LocalParent();
-  if (comboAcc->State() & states::EXPANDED) {
-    state |= states::FLOATING;
-  } else {
-    state |= states::INVISIBLE;
-  }
-
-  return state;
-}
-
-nsRect HTMLComboboxListAccessible::RelativeBounds(
-    nsIFrame** aBoundingFrame) const {
-  *aBoundingFrame = nullptr;
-
-  LocalAccessible* comboAcc = LocalParent();
-  if (!comboAcc) return nsRect();
-
-  if (0 == (comboAcc->State() & states::COLLAPSED)) {
-    return HTMLSelectListAccessible::RelativeBounds(aBoundingFrame);
-  }
-
-  // Get the first option.
-  nsIContent* content = mContent->GetFirstChild();
-  if (!content) return nsRect();
-
-  nsIFrame* frame = content->GetPrimaryFrame();
-  if (!frame) {
-    *aBoundingFrame = nullptr;
-    return nsRect();
-  }
-
-  *aBoundingFrame = frame->GetParent();
-  return (*aBoundingFrame)->GetRect();
-}
+role HTMLComboboxListAccessible::NativeRole() const { return mRole; }
 
 bool HTMLComboboxListAccessible::IsAcceptableChild(nsIContent* aEl) const {
-  return aEl->IsAnyOfHTMLElements(nsGkAtoms::option, nsGkAtoms::optgroup);
+  // If a combobox has an in-content list accessible it means it is a
+  // customizable select picker, which can have any child type.
+  return true;
+}
+
+uint32_t HTMLComboboxListAccessible::PreprocessSubtreeCreation(
+    uint32_t aSubtreeFlags) {
+  return LocalAccessible::PreprocessSubtreeCreation(aSubtreeFlags) |
+         eSubtreeInSelectPicker;
+}
+
+uint32_t HTMLComboboxListAccessible::PostprocessSubtreeCreation(
+    uint32_t aSubtreeFlags) {
+  if (aSubtreeFlags & eSubtreeInvalidSelectPickerContent) {
+    mRole = roles::DIALOG;
+  }
+
+  // We consumed the flag, now unset it.
+  return LocalAccessible::PostprocessSubtreeCreation(
+      aSubtreeFlags & ~eSubtreeInvalidSelectPickerContent);
 }
 
 ////////////////////////////////////////////////////////////////////////////////

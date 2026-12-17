@@ -5,384 +5,21 @@
  */
 
 import { AuthProvider } from "moz-src:///browser/components/aiwindow/models/AuthProvider.sys.mjs";
-import { MESSAGE_ROLE } from "moz-src:///browser/components/aiwindow/models/Conversation.sys.mjs";
+import { beginSearchTheWebRequest } from "moz-src:///browser/components/aiwindow/models/search/SearchWorkflow.sys.mjs";
+
+import { recordToolCall } from "moz-src:///browser/components/aiwindow/models/tools/Tool.sys.mjs";
 import {
-  toolsConfig,
-  toolFns,
-  GetPageContent,
-  RunSearch,
-  GET_OPEN_TABS,
-  SEARCH_BROWSING_HISTORY,
-  GET_PAGE_CONTENT,
-  RUN_SEARCH,
-  GET_USER_MEMORIES,
-  GET_NAVIGATION_INFO,
-  MANAGE_TABS,
-  AITAB_TOOLS,
-  INCLUDE_CHAT_TAB_PREF,
-  GENERATE_AITAB,
-  ADD_MEMORY,
-  SEARCH_THE_WEB,
-  searchTheWebToolConfig,
-  GET_SKILL,
-} from "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs";
-import {
-  beginSearchTheWebRequest,
-  hasReachedSearchLimit,
-  runSearchTheWeb,
-} from "moz-src:///browser/components/aiwindow/models/search/SearchWorkflow.sys.mjs";
+  ToolBroker,
+  TOOL_CONTEXT,
+} from "moz-src:///browser/components/aiwindow/models/tools/ToolBroker.sys.mjs";
 
 import { expandUrlTokensInToolParams } from "moz-src:///browser/components/aiwindow/models/ChatUtils.sys.mjs";
 import { runLLMaJTelemetry } from "moz-src:///browser/components/aiwindow/models/TelemetryUtils.sys.mjs";
-import { getSmartPageName } from "chrome://browser/content/aiwindow/modules/TrustedInternalURLs.mjs";
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
-
-/**
- * Why a search was handed off to the default search engine, recorded as the
- * `reason` extra of smart_window.search_handoff.
- *
- * @type {object}
- */
-export const SEARCH_HANDOFF_REASON = Object.freeze({
-  // The search provider behind search_the_web failed.
-  SEARCH_FAILED: "search_failed",
-  // The model asked for run_search directly.
-  MODEL_REQUEST: "model_request",
-});
-
-/**
- * Keeps a page's metadata a small addition to GetPageContent.MAX_CHARACTERS
- * of its text.
- */
-export const MAX_PAGE_METADATA_CHARACTERS = 4000;
-
-/**
- * The chat's own choice of what to tell the model about a page's metadata:
- * its JSON-LD blocks, then its meta tags, each kept or left out whole.
- *
- * @param {StructuredMetadata} metadata - From the page, so untrusted.
- * @returns {string | null} Null when there is nothing to tell.
- */
-function describePageMetadata({ metaTags, jsonLd, truncated }) {
-  const entries = [
-    ...jsonLd.map(block => JSON.stringify(block)),
-    // One line each, so a value cannot pass for another entry or the notice.
-    ...metaTags.map(
-      ({ name, value }) => `${name}: ${value.replace(/\s+/g, " ")}`
-    ),
-  ];
-  const header =
-    "Metadata the page declares about itself, which may be incomplete " +
-    "or wrong:";
-  const notice = "Some of the page's metadata was left out.";
-  const lines = [];
-  let length = header.length + 1 + notice.length;
-  let leftOut = truncated;
-  for (const entry of entries) {
-    if (length + 1 + entry.length > MAX_PAGE_METADATA_CHARACTERS) {
-      leftOut = true;
-      continue;
-    }
-    lines.push(entry);
-    length += 1 + entry.length;
-  }
-  if (!lines.length) {
-    return null;
-  }
-  if (leftOut) {
-    lines.push(notice);
-  }
-  return `${header}\n${lines.join("\n")}`;
-}
-
-/**
- * Execute a specific tool and return the result
- * Exported for testing purposes
- *
- * @param {string} toolName - The name of the tool to execute
- * @param {object} toolParams - The parameters to pass to the tool
- * @param {string} toolCallId - The ID of the tool call
- * @param {ChatConversation} conversation - The conversation context
- * @param {BrowsingContext} browsingContext - The browsing context (can be null for some tools)
- * @param {string} mode - The mode of operation (e.g., "fullpage", "sidebar", "urlbar")
- * @param {AbortSignal} [signal] - Stops a search handoff before it navigates.
- * @param {string} [handoffReason] - One of SEARCH_HANDOFF_REASON, when
- *   search_the_web is handing off. A run_search call without one was requested
- *   by the model directly.
- * @returns {Promise<object>} The result of the tool execution, or
- *   `{ toolResult, cardShown }` for manage_tabs
- * @private
- */
-export async function executeToolByName(
-  toolName,
-  toolParams,
-  toolCallId,
-  conversation,
-  browsingContext,
-  mode,
-  signal,
-  handoffReason
-) {
-  let result;
-  switch (toolName) {
-    case GET_PAGE_CONTENT: {
-      const startTime = new Date();
-      const pages = await GetPageContent.getPageContent(
-        {
-          ...toolParams,
-          includeMetadata: Services.prefs.getBoolPref(
-            "browser.smartwindow.pageMetadata.enabled",
-            false
-          ),
-        },
-        conversation
-      );
-      result = pages.map(({ content, metadata }) => {
-        const described = metadata && describePageMetadata(metadata);
-        return described ? `${content}\n\n${described}` : content;
-      });
-      Glean.smartWindow.getPageContent.record({
-        location: mode,
-        chat_id: conversation.id,
-        message_seq: conversation.messageCount,
-        length: result.reduce((acc, curr) => acc + (curr?.length || 0), 0),
-        time: new Date() - startTime,
-      });
-      break;
-    }
-    case RUN_SEARCH: {
-      // Looked up before the search starts so a handoff never begins without
-      // an engine, and reused for telemetry so nothing is looked up after the
-      // navigation. Stopping during the lookup cancels the handoff before the
-      // tab is touched.
-      const engine = await lazy.SearchService.getDefault();
-      signal?.throwIfAborted();
-      if (!engine) {
-        throw new Error("No default search engine to hand off to");
-      }
-      result = await RunSearch.runSearch(
-        toolParams,
-        browsingContext,
-        conversation,
-        engine,
-        signal
-      );
-      Glean.smartWindow.searchHandoff.record({
-        location: mode,
-        chat_id: conversation.id,
-        message_seq: conversation.messageCount,
-        provider: engine.name ?? "unknown",
-        model: conversation.engine?.model,
-        reason: handoffReason ?? SEARCH_HANDOFF_REASON.MODEL_REQUEST,
-      });
-      break;
-    }
-    case GET_OPEN_TABS:
-      result = await toolFns.getOpenTabs(toolParams, conversation);
-      break;
-    case SEARCH_BROWSING_HISTORY:
-      result = await toolFns.searchBrowsingHistory(toolParams, conversation);
-      break;
-    case GET_USER_MEMORIES:
-      result = await toolFns.getUserMemories(conversation);
-      break;
-    case GET_NAVIGATION_INFO:
-      result = await toolFns.getNavigationInfo(toolParams);
-      break;
-    case GET_SKILL:
-      result = await toolFns.getSkill({
-        toolParams,
-        model: conversation.engine?.model,
-      });
-      break;
-    case MANAGE_TABS: {
-      const { toolResult, uiData } = await toolFns.manageTabs(
-        toolParams,
-        conversation,
-        mode,
-        conversation.engine?.model,
-        toolCallId
-      );
-      if (uiData) {
-        conversation.addUIToolToCurrentMessage(toolCallId, uiData);
-      }
-      result = { toolResult, cardShown: !!uiData };
-      break;
-    }
-    case ADD_MEMORY: {
-      result = await toolFns.addMemory(toolParams, conversation);
-      break;
-    }
-    default: {
-      const err = new Error(`No such tool: ${toolName}`);
-      err.clientReason = "unknownTool";
-      throw err;
-    }
-  }
-  return result;
-}
-
-/**
- * Handlers for tools that are feature-gated by a pref and intended to be
- * added or removed independently of the main tool dispatch. Lookups happen
- * before the main switch so each new gated tool does not grow
- * fetchWithHistory's cyclomatic complexity.
- *
- */
-const FEATURE_GATED_HANDLERS = new Map([
-  [SEARCH_THE_WEB, runSearchTheWeb],
-  [GENERATE_AITAB, runGenerateAiTab],
-]);
-
-/**
- * @typedef {object} GenerateAiTabFailure
- * @property {false} success - If the AITab was generated successfully
- * @property {string} toolResult - A tool result message
- */
-
-/**
- * @typedef {object} GenerateAiTabToolUI
- * @property {"aitab"} uiType - The ToolUI type
- * @property {{
- *  state: "choose",
- *  viewerURL: string,
- *  title: string
- * }} properties - The ToolUI update data for the AITab progress card
- */
-
-/**
- * @typedef {object} GenerateAiTabSuccess
- * @property {true} success - If the AITab was generated successfully
- * @property {{message: string, page: {slug: string}}} toolResult - The
- *   model response and the stored page's slug
- * @property {GenerateAiTabToolUI} [uiData] - Data to update the ToolUI,
- *   absent for a modification
- */
-
-/**
- * @typedef {object} GenerateAiTabResult
- * @property {boolean} success - If the AITab was generated successfully
- * @property {GenerateAiTabSuccess["toolResult"] | string} toolResult - The
- *   tool result for the model
- * @property {boolean} endsTurn - Whether the ToolUI card is the response, so
- *   the model gets no follow-up turn
- */
-
-/**
- * Tool entrypoint for generate_aitab. Attaches the AITab options
- * after the page has been generated and saved.
- *
- * @param {object} params
- * @param {string[]} [params.url_list] - List of URLs to use to generate the AITab
- * @param {string} [params.focus] - A focus string used to generate the AITab
- * @param {ChatConversation} conversation - ChatConversation that initiated AITab
- * @param {AbortSignal} [signal] - Cancels in-flight page extractions.
- * @param {any} _mode - Operation mode, unused
- * @param {string} [toolCallId] - The tool call's ID
- * @param {BrowsingContext} [browsingContext] - The chat's browsing context,
- *   used to find the selected tab of its window
- *
- * @returns {Promise<GenerateAiTabResult>} The tool response after attaching
- *   its UI data to the conversation.
- */
-async function runGenerateAiTab(
-  params,
-  conversation,
-  signal,
-  _mode,
-  toolCallId,
-  browsingContext
-) {
-  const { success, toolResult, uiData } = await toolFns.createAITab(
-    params,
-    conversation,
-    signal
-  );
-
-  if (toolCallId && uiData) {
-    conversation.addUIToolToCurrentMessage(toolCallId, uiData);
-  } else if (success) {
-    reloadSelectedSmartPage(browsingContext, toolResult.page.slug);
-  }
-
-  return { success, toolResult, endsTurn: success && !!uiData };
-}
-
-/**
- * Reloads the selected tab of the chat's window when it shows the page with
- * `slug`, so a modified page displays its new version.
- *
- * @param {BrowsingContext} [browsingContext]
- * @param {string} slug
- */
-function reloadSelectedSmartPage(browsingContext, slug) {
-  const browser = browsingContext?.topChromeWindow?.gBrowser?.selectedBrowser;
-  const url = browser?.currentURI && URL.parse(browser.currentURI.spec);
-  if (getSmartPageName(url) === slug) {
-    browser.reload();
-  }
-}
-
-/**
- * Slow tools that surface the action log's pending row before their handler
- * resolves (not the same as feature-gating). Pending rows use a placeholder
- * body, so tools with body-dependent labels must provide a pendingLabel.
- */
-const TOOLS_WITH_PENDING_ACTION_LOG = new Set([SEARCH_THE_WEB, GENERATE_AITAB]);
-
-/**
- * Removes any feature-gated tools whose enable pref is currently off, so the
- * model is never offered tools the build is not configured to support, and
- * swaps in pref-selected variants of a tool's config.
- *
- * Treats `tools` as read-only: it only ever drops or substitutes whole entries,
- * so every operation here must be non-mutating (`filter`/`map`/`toSorted`, never
- * `splice`/`sort`/index assignment). Callers pass the shared `toolsConfig`
- * constant, and when no gate applies it is returned by identity.
- *
- * @param {object[]} tools
- * @returns {object[]}
- */
-function filterFeatureGatedTools(tools) {
-  let filtered = tools;
-  // The search_the_web paths return different shapes, so the description and
-  // parameters the model sees have to match the path that will run. Both this
-  // and runSearchTheWeb's dispatch read the same selectSearchTheWebPath, so
-  // they cannot disagree about which one that is.
-  const searchTheWebConfig = searchTheWebToolConfig();
-  if (searchTheWebConfig) {
-    filtered = filtered.map(t =>
-      t.function?.name === SEARCH_THE_WEB ? searchTheWebConfig : t
-    );
-  }
-  if (!lazy.SmartWindowAvailability.isAvailable("aitab")) {
-    filtered = filtered.filter(t => !AITAB_TOOLS.has(t.function?.name));
-  }
-  if (!Services.prefs.getBoolPref(INCLUDE_CHAT_TAB_PREF, false)) {
-    filtered = filtered.map(t => {
-      if (t.function.name !== MANAGE_TABS) {
-        return t;
-      }
-      const properties = { ...t.function.parameters.properties };
-      delete properties.include_chat_tab;
-      return {
-        ...t,
-        function: {
-          ...t.function,
-          parameters: { ...t.function.parameters, properties },
-        },
-      };
-    });
-  }
-  return filtered;
-}
 
 const lazy = XPCOMUtils.declareLazy({
   AIWindow:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
-  SearchService: "moz-src:///toolkit/components/search/SearchService.sys.mjs",
-  SmartWindowAvailability:
-    "moz-src:///browser/components/aiwindow/ui/modules/SmartWindowAvailability.sys.mjs",
   console: () =>
     console.createInstance({
       logModule: "Conversation",
@@ -392,7 +29,6 @@ const lazy = XPCOMUtils.declareLazy({
 
 /**
  * @import { ChatConversation } from "moz-src:///browser/components/aiwindow/ui/modules/ChatConversation.sys.mjs"
- * @import { StructuredMetadata } from "moz-src:///toolkit/components/pageextractor/PageExtractor.d.ts"
  */
 
 /**
@@ -404,31 +40,6 @@ const lazy = XPCOMUtils.declareLazy({
  * @property {{name: string, arguments: unknown }} function - The name and stringified
  *   arguments for the function, e.g. { name: "get_user_memories", arguments: "{}" }
  */
-
-/**
- * Records the smart_window.tool_call Glean event for any tool invocation
- * issued by the assistant. The prompt_version extra captures the Remote
- * Settings prompt configuration version loaded for the chat feature so
- * tool-call behavior can be correlated with prompt revisions during
- * debugging.
- *
- * @param {object} options
- * @param {string} options.toolName
- * @param {"fullpage" | "sidebar" | "urlbar"} options.mode
- * @param {ChatConversation} options.conversation
- * @param {string} options.error - Canonical error code, or "" on success
- */
-function recordToolCallEvent({ toolName, mode, conversation, error }) {
-  Glean.smartWindow.toolCall.record({
-    location: mode,
-    chat_id: conversation.id,
-    message_seq: conversation.messageCount,
-    tool_name: toolName,
-    model: conversation.engine?.model,
-    prompt_version: conversation.systemPromptVersion,
-    error,
-  });
-}
 
 /**
  * Work performed by a successfully completed chat turn.
@@ -501,27 +112,6 @@ function logConversationStream(turn, action, data = null, extraText = "") {
   }
 }
 
-/** @typedef {{modify_slug: string | undefined}} AITabToolUIArgs */
-/** @typedef {AITabToolUIArgs | undefined} ToolUIArgs */
-
-/**
- * Gets the necessary ToolUI args for a particular ToolUI
- * so it can add the args to the tool message
- *
- * @param {string} toolName
- * @param {object} toolParams
- *
- * @returns {ToolUIArgs}
- */
-function getToolUIArgs(toolName, toolParams) {
-  switch (toolName) {
-    case GENERATE_AITAB:
-      return { modify_slug: toolParams.modify_slug };
-    default:
-      return undefined;
-  }
-}
-
 Object.assign(Chat, {
   lastUsage: null,
 
@@ -569,14 +159,6 @@ Object.assign(Chat, {
 
     const currentTurn = conversation.currentTurnIndex();
 
-    /**
-     * On the first turn if `search_the_web` fallbacks to run_search, uses the
-     * user's verbatim query; later turns use a model-generated query. See
-     * comment above tool execution for further details.
-     */
-    const isVerbatimQuery = currentTurn === 0;
-    const chatToolsConfig = filterFeatureGatedTools(toolsConfig);
-
     let fullResponseText = "";
     /** @type {ChatTurnResult} */
     const turnResult = {
@@ -586,26 +168,20 @@ Object.assign(Chat, {
       modelRequestCount: 0,
     };
 
-    // A search handoff sets `_searchExecutedTurn` (in executeToolByName). If a
-    // later re-entry on the same turn (openSidebarAndContinue -> fetchWithHistory)
-    // sees it, we block a repeat search_the_web so the handoff can't re-trigger
-    // itself in a loop; the model stays free to answer or call another tool.
-    const searchExecuted = conversation._searchExecutedTurn === currentTurn;
-
     // search_the_web may reach the search provider a limited number of times
     // per response. Once a call is refused for that, the model must answer, so
     // later requests offer it no tool calls.
     beginSearchTheWebRequest(conversation);
     let mustAnswer = false;
 
-    const streamModelResponse = () => {
+    const streamModelResponse = tools => {
       const snapshot = conversation.compactChatCompletions();
 
       const stream = conversation.runWithGenerator({
         streamOptions: { enabled: true },
         token,
         chatId: conversation.id,
-        tools: chatToolsConfig,
+        tools: tools.map(tool => tool.definition),
         args: snapshot,
         inferenceParams: { tool_choice: mustAnswer ? "none" : "auto" },
         signal,
@@ -627,6 +203,9 @@ Object.assign(Chat, {
     };
 
     while (true) {
+      // The broker tools offered in this request, and the only ones its tool
+      // calls can run.
+      const tools = ToolBroker.getTools(conversation.task, TOOL_CONTEXT.CHAT);
       /** @type {ToolCall[] | null} */
       let pendingToolCalls = null;
 
@@ -640,7 +219,7 @@ Object.assign(Chat, {
       try {
         this.lastUsage = null;
         const response = await conversation.receiveResponse(
-          streamModelResponse(),
+          streamModelResponse(tools),
           { signal, turnAttemptId, requestStartTime }
         );
 
@@ -781,7 +360,7 @@ Object.assign(Chat, {
           if (!resolveToolCall(remaining, content)) {
             continue;
           }
-          recordToolCallEvent({
+          recordToolCall({
             toolName: remaining.function?.name || "",
             mode,
             conversation,
@@ -820,49 +399,6 @@ Object.assign(Chat, {
         const toolName = functionSpec?.name || "";
         let toolParams = {};
 
-        let blockedError = "";
-        let blockedBody;
-        // A search handoff already ran this turn. Block a repeat search so
-        // openSidebarAndContinue cannot re-trigger the handoff in a loop.
-        if (toolName === SEARCH_THE_WEB && searchExecuted) {
-          blockedError = "duplicate_search";
-          blockedBody =
-            "ERROR: search_the_web tool call error: You have already searched this turn. Respond to the user with what you found and ask if they want you to search again.";
-        } else if (
-          toolName === SEARCH_THE_WEB &&
-          hasReachedSearchLimit(conversation)
-        ) {
-          blockedError = "search_limit_reached";
-          blockedBody =
-            "Search limit reached: no more searches can run for this message. Do not call search_the_web again. Answer the user now using the results you already have, and say which parts you could not look up.";
-          mustAnswer = true;
-        } else if (toolName === GET_USER_MEMORIES) {
-          // If the user disabled memories in the last message, the assistant
-          // should not be able to retrieve them using the get_user_memories tool.
-          const lastUserMessage = conversation.messages.findLast(
-            m => m.role === MESSAGE_ROLE.USER
-          );
-          if (lastUserMessage?.memoriesEnabled === false) {
-            blockedError = "memories_disabled";
-            blockedBody =
-              "ERROR: get_user_memories tool call error: inform the user that they have disabled memories, so they cannot be retrieved.";
-          }
-        }
-        if (blockedError) {
-          resolveToolCall(toolCall, {
-            tool_call_id: id,
-            body: blockedBody,
-            name: toolName,
-          });
-          recordToolCallEvent({
-            toolName,
-            mode,
-            conversation,
-            error: blockedError,
-          });
-          continue;
-        }
-
         ChromeUtils.addProfilerMarker(
           "SmartWindow",
           {},
@@ -887,7 +423,7 @@ Object.assign(Chat, {
             body: { error: "Invalid JSON arguments" },
           };
           resolveToolCall(toolCall, content);
-          recordToolCallEvent({
+          recordToolCall({
             toolName,
             mode,
             conversation,
@@ -903,30 +439,19 @@ Object.assign(Chat, {
         // Dispatch the required arguments to different tool calls. Wrap this in a
         // try/catch so the conversation can be updated for failed calls.
         let result;
-        let aiTabEndsTurn = false;
-        let tabCardShown = false;
-        let toolCallError = "";
-        const featureGatedHandler = FEATURE_GATED_HANDLERS.get(toolName);
-        const dispatchTool = (name, handoffReason) =>
-          executeToolByName(
-            name,
-            toolParams,
-            id,
-            conversation,
-            browsingContext,
-            mode,
-            signal,
-            handoffReason
-          );
+        let brokerEndsTurn = false;
+        let refused = false;
+        const brokerTool = tools.find(tool => tool.name === toolName);
 
         // Emit the tool message up front with a `pending`-marked placeholder
         // body so the action log renders its pending row while the slow work
         // runs; the real result is reconciled into the same row below.
         // Show the action log's pending row when the slow tool starts.
-        const toolUIArgs = getToolUIArgs(toolName, toolParams);
+        const toolUIArgs = brokerTool?.getUIArgs(toolParams);
+        const showsPendingRow = !!brokerTool?.actionLog;
         activeToolCall = toolCall;
         const pendingToolMessage = toolMessages.get(id);
-        if (TOOLS_WITH_PENDING_ACTION_LOG.has(toolName)) {
+        if (showsPendingRow) {
           conversation.updateToolCallMessage(pendingToolMessage, {
             tool_call_id: id,
             body: { pending: true },
@@ -935,51 +460,36 @@ Object.assign(Chat, {
           });
         }
 
-        turnResult.toolCallCount++;
-
         try {
-          if (featureGatedHandler) {
-            result = await featureGatedHandler(
-              toolParams,
-              conversation,
-              signal,
+          if (!brokerTool) {
+            recordToolCall({
+              toolName,
               mode,
-              id,
-              browsingContext
-            );
-            if (toolName === GENERATE_AITAB) {
-              aiTabEndsTurn = result.endsTurn;
-              result = result.toolResult;
-            }
-            /**
-             * search_the_web runs a SearchProvider-powered web search. If the
-             * search provider fails, search handoff (previously run_search tool)
-             * is called instead. The logic for run_search is maintained, including
-             * the instruction to use the user's original query if this is the
-             * first turn
-             */
-            if (!signal?.aborted && result.requiresSearchHandoff) {
-              isSearchHandoff = true;
-              // Only a failed search hands off, and it is still a failed tool
-              // call.
-              toolCallError = "execution_failed";
-              // Mark the turn as having handed off, so a re-entry on the same
-              // turn (via openSidebarAndContinue) blocks a repeat search.
-              conversation._searchExecutedTurn = currentTurn;
-              if (isVerbatimQuery) {
-                delete toolParams.query;
-              }
-              result = await dispatchTool(
-                RUN_SEARCH,
-                SEARCH_HANDOFF_REASON.SEARCH_FAILED
-              );
-            }
-          } else {
-            result = await dispatchTool(toolName);
-            if (toolName === MANAGE_TABS) {
-              tabCardShown = result.cardShown;
-              result = result.toolResult;
-            }
+              conversation,
+              error: "execution_failed",
+            });
+            throw new Error(`No such tool: ${toolName}`);
+          }
+          let outcome = await brokerTool.execute(toolParams, {
+            task: conversation.task,
+            conversation,
+            browsingContext,
+            mode,
+            signal,
+            toolCallId: id,
+          });
+          if (outcome.handoff) {
+            isSearchHandoff = true;
+            outcome = await outcome.handoff();
+          }
+          if (outcome.ui) {
+            conversation.addUIToolToCurrentMessage(id, outcome.ui);
+          }
+          result = outcome.result;
+          refused = !!outcome.refused;
+          brokerEndsTurn = !!outcome.endsTurn;
+          if (outcome.mustAnswer) {
+            mustAnswer = true;
           }
 
           // Debug logging: Record the data returned by the tool before feeding it to the model
@@ -1004,14 +514,8 @@ Object.assign(Chat, {
           };
           resolveToolCall(toolCall, content);
         } catch (error) {
-          if (isSearchHandoff) {
-            // The handoff did not complete, so it must not block a retry of
-            // this turn.
-            delete conversation._searchExecutedTurn;
-          }
           isSearchHandoff = false;
           console.error(error);
-          toolCallError = "execution_failed";
           result = { error: `Tool execution failed: ${String(error)}` };
           ChromeUtils.addProfilerMarker(
             "SmartWindow",
@@ -1026,35 +530,11 @@ Object.assign(Chat, {
             content.name = toolName;
           }
           resolveToolCall(toolCall, content);
-        } finally {
-          if (toolName === GENERATE_AITAB && !aiTabEndsTurn) {
-            const message = conversation.messages.findLast(
-              m => m.toolUIData?.toolCallId === id
-            );
-            if (message) {
-              await conversation.updateToolUI(message, {}, null);
-            }
-          }
         }
 
-        // A failed search returns an error-bearing result rather than
-        // throwing, which would otherwise count as a success. The precise
-        // category is on the search_the_web event.
-        if (
-          !toolCallError &&
-          !isSearchHandoff &&
-          toolName === SEARCH_THE_WEB &&
-          result?.error
-        ) {
-          toolCallError = "execution_failed";
+        if (!refused) {
+          turnResult.toolCallCount++;
         }
-
-        recordToolCallEvent({
-          toolName,
-          mode,
-          conversation,
-          error: toolCallError,
-        });
 
         if (signal?.aborted && !isSearchHandoff) {
           abortToolCalls();
@@ -1063,7 +543,7 @@ Object.assign(Chat, {
           return null;
         }
 
-        const endsTurn = tabCardShown || aiTabEndsTurn || isSearchHandoff;
+        const endsTurn = brokerEndsTurn || isSearchHandoff;
         if (endsTurn) {
           resolveToolCalls(
             [...unresolvedToolCalls],
@@ -1076,18 +556,7 @@ Object.assign(Chat, {
           ?.updateConversation(conversation)
           .catch(() => {});
 
-        // These successful tools finish their turns in the UI.
-        if (tabCardShown || aiTabEndsTurn) {
-          // These tool calls need to return early so any staged
-          // security flags that have accumulated up to this point
-          // need to be committed before returning since the commit
-          // at the end of the loop will not be reached.
-          conversation.securityProperties.commit();
-
-          return signal?.aborted ? null : turnResult;
-        }
-
-        // Perform the search handoff if the RUN_SEARCH tool was run.
+        // A handoff ends the turn whether or not the tool also set endsTurn.
         if (isSearchHandoff) {
           const win = originalEmbedderElement?.documentGlobal;
           if (!win || win.closed) {
@@ -1101,6 +570,17 @@ Object.assign(Chat, {
           lazy.AIWindow.openSidebarAndContinue(win, conversation);
 
           return null;
+        }
+
+        // These successful tools finish their turns in the UI.
+        if (brokerEndsTurn) {
+          // These tool calls need to return early so any staged
+          // security flags that have accumulated up to this point
+          // need to be committed before returning since the commit
+          // at the end of the loop will not be reached.
+          conversation.securityProperties.commit();
+
+          return signal?.aborted ? null : turnResult;
         }
       }
       if (signal?.aborted) {

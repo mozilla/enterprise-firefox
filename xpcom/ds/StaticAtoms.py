@@ -1147,6 +1147,7 @@ STATIC_ATOMS = [
     Atom("rhs", "rhs"),
     Atom("richlistbox", "richlistbox"),
     Atom("richlistitem", "richlistitem"),
+    Atom("richTextField", "richTextField"),
     Atom("right", "right"),
     Atom("role", "role"),
     Atom("rolluponmousewheel", "rolluponmousewheel"),
@@ -2273,6 +2274,8 @@ STATIC_ATOMS = [
     Atom("ko", "ko"),
     Atom("zh_cn", "zh-cn"),
     Atom("zh_tw", "zh-tw"),
+    # default font language under RFP
+    Atom("en_us", "en-us"),
     # additional codes used in nsUnicodeRange.cpp
     Atom("x_cyrillic", "x-cyrillic"),
     Atom("he", "he"),

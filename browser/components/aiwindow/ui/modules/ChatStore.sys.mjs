@@ -4,6 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 const lazy = XPCOMUtils.declareLazy({
+  AITask: "moz-src:///toolkit/components/ai/AITask.sys.mjs",
   DeferredTask: "resource://gre/modules/DeferredTask.sys.mjs",
   CONFIRMATION_UI_TYPES:
     "moz-src:///browser/components/aiwindow/ui/modules/ToolUI.sys.mjs",
@@ -67,6 +68,7 @@ export {
 } from "./AIWindowConstants.sys.mjs";
 
 import {
+  AIWINDOW_TOPIC,
   CURRENT_SCHEMA_VERSION,
   DB_FILE_NAME,
   PREF_BRANCH,
@@ -99,6 +101,10 @@ const DELETE_CHUNK_SIZE = 250;
 // written. Chunks arrive at roughly 70/s, so persisting each one rewrites the
 // whole conversation dozens of times a second; see persistStreamingMessage.
 const STREAM_PERSIST_INTERVAL_MS = 1000;
+
+function getConvIds(rows) {
+  return rows.map(row => row.getResultByName("conv_id"));
+}
 
 /**
  * Simple interface to store and retrieve chat conversations and messages.
@@ -218,6 +224,7 @@ class ChatStore extends SQLiteStoreBase {
       });
 
     this.#queueDatabaseSizeRecord();
+    this.notifySaved(conversation.id);
   }
 
   #toMessageRow(convId, m) {
@@ -745,15 +752,18 @@ class ChatStore extends SQLiteStoreBase {
    * @param {Array<string>} ids - The conv_ids of the conversations to delete
    */
   async deletePrunableRecords(ids) {
+    const deleted = [];
     for (let i = 0; i < ids.length; i += DELETE_CHUNK_SIZE) {
       const chunk = ids.slice(i, i + DELETE_CHUNK_SIZE);
       await this.connection.executeTransaction(async () => {
-        await this.connection.execute(
+        const rows = await this.connection.execute(
           getDeleteConversationsByIdsSql(chunk.length),
           chunk
         );
+        deleted.push(...getConvIds(rows));
       });
     }
+    await lazy.AITask.deleteAllByIds(deleted);
   }
 
   async pruneDatabase(...args) {
@@ -783,6 +793,7 @@ class ChatStore extends SQLiteStoreBase {
       chunks.push(messages.slice(i, i + DELETE_CHUNK_SIZE));
     }
 
+    const deleted = [];
     for (const chunk of chunks) {
       const conversations = Array.from(
         chunk.reduce((convs, message) => {
@@ -802,9 +813,14 @@ class ChatStore extends SQLiteStoreBase {
         const deleteConvsSql = getDeleteEmptyConversationsSql(
           conversations.length
         );
-        await this.connection.execute(deleteConvsSql, conversations);
+        const rows = await this.connection.execute(
+          deleteConvsSql,
+          conversations
+        );
+        deleted.push(...getConvIds(rows));
       });
     }
+    await lazy.AITask.deleteAllByIds(deleted);
 
     this.#queueDatabaseSizeRecord();
   }
@@ -819,9 +835,10 @@ class ChatStore extends SQLiteStoreBase {
 
     await this.ensureDatabase();
 
-    await this.connection.execute(DELETE_CONVERSATION_BY_ID, {
+    const rows = await this.connection.execute(DELETE_CONVERSATION_BY_ID, {
       conv_id: id,
     });
+    await lazy.AITask.deleteAllByIds(getConvIds(rows));
 
     this.#queueDatabaseSizeRecord();
   }
@@ -838,10 +855,11 @@ class ChatStore extends SQLiteStoreBase {
 
     await this.ensureDatabase();
 
-    await this.connection.execute(DELETE_CONVERSATIONS_BY_DATE, {
+    const rows = await this.connection.execute(DELETE_CONVERSATIONS_BY_DATE, {
       start_date: startDate.getTime(),
       end_date: endDate.getTime(),
     });
+    await lazy.AITask.deleteAllByIds(getConvIds(rows));
   }
 
   /**
@@ -852,7 +870,8 @@ class ChatStore extends SQLiteStoreBase {
 
     await this.ensureDatabase();
 
-    await this.connection.execute(DELETE_ALL_CONVERSATIONS);
+    const rows = await this.connection.execute(DELETE_ALL_CONVERSATIONS);
+    await lazy.AITask.deleteAllByIds(getConvIds(rows));
   }
 
   /**
@@ -1278,6 +1297,10 @@ class ChatStore extends SQLiteStoreBase {
 
   get prefBranch() {
     return PREF_BRANCH;
+  }
+
+  get savedTopic() {
+    return AIWINDOW_TOPIC.CONVERSATION_SAVED;
   }
 
   get createEntityStatements() {

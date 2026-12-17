@@ -3,7 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /**
- * Tests for validating tool definitions in Tools.sys.mjs
+ * Tests for validating the tool definitions offered by the ToolBroker
  *
  * The tests are designed to verify that tool definitions are in compliance
  *   with the OpenAI API standard.
@@ -17,22 +17,27 @@
 
 do_get_profile();
 
-const { toolsConfig, TOOLS } = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs"
+const { AITask } = ChromeUtils.importESModule(
+  "moz-src:///toolkit/components/ai/AITask.sys.mjs"
 );
+const { ToolBroker, TOOL_CONTEXT } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/ToolBroker.sys.mjs"
+);
+
+ToolBroker.init();
+
+const allToolDefinitions = ToolBroker.getTools(
+  new AITask(AITask.generateUUID()),
+  TOOL_CONTEXT.CHAT
+).map(tool => tool.definition);
 
 /**
  * Test that all tool definitions have the required top-level structure
  */
 add_task(function test_toolDefinitions_structure() {
-  Assert.ok(Array.isArray(toolsConfig), "toolsConfig should be an array");
-  Assert.equal(
-    toolsConfig.length,
-    TOOLS.length,
-    "toolsConfig length should match TOOLS length"
-  );
+  Assert.greater(allToolDefinitions.length, 0, "Some tools are offered");
 
-  for (const [index, toolDef] of toolsConfig.entries()) {
+  for (const [index, toolDef] of allToolDefinitions.entries()) {
     Assert.equal(
       toolDef.type,
       "function",
@@ -75,20 +80,6 @@ add_task(function test_toolDefinitions_structure() {
 });
 
 /**
- * Test that all tool names in TOOLS array match the tool definitions
- */
-add_task(function test_toolDefinitions_names_match_constants() {
-  const definedNames = toolsConfig.map(t => t.function.name);
-  const expectedNames = TOOLS;
-
-  Assert.deepEqual(
-    definedNames.sort(),
-    expectedNames.sort(),
-    "Tool names in toolsConfig should match TOOLS constant"
-  );
-});
-
-/**
  * Test that all parameter types are valid JSON Schema types
  */
 add_task(function test_parameter_types_are_valid() {
@@ -102,7 +93,7 @@ add_task(function test_parameter_types_are_valid() {
     "null",
   ];
 
-  for (const toolDef of toolsConfig) {
+  for (const toolDef of allToolDefinitions) {
     const props = toolDef.function.parameters.properties;
 
     for (const [paramName, paramDef] of Object.entries(props)) {
@@ -126,7 +117,7 @@ add_task(function test_parameter_types_are_valid() {
  * Test that all parameters have non-empty descriptions
  */
 add_task(function test_parameter_descriptions_are_meaningful() {
-  for (const toolDef of toolsConfig) {
+  for (const toolDef of allToolDefinitions) {
     const props = toolDef.function.parameters.properties;
 
     for (const [paramName, paramDef] of Object.entries(props)) {
@@ -152,7 +143,7 @@ add_task(function test_parameter_descriptions_are_meaningful() {
  * Test that required parameters are actually defined in properties
  */
 add_task(function test_required_parameters_exist_in_properties() {
-  for (const toolDef of toolsConfig) {
+  for (const toolDef of allToolDefinitions) {
     const params = toolDef.function.parameters;
     if (params.required) {
       Assert.ok(

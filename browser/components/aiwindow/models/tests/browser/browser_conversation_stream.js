@@ -37,8 +37,8 @@ const { AITabStore } = ChromeUtils.importESModule(
 const { IntentClassifier } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/IntentClassifier.sys.mjs"
 );
-const { GET_PAGE_CONTENT } = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs"
+const { GetPageContentTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/GetPageContentTool.sys.mjs"
 );
 const { _setRemoteClientForTesting, _clearRemoteClientForTesting } =
   ChromeUtils.importESModule(
@@ -264,8 +264,8 @@ add_task(async function test_chat_tool_call_get_page_content() {
 });
 
 add_task(async function test_chat_tool_call_get_navigation_info() {
-  const { SmartWindowNavigationInfo } = ChromeUtils.importESModule(
-    "moz-src:///browser/components/aiwindow/models/SmartWindowNavigationInfo.sys.mjs"
+  const { GetNavigationInfoTool } = ChromeUtils.importESModule(
+    "moz-src:///browser/components/aiwindow/models/tools/GetNavigationInfoTool.sys.mjs"
   );
 
   const FAKE_NAV_RESULTS = [
@@ -279,9 +279,9 @@ add_task(async function test_chat_tool_call_get_navigation_info() {
   ];
 
   const sb = sinon.createSandbox();
-  sb.stub(SmartWindowNavigationInfo, "getRelevantNavigation").resolves(
-    FAKE_NAV_RESULTS
-  );
+  sb.stub(GetNavigationInfoTool, "execute").resolves({
+    result: FAKE_NAV_RESULTS,
+  });
 
   const mockEngineManager = new MockEngineManager();
 
@@ -550,17 +550,9 @@ async function openSmartPageSidebar(win, smartPageUrl) {
     "https://example.com/",
     true
   );
-  if (!AIWindowUI.isSidebarOpen(win)) {
-    AIWindowUI.toggleSidebar(win);
-  }
-  const sidebarBrowser = win.document.getElementById("ai-window-browser");
-  await BrowserTestUtils.waitForMutationCondition(
-    sidebarBrowser,
-    { attributes: true, attributeFilter: ["data-conversation-id"] },
-    () => sidebarBrowser.hasAttribute("data-conversation-id")
-  );
   await AIWindowUI.openSidebar(win, null);
-  return sidebarBrowser;
+
+  return win.document.getElementById("ai-window-browser");
 }
 
 async function submitSmartPageChatPrompt(sidebarBrowser, prompt) {
@@ -583,9 +575,15 @@ async function submitSmartPageChatPrompt(sidebarBrowser, prompt) {
     smartbar.removeContextMention(chips.websites[0].url);
 
     smartbar.inputField.focus();
+    const textApplied = ContentTaskUtils.waitForEvent(
+      smartbar.inputField,
+      "input"
+    );
     EventUtils.sendString(inputText, content);
+    await textApplied;
     await smartbar.lastQueryContextPromise;
   });
+
   await AIWindowTestUtils.selectExplicitSmartbarAction(sidebarBrowser, "chat");
   await AIWindowTestUtils.waitForSmartbarAction(sidebarBrowser, "chat");
   await SpecialPowers.spawn(sidebarBrowser, [], async () => {
@@ -608,6 +606,7 @@ add_task(async function test_chat_tool_call_reads_smartpage_and_sets_flags() {
     page = await seedSmartPageRecord(bodyText);
     win = await AIWindowTestUtils.openReadyAIWindow();
     const sidebarBrowser = await openSmartPageSidebar(win, smartPageUrl);
+    info("Submit a chat prompt from the sidebar");
     await submitSmartPageChatPrompt(
       sidebarBrowser,
       "Read the stored test page."
@@ -638,7 +637,7 @@ add_task(async function test_chat_tool_call_reads_smartpage_and_sets_flags() {
         {
           id: "call_read_smartpage",
           function: {
-            name: GET_PAGE_CONTENT,
+            name: GetPageContentTool.name,
             arguments: JSON.stringify({ url_list: [smartPageUrl] }),
           },
         },
@@ -653,7 +652,7 @@ add_task(async function test_chat_tool_call_reads_smartpage_and_sets_flags() {
         ),
       "The tool adds a result to the sidebar conversation"
     );
-    Assert.equal(toolMessage.content.name, GET_PAGE_CONTENT);
+    Assert.equal(toolMessage.content.name, GetPageContentTool.name);
     Assert.ok(
       toolMessage.content.body[0].includes(bodyText),
       "The tool result contains text extracted from the stored page"

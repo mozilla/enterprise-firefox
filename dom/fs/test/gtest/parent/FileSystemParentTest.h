@@ -5,6 +5,7 @@
 #ifndef DOM_FS_TEST_GTEST_PARENT_FILESYSTEMPARENTTEST_H_
 #define DOM_FS_TEST_GTEST_PARENT_FILESYSTEMPARENTTEST_H_
 
+#include "mozilla/RefPtr.h"
 #include "mozilla/dom/FileSystemHelpers.h"
 #include "mozilla/dom/FileSystemTypes.h"
 #include "mozilla/dom/quota/test/QuotaManagerDependencyFixture.h"
@@ -24,6 +25,8 @@ class UsageInfo;
 namespace fs {
 
 struct FileId;
+class SnapshotGroup;
+class SnapshotState;
 
 namespace data {
 
@@ -63,9 +66,14 @@ class FileSystemParentTest : public quota::test::QuotaManagerDependencyFixture {
 
   void LockExclusive(const EntryId& aEntryId);
 
+  void LockExclusive(const EntryId& aEntryId, FileId& aFileId);
+
   void UnlockExclusive(const EntryId& aEntryId);
 
   void LockShared(const EntryId& aEntryId, FileId& aFileId);
+
+  void UnlockShared(const EntryId& aEntryId, const FileId& aFileId,
+                    bool aAbort);
 
   void CreateNewEmptyFile(EntryId& aEntryId);
 
@@ -74,11 +82,21 @@ class FileSystemParentTest : public quota::test::QuotaManagerDependencyFixture {
 
   void WriteDataToFile(EntryId& aEntryId, const nsCString& aData);
 
+  void WriteDataToFileId(const EntryId& aEntryId, const FileId& aFileId,
+                         const nsCString& aData);
+
   void RemoveFile(bool& aWasRemoved);
 
   void GetDatabaseUsage(quota::UsageInfo& aDatabaseUsage);
 
   void UpdateDatabaseUsage(const FileId& aFileId);
+
+  void GetMainFileId(const EntryId& aEntryId, FileId& aFileId);
+
+  void RegisterSnapshot(const FileId& aFileId, RefPtr<SnapshotState> aState);
+
+  void GetOrCreateSnapshotGroup(const FileId& aFileId,
+                                RefPtr<SnapshotGroup>& aGroup);
 
  private:
   Registered<data::FileSystemDataManager> mDataManager;

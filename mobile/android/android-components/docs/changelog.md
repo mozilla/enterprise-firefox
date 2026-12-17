@@ -21,7 +21,7 @@ permalink: /changelog/
 * **feature-enterprise**
   * 🆕 New component: a prototype enterprise SSO sign-in flow of the Felt launcher. [Bug 2105241](https://bugzilla.mozilla.org/show_bug.cgi?id=2105241)
 * **feature-prompts**
-    * Added `LoginDelegate.onSelectLogin`, invoked when a login is selected from the select login prompt before it is filled, e.g. to ask the user to authenticate first. [Bug 2081840](https://bugzilla.mozilla.org/show_bug.cgi?id=2081840)
+  * Added `LoginDelegate.onSelectLogin`, invoked when a login is selected from the select login prompt before it is filled, e.g. to ask the user to authenticate first. [Bug 2081840](https://bugzilla.mozilla.org/show_bug.cgi?id=2081840)
 * **service-nimbus**
   * ⚠️ **Breaking change**: Removed the `microsurvey` metrics and `NimbusMessagingControllerInterface.onMicrosurveyCompleted`, `onMicrosurveyShown`, `onMicrosurveyPrivacyNoticeTapped`, `onMicrosurveyDismissed`, `onMicrosurveySentConfirmationShown` and `onMicrosurveyStarted`. Apps define and record the microsurvey telemetry themselves, and use `onMessageClicked` and `onMessageDismissed` to record that a microsurvey was completed or dismissed. [Bug 2099417](https://bugzilla.mozilla.org/show_bug.cgi?id=2099417)
   * ⚠️ **Breaking change**: Replaced `getIntentForMessage` with `getIntentForMessageAction` and related changes.  [Bug 2100814](https://bugzilla.mozilla.org/show_bug.cgi?id=2100814)
@@ -42,12 +42,16 @@ permalink: /changelog/
 * **support-utils**
   * ⚠️ **Breaking change**: Renamed `URLStringUtils`, `WebURLFinder` and `CreditCardIIN` to `UrlStringUtils`, `WebUrlFinder` and `CreditCardIin`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
 * **service-firefox-accounts**
-    * ⚠️ **Breaking change**: Moved `FxaService` and `FxaScope` to `concept-firefox-accounts`. Add the `org.mozilla.components:concept-firefox-accounts` dependency and import both types from `mozilla.components.concept.fxa`. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
+  * ⚠️ **Breaking change**: Moved `FxaService` and `FxaScope` to `concept-firefox-accounts`. Add the `org.mozilla.components:concept-firefox-accounts` dependency and import both types from `mozilla.components.concept.fxa`. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
 * **concept-sync**
-    * ⚠️ **Breaking change**: `AuthType` is now a sealed interface with a `services: Set<FxaService>` property. `AuthType.Signin`, `AuthType.Signup`, and `AuthType.Pairing` are now data classes. These types and `AuthType.OtherExternal` accept a set of services that defaults to empty. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
-    * ⚠️ **Breaking change**: `AuthFlowError` is now a sealed interface. Both error types accept a `services: Set<FxaService>` that defaults to empty. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
+  * ⚠️ **Breaking change**: `AuthType` is now a sealed interface with a `services: Set<FxaService>` property. `AuthType.Signin`, `AuthType.Signup`, and `AuthType.Pairing` are now data classes. These types and `AuthType.OtherExternal` accept a set of services that defaults to empty. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
+  * ⚠️ **Breaking change**: `AuthFlowError` is now a sealed interface. Both error types accept a `services: Set<FxaService>` that defaults to empty. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
 * **service-firefox-accounts**
-    * 🆕 Added `FxaAccountManager.connectSync` and `FxaAccountManager.disconnectSync` to connect and disconnect sync on this device. [Bug 2094119](https://bugzilla.mozilla.org/show_bug.cgi?id=2094119)
+  * 🆕 Added `FxaAccountManager.connectSync` and `FxaAccountManager.disconnectSync` to connect and disconnect sync on this device. [Bug 2094119](https://bugzilla.mozilla.org/show_bug.cgi?id=2094119)
+* **compose-draggable**
+  * 🆕 Added `detectDragAfterLongPress`, which consumes every event of the dragged pointer after a long press so scrollable containers cannot take over the gesture when the finger is held still on Compose 1.13. [Bug 2101144](https://bugzilla.mozilla.org/show_bug.cgi?id=2101144)
+  * Draggable lists now keep their drag when the finger is held still on Compose 1.13. [Bug 2101144](https://bugzilla.mozilla.org/show_bug.cgi?id=2101144)
+  * 🆕 Added `detectDrag`, and updated draggable grids to keep their drag when the finger is held still on Compose 1.13. [Bug 2101144](https://bugzilla.mozilla.org/show_bug.cgi?id=2101144)
 
 # 163.0
 * **compose-base**
@@ -91,6 +95,9 @@ permalink: /changelog/
   * 🆕 Added `CustomizableMenuItemsAction.BackPressed`, which a screen hosting `EditMenuItemsContent` dispatches when the user goes back. [Bug 2094049](https://bugzilla.mozilla.org/show_bug.cgi?id=2094049)
   * 🆕 Added `MenuImpressionEvent`, a `MenuEvent` with an `impressionId` (defaults to the event's class name). `MenuStore` records these in `MenuState.recordedImpressions` and drops repeats, so each impression is dispatched at most once per menu open. [Bug 2096717](https://bugzilla.mozilla.org/show_bug.cgi?id=2096717)
   * ⚠️ **Breaking change**: `MenuItem.onShownEvent` is now a `MenuImpressionEvent?` instead of a `MenuEvent?`, and is dispatched after the item has been visible for `ImpressionThreshold.Default` rather than as soon as it is shown. [Bug 2096717](https://bugzilla.mozilla.org/show_bug.cgi?id=2096717)
+
+* **concept-sync** and **service-firefox-accounts**
+  * 🆕 Added `SyncConfig.perDeviceSyncing`, for engine choices specific to each device rather than shared by the account. Also added `FxaAccountManager.isPerDeviceSyncing`, `SyncEnginesStorage.isEnabled` and `SyncEnginesStorage.enabledEngines`.
 
 # 162.0
 * **concept-engine**

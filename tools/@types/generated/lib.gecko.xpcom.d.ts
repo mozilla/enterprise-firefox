@@ -3808,6 +3808,8 @@ interface nsIDOMWindowUtils extends nsISupports, Enums<typeof nsIDOMWindowUtils_
   sendNativePenInput(aPointerId: u32, aPointerState: u32, aScreenX: i32, aScreenY: i32, aPressure: double, aRotation: u32, aTiltX: i32, aTiltY: i32, aButton: i32, aCallback?: nsISynthesizedEventCallback, aElement?: Element): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_sendNativeTouchpadDoubleTap) --> */
   sendNativeTouchpadDoubleTap(aScreenX: i32, aScreenY: i32, aModifierFlags: i32): void;
+  /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_sendNativeTouchpadPressureStage) --> */
+  sendNativeTouchpadPressureStage(aScreenX: i32, aScreenY: i32, aStage: i32, aCallback?: nsISynthesizedEventCallback): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIDOMWindowUtils_sendNativeTouchpadPan) --> */
   sendNativeTouchpadPan(aEventPhase: u32, aScreenX: i32, aScreenY: i32, aDeltaX: double, aDeltaY: double, aModifierFlags: i32, aCallback?: nsISynthesizedEventCallback): void;
   /** <!-- binding_to(idl, attribute, XPIDL_nsIDOMWindowUtils_parsedStyleSheets) --> */
@@ -21244,6 +21246,8 @@ interface nsIAppStartup extends nsISupports, Enums<typeof nsIAppStartup_IDLShutd
   quit(aMode: u32, aExitCode?: i32): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIAppStartup_canQuit) --> */
   canQuit(aReason?: string): boolean;
+  /** <!-- binding_to(idl, method, XPIDL_nsIAppStartup_canCloseWindow) --> */
+  canCloseWindow(): boolean;
   /** <!-- binding_to(idl, method, XPIDL_nsIAppStartup_advanceShutdownPhase) --> */
   advanceShutdownPhase(aPhase: nsIAppStartup.IDLShutdownPhase): void;
   /** <!-- binding_to(idl, method, XPIDL_nsIAppStartup_setImpendingShutdown) --> */

@@ -12,6 +12,11 @@ use cssparser::Parser;
 use std::fmt::{self, Write};
 use style_traits::{CssWriter, KeywordsCollectFn, ParseError, SpecifiedValueInfo, ToCss};
 
+#[inline]
+fn flow_alignment_enabled() -> bool {
+    crate::pref!("layout.css.flow-alignment.enabled")
+}
+
 /// Constants shared by multiple CSS Box Alignment properties
 #[derive(
     Clone,
@@ -39,10 +44,10 @@ bitflags! {
         const START = 2;
         /// 'end'
         const END = 3;
-        /// 'flex-start'
-        const FLEX_START = 4;
-        /// 'flex-end'
-        const FLEX_END = 5;
+        /// 'flow-start' (or its legacy alias 'flex-start')
+        const FLOW_START = 4;
+        /// 'flow-end' (or its legacy alias 'flex-end')
+        const FLOW_END = 5;
         /// 'center'
         const CENTER = 6;
         /// 'left'
@@ -129,8 +134,10 @@ impl ToCss for AlignFlags {
             AlignFlags::NORMAL => "normal",
             AlignFlags::START => "start",
             AlignFlags::END => "end",
-            AlignFlags::FLEX_START => "flex-start",
-            AlignFlags::FLEX_END => "flex-end",
+            AlignFlags::FLOW_START if flow_alignment_enabled() => "flow-start",
+            AlignFlags::FLOW_END if flow_alignment_enabled() => "flow-end",
+            AlignFlags::FLOW_START => "flex-start",
+            AlignFlags::FLOW_END => "flex-end",
             AlignFlags::CENTER => "center",
             AlignFlags::LEFT => "left",
             AlignFlags::RIGHT => "right",
@@ -260,8 +267,10 @@ impl ContentDistribution {
         let content_position = try_match_ident_ignore_ascii_case! { input,
             "start" => AlignFlags::START,
             "end" => AlignFlags::END,
-            "flex-start" => AlignFlags::FLEX_START,
-            "flex-end" => AlignFlags::FLEX_END,
+            "flex-start" => AlignFlags::FLOW_START,
+            "flex-end" => AlignFlags::FLOW_END,
+            "flow-start" if flow_alignment_enabled() => AlignFlags::FLOW_START,
+            "flow-end" if flow_alignment_enabled() => AlignFlags::FLOW_END,
             "center" => AlignFlags::CENTER,
             "left" if axis == AxisDirection::Inline => AlignFlags::LEFT,
             "right" if axis == AxisDirection::Inline => AlignFlags::RIGHT,
@@ -280,6 +289,9 @@ impl SpecifiedValueInfo for ContentDistribution {
         list_content_distribution_keywords(f);
         list_overflow_position_keywords(f);
         f(&["start", "end", "flex-start", "flex-end", "center"]);
+        if flow_alignment_enabled() {
+            f(&["flow-start", "flow-end"]);
+        }
         f(&["left", "right"]); // inline-axis only
     }
 }
@@ -374,8 +386,8 @@ impl SelfAlignment {
         let flipped_value = match self.0.value() {
             AlignFlags::START => AlignFlags::END,
             AlignFlags::END => AlignFlags::START,
-            AlignFlags::FLEX_START => AlignFlags::FLEX_END,
-            AlignFlags::FLEX_END => AlignFlags::FLEX_START,
+            AlignFlags::FLOW_START => AlignFlags::FLOW_END,
+            AlignFlags::FLOW_END => AlignFlags::FLOW_START,
             AlignFlags::LEFT => AlignFlags::RIGHT,
             AlignFlags::RIGHT => AlignFlags::LEFT,
             AlignFlags::SELF_START => AlignFlags::SELF_END,
@@ -640,8 +652,10 @@ fn parse_self_position(
     Ok(try_match_ident_ignore_ascii_case! { input,
         "start" => AlignFlags::START,
         "end" => AlignFlags::END,
-        "flex-start" => AlignFlags::FLEX_START,
-        "flex-end" => AlignFlags::FLEX_END,
+        "flex-start" => AlignFlags::FLOW_START,
+        "flex-end" => AlignFlags::FLOW_END,
+        "flow-start" if flow_alignment_enabled() => AlignFlags::FLOW_START,
+        "flow-end" if flow_alignment_enabled() => AlignFlags::FLOW_END,
         "center" => AlignFlags::CENTER,
         "self-start" => AlignFlags::SELF_START,
         "self-end" => AlignFlags::SELF_END,
@@ -666,6 +680,9 @@ fn list_self_position_keywords(f: KeywordsCollectFn, axis: AxisDirection) {
         "self-start",
         "self-end",
     ]);
+    if flow_alignment_enabled() {
+        f(&["flow-start", "flow-end"]);
+    }
 
     if crate::pref!("layout.css.anchor-positioning.enabled", gecko = true) {
         f(&["anchor-center"]);

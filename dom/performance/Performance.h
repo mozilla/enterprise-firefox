@@ -10,6 +10,7 @@
 #include "nsCOMPtr.h"
 #include "nsContentUtils.h"
 #include "nsDOMNavigationTiming.h"
+#include "nsTHashMap.h"
 #include "nsTObserverArray.h"
 
 class nsITimedChannel;
@@ -30,7 +31,6 @@ class PerformanceMeasure;
 class PerformanceNavigation;
 class PerformancePaintTiming;
 class PerformanceObserver;
-class PerformanceService;
 class PerformanceStorage;
 class PerformanceTiming;
 class PerformanceEventTiming;
@@ -119,6 +119,9 @@ class Performance : public DOMEventTargetHelper {
 
   virtual TimeStamp CreationTimeStamp() const = 0;
 
+  // Unix epoch time in ms of CreationTimeStamp(), sampled together with it.
+  virtual DOMHighResTimeStamp CreationTime() const = 0;
+
   RTPCallerType GetRTPCallerType() const { return mRTPCallerType; }
 
   bool CrossOriginIsolated() const { return mCrossOriginIsolated; }
@@ -169,6 +172,8 @@ class Performance : public DOMEventTargetHelper {
 
   void QueueNotificationObserversTask();
 
+  uint64_t GetDroppedEntriesCount(const nsAString& aEntryType) const;
+
   bool IsPerformanceTimingAttribute(const nsAString& aName) const;
 
   virtual bool IsGlobalObjectWindow() const { return false; };
@@ -189,8 +194,6 @@ class Performance : public DOMEventTargetHelper {
 
   virtual void DispatchResourceTimingBufferFullEvent() = 0;
 
-  virtual DOMHighResTimeStamp CreationTime() const = 0;
-
   virtual DOMHighResTimeStamp GetPerformanceTimingFromString(
       const nsAString& aTimingName) {
     return 0;
@@ -202,6 +205,8 @@ class Performance : public DOMEventTargetHelper {
 
   void RunNotificationObserversTask();
   void QueueEntry(PerformanceEntry* aEntry);
+
+  void IncrementDroppedEntriesCount(const nsAString& aEntryType);
 
   nsTObserverArray<RefPtr<PerformanceObserver>> mObservers;
 
@@ -218,11 +223,12 @@ class Performance : public DOMEventTargetHelper {
       mSecondaryResourceEntries;
 
   uint64_t mResourceTimingBufferSize;
+
+  nsTHashMap<nsStringHashKey, uint64_t> mDroppedEntriesCount;
+
   bool mPendingNotificationObserversTask;
 
   bool mPendingResourceTimingBufferFullEvent;
-
-  RefPtr<PerformanceService> mPerformanceService;
 
   const RTPCallerType mRTPCallerType;
   const bool mCrossOriginIsolated;

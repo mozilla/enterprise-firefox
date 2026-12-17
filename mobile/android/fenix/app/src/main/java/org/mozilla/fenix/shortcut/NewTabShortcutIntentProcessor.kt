@@ -9,6 +9,8 @@ import android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
 import android.content.Intent.FLAG_ACTIVITY_NEW_TASK
 import mozilla.components.feature.intent.processing.IntentProcessor
 import mozilla.components.support.utils.SafeIntent
+import mozilla.telemetry.glean.private.NoExtras
+import org.mozilla.fenix.GleanMetrics.ShortcutsMenu
 import org.mozilla.fenix.HomeActivity
 import org.mozilla.fenix.home.intent.StartSearchIntentProcessor
 
@@ -24,8 +26,14 @@ class NewTabShortcutIntentProcessor(private val isHomepageAsNewTabEnabled: Boole
         val safeIntent = SafeIntent(intent)
         val (searchExtra, startPrivateMode) =
             when (safeIntent.action) {
-                ACTION_OPEN_TAB -> StartSearchIntentProcessor.STATIC_SHORTCUT_NEW_TAB to false
-                ACTION_OPEN_PRIVATE_TAB -> StartSearchIntentProcessor.STATIC_SHORTCUT_NEW_PRIVATE_TAB to true
+                ACTION_OPEN_TAB -> {
+                    ShortcutsMenu.newTabTapped.record(NoExtras())
+                    StartSearchIntentProcessor.STATIC_SHORTCUT_NEW_TAB to false
+                }
+                ACTION_OPEN_PRIVATE_TAB -> {
+                    ShortcutsMenu.newPrivateTabTapped.record(NoExtras())
+                    StartSearchIntentProcessor.STATIC_SHORTCUT_NEW_PRIVATE_TAB to true
+                }
                 else -> return false
             }
 

@@ -72,7 +72,6 @@ class HTMLSelectOptionAccessible : public HyperTextAccessible {
   virtual uint64_t NativeState() const override;
   virtual uint64_t NativeInteractiveState() const override;
 
-  virtual nsRect RelativeBounds(nsIFrame** aBoundingFrame) const override;
   virtual void SetSelected(bool aSelect) override;
 
   // ActionAccessible
@@ -168,6 +167,8 @@ class HTMLComboboxAccessible final : public AccessibleWrap {
   virtual uint64_t NativeState() const override;
   virtual bool IsAcceptableChild(nsIContent* aEl) const override;
 
+  virtual void ComputedStyleChanged() override;
+
   // ActionAccessible
   virtual bool HasPrimaryAction() const override;
   virtual void ActionNameAt(uint8_t aIndex, nsAString& aName) override;
@@ -188,6 +189,10 @@ class HTMLComboboxAccessible final : public AccessibleWrap {
 
   static void SelectedOptionLabelMaybeChanged(DocAccessible* aDoc,
                                               nsIContent* aContent);
+
+ private:
+  bool IsOpen() const;
+  bool mIsBaseSelect;
 };
 
 /*
@@ -198,18 +203,22 @@ class HTMLComboboxAccessible final : public AccessibleWrap {
 class HTMLComboboxListAccessible : public HTMLSelectListAccessible {
  public:
   HTMLComboboxListAccessible(nsIContent* aContent, DocAccessible* aDoc)
-      : HTMLSelectListAccessible(aContent, aDoc) {}
+      : HTMLSelectListAccessible(aContent, aDoc),
+        mRole(a11y::roles::COMBOBOX_LIST) {}
   virtual ~HTMLComboboxListAccessible() = default;
 
   // LocalAccessible
   virtual a11y::role NativeRole() const override;
-  virtual uint64_t NativeState() const override;
-  virtual nsRect RelativeBounds(nsIFrame** aBoundingFrame) const override;
   virtual bool IsAcceptableChild(nsIContent* aEl) const override;
+  virtual uint32_t PreprocessSubtreeCreation(uint32_t aSubtreeFlags) override;
+  virtual uint32_t PostprocessSubtreeCreation(uint32_t aSubtreeFlags) override;
 
   // Widgets
   virtual bool IsActiveWidget() const override;
   virtual bool AreItemsOperable() const override;
+
+ private:
+  a11y::role mRole;
 };
 
 }  // namespace a11y

@@ -56,6 +56,51 @@ ai-tab-table-rating = { $value } / { $max }
 smartbar-command-research-keywords = research
 smartbar-command-research-description = Compare options and get a report with sources
 
+## Research in chat
+## Replies and the research card shown in the chat after the user runs the
+## research command.
+
+# Reply shown right after a research report starts, above the research card.
+smartwindow-research-chat-started = I’m researching this in the background and will put what I find in a report.
+
+# Reply shown when the user runs the research command without a topic.
+# Variables:
+#   $command (String) - The research command as the user types it, including
+#     the leading "/". It's the first keyword from
+#     smartbar-command-research-keywords, e.g. "/research".
+smartwindow-research-chat-no-topic = Type what you’d like researched after { $command }.
+
+# Reply shown when too many research reports are already running. The link
+# text is the page address; keep it and the element (with its name) unchanged.
+# Variables:
+#   $count (number) - The maximum number of research reports that can run at once
+smartwindow-research-chat-limit-reached =
+    { $count ->
+        [one] You’ve got { $count } research report running, which is the current limit. Try again once it finishes. You can check on it at <a data-l10n-name="tasks">about:smartwindowtasks</a>.
+       *[other] You’ve got { $count } research reports running, which is the current limit. Try again once one finishes. You can check on them at <a data-l10n-name="tasks">about:smartwindowtasks</a>.
+    }
+
+# Reply shown when a research report couldn't start for any other reason.
+smartwindow-research-chat-failed = The research report couldn’t start. Try again in a moment.
+
+# Label of the action log row in the research card, shown once a report has
+# started. Expanding the row lists the tab the report reads, if any.
+smartwindow-research-card-started-log = Started research report
+
+# Row in the research card's action log, above the tabs sent with the
+# research request.
+# Variables:
+#   $count (number) - Number of tabs sent
+smartwindow-research-card-tabs-log =
+    { $count ->
+        [1] Included this tab
+       *[other] Included { $count } tabs
+    }
+
+# Shown in the research card under the action log. The link text is the page
+# address; keep it and the element (with its name) unchanged.
+smartwindow-research-card-tasks-note = This chat can’t change the report once it starts. To check on it, go to <a data-l10n-name="tasks">about:smartwindowtasks</a>.
+
 ## Smart Page generated pages
 
 # Shown above the title of a generated page that was created today.
@@ -206,6 +251,202 @@ ai-clarifying-question-close =
 
 smart-actions-toolbar =
     .aria-label = Page Suggestions
+
+## Page actions that start a task watching the page for changes. Each
+## -condition message fills in what the task's form watches for.
+## Variables:
+##   $price (String) - The page's price in the user's locale, like "$129"
+
+smart-actions-watch-product =
+    .label = Watch this product
+    .tooltiptext = Create a task that checks this product for changes, like a lower price
+smart-actions-watch-product-condition = The price drops
+smart-actions-watch-price =
+    .label = Watch for a drop below { $price }
+    .tooltiptext = Create a task that checks this product for a lower price
+smart-actions-watch-price-condition = The price drops below { $price }
+smart-actions-watch-restock =
+    .label = Tell me when it’s back
+    .tooltiptext = Create a task that checks this product for when it’s back in stock
+smart-actions-watch-restock-condition = It’s back in stock
+smart-actions-watch-trip-price =
+    .label = Watch for a drop below { $price }
+    .tooltiptext = Create a task that checks this trip for a lower price or new dates
+smart-actions-watch-trip-price-condition = The price drops below { $price } or new dates open
+smart-actions-watch-stay =
+    .label = Watch this stay
+    .tooltiptext = Create a task that checks this place to stay for a lower price
+smart-actions-watch-stay-condition = The price for these dates drops
+smart-actions-watch-event =
+    .label = Watch this event
+    .tooltiptext = Create a task that checks this event for changes, like new dates or tickets
+smart-actions-watch-event-condition = The dates, tickets or place change
+smart-actions-watch-live =
+    .label = Watch for updates
+    .tooltiptext = Create a task that checks this story for new updates
+smart-actions-watch-live-condition = There’s a new update
+smart-actions-watch-profile =
+    .label = Watch for new activity
+    .tooltiptext = Create a task that checks this profile for new posts or projects
+smart-actions-watch-profile-condition = They post or publish something new
+# Variables:
+#   $version (String) - The app's version as its page declares it, like "2.4.1"
+smart-actions-watch-release =
+    .label = Watch for a version after { $version }
+    .tooltiptext = Create a task that checks this app for a new version
+# Variables:
+#   $version (String) - The app's version as its page declares it, like "2.4.1"
+smart-actions-watch-release-condition = A version newer than { $version } is released
+
+## Page actions that create a Smart Page.
+
+# Variables:
+#   $count (Number) - Number of open tabs about the same kind of thing, like
+#   products or recipes, that the page compares, at least 2
+smart-actions-compare =
+    .label =
+        { $count ->
+           *[other] Compare { $count } similar tabs
+        }
+    .tooltiptext = Create a { -smart-page-brand-name } comparing your open tabs like this one
+# Shown with exactly one other open tab like this one.
+# Variables:
+#   $name (String) - That tab's brand as its page declares it, like "Gazelle".
+#   Otherwise the first word of the other product's name, like "Ultimate", or
+#   its site, like "amazon.com".
+smart-actions-compare-with =
+    .label = Compare with { $name }
+    .tooltiptext = Create a { -smart-page-brand-name } comparing this page with your { $name } tab
+smart-actions-smart-page-recipe =
+    .label = Make a recipe { -smart-page-brand-name }
+    .tooltiptext = Create a { -smart-page-brand-name } from this recipe
+smart-actions-smart-page-recipe-focus = A clear version of this recipe
+
+## The one Smart Page a page's declared details make most useful. Each -focus
+## message isn't shown on the button: it's sent to the assistant as what to
+## make, and can show as the page's title.
+## Variables:
+##   $brand (String) - A product's brand
+##   $count (Number) - How many steps or stops the page lists
+##   $hours (Number) - How many hours it takes, rounded to the half hour, like
+##     1.5 or 2, or 0 when it's under an hour and a half
+##   $minutes (Number) - Minutes the recipe says it takes
+##   $org (String) - Who is hiring, like "Mozilla"
+##   $os (String) - This device's platform: macosx, win or linux
+##   $servings (Number) - How many the recipe serves
+##   $venue (String) - Where an event happens, like "Red Rocks"
+
+smart-actions-smart-page-cook-along =
+    .label =
+        { $hours ->
+            [0] Cook-along: ready in { $minutes } min
+           *[other] Cook-along: ready in { $hours } hours
+        }
+    .tooltiptext = Create a { -smart-page-brand-name } that walks you through cooking this, step by step
+smart-actions-smart-page-cook-along-focus =
+    { $minutes ->
+       *[other] A cook-along of this recipe, one step at a time with timers, ready in { $minutes } minutes
+    }
+smart-actions-smart-page-scale =
+    .label = Halve or double: serves { $servings }
+    .tooltiptext = Create a { -smart-page-brand-name } with this recipe for fewer or more people
+smart-actions-smart-page-scale-focus =
+    { $servings ->
+       *[other] This recipe’s amounts for half and double its { $servings } servings
+    }
+smart-actions-smart-page-step-by-step =
+    .label =
+        { $count ->
+           *[other] Step by step: { $count } steps
+        }
+    .tooltiptext = Create a { -smart-page-brand-name } with one step at a time
+smart-actions-smart-page-step-by-step-focus =
+    { $count ->
+       *[other] The { $count } steps, one at a time, each with what to watch out for
+    }
+smart-actions-smart-page-day-by-day =
+    .label =
+        { $count ->
+           *[other] Day by day: { $count } stops
+        }
+    .tooltiptext = Create a { -smart-page-brand-name } with this trip’s stops, day by day
+smart-actions-smart-page-day-by-day-focus =
+    { $count ->
+       *[other] The trip’s { $count } stops, day by day, with what to see at each
+    }
+smart-actions-smart-page-packing-list =
+    .label = Packing list for this trip
+    .tooltiptext = Create a { -smart-page-brand-name } with what to pack
+smart-actions-smart-page-packing-list-focus = A packing list for this trip’s activities and places
+smart-actions-smart-page-night-out =
+    .label = Plan your night at { $venue }
+    .tooltiptext = Create a { -smart-page-brand-name } planning this event
+smart-actions-smart-page-night-out-focus = A plan for the evening at { $venue }: when to arrive, food nearby and getting home
+smart-actions-smart-page-day-out =
+    .label = Plan your day at { $venue }
+    .tooltiptext = Create a { -smart-page-brand-name } planning this event
+smart-actions-smart-page-day-out-focus = A plan for the day at { $venue }: when to arrive, food nearby and getting home
+smart-actions-smart-page-interview =
+    .label = Interview prep for { $org }
+    .tooltiptext = Create a { -smart-page-brand-name } to prepare for this job’s interview
+smart-actions-smart-page-interview-focus = Interview preparation for this role at { $org }: likely questions and what to brush up on
+smart-actions-smart-page-setup =
+    .label =
+        { $os ->
+            [macosx] Setup steps for macOS
+            [win] Setup steps for Windows
+           *[other] Setup steps for Linux
+        }
+    .tooltiptext = Create a { -smart-page-brand-name } with setup steps for this device
+smart-actions-smart-page-setup-focus =
+    { $os ->
+        [macosx] Steps to install and set this up on macOS
+        [win] Steps to install and set this up on Windows
+       *[other] Steps to install and set this up on Linux
+    }
+smart-actions-smart-page-spec-sheet-brand =
+    .label = { $brand } spec sheet
+    .tooltiptext = Create a { -smart-page-brand-name } with this product’s specs
+smart-actions-smart-page-spec-sheet-brand-focus = A spec sheet for this { $brand } product, with what each spec means
+smart-actions-smart-page-spec-sheet =
+    .label = Spec sheet
+    .tooltiptext = Create a { -smart-page-brand-name } with this product’s specs
+smart-actions-smart-page-spec-sheet-focus = A spec sheet for this product, with what each spec means
+
+## Grouping the open tabs about the same kind of thing as the current page.
+
+# Variables:
+#   $name (String) - What all the tabs' pages declare, like the product line
+#     "Tarmac" or the brand "Specialized"
+smart-actions-group-named =
+    .label = Group my { $name } tabs
+    .tooltiptext = Create a tab group with this page and related tabs
+smart-actions-group-recipes =
+    .label = Group my recipes
+    .tooltiptext = { smart-actions-group-named.tooltiptext }
+smart-actions-group-trips =
+    .label = Group my trips
+    .tooltiptext = { smart-actions-group-named.tooltiptext }
+smart-actions-group-stays =
+    .label = Group my places to stay
+    .tooltiptext = { smart-actions-group-named.tooltiptext }
+smart-actions-group-products =
+    .label = Group my products
+    .tooltiptext = { smart-actions-group-named.tooltiptext }
+# The group's name when the assistant gives it none.
+smart-actions-group-name = Related tabs
+
+## Page actions that move around the page or its history.
+
+smart-actions-jump-recipe =
+    .label = Jump to the recipe
+    .tooltiptext = Scroll to the recipe
+smart-actions-jump-steps =
+    .label = Jump to the steps
+    .tooltiptext = Scroll to the first step
+smart-actions-back-to-results =
+    .label = Back to results
+    .tooltiptext = Go back to the search results this page came from
 
 ## Labels and tooltips for the button asking for page suggestions, which
 ## changes in place as the request state changes.

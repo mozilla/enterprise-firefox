@@ -4,7 +4,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-import { AITask } from "moz-src:///browser/components/aiwindow/models/AITask.sys.mjs";
+import { AITask } from "moz-src:///toolkit/components/ai/AITask.sys.mjs";
 import { Message } from "moz-src:///browser/components/aiwindow/models/Message.sys.mjs";
 import { compactMessages } from "moz-src:///browser/components/aiwindow/models/PromptOptimizer.sys.mjs";
 import { SecurityProperties } from "moz-src:///browser/components/aiwindow/models/SecurityProperties.sys.mjs";
@@ -93,6 +93,8 @@ export class Conversation {
 
   /** @type {Message[]} */
   #messages = [];
+  /** @type {?AITask} */
+  #task = null;
   // Floor for the next assigned ordinal. Bumped on retry to ensure removed
   // ordinals are never reused. Underscore-prefixed (not `#`-private) so
   // subclasses can read it from their own overrides.
@@ -150,6 +152,16 @@ export class Conversation {
 
   get messages() {
     return this.#messages;
+  }
+
+  /**
+   * The AI task this conversation runs as.
+   *
+   * @returns {AITask}
+   */
+  get task() {
+    this.#task ??= new AITask(this.id);
+    return this.#task;
   }
 
   get messageCount() {

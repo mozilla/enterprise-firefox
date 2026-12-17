@@ -77,12 +77,6 @@ declare namespace BrowserWindow {
     openTab(options?: { event?: Event; url?: string }): void;
   };
 
-  // browser-customtitlebar.js
-  var CustomTitlebar: {
-    readonly enabled: boolean;
-    allowedBy(condition: string, allow: boolean): void;
-  };
-
   // browser-sidebar.js
   type SidebarStateProps =
     import("moz-src:///browser/components/sidebar/SidebarState.sys.mjs").SidebarStateProps;
@@ -142,7 +136,7 @@ declare namespace BrowserWindow {
       aAnchor: Element,
       aEvent?: Event
     ): Promise<void>;
-    _ensureShortcutsShown(view?: Element): void;
+    ensureShortcutsShown(view?: Element): void;
   };
 
   var XULBrowserWindow: {

@@ -23,20 +23,21 @@ collection = "1.7.0"
 compose-bom = "2026.12.00"
 concurrent = "1.3.0"
 constraintlayout = "2.2.2"
-coordinatorlayout = "1.3.0"
-core = "1.19.1"
+coordinatorlayout = "1.4.0"
+core = "1.20.0"
 core-splashscreen = "1.2.0"
 datastore = "1.3.0"
 documentfile = "1.1.0"
 drawerlayout = "1.2.0"
 emoji2 = "1.7.0"
 exifinterface = "1.4.2"
-fragment = "1.9.1"
+fragment = "1.9.2"
 glance = "1.2.0"
 lifecycle = "2.11.1"
 media3 = "1.11.1"
 navigation = "2.10.2"
 navigation3 = "1.2.2"
+navigationevent = "1.2.0"
 paging = "3.5.3"
 palette = "1.1.0"
 preference = "1.2.1"
@@ -191,6 +192,8 @@ androidx-navigation-safeargs = { module = "androidx.navigation:navigation-safe-a
 androidx-navigation-ui = { module = "androidx.navigation:navigation-ui", version.ref = "navigation" }
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version.ref = "navigationevent" }
+androidx-navigationevent-compose = { module = "androidx.navigationevent:navigationevent-compose", version.ref = "navigationevent" }
 androidx-paging = { module = "androidx.paging:paging-runtime", version.ref = "paging" }
 androidx-paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 androidx-palette = { module = "androidx.palette:palette", version.ref = "palette" }

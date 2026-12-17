@@ -196,6 +196,15 @@ const CALLOUT_CARET = {
 };
 const CALLOUT_CARET_ROOM = 16;
 
+/**
+ * Web progress only holds weak references to its listeners, so this keeps the
+ * sidebar auto-submit progress listener alive as long as its browser, until
+ * the listener removes itself.
+ *
+ * @type {WeakMap<Browser, object>}
+ */
+const gSidebarAutoSubmitListeners = new WeakMap();
+
 function calloutCardRadius(callout) {
   const body = callout.querySelector(".panel-subview-body");
   return parseFloat(
@@ -2280,11 +2289,11 @@ export const GenAI = {
 
     if (lazy.chatSidebar) {
       const injector = {
-        async onStateChange(_wp, _req, flags) {
+        async onStateChange(_wp, _req, flags, status) {
           const stopDoc =
             flags & Ci.nsIWebProgressListener.STATE_STOP &&
             flags & Ci.nsIWebProgressListener.STATE_IS_DOCUMENT;
-          if (!stopDoc) {
+          if (!stopDoc || !Components.isSuccessCode(status)) {
             return;
           }
 
@@ -2293,9 +2302,8 @@ export const GenAI = {
             return;
           }
 
-          try {
-            browser.webProgress?.removeProgressListener(injector);
-          } catch {}
+          browser.webProgress.removeProgressListener(injector);
+          gSidebarAutoSubmitListeners.delete(browser);
           await sendAutoSubmit(browser, prompt);
         },
         QueryInterface: ChromeUtils.generateQI([
@@ -2304,7 +2312,12 @@ export const GenAI = {
         ]),
       };
 
-      browser.webProgress?.addProgressListener(
+      const previousInjector = gSidebarAutoSubmitListeners.get(browser);
+      if (previousInjector) {
+        browser.webProgress.removeProgressListener(previousInjector);
+      }
+      gSidebarAutoSubmitListeners.set(browser, injector);
+      browser.webProgress.addProgressListener(
         injector,
         Ci.nsIWebProgress.NOTIFY_STATE_DOCUMENT
       );

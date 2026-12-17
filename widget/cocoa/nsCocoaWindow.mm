@@ -225,6 +225,12 @@ static uint32_t sUniqueKeyEventId = 0;
 
 - (bool)beginOrEndGestureForEventPhase:(NSEvent*)aEvent;
 
+// Like maybeRollup:, for an event at aScreenPoint. aRollupPoint, if set, is
+// passed on to the rollup listener as where a press happened.
+- (BOOL)maybeRollupAt:(NSPoint)aScreenPoint
+              isWheel:(BOOL)aIsWheel
+          rollupPoint:(const NSPoint*)aRollupPoint;
+
 @end
 
 #pragma mark -
@@ -1843,6 +1849,9 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
   int32_t mNextTouchId;
   id mMouseEmulationTouch;
   NSPoint mLastLocation;
+  // Touches that closed a popup which asked for them to be dropped, and
+  // touches that began while one of those was still down.
+  NSMutableSet* mDroppedTouches;
 }
 @end
 
@@ -1901,6 +1910,7 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
   if (self) {
     self.allowedTouchTypes = NSTouchTypeMaskDirect;
     mTouchIds = [[NSMutableDictionary alloc] init];
+    mDroppedTouches = [[NSMutableSet alloc] init];
     [NSNotificationCenter.defaultCenter
         addObserver:self
            selector:@selector(cancelTouches:)
@@ -1917,6 +1927,7 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
     gLastDragGesture = nil;
   }
   [mTouchIds release];
+  [mDroppedTouches release];
   [mMouseEmulationTouch release];
   [super dealloc];
 }
@@ -1940,6 +1951,7 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
   mTouchState.mTouches.Clear();
   sActiveDirectTouchCount -= mTouchIds.count;
   [mTouchIds removeAllObjects];
+  [mDroppedTouches removeAllObjects];
   [mMouseEmulationTouch release];
   mMouseEmulationTouch = nil;
 }
@@ -1982,6 +1994,7 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
   mTouchState.mTouches.Clear();
   sActiveDirectTouchCount -= mTouchIds.count;
   [mTouchIds removeAllObjects];
+  [mDroppedTouches removeAllObjects];
   self.state = self.state == NSGestureRecognizerStatePossible
                    ? NSGestureRecognizerStateFailed
                    : NSGestureRecognizerStateCancelled;
@@ -2017,6 +2030,37 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
 
 - (void)touchesCancelledWithEvent:(NSEvent*)aEvent {
   [self handleTouches:aEvent phase:NSTouchPhaseCancelled];
+}
+
+// Closes open popups when a touch begins outside of them, like mouseDown: does
+// for the emulated mouse press when the widget doesn't use APZ. Returns whether
+// the touch should no longer be processed.
+- (BOOL)maybeRollupForTouch:(NSTouch*)aTouch inView:(ChildView*)aView {
+  RefPtr<nsCocoaWindow> widget = static_cast<nsCocoaWindow*>([aView widget]);
+  if (!widget || !widget->AsyncPanZoomEnabled()) {
+    return NO;
+  }
+  NSPoint windowPoint = [aView convertPoint:[aTouch locationInView:aView]
+                                     toView:nil];
+  NSPoint screenPoint = [aView.window convertPointToScreen:windowPoint];
+  return [aView maybeRollupAt:screenPoint isWheel:NO rollupPoint:&screenPoint];
+}
+
+// APZ sets :hover on the touched element in the document that handles the
+// touch, and nothing else clears it. Without this, an element of another
+// document, such as the browser UI when the page is touched, or the anchor of a
+// popup that the touch rolls up, would keep :hover.
+- (void)clearHoverForTouch:(NSTouch*)aTouch inView:(ChildView*)aView {
+  RefPtr<nsCocoaWindow> widget = static_cast<nsCocoaWindow*>([aView widget]);
+  if (!widget || !widget->AsyncPanZoomEnabled()) {
+    return;
+  }
+  WidgetMouseEvent exitEvent(true, eMouseExitFromWidget, widget,
+                             WidgetMouseEvent::eReal);
+  exitEvent.mRefPoint =
+      widget->CocoaPointsToDevPixels([aTouch locationInView:aView]);
+  exitEvent.mExitFrom = Some(WidgetMouseEvent::ePlatformTopLevel);
+  widget->DispatchEvent(&exitEvent);
 }
 
 - (void)emulateMouseForTouch:(NSTouch*)aTouch
@@ -2096,9 +2140,26 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
     if (touch.type != NSTouchTypeDirect) {
       continue;
     }
+    if ([mDroppedTouches containsObject:touch.identity]) {
+      if (pointerState != TOUCH_CONTACT) {
+        [mDroppedTouches removeObject:touch.identity];
+      }
+      continue;
+    }
     NSNumber* touchId = mTouchIds[touch.identity];
     if (!touchId) {
       if (aPhase != NSTouchPhaseBegan) {
+        continue;
+      }
+      if (!mTouchIds.count && !mDroppedTouches.count) {
+        [self clearHoverForTouch:touch inView:view];
+        if (![view widget]) {
+          break;
+        }
+      }
+      if (mDroppedTouches.count || [self maybeRollupForTouch:touch
+                                                      inView:view]) {
+        [mDroppedTouches addObject:touch.identity];
         continue;
       }
       touchId = @(mNextTouchId++);
@@ -2144,7 +2205,7 @@ NSGestureRecognizer* gLastDragGesture = nil;  // [weak]
     }
   }
 
-  if (mTouchIds.count == 0) {
+  if (mTouchIds.count == 0 && mDroppedTouches.count == 0) {
     self.state = aPhase == NSTouchPhaseCancelled
                      ? NSGestureRecognizerStateCancelled
                      : NSGestureRecognizerStateEnded;
@@ -2511,6 +2572,20 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
 // Returns true if the event should no longer be processed, false otherwise.
 // This does not return whether or not anything was rolled up.
 - (BOOL)maybeRollup:(NSEvent*)theEvent {
+  BOOL isWheelTypeEvent = [theEvent type] == NSEventTypeScrollWheel ||
+                          [theEvent type] == NSEventTypeMagnify ||
+                          [theEvent type] == NSEventTypeSmartMagnify;
+  NSPoint mouseLocation = [NSEvent mouseLocation];
+  return [self
+      maybeRollupAt:nsCocoaUtils::ScreenLocationForEvent(theEvent)
+            isWheel:isWheelTypeEvent
+        rollupPoint:[theEvent type] == NSEventTypeLeftMouseDown ? &mouseLocation
+                                                                : nullptr];
+}
+
+- (BOOL)maybeRollupAt:(NSPoint)aScreenPoint
+              isWheel:(BOOL)aIsWheel
+          rollupPoint:(const NSPoint*)aRollupPoint {
   NS_OBJC_BEGIN_TRY_BLOCK_RETURN;
 
   BOOL consumeEvent = NO;
@@ -2518,11 +2593,7 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
   nsIRollupListener* rollupListener = nsIWidget::GetActiveRollupListener();
   NS_ENSURE_TRUE(rollupListener, false);
 
-  BOOL isWheelTypeEvent = [theEvent type] == NSEventTypeScrollWheel ||
-                          [theEvent type] == NSEventTypeMagnify ||
-                          [theEvent type] == NSEventTypeSmartMagnify;
-
-  if (!isWheelTypeEvent && rollupListener->RollupNativeMenu()) {
+  if (!aIsWheel && rollupListener->RollupNativeMenu()) {
     // A native menu was rolled up.
     // Don't consume this event; if the menu wanted to consume this event it
     // would already have done so and we wouldn't even get here. For example, we
@@ -2539,12 +2610,12 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
 
   NSWindow* currentPopup =
       static_cast<NSWindow*>(rollupWidget->GetNativeData(NS_NATIVE_WINDOW));
-  if (nsCocoaUtils::IsEventOverWindow(theEvent, currentPopup)) {
+  if (NSPointInRect(aScreenPoint, currentPopup.frame)) {
     return consumeEvent;
   }
 
   // Check to see if scroll/zoom events should roll up the popup
-  if (isWheelTypeEvent) {
+  if (aIsWheel) {
     // consume scroll events that aren't over the popup unless the popup is an
     // arrow panel.
     consumeEvent = rollupListener->ShouldConsumeOnMouseWheelEvent();
@@ -2562,7 +2633,7 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
   for (uint32_t i = 0; i < widgetChain.Length(); i++) {
     nsIWidget* widget = widgetChain[i];
     NSWindow* currWindow = (NSWindow*)widget->GetNativeData(NS_NATIVE_WINDOW);
-    if (nsCocoaUtils::IsEventOverWindow(theEvent, currWindow)) {
+    if (NSPointInRect(aScreenPoint, currWindow.frame)) {
       // don't roll up if the mouse event occurred within a menu of the
       // same type. If the mouse event occurred in a menu higher than
       // that, roll up, but pass the number of popups to Rollup so
@@ -2577,8 +2648,8 @@ NSEvent* gLastDragMouseDownEvent = nil;  // [strong]
 
   LayoutDeviceIntPoint devPoint;
   nsIRollupListener::RollupOptions rollupOptions{popupsToRollup};
-  if ([theEvent type] == NSEventTypeLeftMouseDown) {
-    NSPoint point = [NSEvent mouseLocation];
+  if (aRollupPoint) {
+    NSPoint point = *aRollupPoint;
     FlipCocoaScreenCoordinate(point);
     devPoint = mGeckoChild->CocoaPointsToDevPixels(point);
     rollupOptions.mPoint = &devPoint;
@@ -6389,14 +6460,19 @@ bool nsCocoaWindow::ShouldUseOffMainThreadCompositing() {
     return true;
   }
 
-  // Don't use OMTC for popup windows, because we do not want context menus to
-  // pay the overhead of starting up a compositor. With the OpenGL compositor,
+  // Don't use OMTC for tooltips, or for any popup window on Macs without a
+  // touchscreen, because we do not want context menus to pay the overhead of
+  // starting up a compositor. With the OpenGL compositor,
   // new windows are expensive because of shader re-compilation, and with
   // WebRender, new windows are expensive because they create their own threads
   // and texture caches.
   // Using OMTC with BasicCompositor for context menus would probably be fine
   // but isn't a well-tested configuration.
-  if (mWindowType == WindowType::Popup) {
+  // On Macs with a touchscreen, menus and panels need a compositor for APZ,
+  // which scrolls them by touch.
+  if (mWindowType == WindowType::Popup &&
+      (mPopupType == PopupType::Tooltip ||
+       !LookAndFeel::GetInt(LookAndFeel::IntID::TouchDeviceSupportPresent))) {
     // Use main-thread BasicLayerManager for drawing menus.
     return false;
   }

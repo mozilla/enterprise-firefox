@@ -295,28 +295,6 @@ VFPRegister::VFPRegIndexSplit jit::VFPRegister::encode() {
   }
 }
 
-bool InstDTR::IsTHIS(const Instruction& i) {
-  return (i.encode() & IsDTRMask) == (uint32_t)IsDTR;
-}
-
-InstDTR* InstDTR::AsTHIS(const Instruction& i) {
-  if (IsTHIS(i)) {
-    return (InstDTR*)&i;
-  }
-  return nullptr;
-}
-
-bool InstLDR::IsTHIS(const Instruction& i) {
-  return (i.encode() & IsDTRMask) == (uint32_t)IsDTR;
-}
-
-InstLDR* InstLDR::AsTHIS(const Instruction& i) {
-  if (IsTHIS(i)) {
-    return (InstLDR*)&i;
-  }
-  return nullptr;
-}
-
 InstNOP* InstNOP::AsTHIS(Instruction& i) {
   if (IsTHIS(i)) {
     return (InstNOP*)&i;
@@ -546,73 +524,32 @@ class RelocationIterator {
   uint32_t offset() const { return offset_; }
 };
 
-template <class Iter>
-const uint32_t* Assembler::GetCF32Target(Iter* iter) {
-  Instruction* inst1 = iter->cur();
+const uint32_t* Assembler::GetJumpRelocationTarget(InstructionIterator iter) {
+  // We expect the following sequence:
+  //  movw r_temp, #imm1
+  //  movt r_temp, #imm2
+  //  bx/blx r_temp
 
-  if (inst1->is<InstBranchImm>()) {
-    // See if we have a simple case, b #offset.
-    BOffImm imm;
-    InstBranchImm* jumpB = inst1->as<InstBranchImm>();
-    jumpB->extractImm(&imm);
-    return imm.getDest(inst1)->raw();
-  }
+  Register temp;
+  const uint32_t* dest = GetPtr32Target(iter, &temp);
 
-  if (inst1->is<InstMovW>()) {
-    // See if we have the complex case:
-    //  movw r_temp, #imm1
-    //  movt r_temp, #imm2
-    //  bx r_temp
-    // OR
-    //  movw r_temp, #imm1
-    //  movt r_temp, #imm2
-    //  str pc, [sp]
-    //  bx r_temp
-
-    Imm16 targ_bot;
-    Imm16 targ_top;
-    Register temp;
-
-    // Extract both the temp register and the bottom immediate.
-    InstMovW* bottom = inst1->as<InstMovW>();
-    bottom->extractImm(&targ_bot);
-    bottom->extractDest(&temp);
-
-    // Extract the top part of the immediate.
-    Instruction* inst2 = iter->next();
-    MOZ_ASSERT(inst2->is<InstMovT>());
-    InstMovT* top = inst2->as<InstMovT>();
-    top->extractImm(&targ_top);
-
-    // Make sure they are being loaded into the same register.
-    MOZ_ASSERT(top->checkDest(temp));
-
-    // Make sure we're branching to the same register.
 #ifdef DEBUG
-    // A toggled call sometimes has a NOP instead of a branch for the third
-    // instruction. No way to assert that it's valid in that situation.
-    Instruction* inst3 = iter->next();
-    if (!inst3->is<InstNOP>()) {
-      InstBranchReg* realBranch = nullptr;
-      if (inst3->is<InstBranchReg>()) {
-        realBranch = inst3->as<InstBranchReg>();
-      } else {
-        Instruction* inst4 = iter->next();
-        realBranch = inst4->as<InstBranchReg>();
-      }
-      MOZ_ASSERT(realBranch->checkDest(temp));
-    }
+  // Skip the movw and movt.
+  MOZ_ASSERT(iter.cur()->is<InstMovW>());
+  iter.next();
+  MOZ_ASSERT(iter.cur()->is<InstMovT>());
+
+  // A toggled call sometimes has a NOP instead of a branch for the third
+  // instruction. No way to assert that it's valid in that situation.
+  Instruction* inst3 = iter.next();
+  if (!inst3->is<InstNOP>()) {
+    // Make sure we're branching to the same register.
+    MOZ_ASSERT(inst3->is<InstBranchReg>());
+    MOZ_ASSERT(inst3->as<InstBranchReg>()->checkDest(temp));
+  }
 #endif
 
-    uint32_t* dest = (uint32_t*)(targ_bot.decode() | (targ_top.decode() << 16));
-    return dest;
-  }
-
-  if (inst1->is<InstLDR>()) {
-    return *(uint32_t**)inst1->as<InstLDR>()->dest();
-  }
-
-  MOZ_CRASH("unsupported branch relocation");
+  return dest;
 }
 
 uintptr_t Assembler::GetPointer(uint8_t* instPtr) {
@@ -663,8 +600,8 @@ template const uint32_t* Assembler::GetPtr32Target<InstructionIterator>(
 template const uint32_t* Assembler::GetPtr32Target<BufferInstructionIterator>(
     BufferInstructionIterator iter, Register* dest);
 
-static JitCode* CodeFromJump(InstructionIterator* jump) {
-  uint8_t* target = (uint8_t*)Assembler::GetCF32Target(jump);
+static JitCode* CodeFromJump(InstructionIterator jump) {
+  uint8_t* target = (uint8_t*)Assembler::GetJumpRelocationTarget(jump);
   return JitCode::FromExecutable(target);
 }
 
@@ -673,7 +610,7 @@ void Assembler::TraceJumpRelocations(JSTracer* trc, JitCode* code,
   RelocationIterator iter(reader);
   while (iter.read()) {
     InstructionIterator institer((Instruction*)(code->raw() + iter.offset()));
-    JitCode* child = CodeFromJump(&institer);
+    JitCode* child = CodeFromJump(institer);
     TraceManuallyBarrieredEdge(trc, &child, "rel32");
   }
 }
@@ -1055,13 +992,6 @@ js::jit::VFPImm::VFPImm(uint32_t top) {
 
 BOffImm::BOffImm(const Instruction& inst) : data_(inst.encode() & 0x00ffffff) {}
 
-Instruction* BOffImm::getDest(Instruction* src) const {
-  // TODO: It is probably worthwhile to verify that src is actually a branch.
-  // NOTE: This does not explicitly shift the offset of the destination left by
-  // 2, since it is indexing into an array of instruction sized objects.
-  return &src[((int32_t(data_) << 8) >> 8) + 2];
-}
-
 const js::jit::DoubleEncoder::DoubleEntry js::jit::DoubleEncoder::table[256] = {
 #include "jit/arm/DoubleEntryTable.tbl"
 };
@@ -1428,53 +1358,26 @@ BufferOffset Assembler::as_dtr(LoadStore ls, int size, Index mode, Register rt,
   return writeInst(EncodeDtr(ls, size, mode, rt, addr, c));
 }
 
-/* static */
-void Assembler::as_dtr_patch(LoadStore ls, int size, Index mode, Register rt,
-                             DTRAddr addr, Condition c, uint32_t* dest) {
-  WriteInstStatic(EncodeDtr(ls, size, mode, rt, addr, c), dest);
-}
-
 class PoolHintData {
- public:
-  enum LoadType {
-    // Set 0 to bogus, since that is the value most likely to be
-    // accidentally left somewhere.
-    PoolBOGUS = 0,
-    PoolDTR = 1,
-    PoolBranch = 2,
-    PoolVDTR = 3
-  };
-
- private:
-  uint32_t index_ : 16;
+  uint32_t index_ : 18;
   uint32_t cond_ : 4;
-  uint32_t loadType_ : 2;
   uint32_t destReg_ : 5;
   uint32_t destType_ : 1;
+  // These bits overlap the condition field of a real ARM instruction. Condition
+  // 0xf is valid for blx and NEON instructions but not for vldr, so we use it
+  // in debug builds to check for unpatched pool hints.
   uint32_t ONES : 4;
 
   static const uint32_t ExpectedOnes = 0xfu;
 
  public:
-  void init(uint32_t index, Assembler::Condition cond, LoadType lt,
-            Register destReg) {
-    index_ = index;
-    MOZ_ASSERT(index_ == index);
-    cond_ = cond >> 28;
-    MOZ_ASSERT(cond_ == cond >> 28);
-    loadType_ = lt;
-    ONES = ExpectedOnes;
-    destReg_ = destReg.code();
-    destType_ = 0;
-  }
-  void init(uint32_t index, Assembler::Condition cond, LoadType lt,
+  void init(uint32_t index, Assembler::Condition cond,
             const VFPRegister& destReg) {
     MOZ_ASSERT(destReg.isFloat());
     index_ = index;
     MOZ_ASSERT(index_ == index);
     cond_ = cond >> 28;
     MOZ_ASSERT(cond_ == cond >> 28);
-    loadType_ = lt;
     ONES = ExpectedOnes;
     destReg_ = destReg.id();
     destType_ = destReg.isDouble();
@@ -1483,7 +1386,6 @@ class PoolHintData {
     return Assembler::Condition(cond_ << 28);
   }
 
-  Register getReg() const { return Register::FromCode(destReg_); }
   VFPRegister getVFPReg() const {
     VFPRegister r = VFPRegister(
         destReg_, destType_ ? VFPRegister::Double : VFPRegister::Single);
@@ -1492,30 +1394,15 @@ class PoolHintData {
 
   int32_t getIndex() const { return index_; }
   void setIndex(uint32_t index) {
-    MOZ_ASSERT(ONES == ExpectedOnes && loadType_ != PoolBOGUS);
+    MOZ_ASSERT(isValid());
     index_ = index;
     MOZ_ASSERT(index_ == index);
   }
 
-  LoadType getLoadType() const {
-    // If this *was* a PoolBranch, but the branch has already been bound
-    // then this isn't going to look like a real poolhintdata, but we still
-    // want to lie about it so everyone knows it *used* to be a branch.
-    if (ONES != ExpectedOnes) {
-      return PoolHintData::PoolBranch;
-    }
-    return static_cast<LoadType>(loadType_);
-  }
-
-  bool isValidPoolHint() const {
-    // Most instructions cannot have a condition that is 0xf. Notable
-    // exceptions are blx and the entire NEON instruction set. For the
-    // purposes of pool loads, and possibly patched branches, the possible
-    // instructions are ldr and b, neither of which can have a condition
-    // code of 0xf.
-    return ONES == ExpectedOnes;
-  }
+  bool isValid() const { return ONES == ExpectedOnes; }
 };
+static_assert(std::has_unique_object_representations_v<PoolHintData>,
+              "PoolHintData must not have uninitialized padding bits");
 
 union PoolHintPun {
   PoolHintData phd;
@@ -1562,44 +1449,28 @@ BufferOffset Assembler::as_dtm(LoadStore ls, Register rn, uint32_t mask,
   return writeInst(0x08000000 | RN(rn) | ls | mode | mask | c | wb);
 }
 
-BufferOffset Assembler::allocLiteralLoadEntry(size_t numInst,
-                                              unsigned numPoolEntries,
+BufferOffset Assembler::allocLiteralLoadEntry(unsigned numPoolEntries,
                                               PoolHintPun& php, uint8_t* data,
-                                              const LiteralDoc& doc,
-                                              bool loadToPC) {
+                                              const LiteralDoc& doc) {
   uint8_t* inst = (uint8_t*)&php.raw;
-
   MOZ_ASSERT(inst);
-  MOZ_ASSERT(numInst == 1);  // Or fix the disassembly
-
-  BufferOffset offs = m_buffer.allocEntry(numInst, numPoolEntries, inst, data);
+  BufferOffset offs =
+      m_buffer.allocEntry(/* numInst = */ 1, numPoolEntries, inst, data);
   propagateOOM(offs.assigned());
 #ifdef JS_DISASM_ARM
   Instruction* instruction = m_buffer.getInstOrNull(offs);
   if (instruction) {
-    spewLiteralLoad(php, loadToPC, instruction, offs, doc);
+    spewLiteralLoad(php, instruction, offs, doc);
   }
 #endif
-  return offs;
-}
-
-// This is also used for instructions that might be resolved into branches,
-// or might not.  If dest==pc then it is effectively a branch.
-
-BufferOffset Assembler::as_Imm32Pool(Register dest, uint32_t value,
-                                     Condition c) {
-  PoolHintPun php;
-  php.phd.init(0, c, PoolHintData::PoolDTR, dest);
-  BufferOffset offs = allocLiteralLoadEntry(1, 1, php, (uint8_t*)&value,
-                                            LiteralDoc(value), dest == pc);
   return offs;
 }
 
 BufferOffset Assembler::as_FImm64Pool(VFPRegister dest, double d, Condition c) {
   MOZ_ASSERT(dest.isDouble());
   PoolHintPun php;
-  php.phd.init(0, c, PoolHintData::PoolVDTR, dest);
-  return allocLiteralLoadEntry(1, 2, php, (uint8_t*)&d, LiteralDoc(d));
+  php.phd.init(0, c, dest);
+  return allocLiteralLoadEntry(2, php, (uint8_t*)&d, LiteralDoc(d));
 }
 
 BufferOffset Assembler::as_FImm32Pool(VFPRegister dest, float f, Condition c) {
@@ -1608,8 +1479,8 @@ BufferOffset Assembler::as_FImm32Pool(VFPRegister dest, float f, Condition c) {
   // would be to have a separate pool for floats.
   MOZ_ASSERT(dest.isSingle());
   PoolHintPun php;
-  php.phd.init(0, c, PoolHintData::PoolVDTR, dest);
-  return allocLiteralLoadEntry(1, 1, php, (uint8_t*)&f, LiteralDoc(f));
+  php.phd.init(0, c, dest);
+  return allocLiteralLoadEntry(1, php, (uint8_t*)&f, LiteralDoc(f));
 }
 
 // Pool callbacks stuff:
@@ -1628,39 +1499,12 @@ void Assembler::PatchConstantPoolLoad(void* loadAddr, void* constPoolAddr) {
   PoolHintData data = *(PoolHintData*)loadAddr;
   uint32_t* instAddr = (uint32_t*)loadAddr;
   int offset = (char*)constPoolAddr - (char*)loadAddr;
-  switch (data.getLoadType()) {
-    case PoolHintData::PoolBOGUS:
-      MOZ_CRASH("bogus load type!");
-    case PoolHintData::PoolDTR:
-      Assembler::as_dtr_patch(
-          IsLoad, 32, Offset, data.getReg(),
-          DTRAddr(pc, DtrOffImm(offset + 4 * data.getIndex() - 8)),
-          data.getCond(), instAddr);
-      break;
-    case PoolHintData::PoolBranch:
-      // Either this used to be a poolBranch, and the label was already bound,
-      // so it was replaced with a real branch, or this may happen in the
-      // future. If this is going to happen in the future, then the actual
-      // bits that are written here don't matter (except the condition code,
-      // since that is always preserved across patchings) but if it does not
-      // get bound later, then we want to make sure this is a load from the
-      // pool entry (and the pool entry should be nullptr so it will crash).
-      if (data.isValidPoolHint()) {
-        Assembler::as_dtr_patch(
-            IsLoad, 32, Offset, pc,
-            DTRAddr(pc, DtrOffImm(offset + 4 * data.getIndex() - 8)),
-            data.getCond(), instAddr);
-      }
-      break;
-    case PoolHintData::PoolVDTR: {
-      VFPRegister dest = data.getVFPReg();
-      int32_t imm = offset + (data.getIndex() * 4) - 8;
-      MOZ_ASSERT(-1024 < imm && imm < 1024);
-      Assembler::as_vdtr_patch(IsLoad, dest, VFPAddr(pc, VFPOffImm(imm)),
-                               data.getCond(), instAddr);
-      break;
-    }
-  }
+  MOZ_ASSERT(data.isValid());
+  int32_t imm = offset + (data.getIndex() * 4) - 8;
+  MOZ_ASSERT(-1024 < imm && imm < 1024);
+  Assembler::as_vdtr_patch(IsLoad, data.getVFPReg(),
+                           VFPAddr(pc, VFPOffImm(imm)), data.getCond(),
+                           instAddr);
 }
 
 // Atomic instruction stuff:
@@ -2377,8 +2221,7 @@ void Assembler::WritePoolHeader(uint8_t* start, Pool* p, bool isNatural) {
   *(PoolHeader*)start = header;
 }
 
-// The size of an arbitrary 32-bit call in the instruction stream. On ARM this
-// sequence is |pc = ldr pc - 4; imm32| given that we never reach the imm32.
+// The size of a near call, a single |bl| instruction.
 uint32_t Assembler::PatchWrite_NearCallSize() { return sizeof(uint32_t); }
 
 void Assembler::PatchWrite_NearCall(CodeLocationLabel start,
@@ -2799,9 +2642,8 @@ void Assembler::spewBranch(Instruction* i, BufferOffset offs,
   }
 }
 
-void Assembler::spewLiteralLoad(PoolHintPun& php, bool loadToPC,
-                                const Instruction* i, BufferOffset offs,
-                                const LiteralDoc& doc) {
+void Assembler::spewLiteralLoad(PoolHintPun php, const Instruction* i,
+                                BufferOffset offs, const LiteralDoc& doc) {
   if (spew_.isDisabled()) {
     return;
   }
@@ -2814,28 +2656,10 @@ void Assembler::spewLiteralLoad(PoolHintPun& php, bool loadToPC,
   // patched later.
 
   uint32_t inst;
-  PoolHintData& data = php.phd;
-  switch (php.phd.getLoadType()) {
-    case PoolHintData::PoolDTR:
-      Assembler::as_dtr_patch(IsLoad, 32, Offset, data.getReg(),
-                              DTRAddr(pc, DtrOffImm(0)), data.getCond(), &inst);
-      break;
-    case PoolHintData::PoolBranch:
-      if (data.isValidPoolHint()) {
-        Assembler::as_dtr_patch(IsLoad, 32, Offset, pc,
-                                DTRAddr(pc, DtrOffImm(0)), data.getCond(),
-                                &inst);
-      }
-      break;
-    case PoolHintData::PoolVDTR:
-      Assembler::as_vdtr_patch(IsLoad, data.getVFPReg(),
-                               VFPAddr(pc, VFPOffImm(0)), data.getCond(),
-                               &inst);
-      break;
-
-    default:
-      MOZ_CRASH();
-  }
+  PoolHintData data = php.phd;
+  MOZ_ASSERT(data.isValid());
+  Assembler::as_vdtr_patch(IsLoad, data.getVFPReg(), VFPAddr(pc, VFPOffImm(0)),
+                           data.getCond(), &inst);
 
   DisasmBuffer buffer;
   disasm::NameConverter converter;

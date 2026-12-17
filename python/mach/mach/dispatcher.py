@@ -5,6 +5,7 @@
 import argparse
 import sys
 from operator import itemgetter
+from typing import Any
 
 from mozshellutil import split as shell_split
 
@@ -50,7 +51,8 @@ class CommandAction(argparse.Action):
 
     An instance of this class is created doing something like:
 
-        parser.add_argument('command', action=CommandAction, registrar=r)
+        parser.add_argument('command', action=CommandAction, registrar=r,
+                            context=context)
 
     Note that a mach.registrar.Registrar instance is passed in. The Registrar
     holds information on all the mach commands that have been registered.
@@ -68,10 +70,10 @@ class CommandAction(argparse.Action):
         self,
         option_strings,
         dest,
+        registrar,
+        context,
         required=True,
         default=None,
-        registrar=None,
-        context=None,
     ):
         # A proper API would have **kwargs here. However, since we are a little
         # hacky, we intentionally omit it as a way of detecting potentially
@@ -192,7 +194,7 @@ class CommandAction(argparse.Action):
         # with ourselves. This is essentially what argparse subparsers
         # do.
 
-        parser_args = {
+        parser_args: dict[str, Any] = {
             "add_help": False,
             "usage": usage,
         }
@@ -352,7 +354,7 @@ class CommandAction(argparse.Action):
         # just the command data then supplement the main help's output with
         # this 2nd parser's. We use a custom formatter class to ignore some of
         # the help output.
-        parser_args = {
+        parser_args: dict[str, Any] = {
             "formatter_class": CommandFormatter,
             "add_help": False,
         }

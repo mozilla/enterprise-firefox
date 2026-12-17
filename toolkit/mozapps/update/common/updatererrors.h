@@ -9,6 +9,9 @@
 
 // Error codes that are no longer used should not be used again unless they
 // aren't used in client code (e.g. UpdateService.sys.mjs, updates.js, etc.).
+// When adding an error code, also add it to STATUS_ERROR_CODE_NAMES in
+// UpdateTelemetry.sys.mjs and to the labels of update.status_error_code in
+// metrics.yaml.
 
 #define MAR_ERROR_EMPTY_ACTION_LIST 1
 #define LOADSOURCE_ERROR_WRONG_SIZE 2
@@ -45,7 +48,7 @@
 #define MAR_CHANNEL_MISMATCH_ERROR 22
 #define VERSION_DOWNGRADE_ERROR 23
 
-// Error codes 24-33 and 49-58 are for the Windows maintenance service.
+// Error codes 24-33 and 49-60 are for the Windows maintenance service.
 // Note: If more maintenance service error codes are added, the implementations
 // of IsServiceSpecificErrorCode in updater.cpp and UpdateService.sys.mjs should
 // be updated to account for them.
@@ -75,7 +78,7 @@
 #define DELETE_ERROR_EXPECTED_FILE 47
 #define RENAME_ERROR_EXPECTED_FILE 48
 
-// Error codes 24-33 and 49-58 are for the Windows maintenance service.
+// Error codes 24-33 and 49-60 are for the Windows maintenance service.
 // Note: If more maintenance service error codes are added, the implementations
 // of IsServiceSpecificErrorCode in updater.cpp and UpdateService.sys.mjs should
 // be updated to account for them.
@@ -89,6 +92,8 @@
 #define SERVICE_INVALID_WORKING_DIR_PATH_ERROR 56
 #define SERVICE_INSTALL_DIR_REG_ERROR 57
 #define SERVICE_UPDATE_STATUS_UNCHANGED 58
+#define SERVICE_INVALID_WAIT_PID_ERROR 59
+#define SERVICE_INVALID_ARG_VERSION_ERROR 60
 
 #define WRITE_ERROR_FILE_COPY 61
 #define WRITE_ERROR_DELETE_FILE 62
@@ -122,6 +127,7 @@
 
 #define SILENT_UPDATE_NEEDED_ELEVATION_ERROR 105
 #define BACKGROUND_TASK_SHARING_VIOLATION 106
+#define INVALID_WAIT_PID_ERROR 107
 
 // Error codes 110 and 111 are reserved for UpdateService.sys.mjs
 

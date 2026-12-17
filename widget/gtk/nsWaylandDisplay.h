@@ -13,6 +13,8 @@
 // clang-format on
 
 #include "DMABufDevice.h"
+#include "mozilla/Maybe.h"
+#include "mozilla/gfx/DisplayPrimaries.h"
 #include "mozilla/widget/color-management-v1-client-protocol.h"
 #include "mozilla/widget/color-representation-v1-client-protocol.h"
 #include "mozilla/widget/ext-background-effect-v1-client-protocol.h"
@@ -43,6 +45,11 @@ constexpr const int sColorPrimariesNum =
     WP_COLOR_MANAGER_V1_PRIMARIES_ADOBE_RGB + 1;
 
 class DMABufFormats;
+
+// The color-management protocol carries chromaticity coordinates multiplied by
+// one million and power-curve exponents multiplied by ten thousand.
+constexpr double kWaylandChromaticityScale = 1000000.0;
+constexpr double kWaylandTFPowerScale = 10000.0;
 
 // Our general connection to Wayland display server,
 // holds our display connection and runs event loop.
@@ -214,10 +221,22 @@ class nsWaylandDisplay {
   bool IsSetLuminancesSupported();
   bool IsPrimariesSupported(uint32_t aPrimaries);
   bool IsParametricSupported();
+  bool IsSetPrimariesSupported();
+  bool IsSetTFPowerSupported();
+
+  // The colour space gfx.color_management.wayland_output asks Firefox to render
+  // into, or Nothing() for sRGB. Parent process, main thread.
+  Maybe<gfx::WaylandOutputDescription> GetOutputColorSpace();
+  // The colour space to tag window surfaces with, or Nothing() when they stay
+  // untagged. Something only once the output profile was built from it and
+  // every colour is converted to that profile.
+  Maybe<gfx::WaylandOutputDescription> GetOutputColorSpaceToTag();
 
   ~nsWaylandDisplay();
 
  private:
+  bool mOutputColorSpaceChosen = false;
+  Maybe<gfx::WaylandOutputDescription> mOutputColorSpace;
   PRThread* mThreadId = nullptr;
   wl_registry* mRegistry = nullptr;
   wl_fixes* mFixes = nullptr;

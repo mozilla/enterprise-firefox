@@ -12,19 +12,36 @@ const {
   "moz-src:///browser/components/aiwindow/ui/modules/ToolActionLog.sys.mjs"
 );
 
-const {
-  GET_OPEN_TABS,
-  SEARCH_BROWSING_HISTORY,
-  GET_USER_MEMORIES,
-  GET_NAVIGATION_INFO,
-  SEARCH_THE_WEB,
-  GENERATE_AITAB,
-} = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/models/Tools.sys.mjs"
+const { SearchTheWebTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/SearchTheWebTool.sys.mjs"
+);
+const { GeneratePageTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/GeneratePageTool.sys.mjs"
+);
+const { GetOpenTabsTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/GetOpenTabsTool.sys.mjs"
+);
+const { SearchBrowsingHistoryTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/SearchBrowsingHistoryTool.sys.mjs"
+);
+const { GetUserMemoriesTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/GetUserMemoriesTool.sys.mjs"
+);
+const { GetNavigationInfoTool } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/GetNavigationInfoTool.sys.mjs"
+);
+const { ToolBroker } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/tools/ToolBroker.sys.mjs"
 );
 
+ToolBroker.init();
+
 add_task(function test_aitab_pending_creation_without_modify_slug() {
-  const cfg = getActionLogConfigForTool(GENERATE_AITAB, { pending: true }, {});
+  const cfg = getActionLogConfigForTool(
+    GeneratePageTool.name,
+    { pending: true },
+    {}
+  );
 
   Assert.equal(cfg.label.l10nId, "smartwindow-aitab-creating");
   Assert.equal(cfg.pendingLabel.l10nId, "smartwindow-aitab-creating");
@@ -32,7 +49,7 @@ add_task(function test_aitab_pending_creation_without_modify_slug() {
 
 add_task(function test_aitab_pending_creation_with_empty_modify_slug() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { pending: true },
     { modify_slug: "" }
   );
@@ -43,7 +60,7 @@ add_task(function test_aitab_pending_creation_with_empty_modify_slug() {
 
 add_task(function test_aitab_pending_creation_with_blank_modify_slug() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { pending: true },
     { modify_slug: "   " }
   );
@@ -54,7 +71,7 @@ add_task(function test_aitab_pending_creation_with_blank_modify_slug() {
 
 add_task(function test_aitab_pending_creation_with_non_string_modify_slug() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { pending: true },
     { modify_slug: 42 }
   );
@@ -65,7 +82,7 @@ add_task(function test_aitab_pending_creation_with_non_string_modify_slug() {
 
 add_task(function test_aitab_pending_update_with_existing_page() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { pending: true },
     { modify_slug: "existing-page" }
   );
@@ -76,7 +93,7 @@ add_task(function test_aitab_pending_update_with_existing_page() {
 
 add_task(function test_aitab_completed_creation_labels() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { page: { slug: "new-page" } },
     {}
   );
@@ -87,7 +104,7 @@ add_task(function test_aitab_completed_creation_labels() {
 
 add_task(function test_aitab_completed_update_labels() {
   const cfg = getActionLogConfigForTool(
-    GENERATE_AITAB,
+    GeneratePageTool.name,
     { page: { slug: "existing-page" } },
     { modify_slug: "existing-page" }
   );
@@ -99,11 +116,11 @@ add_task(function test_aitab_completed_update_labels() {
 add_task(function test_getActionLogConfigForTool_visible_tools() {
   Assert.withSoftAssertions(function (soft) {
     for (const toolName of [
-      GET_OPEN_TABS,
-      SEARCH_BROWSING_HISTORY,
-      GET_USER_MEMORIES,
-      GET_NAVIGATION_INFO,
-      SEARCH_THE_WEB,
+      GetOpenTabsTool.name,
+      SearchBrowsingHistoryTool.name,
+      GetUserMemoriesTool.name,
+      GetNavigationInfoTool.name,
+      SearchTheWebTool.name,
     ]) {
       const cfg = getActionLogConfigForTool(toolName, []);
 
@@ -137,7 +154,7 @@ add_task(function test_getActionLogConfigForTool_unknown_tool_suppressed() {
 });
 
 add_task(function test_getActionLogConfigForTool_search_the_web_link() {
-  const cfg = getActionLogConfigForTool(SEARCH_THE_WEB, {});
+  const cfg = getActionLogConfigForTool(SearchTheWebTool.name, {});
 
   Assert.equal(
     cfg.link?.l10nName,
@@ -162,7 +179,7 @@ add_task(function test_getActionLogConfigForTool_search_the_web_link() {
 
 add_task(
   function test_getActionLogConfigForTool_pending_body_uses_pending_label() {
-    const pending = getActionLogConfigForTool(SEARCH_THE_WEB, {
+    const pending = getActionLogConfigForTool(SearchTheWebTool.name, {
       pending: true,
     });
     Assert.equal(
@@ -171,7 +188,7 @@ add_task(
       "A pending body surfaces the in-progress label on the row"
     );
 
-    const completed = getActionLogConfigForTool(SEARCH_THE_WEB, {
+    const completed = getActionLogConfigForTool(SearchTheWebTool.name, {
       could_answer: true,
     });
     Assert.equal(
@@ -183,7 +200,7 @@ add_task(
 );
 
 add_task(function test_getActionLogConfigForTool_no_link_by_default() {
-  const cfg = getActionLogConfigForTool(GET_OPEN_TABS, []);
+  const cfg = getActionLogConfigForTool(GetOpenTabsTool.name, []);
   Assert.strictEqual(cfg.link, null, "Tools without a link config return null");
 });
 
@@ -201,7 +218,7 @@ add_task(function test_getActionLogChipsForTool_get_open_tabs() {
     { url: "https://firefox.com/", title: "Firefox", lastAccessed: 2 },
   ];
 
-  const chips = getActionLogChipsForTool(GET_OPEN_TABS, body);
+  const chips = getActionLogChipsForTool(GetOpenTabsTool.name, body);
 
   Assert.withSoftAssertions(function (soft) {
     soft.equal(chips.length, 2, "One chip per tab");
@@ -224,7 +241,7 @@ add_task(function test_getActionLogChipsForTool_get_open_tabs_object_body() {
   };
 
   Assert.deepEqual(
-    getActionLogChipsForTool(GET_OPEN_TABS, body),
+    getActionLogChipsForTool(GetOpenTabsTool.name, body),
     [{ url: "https://example.com/", label: "Example" }],
     "Chips come from the tabs of an object body"
   );
@@ -232,12 +249,12 @@ add_task(function test_getActionLogChipsForTool_get_open_tabs_object_body() {
 
 add_task(function test_getActionLogChipsForTool_get_open_tabs_empty() {
   Assert.deepEqual(
-    getActionLogChipsForTool(GET_OPEN_TABS, []),
+    getActionLogChipsForTool(GetOpenTabsTool.name, []),
     [],
     "Empty body yields no chips"
   );
   Assert.deepEqual(
-    getActionLogChipsForTool(GET_OPEN_TABS, null),
+    getActionLogChipsForTool(GetOpenTabsTool.name, null),
     [],
     "Null body yields no chips"
   );
@@ -251,7 +268,7 @@ add_task(function test_getActionLogChipsForTool_search_browsing_history() {
     ],
   };
 
-  const chips = getActionLogChipsForTool(SEARCH_BROWSING_HISTORY, body);
+  const chips = getActionLogChipsForTool(SearchBrowsingHistoryTool.name, body);
 
   Assert.withSoftAssertions(function (soft) {
     soft.equal(chips.length, 2, "One chip per history result");
@@ -272,7 +289,7 @@ add_task(function test_getActionLogChipsForTool_unknown_tool() {
 
 add_task(function test_buildActionLogRow_label_no_args() {
   const row = buildActionLogRow(
-    GET_OPEN_TABS,
+    GetOpenTabsTool.name,
     { l10nId: "action-log-searched-open-tabs" },
     [{ url: "https://example.com/", title: "Example" }]
   );
@@ -297,7 +314,7 @@ add_task(function test_buildActionLogRow_label_no_args() {
 });
 
 add_task(function test_buildActionLogRow_memories_l10n_args_no_chips() {
-  const row = buildActionLogRow(GET_USER_MEMORIES, {
+  const row = buildActionLogRow(GetUserMemoriesTool.name, {
     l10nId: "action-log-checked-memories",
   });
 
@@ -306,7 +323,7 @@ add_task(function test_buildActionLogRow_memories_l10n_args_no_chips() {
 });
 
 add_task(function test_buildActionLogRow_string_label_fallback() {
-  const row = buildActionLogRow(GET_OPEN_TABS, "Raw label", []);
+  const row = buildActionLogRow(GetOpenTabsTool.name, "Raw label", []);
   Assert.equal(row.label, "Raw label");
   Assert.strictEqual(row.labelL10nId, undefined);
   Assert.deepEqual(row.items, []);
@@ -323,7 +340,7 @@ add_task(function test_buildActionLogRow_unknown_tool_no_chip() {
 add_task(function test_buildActionLogRow_carries_link() {
   const link = { l10nName: "exa-link", href: "https://example.com/exa" };
   const row = buildActionLogRow(
-    SEARCH_THE_WEB,
+    SearchTheWebTool.name,
     { l10nId: "action-log-searched-web-with-exa" },
     {},
     undefined,
@@ -334,7 +351,7 @@ add_task(function test_buildActionLogRow_carries_link() {
 
 add_task(function test_buildActionLogRow_no_link_without_href() {
   const row = buildActionLogRow(
-    SEARCH_THE_WEB,
+    SearchTheWebTool.name,
     { l10nId: "action-log-searched-web-with-exa" },
     {},
     undefined,
