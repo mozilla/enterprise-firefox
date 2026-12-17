@@ -32,11 +32,6 @@ only-for-build-platforms:
 
 tasks:
     repackage-msix:
-        # TODO: disabled for Enterprise repacks
-        # from-deps:
-        #     group-by: platform
-        #     unique-kinds: false
-        # copy-repack-ids: true
         from-deps:
             group-by: single-with-filters
         worker-type: b-linux

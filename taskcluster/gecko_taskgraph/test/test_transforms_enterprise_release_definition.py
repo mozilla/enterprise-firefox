@@ -20,6 +20,10 @@ INSTALLERS = {
         "win64-enterprise-shippable",
         "{prefix}/{locale}/target.installer.msi",
     ),
+    "repackage-signing-msix": (
+        "win64-aarch64-enterprise-shippable",
+        "{prefix}/{locale}/target.installer.msix",
+    ),
     "enterprise-repack-repackage-pkg-notarization": (
         "macosx64-enterprise-shippable",
         "{prefix}/{repack_config}/{locale}/target.pkg",
@@ -29,6 +33,7 @@ INSTALLERS = {
 BLOB_OF_TARGET = {
     "Linux_x86_64-gcc3": "linux_deb",
     "WINNT_x86_64-msvc": "windows_msi",
+    "WINNT_aarch64-msvc-aarch64": "windows_msix",
     "Darwin_aarch64-gcc3": "macos_pkg",
 }
 
