@@ -1,0 +1,21 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+with Files("**"):
+    BUG_COMPONENT = ("Core", "Machine Learning: General")
+
+MOZ_SRC_FILES += [
+    "AddMemoryTool.sys.mjs",
+    "GeneratePageTool.sys.mjs",
+    "GetNavigationInfoTool.sys.mjs",
+    "GetOpenTabsTool.sys.mjs",
+    "GetPageContentTool.sys.mjs",
+    "GetSkillTool.sys.mjs",
+    "GetUserMemoriesTool.sys.mjs",
+    "ManageTabsTool.sys.mjs",
+    "SearchBrowsingHistoryTool.sys.mjs",
+    "SearchTheWebTool.sys.mjs",
+    "Tool.sys.mjs",
+    "ToolBroker.sys.mjs",
+]

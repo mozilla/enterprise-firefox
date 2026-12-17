@@ -570,8 +570,8 @@ smart_window:
         type: string
         description: >
           Why the search was handed off. "search_failed" means the search
-          provider behind search_the_web failed. "model_request" means the
-          model asked for run_search directly.
+          provider behind search_the_web failed. "model_request" was recorded
+          when the model asked for run_search directly, which it no longer can.
 
   tool_call:
     type: event
@@ -2748,7 +2748,7 @@ smart_window:
       trigger: &trigger
         type: string
         description: >
-          How the action was triggered: tab_mention, description, or unsupported.
+          How the action was triggered: tab_mention or description.
       tabs_open:
         type: quantity
         unit: count
@@ -4385,7 +4385,7 @@ smart_window:
         type: string
         description: >
           How the generation was requested: tab_list, tab_group, fxms,
-          chat, or chat_followup
+          toolbar, chat, or chat_followup
       raw_content_len: &aitab_raw_content_len
         type: quantity
         unit: characters

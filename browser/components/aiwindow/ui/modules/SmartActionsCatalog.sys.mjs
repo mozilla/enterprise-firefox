@@ -15,11 +15,14 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
  * @property {boolean} [busy] - Whether clicking it does nothing until its
  *   work finishes. The button keeps the focus, unlike a disabled one.
  * @property {string} [iconSrc] - Icon shown before the label.
+ * @property {object} [l10nArgs] - Arguments for l10nId.
  * @property {string} [l10nId] - Fluent id for the button's text or tooltip.
  * @property {string} [label] - Text supplied by the action.
+ * @property {string} [popup] - What kind of popup the button opens.
  * @property {(event?: MouseEvent) => ?Promise<void>} run - Runs the action and
  *   defers another activation until a returned promise settles.
  * @property {boolean} [supportsMiddleClick] - Whether middle click runs it.
+ * @property {string} [type] - The feature the action offers.
  */
 
 const lazy = XPCOMUtils.declareLazy({
@@ -28,6 +31,11 @@ const lazy = XPCOMUtils.declareLazy({
   AIWindowUI:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindowUI.sys.mjs",
   BrowserUtils: "resource://gre/modules/BrowserUtils.sys.mjs",
+  MONITOR_WIDGET_ID:
+    "moz-src:///browser/components/aiwindow/ui/modules/AIWindowToolbarButtons.sys.mjs",
+  MonitorPanel:
+    "moz-src:///browser/components/aiwindow/ui/modules/MonitorPanel.sys.mjs",
+  aitabEnabled: { pref: "browser.smartwindow.aitab.enabled" },
   // Whether a chat continues the sidebar's chat, or starts a new one each
   // time.
   continueChat: { pref: "browser.smartwindow.actionsToolbar.continueChat" },
@@ -60,6 +68,16 @@ export const ACTION_TYPES = {
   chat: { build: chatAction },
   jump: { build: jumpAction },
   search: { build: searchAction },
+  smart_page: {
+    available: () => lazy.aitabEnabled,
+    build: (win, label) => smartPageSuggestion(win, { label }),
+  },
+  watch: {
+    // Monitors open from the Tasks button, so there is none without it.
+    available: win => !!win.document.getElementById(lazy.MONITOR_WIDGET_ID),
+    build: (win, label, condition) =>
+      watchSuggestion(win, { condition, label }),
+  },
 };
 
 /**
@@ -71,18 +89,18 @@ export const ACTION_TYPES = {
 function chatAction(win, label) {
   const url = win.gBrowser.currentURI.spec;
   return {
-    label,
     iconSrc: "chrome://browser/content/aiwindow/assets/ask-icon.svg",
+    label,
     run: () =>
       lazy.AIWindowUI.submitToSidebarChat(
         win,
         {
-          text: label,
-          submitType: "toolbar",
           contextMentions: [
-            { type: "currentTab", url, label: win.gBrowser.selectedTab.label },
+            { label: win.gBrowser.selectedTab.label, type: "currentTab", url },
           ],
           contextPageUrl: URL.parse(url),
+          submitType: "toolbar",
+          text: label,
         },
         { continueChat: lazy.continueChat }
       ),
@@ -96,13 +114,13 @@ function chatAction(win, label) {
  *   the page to scroll to and highlight.
  * @returns {ToolbarAction} Scrolls to that part of the page.
  */
-function jumpAction(win, label, text) {
+export function jumpAction(win, label, text) {
   const fragment = text.startsWith("#")
     ? text
     : `#:~:text=${encodeURIComponent(text.replace(/\s+/g, " ")).replace(/-/g, "%2D")}`;
   return {
-    label,
     iconSrc: "chrome://global/skin/icons/arrow-down.svg",
+    label,
     run: () => {
       const browser = win.gBrowser.selectedBrowser;
       browser.loadURI(
@@ -122,9 +140,8 @@ function jumpAction(win, label, text) {
  */
 function searchAction(win, label) {
   return {
-    label,
     iconSrc: "chrome://global/skin/icons/search-glass.svg",
-    supportsMiddleClick: true,
+    label,
     run: event => {
       let where = lazy.BrowserUtils.whereToOpenLink(event, false, true);
       let inBackground = null;
@@ -134,10 +151,84 @@ function searchAction(win, label) {
         inBackground = false;
       }
       return lazy.AIWindow.performSearch(label, win, null, {
+        inBackground,
         sapSource: "smartwindow_actions",
         where,
-        inBackground,
       });
     },
+    supportsMiddleClick: true,
+  };
+}
+
+/**
+ * @param {ChromeWindow} win
+ * @returns {string[]} Available action types the model can suggest.
+ */
+export function suggestionTypes(win) {
+  return Object.keys(ACTION_TYPES).filter(
+    type => ACTION_TYPES[type].available?.(win) ?? true
+  );
+}
+
+/**
+ * @param {ChromeWindow} win
+ * @param {object} options
+ * @param {string} [options.condition] - The model's suggested condition.
+ * @param {string} [options.conditionId] - Fluent id for the local action's condition.
+ * @param {object} [options.l10nArgs] - Arguments for the label and condition.
+ * @param {string} [options.l10nId] - The local action's label.
+ * @param {string} [options.label] - The model's button text.
+ * @returns {ToolbarAction} Opens the monitor create form for this page.
+ */
+export function watchSuggestion(
+  win,
+  { condition, conditionId, l10nArgs, l10nId, label }
+) {
+  return {
+    iconSrc: "chrome://browser/content/aiwindow/assets/agent-watch.svg",
+    l10nArgs,
+    l10nId,
+    label,
+    popup: "dialog",
+    run: async () =>
+      lazy.MonitorPanel.showCreateForm(win, {
+        condition:
+          condition ??
+          (await win.document.l10n.formatValue(conditionId, l10nArgs)),
+      }),
+    type: "watch",
+  };
+}
+
+export const SMART_PAGE_ACTION = {
+  iconSrc: "chrome://browser/content/aiwindow/assets/smart-page-16.svg",
+  type: "smart_page",
+};
+
+/**
+ * @param {ChromeWindow} win
+ * @param {object} options
+ * @param {string} [options.focusId] - Fluent id for the local action's focus.
+ * @param {object} [options.l10nArgs] - Arguments for the label and focus.
+ * @param {string} [options.l10nId] - The local action's label.
+ * @param {string} [options.label] - The model's button text and page focus.
+ * @returns {ToolbarAction} Makes a Smart Page from this page.
+ */
+export function smartPageSuggestion(win, { focusId, l10nArgs, l10nId, label }) {
+  const url = win.gBrowser.currentURI.specIgnoringRef;
+  return {
+    ...SMART_PAGE_ACTION,
+    label,
+    l10nId,
+    l10nArgs,
+    // Keep the promise pending until creation finishes or stops so another
+    // click can't start a second Smart Page.
+    run: async () =>
+      lazy.AIWindow.createAITab(
+        win,
+        [url],
+        "toolbar",
+        label ?? (await win.document.l10n.formatValue(focusId, l10nArgs))
+      ),
   };
 }

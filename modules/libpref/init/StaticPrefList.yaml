@@ -6790,6 +6790,12 @@
   value: true
   mirror: always
 
+# Whether to enable about:blank async-load workaround for Cyclos' richTextField.
+- name: dom.about-blank-cyclos-gwt-hack.enabled
+  type: bool
+  value: true
+  mirror: always
+
 # Per-domain blocklist for the GWT hack.
 - name: dom.about-blank-gwt-hack.disabled-domains
   type: String
@@ -6969,6 +6975,13 @@
 
 # Legacy behavior on filterResponse calls on intercepted sw script requests.
 - name: extensions.filterResponseServiceWorkerScript.disabled
+  type: bool
+  value: false
+  mirror: always
+
+# Whether webRequest and proxy event details include urlClassification, and
+# webRequest.UrlClassificationFlags is defined.
+- name: extensions.webRequest.urlClassification.enabled
   type: bool
   value: false
   mirror: always
@@ -7887,6 +7900,15 @@
   type: RelaxedAtomicInt32
   value: 2
   mirror: always
+
+# On Wayland, render to a wide colour space (gamma 2.2), convert all content to
+# it whatever gfx.color_management.mode says, and tag each window surface with
+# it. 0 = Off, 1 = Display P3. Read once at startup. Video is not converted
+# yet, so it shows oversaturated.
+- name: gfx.color_management.wayland_output
+  type: int32_t
+  value: 0
+  mirror: once
 
 # The zero default here should match QCMS_INTENT_DEFAULT from qcms.h
 - name: gfx.color_management.rendering_intent
@@ -11515,6 +11537,14 @@
 
 # Is support for fit-content() enabled?
 - name: layout.css.fit-content-function.enabled
+  type: RelaxedAtomicBool
+  value: false
+  mirror: always
+  rust: true
+
+# Are the flow-start and flow-end alignment keywords enabled?
+# https://github.com/w3c/csswg-drafts/issues/14052
+- name: layout.css.flow-alignment.enabled
   type: RelaxedAtomicBool
   value: false
   mirror: always
@@ -20145,7 +20175,7 @@
 # HTTP/3 client hellos.
 - name: security.tls.client_hello.send_p384_keyshare
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 

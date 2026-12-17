@@ -5,6 +5,7 @@
 
 import os
 import sys
+import unittest
 
 sys.path.append(os.path.dirname(__file__))
 
@@ -287,6 +288,10 @@ class BrowserCloseWarning(FeltTests):
         self._wait_for_child_browser_closed()
         self.assert_child_browser_closed()
 
+    @unittest.skipUnless(
+        sys.platform == "darwin",
+        "Closing the last browser window quits on Windows and Linux",
+    )
     def test_browser_close_no_windows_shows_standalone_dialog(self):
         """macOS no-window: quitting with no browser windows shows a standalone
         enterprise dialog instead of crashing."""

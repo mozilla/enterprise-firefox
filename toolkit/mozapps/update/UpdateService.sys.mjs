@@ -179,7 +179,7 @@ const DELETE_ERROR_STAGING_LOCK_FILE = 44;
 const SERVICE_COULD_NOT_COPY_UPDATER = 49;
 const SERVICE_STILL_APPLYING_TERMINATED = 50;
 const SERVICE_STILL_APPLYING_NO_EXIT_CODE = 51;
-const SERVICE_COULD_NOT_IMPERSONATE = 58;
+const SERVICE_UPDATE_STATUS_UNCHANGED = 58;
 const WRITE_ERROR_FILE_COPY = 61;
 const WRITE_ERROR_DELETE_FILE = 62;
 const WRITE_ERROR_OPEN_PATCH_FILE = 63;
@@ -192,7 +192,9 @@ const WRITE_ERROR_DELETE_BACKUP = 69;
 const WRITE_ERROR_EXTRACT = 70;
 
 // Error codes 80 through 99 are reserved for UpdateService.sys.mjs and are not
-// defined in common/updatererrors.h
+// defined in common/updatererrors.h. When adding one, also add it to
+// STATUS_ERROR_CODE_NAMES in UpdateTelemetry.sys.mjs and to the labels of
+// update.status_error_code in metrics.yaml.
 const ERR_UPDATER_CRASHED = 89;
 const ERR_OLDER_VERSION_OR_SAME_BUILD = 90;
 const ERR_UPDATE_STATE_NONE = 91;
@@ -236,7 +238,7 @@ const SERVICE_ERRORS = [
   SERVICE_COULD_NOT_COPY_UPDATER,
   SERVICE_STILL_APPLYING_TERMINATED,
   SERVICE_STILL_APPLYING_NO_EXIT_CODE,
-  SERVICE_COULD_NOT_IMPERSONATE,
+  SERVICE_UPDATE_STATUS_UNCHANGED,
 ];
 
 // Custom update error codes
@@ -2027,7 +2029,7 @@ function updateIsAtLeastAsOldAsReadyUpdate(update) {
  */
 function isServiceSpecificErrorCode(errorCode) {
   return (
-    (errorCode >= 24 && errorCode <= 33) || (errorCode >= 49 && errorCode <= 58)
+    (errorCode >= 24 && errorCode <= 33) || (errorCode >= 49 && errorCode <= 60)
   );
 }
 

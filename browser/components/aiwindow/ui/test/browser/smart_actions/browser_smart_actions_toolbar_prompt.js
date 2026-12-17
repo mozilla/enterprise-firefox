@@ -12,6 +12,7 @@ const RECIPE_URL =
     "chrome://mochitests/content",
     "https://example.com"
   ) + "test_smart_actions_toolbar_page.html";
+const SKIP_PREF = "browser.smartwindow.actionsToolbar.skipPlaceholders";
 
 /**
  * @param {Array<[string, string, string?]>} actions - Type, label and
@@ -46,6 +47,8 @@ let promptPushed = false;
 
 describe("Smart actions toolbar prompt", () => {
   const page = useToolbarWindow();
+  // Reads every part, including the page text the default leaves out.
+  usePrefs({ set: [[SKIP_PREF, ""]] });
 
   beforeEach(async () => {
     await loadInTab(page.tab, RECIPE_URL);
@@ -376,20 +379,79 @@ describe("Smart actions toolbar prompt", () => {
       "Simmer the beans with smoked paprika for an hour.",
       "The default prompt includes the page text"
     );
+    Assert.ok(!content.includes("{#"), "Resolves the sections inside jump");
+  });
+
+  it("offers jumps to the sections the page links to", async () => {
+    const { content } = await capturePrompt(
+      page,
+      "{#can_jump}Jump to {page_anchors}{/can_jump}"
+    );
+    Assert.equal(content, "Jump to #serving", "Offers the section link");
+  });
+
+  it("doesn't offer jumps without a link or text to jump to", async () => {
+    const { content, respond } = await capturePrompt(
+      page,
+      "Suggest for {url}{#can_jump} or jump{/can_jump}"
+    );
+    Assert.equal(content, `Suggest for ${RECIPE_URL}`, "Leaves out jumps");
+
+    respond(
+      actionsJSON([
+        ["jump", "Jump to the reviews", "#reviews"],
+        ["chat", "Make it vegan"],
+      ])
+    );
+    await waitForToolbar(
+      page.win,
+      () => suggestionLabels(page.win).includes("Make it vegan"),
+      "Waiting for the suggestions"
+    );
+    Assert.deepEqual(
+      suggestionLabels(page.win),
+      ["Make it vegan"],
+      "Drops a jump it didn't offer"
+    );
   });
 
   it("only reads what a prompt uses", async () => {
     const getText = sandbox.spy(PageExtractorParent.prototype, "getText");
     const { content } = await capturePrompt(
       page,
-      "Suggest {n} for {url} on {date}{#open_tabs} and {open_tabs}{/open_tabs}"
+      "Suggest {n} for {url} at {time}{#open_tabs} and {open_tabs}{/open_tabs}"
     );
-    Assert.equal(
+    Assert.stringMatches(
       content,
-      `Suggest 3 for ${RECIPE_URL} on ${getLocalIsoTime().slice(0, 10)}`,
-      "Drops the empty open tabs section"
+      new RegExp(
+        `^Suggest 3 for ${RegExp.escape(RECIPE_URL)} at ${getLocalIsoTime().slice(0, 10)}T\\d{2}:\\d{2}:\\d{2} ${RegExp.escape(Intl.DateTimeFormat().resolvedOptions().timeZone)}$`
+      ),
+      "Has the local time and its timezone, and drops the empty open tabs section"
     );
     Assert.ok(getText.notCalled, "Doesn't read the page text");
+  });
+
+  describe("with the default placeholders left out", () => {
+    usePrefs({ clear: [[SKIP_PREF]] });
+
+    it("sends what the page declares but not its text or links", async () => {
+      const getText = sandbox.spy(PageExtractorParent.prototype, "getText");
+      await loadInTab(page.tab, kindUrl("recipe"));
+
+      const { content } = await capturePrompt(page, null);
+
+      Assert.ok(!content.includes("<page>"), "Leaves out the page text");
+      Assert.ok(
+        !content.includes("Section links"),
+        "Leaves out the section links"
+      );
+      Assert.ok(content.includes('"@type":"Recipe"'), "Has the metadata");
+      Assert.ok(
+        !content.includes("- jump:"),
+        "Offers no jumps without a link or text to jump to"
+      );
+      Assert.ok(getText.notCalled, "Doesn't read the page text");
+    });
   });
 });
 

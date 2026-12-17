@@ -4,3 +4,5 @@
 
 MOZ_APP_DISPLAYNAME="Firefox Enterprise"
 MOZ_APP_REMOTINGNAME="firefoxenterprise"
+# No stubinstaller/ assets, so don't build test_stub_installer.exe (bug 2085996).
+MOZ_BRANDING_STUB_ASSETS=

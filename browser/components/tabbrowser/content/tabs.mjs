@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-/* global BrowserCommands, CreateContainerTabMenu, CustomTitlebar,
-   DynamicShortcutTooltip, gBrowser, gClickAndHoldListenersOnElement,
-   gMultiProcessBrowser, gNavigatorBundle, gSharedTabWarning, MozElements,
-   RTL_UI */
+/* global BrowserCommands, CreateContainerTabMenu, DynamicShortcutTooltip,
+   gBrowser, gClickAndHoldListenersOnElement, gMultiProcessBrowser,
+   gNavigatorBundle, gSharedTabWarning, MozElements, RTL_UI */
 
 import { TabDragAndDrop } from "chrome://browser/content/tabbrowser/drag-and-drop.mjs";
 
@@ -24,6 +23,7 @@ const lazy = XPCOMUtils.declareLazy({
   AppConstants: "resource://gre/modules/AppConstants.sys.mjs",
   CustomizableUI:
     "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
+  CustomTitlebar: "moz-src:///browser/modules/CustomTitlebar.sys.mjs",
   NewTabPagePreloading:
     "moz-src:///browser/components/tabbrowser/NewTabPagePreloading.sys.mjs",
   PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
@@ -360,8 +360,12 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     }
   }
 
-  cancelTabGroupPreview() {
+  cancelTabGroupPreview({ force = false } = {}) {
     this.previewPanel?.panelOpener.clear(this.previewPanel.tabGroupPanel);
+    // Deactivating a closed panel would skip the next preview's open delay.
+    if (this.previewPanel?.tabGroupPanel.panelElement.state != "closed") {
+      this.previewPanel?.tabGroupPanel.deactivate({ force });
+    }
   }
 
   showTabGroupPreview(group) {
@@ -543,7 +547,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     // When the tabbar has an unified appearance with the titlebar
     // and menubar, a double-click in it should have the same behavior
     // as double-clicking the titlebar
-    if (CustomTitlebar.enabled && !this.verticalMode) {
+    if (lazy.CustomTitlebar.forWindow(window).enabled && !this.verticalMode) {
       return;
     }
 
@@ -800,14 +804,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
         this.ariaFocusedItem = this.selectedItem;
       }
     }
-    let focusReturnedFromGroupPanel = /** @type {Element} */ (
-      event.relatedTarget
-    )?.classList.contains("group-preview-button");
-    if (
-      !focusReturnedFromGroupPanel &&
-      this.tablistHasFocus &&
-      isTabGroupLabel(this.ariaFocusedItem)
-    ) {
+    if (this.tablistHasFocus && isTabGroupLabel(this.ariaFocusedItem)) {
       this.showTabGroupPreview(this.ariaFocusedItem.group);
     }
   }
@@ -1214,6 +1211,10 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     );
 
     let itemToFocus = this.ariaFocusableItems[newIndex];
+    // Proactively close tab group preview only if focus moved away
+    if (itemToFocus != this.ariaFocusedItem) {
+      this.cancelTabGroupPreview({ force: true });
+    }
     this.ariaFocusedItem = itemToFocus;
 
     // If the newly-focused item is a tab group label and the group is collapsed,
@@ -1283,17 +1284,6 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
    * @param {boolean} aWrap
    */
   advanceSelectedItem(aDir, aWrap) {
-    let groupPanel = this.previewPanel?.tabGroupPanel;
-    if (groupPanel && groupPanel.isActive) {
-      // if the group panel is open, it should receive keyboard focus here
-      // instead of moving to the next item in the tabstrip.
-      groupPanel.focusPanel(aDir);
-      return;
-    }
-
-    // cancel any pending group popup since we expect to deselect the label
-    this.cancelTabGroupPreview();
-
     let { ariaFocusableItems, ariaFocusedIndex } = this;
 
     // Advance relative to the ARIA-focused item if set, otherwise advance
@@ -1323,6 +1313,9 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     if (currentItemIndex == newItemIndex) {
       return;
     }
+
+    // cancel or close any group preview popup since we expect to deselect the label
+    this.cancelTabGroupPreview({ force: true });
 
     // If the next item is a tab, select it. If the next item is a tab group
     // label, keep the active tab selected and just set ARIA focus on the tab

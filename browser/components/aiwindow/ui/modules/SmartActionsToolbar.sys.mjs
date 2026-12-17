@@ -3,24 +3,49 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Manages page actions and suggestion requests for the Suggestions Bar.
+ * Manages page actions and suggestion requests for Page Suggestions.
  */
 
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
-import { ACTION_TYPES } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsCatalog.sys.mjs";
+import {
+  ACTION_TYPES,
+  suggestionTypes,
+} from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsCatalog.sys.mjs";
+import {
+  dependsOnOtherTabs,
+  localActions,
+} from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsLocal.sys.mjs";
+import {
+  pageInfo,
+  pageInfoRead,
+  waitingForPageInfo,
+} from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsPageInfo.sys.mjs";
 
 /**
  * @import { Suggestion, SuggestionRequests } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsSuggestions.sys.mjs"
  * @import { ToolbarAction } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsCatalog.sys.mjs"
  */
 
-const TOOLBAR_ID = "smart-actions-toolbar";
 const PROMPT_PREF = "browser.smartwindow.actionsToolbar.prompt";
+// Tab changes that can change which tabs a page compares or groups with.
+const TAB_EVENTS = [
+  "TabAttrModified",
+  "TabClose",
+  "TabGrouped",
+  "TabHide",
+  "TabPinned",
+  "TabShow",
+  "TabUngrouped",
+  "TabUnpinned",
+];
+const TOOLBAR_ID = "smart-actions-toolbar";
 
 const lazy = XPCOMUtils.declareLazy({
   AIWindow:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
   generateFromPrompt:
+    "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsSuggestions.sys.mjs",
+  parsePrefList:
     "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsSuggestions.sys.mjs",
   SuggestionRequests:
     "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsSuggestions.sys.mjs",
@@ -47,10 +72,19 @@ const lazy = XPCOMUtils.declareLazy({
   // How long a new page stays before asking on its own, so pages left right
   // away don't ask.
   refreshDelayMs: { pref: "browser.smartwindow.actionsToolbar.refreshDelayMs" },
+  // Comma-separated placeholders the prompt leaves empty.
+  skipPlaceholders: {
+    pref: "browser.smartwindow.actionsToolbar.skipPlaceholders",
+    onUpdate: forgetSuggestions,
+  },
   // How many pages a window keeps suggestions for.
   suggestionCache: {
     pref: "browser.smartwindow.actionsToolbar.suggestionCache",
     onUpdate: forgetSuggestions,
+  },
+  toolbarKeyNav: {
+    pref: "browser.toolbars.keyboard_navigation",
+    onUpdate: () => SmartActionsToolbar.updateAll(),
   },
 });
 
@@ -71,9 +105,30 @@ class ToolbarWindow {
    */
   constructor(win) {
     this.win = win;
+    this.update = () => SmartActionsToolbar.update(win);
     // Tabbrowser also sends onLocationChange on tab switches.
     this.progressListener = {
-      onLocationChange: () => SmartActionsToolbar.update(win),
+      onLocationChange: this.update,
+    };
+    const updateIfComparing = () => {
+      if (dependsOnOtherTabs(win.gBrowser.selectedBrowser, redrawWindow)) {
+        SmartActionsToolbar.update(win);
+      }
+    };
+    this.tabsProgressListener = {
+      onLocationChange: (browser, webProgress) => {
+        if (webProgress.isTopLevel && browser != win.gBrowser.selectedBrowser) {
+          updateIfComparing();
+        }
+      },
+    };
+    this.onTabChange = event => {
+      if (
+        event.type != "TabAttrModified" ||
+        event.detail.changed.includes("busy")
+      ) {
+        updateIfComparing();
+      }
     };
   }
 
@@ -100,10 +155,19 @@ class ToolbarWindow {
       return;
     }
     this.listening = follow;
+    const { gBrowser } = this.win;
     if (follow) {
-      this.win.gBrowser.addProgressListener(this.progressListener);
+      gBrowser.addProgressListener(this.progressListener);
+      gBrowser.addTabsProgressListener(this.tabsProgressListener);
+      for (const event of TAB_EVENTS) {
+        gBrowser.tabContainer.addEventListener(event, this.onTabChange);
+      }
     } else {
-      this.win.gBrowser.removeProgressListener(this.progressListener);
+      gBrowser.removeProgressListener(this.progressListener);
+      gBrowser.removeTabsProgressListener(this.tabsProgressListener);
+      for (const event of TAB_EVENTS) {
+        gBrowser.tabContainer.removeEventListener(event, this.onTabChange);
+      }
       this.#requests?.clear();
     }
   }
@@ -138,12 +202,23 @@ function forgetSuggestions() {
 }
 
 /**
- * Track running actions across redraws, which replace the action objects,
- * so another click can't start the same action twice.
+ * Track each tab's running actions across redraws, which replace the action
+ * objects, so another click can't start the same action twice.
  *
- * @type {WeakMap<Document, Set<string>>}
+ * @type {WeakMap<MozBrowser, Set<string>>}
  */
 const runningActions = new WeakMap();
+
+/**
+ * @param {MozBrowser} browser - A browser whose page now declares more.
+ */
+function redrawWindow(browser) {
+  const win = browser.documentGlobal;
+  // Only a window following navigation shows the page's actions.
+  if (windowStates.get(win)?.listening) {
+    SmartActionsToolbar.update(win);
+  }
+}
 
 /**
  * @param {ChromeWindow} win
@@ -167,17 +242,17 @@ function isActive(win) {
 }
 
 /**
- * @param {Document} doc
+ * @param {MozBrowser} browser - The browser whose page the action is for.
  * @param {ToolbarAction} action
  * @param {MouseEvent} [event] - The click that activated the action.
  * @returns {?Promise<unknown>} The action's result, if started.
  */
-function runAction(doc, action, event) {
+function runAction(browser, action, event) {
   const key = action.l10nId ?? action.label;
-  if (!runningActions.has(doc)) {
-    runningActions.set(doc, new Set());
+  if (!runningActions.has(browser)) {
+    runningActions.set(browser, new Set());
   }
-  const running = runningActions.get(doc);
+  const running = runningActions.get(browser);
   if (running.has(key)) {
     return null;
   }
@@ -202,18 +277,51 @@ function contextKey(browser) {
 }
 
 /**
+ * @param {Document} doc
+ * @param {ToolbarAction} action
+ * @returns {Promise<string>} The button's label, even when the bar is hidden.
+ */
+async function actionLabel(doc, action) {
+  if (action.label != null) {
+    return action.label;
+  }
+  const [message] = await doc.l10n.formatMessages([
+    { args: action.l10nArgs, id: action.l10nId },
+  ]);
+  return message.attributes.find(attribute => attribute.name == "label").value;
+}
+
+/**
  * @param {MozTabbrowserTab} tab - The tab whose page to ask about.
  * @param {AbortSignal} signal
  * @returns {Promise<Suggestion[]>}
  */
 async function requestSuggestions(tab, signal) {
-  return lazy.generateFromPrompt(
-    tab,
-    SmartActionsToolbar.prompt,
-    Object.keys(ACTION_TYPES),
-    lazy.actionCount,
-    signal
-  );
+  // The prompt names the local actions, which can arrive with the page's
+  // read, and reuses what that read found.
+  const metadata = await pageInfoRead(tab.linkedBrowser, redrawWindow);
+  signal.throwIfAborted();
+  const local = localActions(tab.linkedBrowser, redrawWindow);
+  return lazy.generateFromPrompt(tab, {
+    count: suggestionCount(local),
+    getLocalLabels: () =>
+      Promise.all(local.map(action => actionLabel(tab.ownerDocument, action))),
+    metadata,
+    pageInfo: pageInfo(tab.linkedBrowser, redrawWindow),
+    prompt: SmartActionsToolbar.prompt,
+    signal,
+    skipped: lazy.parsePrefList(lazy.skipPlaceholders),
+    types: suggestionTypes(tab.documentGlobal),
+  });
+}
+
+/**
+ * @param {ToolbarAction[]} local - The page's local actions.
+ * @returns {number} How many of the model's suggestions fit beside them, or
+ *   the button asking for them: always at least one.
+ */
+function suggestionCount(local) {
+  return Math.max(1, lazy.actionCount - local.length);
 }
 
 /**
@@ -246,10 +354,13 @@ function suggest(state, tab, automatic = false) {
  * @returns {ToolbarAction[]}
  */
 function modelActions(win, suggestions = []) {
+  const types = suggestionTypes(win);
   // Built for the page shown now, so the title has had time to load.
-  return suggestions.map(({ type, label, detail }) =>
-    ACTION_TYPES[type].build(win, label, detail?.trim() || label)
-  );
+  return suggestions
+    .filter(({ type }) => types.includes(type))
+    .map(({ type, label, detail }) =>
+      ACTION_TYPES[type].build(win, label, detail?.trim() || label)
+    );
 }
 
 /**
@@ -274,11 +385,11 @@ function suggestionActions(state, request) {
   }
   return [
     {
-      l10nId,
+      busy: loading,
       iconSrc: loading
         ? undefined
         : "chrome://browser/skin/smart-window-simplified.svg",
-      busy: loading,
+      l10nId,
       run: () => {
         if (!loading) {
           suggest(state, win.gBrowser.selectedTab);
@@ -305,7 +416,7 @@ function createButton(doc) {
     ) {
       return;
     }
-    runAction(doc, action, event);
+    runAction(doc.defaultView.gBrowser.selectedBrowser, action, event);
   };
   button.addEventListener("click", onClick);
   button.addEventListener("auxclick", onClick);
@@ -334,23 +445,7 @@ const draws = new WeakMap();
  */
 function render(win, actions) {
   const doc = win.document;
-  let toolbar = doc.getElementById(TOOLBAR_ID);
-  if (!toolbar) {
-    if (actions === undefined) {
-      return false;
-    }
-    // TODO: Bug 2092110 - proper toolbar instead of inserting it
-    win.windowUtils.loadSheetUsingURIString(
-      "chrome://browser/content/aiwindow/smart-actions-toolbar.css",
-      Ci.nsIDOMWindowUtils.AUTHOR_SHEET
-    );
-    toolbar = doc.createXULElement("toolbar");
-    toolbar.id = TOOLBAR_ID;
-    toolbar.className = "browser-toolbar";
-    toolbar.setAttribute("fullscreentoolbar", "true");
-    doc.l10n.setAttributes(toolbar, "smart-actions-toolbar");
-    doc.getElementById("PersonalToolbar").after(toolbar);
-  }
+  const toolbar = doc.getElementById(TOOLBAR_ID);
   const draw = (draws.get(toolbar) ?? 0) + 1;
   draws.set(toolbar, draw);
   if (actions === undefined) {
@@ -380,8 +475,11 @@ function render(win, actions) {
   buttons.push(...created);
   toolbar.hidden = !actions.length;
 
+  const focused = buttons.find(button => button.contains(doc.activeElement));
+  const focusedKey = focused && keyOf(focused.smartAction);
   actions.forEach((action, index) => {
     const button = buttons[index];
+    button.tabIndex = lazy.toolbarKeyNav ? -1 : 0;
     const key = keyOf(action);
     if (button.smartAction && keyOf(button.smartAction) != key) {
       button.entranceAnimation?.cancel();
@@ -406,9 +504,10 @@ function render(win, actions) {
     }
     button.smartAction = action;
     button.iconSrc = action.iconSrc;
+    button.ariaHasPopup = action.popup ?? null;
     button.ariaDisabled = action.busy ? "true" : null;
     if (action.l10nId) {
-      doc.l10n.setAttributes(button, action.l10nId);
+      doc.l10n.setAttributes(button, action.l10nId, action.l10nArgs);
     } else {
       button.removeAttribute("data-l10n-id");
       button.label = action.label;
@@ -422,6 +521,12 @@ function render(win, actions) {
   removed.forEach(button => button.remove());
   if (hadFocus) {
     focusAvailableAction(win, buttons.slice(0, actions.length).reverse());
+  } else if (focused && keyOf(focused.smartAction) != focusedKey) {
+    // An action showing up before the focused one, like one from metadata
+    // read late, moves it to the next button, and the focus follows it.
+    [...toolbar.querySelectorAll(":scope > moz-button")]
+      .find(button => keyOf(button.smartAction) == focusedKey)
+      ?.focus();
   }
   return draws.get(toolbar) === draw;
 }
@@ -455,7 +560,7 @@ export const SmartActionsToolbar = {
   },
 
   /**
-   * Adds Suggestions Bar entries when available. The menu removes items tagged
+   * Adds Page Suggestions entries when available. The menu removes items tagged
    * with toolbarId before rebuilding.
    *
    * @param {XULPopupElement} _popup - The toolbar menu, or another menu
@@ -513,6 +618,13 @@ export const SmartActionsToolbar = {
       render(win);
       return;
     }
-    render(win, suggestionActions(state, request).slice(0, lazy.actionCount));
+    const local = localActions(browser, redrawWindow);
+    // Local actions the page declares come first, so until it's read only
+    // the loading button follows the ones known.
+    const suggested = suggestionActions(
+      state,
+      waitingForPageInfo(browser) ? { loading: true } : request
+    );
+    render(win, [...local, ...suggested.slice(0, suggestionCount(local))]);
   },
 };

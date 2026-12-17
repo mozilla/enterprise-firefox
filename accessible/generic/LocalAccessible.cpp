@@ -48,6 +48,7 @@
 #include "mozilla/dom/HTMLHeadingElement.h"
 #include "mozilla/dom/HTMLInputElement.h"
 #include "mozilla/dom/HTMLLabelElement.h"
+#include "mozilla/dom/HTMLSelectElement.h"
 #include "mozilla/dom/KeyboardEventBinding.h"
 #include "mozilla/dom/NodeList.h"
 #include "mozilla/dom/PopoverData.h"
@@ -1680,6 +1681,29 @@ void LocalAccessible::ARIAGroupPosition(int32_t* aLevel, int32_t* aSetSize,
   if (aPosInSet) {
     nsCoreUtils::GetUIntAttr(mContent, nsGkAtoms::aria_posinset, aPosInSet);
   }
+}
+
+uint32_t LocalAccessible::PreprocessSubtreeCreation(uint32_t aSubtreeFlags) {
+  return aSubtreeFlags;
+}
+
+uint32_t LocalAccessible::PostprocessSubtreeCreation(uint32_t aSubtreeFlags) {
+  if ((aSubtreeFlags &
+       (eSubtreeInSelectPicker | eSubtreeInvalidSelectPickerContent)) ==
+          eSubtreeInSelectPicker &&
+      !IsPlainContent()) {
+    // If we are in a picker subtree that has not yet been marked as invalid,
+    // and this is not a "plain" accessible, check that it conforms to a listbox
+    // model.
+    role accRole = Role();
+    if (accRole != roles::OPTION && accRole != roles::COMBOBOX_OPTION) {
+      // This accessible is not an option, add a flag to the subtree flags
+      // to tell its picker ancestor it is not a valid listbox.
+      return aSubtreeFlags | eSubtreeInvalidSelectPickerContent;
+    }
+  }
+
+  return aSubtreeFlags;
 }
 
 uint64_t LocalAccessible::ExplicitState() const {
@@ -3702,14 +3726,15 @@ already_AddRefed<AccAttributes> LocalAccessible::BundleFieldsForCache(
       cacheValueText = true;
     }
 
+    nsString value;
     if (cacheValueText) {
-      nsString value;
       Value(value);
-      if (!value.IsEmpty()) {
-        fields->SetAttribute(CacheKey::TextValue, std::move(value));
-      } else if (IsUpdatePush(CacheDomain::Value)) {
-        fields->SetAttribute(CacheKey::TextValue, DeleteEntry());
-      }
+    }
+
+    if (!value.IsEmpty()) {
+      fields->SetAttribute(CacheKey::TextValue, std::move(value));
+    } else if (IsUpdatePush(CacheDomain::Value)) {
+      fields->SetAttribute(CacheKey::TextValue, DeleteEntry());
     }
 
     if (IsImage()) {
@@ -4573,7 +4598,7 @@ already_AddRefed<AccAttributes> LocalAccessible::BundleFieldsForCache(
   return fields.forget();
 }
 
-void LocalAccessible::MaybeQueueCacheUpdateForStyleChanges() {
+void LocalAccessible::ComputedStyleChanged() {
   // mOldComputedStyle might be null if the initial cache hasn't been sent yet.
   // In that case, there is nothing to do here.
   if (!IPCAccessibilityActive() || !mOldComputedStyle) {

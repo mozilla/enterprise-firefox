@@ -12,6 +12,7 @@
 #endif /* MOZ_X11 */
 #ifdef MOZ_WAYLAND
 #  include <gdk/gdkwayland.h>
+#  include <unistd.h>
 #endif /* MOZ_WAYLAND */
 #include <dlfcn.h>
 #include <gtk/gtk.h>
@@ -238,7 +239,7 @@ class ScreenGetterGtk final {
 
   explicit ScreenGetterGtk(int aSerial, bool aHDRInfoOnly);
   bool CheckGetterSerial() const;
-  void AddScreen(RefPtr<Screen> aScreen);
+  void AddScreen(unsigned int aMonitor, RefPtr<Screen> aScreen);
   bool AddScreenHDRAsync(unsigned int aMonitor);
   void Finish();
 
@@ -251,7 +252,7 @@ class ScreenGetterGtk final {
   AutoTArray<RefPtr<WaylandMonitor>, 4> mWaylandMonitors;
 #endif
   int mSerial = 0;
-  unsigned int mMonitorNum = 0;
+  unsigned int mScreensAdded = 0;
   bool mHDRInfoOnly = false;
 };
 
@@ -282,7 +283,9 @@ void image_description_info_done(
 void image_description_info_icc_file(
     void* data,
     struct wp_image_description_info_v1* wp_image_description_info_v1,
-    int32_t icc, uint32_t icc_size) {}
+    int32_t icc, uint32_t icc_size) {
+  close(icc);
+}
 /**
  * primaries as chromaticity coordinates
  *
@@ -474,10 +477,11 @@ void WaylandMonitor::ImageDescriptionDone() {
   if (mScreenGetter) {
     // Don't create proper screen if it's thrown away anyway.
     bool dummyScreen = !mScreenGetter->CheckGetterSerial();
-    mScreenGetter->AddScreen(dummyScreen ? MakeDummyScreen(mMonitor)
-                                         : MakeScreenGtk(mMonitor, mIsHDR,
-                                                         mSDRContentBrightness,
-                                                         mHDRPeakBrightness));
+    mScreenGetter->AddScreen(
+        mMonitor, dummyScreen
+                      ? MakeDummyScreen(mMonitor)
+                      : MakeScreenGtk(mMonitor, mIsHDR, mSDRContentBrightness,
+                                      mHDRPeakBrightness));
   }
 }
 
@@ -661,12 +665,16 @@ bool ScreenGetterGtk::CheckGetterSerial() const {
   return true;
 }
 
-void ScreenGetterGtk::AddScreen(RefPtr<Screen> aScreen) {
-  mScreenList.AppendElement(std::move(aScreen));
-  MOZ_DIAGNOSTIC_ASSERT(mScreenList.Length() <= mMonitorNum);
+void ScreenGetterGtk::AddScreen(unsigned int aMonitor, RefPtr<Screen> aScreen) {
+  // Screens arrive in any order but are looked up by monitor index.
+  MOZ_DIAGNOSTIC_ASSERT(!mScreenList[aMonitor]);
+  if (mScreenList[aMonitor]) {
+    return;
+  }
+  mScreenList[aMonitor] = std::move(aScreen);
 
   // We're waiting for all screens to fill in
-  if (mScreenList.Length() < mMonitorNum) {
+  if (++mScreensAdded < mScreenList.Length()) {
     return;
   }
 
@@ -696,12 +704,11 @@ void ScreenGetterGtk::AddScreen(RefPtr<Screen> aScreen) {
 }
 
 ScreenGetterGtk::ScreenGetterGtk(int aSerial, bool aHDRInfoOnly)
-    : mSerial(aSerial),
-      mMonitorNum(gdk_screen_get_n_monitors(gdk_screen_get_default())),
-      mHDRInfoOnly(aHDRInfoOnly) {
+    : mSerial(aSerial), mHDRInfoOnly(aHDRInfoOnly) {
+  mScreenList.SetLength(gdk_screen_get_n_monitors(gdk_screen_get_default()));
   LOG_SCREEN(
-      "ScreenGetterGtk()::ScreenGetterGtk() [%p] HDR only [%d] monitor num %d",
-      this, aHDRInfoOnly, mMonitorNum);
+      "ScreenGetterGtk()::ScreenGetterGtk() [%p] HDR only [%d] monitor num %zu",
+      this, aHDRInfoOnly, mScreenList.Length());
 #ifdef MOZ_WAYLAND
   LOG_SCREEN("HDR Protocol %s",
              GdkIsWaylandDisplay() && WaylandDisplayGet()->IsHDREnabled()
@@ -709,7 +716,7 @@ ScreenGetterGtk::ScreenGetterGtk(int aSerial, bool aHDRInfoOnly)
                  : "missing");
 #endif
 
-  for (unsigned int i = 0; i < mMonitorNum; i++) {
+  for (unsigned int i = 0; i < mScreenList.Length(); i++) {
 #ifdef MOZ_WAYLAND
     if (GdkIsWaylandDisplay() && WaylandDisplayGet()->IsHDREnabled()) {
       if (AddScreenHDRAsync(i)) {
@@ -717,7 +724,7 @@ ScreenGetterGtk::ScreenGetterGtk(int aSerial, bool aHDRInfoOnly)
       }
     }
 #endif
-    AddScreen(MakeScreenGtk(i, /* aIsHDR */ false, 80.0f, 80.0f));
+    AddScreen(i, MakeScreenGtk(i, /* aIsHDR */ false, 80.0f, 80.0f));
   }
 }
 
