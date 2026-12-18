@@ -55,6 +55,8 @@ run-if = [
   "os == 'mac'",
 ]
 
+["test_felt_browser_private_browsing_availability.py"]
+
 ["test_felt_browser_relaunch_deadline_countdown_focus.py"]
 
 ["test_felt_browser_relaunch_deadline_first_poll.py"]
