@@ -22,11 +22,13 @@ import org.mozilla.fenix.components.appstate.AppAction.BlockedTrackersAction.Upd
 import org.mozilla.fenix.components.appstate.AppAction.RemoveAllNonFatalCrashes
 import org.mozilla.fenix.components.appstate.AppAction.RemoveNonFatalCrash
 import org.mozilla.fenix.components.appstate.AppAction.UpdateInactiveExpanded
+import org.mozilla.fenix.components.appstate.AppAction.WallpaperAction.UpdateCurrentWallpaper
 import org.mozilla.fenix.components.appstate.blockedtrackers.BlockedTrackersState
 import org.mozilla.fenix.components.appstate.search.SearchState
 import org.mozilla.fenix.components.appstate.search.SelectedSearchEngine
 import org.mozilla.fenix.components.appstate.snackbar.SnackbarState
 import org.mozilla.fenix.components.metrics.MetricsUtils
+import org.mozilla.fenix.wallpapers.Wallpaper
 
 class AppStoreReducerTest {
     @Test
@@ -401,5 +403,12 @@ class AppStoreReducerTest {
             SnackbarState.CannotOpenFileError(downloadState),
             finalState.snackbarState,
         )
+    }
+
+    @Test
+    fun `WHEN UpdateCurrentWallpaper is dispatched THEN update the current wallpaper`() {
+        val finalState = AppStoreReducer.reduce(AppState(), UpdateCurrentWallpaper(Wallpaper.Gradient))
+
+        assertEquals(Wallpaper.Gradient, finalState.wallpaperState.currentWallpaper)
     }
 }

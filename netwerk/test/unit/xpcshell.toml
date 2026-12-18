@@ -101,7 +101,6 @@ skip-if = [
 ["test_alt-data_too_big.js"]
 
 ["test_altsvc.js"]
-run-sequentially = ["true"] # listens on fixed ports 6666, 6667 and 65535
 
 ["test_altsvc_cache_last-pb-context-exited.js"]
 
@@ -112,6 +111,8 @@ run-sequentially = ["true"] # listens on fixed ports 6666, 6667 and 65535
 ["test_altsvc_proxy_cert_origin.js"]
 
 ["test_altsvc_proxy_dns_leak.js"]
+
+["test_altsvc_used_h1.js"]
 
 ["test_android_content_uri.js"]
 run-if = [
@@ -983,6 +984,8 @@ head = "head_channels.js head_cache.js head_cookies.js head_trr.js head_http3.js
 ["test_http2_fin_buffered.js"]
 requesttimeoutfactor = 2  # Slow on Android
 
+["test_http2_initial_window_size.js"]
+
 ["test_http2_max_header_list_size.js"]
 
 ["test_http2_output_queue_limit.js"]
@@ -1184,6 +1187,16 @@ skip-if = [
   # dontfragment, PMTUD needs to be disabled. Without PMTUD, the HTTP/3 proxy
   # outer connection can not carry the UDP datagrams of the HTTP/3 proxied inner
   # connection. Disable test on MacOS 10.15.
+]
+
+["test_http3_proxy_alt_svc_validation.js"]
+head = "head_cookies.js head_channels.js head_cache.js head_http3.js http3_common.js"
+prefs = ["network.http.speculative-parallel-limit=20"]
+requesttimeoutfactor = 2  # The negative cases wait several seconds each
+skip-if = [
+  "os == 'android'", # The MASQUE proxy runs on the host machine
+  "os == 'mac' && os_version == '10.15' && arch == 'x86_64'", # dontfragment, see test_http3_with_proxy.js
+  "os == 'win' && msix", # Bug 1807931
 ]
 
 ["test_http3_proxy_ipv6_fallback.js"]
@@ -1900,8 +1913,6 @@ firefox-appdir = "browser"
 ["test_tls_server_session_tickets.js"]
 
 ["test_traceable_channel.js"]
-
-["test_trackingProtection_annotateChannels.js"]
 
 ["test_transaction_restart_activity.js"]
 

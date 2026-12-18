@@ -102,6 +102,15 @@ struct BaseTransactionId final {
 class TransactionIdType {};
 typedef BaseTransactionId<TransactionIdType> TransactionId;
 
+// Timings of a composite, as reported to the content side with DidComposite.
+struct CompositeTimings {
+  TimeStamp mCompositeStart;
+  TimeStamp mCompositeEnd;
+  // An estimate of when the frame reaches the screen, or null when no frame
+  // was rendered.
+  TimeStamp mPresentationTime;
+};
+
 // CompositionOpportunityId is a counter that goes up every time we have an
 // opportunity to composite. It increments even on no-op composites (if nothing
 // has changed) and while compositing is paused. It does not skip values if a

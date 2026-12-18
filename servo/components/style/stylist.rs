@@ -90,8 +90,8 @@ use selectors::matching::{
 };
 use selectors::matching::{MatchingForInvalidation, VisitedHandlingMode};
 use selectors::parser::{
-    AncestorHashes, Combinator, Component, MatchesFeaturelessHost, Selector, SelectorIter,
-    SelectorList,
+    AncestorHashes, Combinator, Component, MatchesFeaturelessHost, ScopeMatchesFeaturelessHost,
+    Selector, SelectorIter, SelectorList,
 };
 use selectors::visitor::{SelectorListKind, SelectorVisitor};
 use servo_arc::{Arc, ArcBorrow, ThinArc};
@@ -3575,12 +3575,12 @@ static IMPLICIT_SCOPE: LazyLock<SelectorList<SelectorImpl>> = LazyLock::new(|| {
 });
 
 fn scope_start_matches_shadow_host(start: &SelectorList<SelectorImpl>) -> bool {
-    // TODO(emilio): Should we carry a MatchesFeaturelessHost rather than a bool around?
+    // TODO(emilio): Should we carry a MatchesFeaturelessHost rather than a flag around?
     // Pre-existing behavior with multiple selectors matches this tho.
-    start
-        .slice()
-        .iter()
-        .any(|s| s.matches_featureless_host(true).may_match())
+    start.slice().iter().any(|s| {
+        s.matches_featureless_host(ScopeMatchesFeaturelessHost::Yes)
+            .may_match()
+    })
 }
 
 /// Replace any occurrence of parent selector in the given selector with a implicit scope selector.
@@ -4174,10 +4174,11 @@ impl CascadeData {
                 vec.try_reserve(1)?;
                 vec.push(rule);
             } else {
-                let scope_matches_shadow_host = containing_rule_state
+                let scope_matches_shadow_host = (containing_rule_state
                     .containing_scope_rule_state
                     .matches_shadow_host
-                    == ScopeMatchesShadowHost::Yes;
+                    == ScopeMatchesShadowHost::Yes)
+                    .into();
                 let matches_featureless_host_only = match rule
                     .selector
                     .matches_featureless_host(scope_matches_shadow_host)
@@ -4387,37 +4388,23 @@ impl CascadeData {
                 },
             }
 
+            let children = || {
+                EffectiveRulesIterator::<&CustomMediaMap>::children(
+                    rule,
+                    device,
+                    quirks_mode,
+                    &self.custom_media,
+                    guard,
+                )
+            };
             if handled {
-                // Assert that there are no children, and that the rule is
-                // effective.
-                if cfg!(debug_assertions) {
-                    let mut effective = false;
-                    let children = EffectiveRulesIterator::<&CustomMediaMap>::children(
-                        rule,
-                        device,
-                        quirks_mode,
-                        &self.custom_media,
-                        guard,
-                        &mut effective,
-                    );
-                    debug_assert!(children.is_empty());
-                    debug_assert!(effective);
-                }
+                debug_assert!(children().is_some_and(|rules| rules.is_empty()));
                 continue;
             }
 
-            let mut effective = false;
-            let children = EffectiveRulesIterator::<&CustomMediaMap>::children(
-                rule,
-                device,
-                quirks_mode,
-                &self.custom_media,
-                guard,
-                &mut effective,
-            );
-            if !effective {
+            let Some(children) = children() else {
                 continue;
-            }
+            };
 
             fn maybe_register_layer(data: &mut CascadeData, layer: &LayerName) -> LayerId {
                 // TODO: Measure what's more common / expensive, if

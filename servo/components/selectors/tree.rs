@@ -24,13 +24,7 @@ unsafe impl Sync for OpaqueElement {}
 impl OpaqueElement {
     /// Creates a new OpaqueElement from an arbitrarily-typed pointer.
     pub fn new<T>(ptr: &T) -> Self {
-        // TODO: with rust 1.89, this can just be
-        // `OpaqueElement(NonNull::from_ref(ptr).cast())`
-        unsafe {
-            OpaqueElement(NonNull::new_unchecked(
-                ptr as *const T as *const () as *mut (),
-            ))
-        }
+        OpaqueElement(NonNull::from_ref(ptr).cast())
     }
 
     /// Creates a new OpaqueElement from a type-erased non-null pointer
@@ -79,6 +73,7 @@ pub trait Element: Sized + Copy + Clone + Debug {
 
     /// Skips non-element nodes
     fn first_element_child(&self) -> Option<Self>;
+    fn first_element_child_in_shadow_tree(&self) -> Option<Self>;
 
     fn is_html_element_in_html_document(&self) -> bool;
 

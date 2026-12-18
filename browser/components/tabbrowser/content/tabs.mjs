@@ -4,7 +4,7 @@
 
 /* global BrowserCommands, CreateContainerTabMenu, DynamicShortcutTooltip,
    gBrowser, gClickAndHoldListenersOnElement, gMultiProcessBrowser,
-   gNavigatorBundle, gSharedTabWarning, MozElements, RTL_UI */
+   gSharedTabWarning, MozElements, RTL_UI */
 
 import { TabDragAndDrop } from "chrome://browser/content/tabbrowser/drag-and-drop.mjs";
 
@@ -944,9 +944,10 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     }
     this.newTabButton.setAttribute(
       "aria-label",
-      gNavigatorBundle.getFormattedString("newTabButton.tooltip", [
-        lazy.ShortcutUtils.prettifyShortcut(key),
-      ])
+      DynamicShortcutTooltip.l10n.formatValueSync(
+        "dynamic-shortcut-tooltip-new-tab",
+        { shortcut: lazy.ShortcutUtils.prettifyShortcut(key) }
+      )
     );
   }
 
@@ -1451,11 +1452,11 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
             // Update tooltip text
             DynamicShortcutTooltip.nodeToTooltipMap[button.id] =
               newTabLeftClickOpensContainersMenu
-                ? "newTabAlwaysContainer.tooltip"
-                : "newTabContainer.tooltip";
+                ? "dynamic-shortcut-tooltip-new-tab-always-container"
+                : "dynamic-shortcut-tooltip-new-tab-container";
           } else {
             DynamicShortcutTooltip.nodeToTooltipMap[button.id] =
-              "newTabButton.tooltip";
+              "dynamic-shortcut-tooltip-new-tab";
             button.removeAttribute("context");
           }
 
@@ -1540,9 +1541,56 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     let arrowScrollbox = /** @type {MozArrowScrollbox} */ (
       tab.closest("arrowscrollbox")
     );
-    if (arrowScrollbox?.overflowing) {
-      arrowScrollbox.ensureElementIsVisible(tab, shouldScrollInstantly);
+    if (!arrowScrollbox?.overflowing) {
+      return;
     }
+    if (this.#isSlidingIntoView(tab, arrowScrollbox)) {
+      // Scrolling to where the tab is now would move it away from where it's
+      // about to end up, so drop any scroll requested before tabs were closing.
+      arrowScrollbox.cancelEnsureElementIsVisible();
+      return;
+    }
+    arrowScrollbox.ensureElementIsVisible(tab, shouldScrollInstantly);
+  }
+
+  /**
+   * @param {MozTabbrowserTab} tab
+   * @param {MozArrowScrollbox} arrowScrollbox
+   * @returns {boolean}
+   *   Whether the tab will be entirely in view once the tabs closing before it
+   *   are gone.
+   */
+  #isSlidingIntoView(tab, arrowScrollbox) {
+    let winUtils = window.windowUtils;
+    let closingSize = 0;
+    for (let closingTab of gBrowser._removingTabs) {
+      if (
+        arrowScrollbox.contains(closingTab) &&
+        closingTab.compareDocumentPosition(tab) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ) {
+        let rect = winUtils.getBoundsWithoutFlushing(closingTab);
+        closingSize += this.verticalMode ? rect.height : rect.width;
+      }
+    }
+    if (!closingSize) {
+      return false;
+    }
+    let tabRect = winUtils.getBoundsWithoutFlushing(tab);
+    let scrollRect = winUtils.getBoundsWithoutFlushing(
+      arrowScrollbox.scrollbox
+    );
+    if (this.verticalMode) {
+      return (
+        tabRect.top - closingSize >= scrollRect.top &&
+        tabRect.bottom - closingSize <= scrollRect.bottom
+      );
+    }
+    let shift = this.#rtlMode ? closingSize : -closingSize;
+    return (
+      tabRect.left + shift >= scrollRect.left &&
+      tabRect.right + shift <= scrollRect.right
+    );
   }
 
   /**
@@ -1579,9 +1627,8 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
     }
 
     if (this.overflowing) {
-      // Don't need to do anything if we're in overflow mode and aren't scrolled
-      // all the way to the right, or if we're closing the last tab.
-      if (isEndTab || !this.arrowScrollbox.hasAttribute("scrolledtoend")) {
+      // Don't need to do anything if we're closing the last tab.
+      if (isEndTab) {
         return;
       }
       // If the tab has an owner that will become the active tab, the owner will
@@ -1590,7 +1637,32 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
       if (aClosingTab?.owner) {
         return;
       }
-      this._expandSpacerBy(aTabWidth);
+      // Make up for the scroll room that the closing tabs take with them, so
+      // that the tabs after them slide over and the tab strip keeps
+      // overflowing.
+      let winUtils = window.windowUtils;
+      let closingWidth = aTabWidth;
+      for (let tab of gBrowser._removingTabs) {
+        if (tab != aClosingTab) {
+          closingWidth += winUtils.getBoundsWithoutFlushing(tab).width;
+        }
+      }
+      let scrollRect = winUtils.getBoundsWithoutFlushing(
+        this.arrowScrollbox.scrollbox
+      );
+      let spacerRect = winUtils.getBoundsWithoutFlushing(
+        this._closingTabsSpacer
+      );
+      let scrollRoom = this.#rtlMode
+        ? scrollRect.left - spacerRect.left
+        : spacerRect.right - scrollRect.right;
+      let minScrollRoom = this.arrowScrollbox.hasAttribute("scrolledtostart")
+        ? 1
+        : 0;
+      let missingScrollRoom = closingWidth + minScrollRoom - scrollRoom;
+      if (missingScrollRoom > 0) {
+        this._expandSpacerBy(missingScrollRoom);
+      }
     } /* non-overflow mode */ else {
       if (isEndTab && !this._hasTabTempMaxWidth) {
         // Locking is neither in effect nor needed, so let tabs expand normally.

@@ -217,14 +217,6 @@ static inline bool IsLeapYear(double year) {
   return fmod(year, 4) == 0 && (fmod(year, 100) != 0 || fmod(year, 400) == 0);
 }
 
-static constexpr bool IsLeapYear(int32_t year) {
-  MOZ_ASSERT(mozilla::Abs(year) <= 2'000'000);
-
-  // From: https://www.youtube.com/watch?v=0s9F4QWAl-E&t=1790s
-  int32_t d = (year % 100 != 0) ? 4 : 16;
-  return (year & (d - 1)) == 0;
-}
-
 /**
  * 21.4.1.6 DayFromYear ( y )
  *
@@ -384,6 +376,70 @@ YearMonthDay js::ToYearMonthDay(int64_t time) {
   return {Y_G, M_G, D_G};
 }
 
+/*
+ * Converts a date from year-month-day to days since the Unix epoch,
+ * closely following the algorithm and naming conventions shown in
+ * Figure 13 of [1]. This implementation incorporates changes by
+ * Ben Joffe [2] to extend the accurate range.
+ *
+ * The algorithm maps dates to a computational calendar where years run from
+ * March to February. This allows the number of days in previous months to be
+ * determined arithmetically. It also simplifies calculation by allowing the use
+ * of more efficient unsigned arithmetic.
+ *
+ * [1] Neri C, Schneider L., "Euclidean affine functions and their
+ * application to calendar algorithms."
+ * Softw Pract Exper. 2023;53(4):937-970. doi: 10.1002/spe.3172
+ * https://onlinelibrary.wiley.com/doi/full/10.1002/spe.3172
+ *
+ * [2] https://www.benjoffe.com/fast-date#inverse
+ */
+static constexpr int32_t FromYearMonthDay(int32_t year, uint32_t month,
+                                          uint32_t day) {
+  // Calendar cycles repeat every 400 years in the ISO calendar: a
+  // leap day is added every 4 years, removed every 100 years and added
+  // every 400 years. The number of days in 400 years is cycleInDays.
+  constexpr uint32_t cycleInYears = 400;
+  constexpr uint32_t cycleInDays = cycleInYears * 365 + (cycleInYears / 4) -
+                                   (cycleInYears / 100) + (cycleInYears / 400);
+  static_assert(cycleInDays == 146097, "Wrong calculation of cycleInDays.");
+
+  // Days from 0000/Mar/01 to 1970/Jan/01.
+  constexpr uint32_t rataDie1970Jan1 = 719468;
+
+  // Shift and correction constants ensure that
+  // all arithmetic can be performed on unsigned values.
+  constexpr uint32_t s = 14700;
+  constexpr uint32_t K = rataDie1970Jan1 + s * cycleInDays;
+  constexpr uint32_t L = s * cycleInYears;
+
+  // Years beyond approximately ±5,800,000 can trigger overflow
+  // in the return value.
+  MOZ_ASSERT(-5'800'000 <= year && year <= 5'800'000);
+  MOZ_ASSERT(1 <= month && month <= 12);
+
+  // Map from ISO to Computational calendar.
+  uint32_t J = month <= 2;
+  uint32_t Y = (uint32_t(year) + L) - J;
+  uint32_t M = J ? month + 12 : month;
+  uint32_t D = day - 1;
+  uint32_t C = Y / 100;
+
+  // Count days elapsed in the Computational calendar.
+  uint32_t y_star = 365 * Y + Y / 4 - C + C / 4;
+  uint32_t m_star = (979 * M - 2919) / 32;
+  uint32_t N = y_star + m_star + D;
+
+  // Shift the rata die to the Unix epoch.
+  int32_t N_U = int32_t(N - K);
+
+  return N_U;
+}
+
+int32_t js::FromYearMonthDay(int32_t year, uint32_t month, uint32_t day) {
+  return ::FromYearMonthDay(year, month, day);
+}
+
 /**
  * 21.4.1.8 YearFromTime ( t )
  *
@@ -431,12 +487,22 @@ static int32_t DateFromTime(int64_t t) {
  */
 static int32_t WeekDay(int64_t t) {
   MOZ_ASSERT(IsLocalTimeValue(t));
+  int32_t day = Day(t);
 
-  int32_t result = (Day(t) + 4) % 7;
-  if (result < 0) {
-    result += 7;
-  }
-  return result;
+  // Uses Ben Joffe's "Mul-Add-Shift" algorithm widened to 64 bits to
+  // cover the full int32_t range, producing a result in [0, 6].
+  // https://www.benjoffe.com/fast-day-of-week#widen
+  //
+  // The algorithm uses the identity x modulo 7 = floor(x × 8 / 7) modulo 8.
+  // Multiplying day by M = ceil(2^40 / 7) × 2^24 ≈ 8 / 7 × 2^61 places
+  // floor(day × 8 / 7) modulo 8 = day modulo 7 in the top 3 bits.
+  //
+  // Adding Z = 4.625 × 2^61 rotates the result so that the epoch falls on
+  // Thursday (day 4). The rotation also ensures that the result falls in the
+  // range [0, 6], and absorbs rounding error in M.
+  constexpr uint64_t M = ((uint64_t(1) << 40) / 7 + 1) << 24;
+  constexpr uint64_t Z = uint64_t(0x9400) << 48;
+  return (uint64_t(day) * M + Z) >> 61;
 }
 
 /*
@@ -507,14 +573,8 @@ static double MakeDay(double year, double month, double date) {
     // Step 7.
     int32_t mn = PositiveModulo(month, 12);
 
-    // Step 8.
-    bool leap = IsLeapYear(ym);
-    int32_t yearday = ::DayFromYear(ym);
-    int32_t monthday = DayFromMonth(mn, leap);
-    MOZ_ASSERT(minYearDay <= yearday && yearday <= maxYearDay);
-
-    // Step 9.
-    int32_t day = yearday + monthday + date - 1;
+    // Steps 8-9.
+    int32_t day = ::FromYearMonthDay(ym, mn + 1, date);
     MOZ_ASSERT(minDay <= day && day <= maxDay);
     return day;
   }
@@ -836,13 +896,18 @@ static int32_t msFromTime(int64_t t) {
 HourMinuteSecond js::ToHourMinuteSecond(int64_t epochMilliseconds) {
   MOZ_ASSERT(IsLocalTimeValue(epochMilliseconds));
 
-  int32_t hour = HourFromTime(epochMilliseconds);
+  uint32_t millisIntoDay = TimeWithinDay(epochMilliseconds);
+
+  uint32_t minutesIntoDay = millisIntoDay / msPerMinute;
+  uint32_t secondsIntoDay = millisIntoDay / msPerSecond;
+
+  int32_t hour = millisIntoDay / msPerHour;
   MOZ_ASSERT(0 <= hour && hour < HoursPerDay);
 
-  int32_t minute = MinFromTime(epochMilliseconds);
+  int32_t minute = minutesIntoDay - hour * MinutesPerHour;
   MOZ_ASSERT(0 <= minute && minute < MinutesPerHour);
 
-  int32_t second = SecFromTime(epochMilliseconds);
+  int32_t second = secondsIntoDay - minutesIntoDay * SecondsPerMinute;
   MOZ_ASSERT(0 <= second && second < SecondsPerMinute);
 
   return {hour, minute, second};
@@ -1302,9 +1367,7 @@ static bool ParseISOStyleDate(const CharT* s, size_t length,
     MOZ_ASSERT(1 <= month && month <= 12);
     MOZ_ASSERT(1 <= date && date <= 31);
 
-    int32_t yearday = ::DayFromYear(year);
-    int32_t monthday = DayFromMonth(month - 1, IsLeapYear(year));
-    return yearday + monthday + date - 1;
+    return ::FromYearMonthDay(year, month, date);
   };
 
   // MakeTime optimized for in-bounds int32 values.

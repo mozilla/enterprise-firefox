@@ -107,6 +107,7 @@ ARCHIVE_FILES = {
                 "raptor/**",
                 "awsy/**",
                 "web-platform/**",
+                "web-platform-test262/**",
                 "xpcshell/**",
                 "updater-dep/**",
                 "jsreftest/**",
@@ -641,7 +642,10 @@ ARCHIVE_FILES = {
             "source": buildconfig.topsrcdir,
             "base": "testing",
             "pattern": "web-platform/tests/**",
-            "ignore": ["web-platform/tests/tools/wpt_third_party"],
+            "ignore": [
+                "web-platform/tests/tools/wpt_third_party",
+                "web-platform/tests/third_party/test262",
+            ],
         },
         {
             "source": buildconfig.topobjdir,
@@ -653,6 +657,13 @@ ARCHIVE_FILES = {
             "base": "",
             "pattern": "mozinfo.json",
             "dest": "web-platform",
+        },
+    ],
+    "web-platform-test262": [
+        {
+            "source": buildconfig.topsrcdir,
+            "base": "testing",
+            "pattern": "web-platform/tests/third_party/test262/**",
         },
     ],
     "xpcshell": [

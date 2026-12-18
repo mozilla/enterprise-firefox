@@ -73,8 +73,10 @@ namespace mozilla {
 
 extern already_AddRefed<PlatformDecoderModule> CreateNullDecoderModule();
 
+#ifdef ENABLE_TESTS
 constinit static StaticDataMutex<StaticRefPtr<PlatformDecoderModule>>
     sForcedPDM("Forced PDM");
+#endif
 
 class PDMInitializer final {
  public:
@@ -661,13 +663,17 @@ RefPtr<PDMSupportsDecoderPromise> PDMFactory::CreateDecoderToCheckSupport(
       });
 }
 
+#ifdef ENABLE_TESTS
 /* static */
 void PDMFactory::ForcePDM(PlatformDecoderModule* aPDM) {
   auto forced = sForcedPDM.Lock();
+  MOZ_RELEASE_ASSERT(!aPDM || !*forced, "AutoForcePDM guards must not nest");
   *forced = aPDM;
 }
+#endif
 
 void PDMFactory::CreatePDMs() {
+#ifdef ENABLE_TESTS
   {
     auto forced = sForcedPDM.Lock();
     if (*forced) {
@@ -675,6 +681,7 @@ void PDMFactory::CreatePDMs() {
       return;
     }
   }
+#endif
   if (StaticPrefs::media_use_blank_decoder()) {
     StartupPDM(BlankDecoderModule::Create());
     // The Blank PDM SupportsMimeType reports true for all codecs; the creation
@@ -756,10 +763,14 @@ void PDMFactory::CreateRddPDMs() {
     const bool preferSystemForVulkan =
         gfx::gfxVars::CanUseVulkanHardwareVideoDecoding() &&
         FFmpegRuntimeLinker::PreferSystemFFmpegForVulkan();
-    PDM_INIT_LOG("Insert system FFmpeg before ffvpx: {}",
-                 preferSystemForVulkan);
+    // media.prefer-ffmpeg puts system FFmpeg first in any case, e.g. for
+    // decoders that ffvpx lacks, such as the V4L2 m2m ones.
+    const bool preferFFmpeg = StaticPrefs::media_prefer_ffmpeg();
+    PDM_INIT_LOG("Insert system FFmpeg before ffvpx: {} (Vulkan {}, pref {})",
+                 preferSystemForVulkan || preferFFmpeg, preferSystemForVulkan,
+                 preferFFmpeg);
     if (!StartupPDM(FFmpegRuntimeLinker::CreateDecoder(),
-                    preferSystemForVulkan)) {
+                    preferSystemForVulkan || preferFFmpeg)) {
       mFailureFlags += GetFailureFlagBasedOnFFmpegStatus(
           FFmpegRuntimeLinker::LinkStatusCode());
     }

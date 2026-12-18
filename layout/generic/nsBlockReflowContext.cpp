@@ -33,20 +33,12 @@ nsBlockReflowContext::nsBlockReflowContext(nsPresContext* aPresContext,
 /* static */
 bool nsBlockReflowContext::StyleTrimsChildBStartMargins(
     const nsIFrame* aFrame) {
-  // `margin-trim` on a multi-column container has to trim at the block-start
-  // edge of the first column rather than of the container; see bug 2051245.
-  if (aFrame->StyleColumn()->IsColumnContainerStyle()) {
-    return false;
-  }
   return bool(aFrame->StyleMargin()->mMarginTrim &
               StyleMarginTrim::BLOCK_START);
 }
 
 /* static */
 bool nsBlockReflowContext::StyleTrimsChildBEndMargins(const nsIFrame* aFrame) {
-  if (aFrame->StyleColumn()->IsColumnContainerStyle()) {
-    return false;
-  }
   return bool(aFrame->StyleMargin()->mMarginTrim & StyleMarginTrim::BLOCK_END);
 }
 
@@ -361,8 +353,6 @@ void nsBlockReflowContext::ReflowBlock(const LogicalRect& aSpace,
       // parent is not this because we are executing pullup code).
       // Floats will eventually be removed via nsBlockFrame::RemoveFloat
       // which detaches the placeholder from the float.
-      nsOverflowContinuationTracker::AutoFinish fini(aState.mOverflowTracker,
-                                                     mFrame);
       nsIFrame::DestroyContext context(mPresContext->PresShell());
       kidNextInFlow->GetParent()->DeleteNextInFlowChild(context, kidNextInFlow,
                                                         true);

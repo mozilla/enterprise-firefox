@@ -2266,14 +2266,30 @@ class nsDisplayItem {
     mOldListIndex = aIndex;
   }
 
-  bool GetOldListIndex(nsDisplayList* aList, uint32_t aListKey,
+  bool GetOldListIndex(nsDisplayList* aList, nsDisplayItem* aOuterItem,
                        OldListIndex* aOutIndex) {
-    if (mOldList != reinterpret_cast<uintptr_t>(aList)) {
+    if (mOldList != reinterpret_cast<uintptr_t>(aList)) [[unlikely]] {
 #ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
-      MOZ_CRASH_UNSAFE_PRINTF(
+      uint32_t sameKeyItems = 0;
+      for (nsDisplayItem* i : mFrame->DisplayItems()) {
+        if (i->Frame() == mFrame && i->GetPerFrameKey() == GetPerFrameKey()) {
+          sameKeyItems++;
+        }
+      }
+      nsIFrame* outerFrame = aOuterItem ? aOuterItem->Frame() : nullptr;
+      nsPrintfCString reason(
           "Item found was in the wrong list! type %d "
-          "(outer type was %d at depth %d, now is %d)",
-          GetPerFrameKey(), mOldListKey, mOldNestingDepth, aListKey);
+          "(outer type was %d at depth %d, now is %d) "
+          "frame type %d position %d modified %d same key items %u "
+          "outer frame type %d outer is frame %d outer modified %d "
+          "root content doc %d",
+          GetPerFrameKey(), mOldListKey, mOldNestingDepth,
+          aOuterItem ? aOuterItem->GetPerFrameKey() : 0, int(mFrame->Type()),
+          int(mFrame->StyleDisplay()->mPosition), mFrame->IsFrameModified(),
+          sameKeyItems, outerFrame ? int(outerFrame->Type()) : -1,
+          outerFrame == mFrame, outerFrame && outerFrame->IsFrameModified(),
+          mFrame->PresContext()->IsRootContentDocumentCrossProcess());
+      MOZ_CRASH_UNSAFE(reason.get());
 #endif
       return false;
     }
@@ -5451,6 +5467,9 @@ class nsDisplayOwnLayer : public nsDisplayWrapList {
   bool IsScrollbarContainer() const;
   bool IsRootScrollbarContainer() const;
   bool IsScrollbarLayerForRoot() const;
+  static LayerIntRect ScrollThumbVisibleRect(nsIFrame* aFrame,
+                                             const nsRect& aBounds,
+                                             ViewID aTargetViewId);
   bool IsZoomingLayer() const;
   bool IsFixedPositionLayer() const;
   bool IsStickyPositionLayer() const;
@@ -5461,6 +5480,8 @@ class nsDisplayOwnLayer : public nsDisplayWrapList {
   bool CreatesStackingContextHelper() override { return true; }
 
  protected:
+  static bool IsScrollbarLayerForRoot(nsIFrame* aFrame, ViewID aTargetViewId);
+
   nsDisplayOwnLayerFlags mFlags;
 
   /**
@@ -5584,16 +5605,19 @@ class nsDisplayStickyPosition final : public nsDisplayOwnLayer {
   static bool ShouldGetStickyAnimationId(nsIFrame* aStickyFrame);
   bool ShouldGetStickyAnimationId() const;
 
+  static StickyScrollContainer* GetStickyScrollContainer(nsIFrame* aFrame);
+
+  static void SetStickyScrollData(nsIFrame* aFrame,
+                                  StickyScrollContainer* aStickyScrollContainer,
+                                  layers::WebRenderLayerScrollData* aLayerData);
+
  private:
   NS_DISPLAY_ALLOW_CLONING()
 
-  void CalculateLayerScrollRanges(StickyScrollContainer* aStickyScrollContainer,
-                                  float aAppUnitsPerDevPixel, float aScaleX,
-                                  float aScaleY,
-                                  LayerRectAbsolute& aStickyOuter,
-                                  LayerRectAbsolute& aStickyInner);
-
-  StickyScrollContainer* GetStickyScrollContainer();
+  static void CalculateLayerScrollRanges(
+      nsIFrame* aFrame, StickyScrollContainer* aStickyScrollContainer,
+      float aAppUnitsPerDevPixel, float aScaleX, float aScaleY,
+      LayerRectAbsolute& aStickyOuter, LayerRectAbsolute& aStickyInner);
 
   // This stores the ASR that this sticky container item would have assuming it
   // has no fixed descendants. This may be the same as the ASR returned by
@@ -5738,6 +5762,8 @@ class nsDisplayFixedPosition : public nsDisplayOwnLayer {
   bool UpdateScrollData(layers::WebRenderScrollData* aData,
                         layers::WebRenderLayerScrollData* aLayerData) override;
   bool ShouldGetFixedAnimationId() override;
+  static bool ShouldGetFixedAnimationId(nsIFrame* aFrame,
+                                        ViewID aScrollTargetId);
   void WriteDebugInfo(std::stringstream& aStream) override;
 
  protected:
@@ -5965,10 +5991,11 @@ class nsDisplayMasksAndClipPaths final : public nsDisplayEffectsBase {
  public:
   // The clip of a mask / clip-path that is a simple shape, defined in the
   // current space of aBuilder and chained to its current clip chain.
-  // aToReferenceFrame is aFrame's offset in that space.
+  // aToReferenceFrame is aFrame's offset in that space and aToDevice maps that
+  // space to device pixels.
   static Maybe<wr::WrClipChainId> CreateSimpleClipRegion(
       nsIFrame* aFrame, const nsPoint& aToReferenceFrame,
-      wr::DisplayListBuilder& aBuilder);
+      const gfx::Matrix& aToDevice, wr::DisplayListBuilder& aBuilder);
   // The polygon of a polygon clip-path, to add to its mask image clip.
   static void FillPolygonData(nsIFrame* aFrame,
                               nsTArray<wr::LayoutPoint>& aPoints,

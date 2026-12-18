@@ -412,4 +412,12 @@ class SessionControlInteractor(
     override fun onSportsWidgetShown() {
         sportsWidgetController.handleSportsWidgetShown()
     }
+
+    override fun onSportsWidgetGetStartedClicked() {
+        sportsWidgetController.handleSportsWidgetGetStartedClicked()
+    }
+
+    override fun onSportsWidgetOnboardingCloseClicked() {
+        sportsWidgetController.handleSportsWidgetOnboardingCloseClicked()
+    }
 }

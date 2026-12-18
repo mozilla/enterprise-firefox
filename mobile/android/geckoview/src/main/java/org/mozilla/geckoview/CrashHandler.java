@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
@@ -34,6 +33,7 @@ import java.util.List;
 import java.util.UUID;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.mozilla.gecko.CrashReport;
 import org.mozilla.gecko.GeckoAppShell;
 import org.mozilla.gecko.util.GeckoBundle;
 import org.mozilla.gecko.util.ThreadUtils;
@@ -43,8 +43,6 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
 
   private static final String LOGTAG = "GeckoCrashHandler";
   private static final Thread MAIN_THREAD = Thread.currentThread();
-  private static final String DEFAULT_SERVER_URL =
-      "https://crash-reports.mozilla.com/submit?id=%1$s&version=%2$s&buildid=%3$s";
 
   // Context for getting device information
   private @Nullable final Context mAppContext;
@@ -326,15 +324,6 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
     return new byte[0]; // No minidump.
   }
 
-  @AnyThread
-  @NonNull
-  private static String normalizeUrlString(@Nullable final String str) {
-    if (str == null) {
-      return "";
-    }
-    return Uri.encode(str);
-  }
-
   /**
    * Get the server URL to send the crash report to.
    *
@@ -344,11 +333,10 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
   @NonNull
   @AnyThread
   public String getServerUrl(@NonNull final Bundle extras) {
-    return String.format(
-        DEFAULT_SERVER_URL,
-        normalizeUrlString(extras.getString(CrashReport.Annotation.ProductID.toString())),
-        normalizeUrlString(extras.getString(CrashReport.Annotation.Version.toString())),
-        normalizeUrlString(extras.getString(CrashReport.Annotation.BuildID.toString())));
+    return GeckoAppShell.getCrashServerUrl(
+        extras.getString(CrashReport.Annotation.ProductID.toString()),
+        extras.getString(CrashReport.Annotation.Version.toString()),
+        extras.getString(CrashReport.Annotation.BuildID.toString()));
   }
 
   /**

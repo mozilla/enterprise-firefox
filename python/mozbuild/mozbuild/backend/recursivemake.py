@@ -8,7 +8,7 @@ import os
 import re
 import sys
 from collections import defaultdict, namedtuple
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import reduce
 from io import StringIO
 from itertools import chain, repeat
@@ -482,6 +482,7 @@ class RecursiveMakeBackend(MakeBackend):
         # Started with the first object, so that the worker processes are
         # ready when consume_finished needs them.
         self._directory_files_writer = None
+        self._directory_files_writer_starter = None
         # More workers didn't make it faster on a 64 core machine.
         self._directory_files_writer_count = min(cpu_count(), 16)
         self._idl_dirs = set()
@@ -571,6 +572,14 @@ class RecursiveMakeBackend(MakeBackend):
             )
         return self._backend_files[objdir]
 
+    def _start_directory_files_writers(self, started=None):
+        try:
+            for _ in range(self._directory_files_writer_count):
+                self._directory_files_writer.submit(_start_worker)
+        finally:
+            if started:
+                started.set()
+
     def consume_object(self, obj):  # noqa: PLR0912, PLR0915
         """Write out build files necessary to build with recursive make."""
 
@@ -581,16 +590,26 @@ class RecursiveMakeBackend(MakeBackend):
             self._directory_files_writer is None
             and self._directory_files_writer_count > 1
         ):
-            mp_context = None
+            mp_context = multiprocessing.get_context()
             if sys.platform.startswith("linux"):
                 mp_context = multiprocessing.get_context("forkserver")
                 mp_context.set_forkserver_preload([__name__])
+            started = None
+            if mp_context.get_start_method() == "spawn":
+                started = mp_context.Event()
             self._directory_files_writer = ProcessPoolExecutor(
                 max_workers=self._directory_files_writer_count,
                 mp_context=mp_context,
+                initializer=started.wait if started else None,
             )
-            for _ in range(self._directory_files_writer_count):
-                self._directory_files_writer.submit(_start_worker)
+            if started:
+                starter = ThreadPoolExecutor(max_workers=1)
+                self._directory_files_writer_starter = starter.submit(
+                    self._start_directory_files_writers, started
+                )
+                starter.shutdown(wait=False)
+            else:
+                self._start_directory_files_writers()
 
         backend_file = self._get_backend_file_for(obj)
 
@@ -1359,6 +1378,8 @@ class RecursiveMakeBackend(MakeBackend):
                 directories[i : i + size] for i in range(0, len(directories), size)
             ]
             with self._directory_files_writer as executor:
+                if self._directory_files_writer_starter:
+                    self._directory_files_writer_starter.result()
                 results = list(
                     chain.from_iterable(
                         executor.map(
@@ -1634,7 +1655,9 @@ class RecursiveMakeBackend(MakeBackend):
             self._add_pdb_install(
                 "MAIN_PDB", target, "?= $(FINAL_TARGET)", backend_file
             )
-        elif substs.get("MOZ_CRASHREPORTER"):
+        elif substs.get("MOZ_CRASHREPORTER") or (
+            substs.get("JS_STANDALONE") and substs.get("DUMP_SYMS")
+        ):
             track = f"{mozpath.basename(target)}_syms.track"
             backend_file.write(
                 f"syms:: {track}\n"
@@ -2177,6 +2200,11 @@ class RecursiveMakeBackend(MakeBackend):
                                 " only be shared libraries or associated debug"
                                 " information."
                             )
+                        if " " in f.target_basename:
+                            raise Exception(
+                                "Absolute paths installed to FINAL_TARGET_FILES must"
+                                f" not have a space in their file name: {f.full_path}"
+                            )
                         install_manifest.add_optional_exists(dest_file)
                         absolute_files.append(f.full_path)
                     else:
@@ -2219,25 +2247,36 @@ class RecursiveMakeBackend(MakeBackend):
             if absolute_files:
                 # Unfortunately, we can't use _add_install_target because on
                 # Windows, the absolute file paths that we want to install
-                # from often have spaces.  So we write our own rule.
+                # from often have spaces.  So we write our own rules.
                 self._no_skip["misc"].add(backend_file.relobjdir)
-                rules = []
+                stamp_dir = mozpath.join("$(MDDEPDIR)", target, subpath)
+                stamps = []
                 for f in absolute_files:
                     basename = mozpath.basename(f)
-                    rules.append(
-                        "\t$(INSTALL) %s %s"
-                        % (make_quote(shell_quote(f)), install_location)
-                    )
+                    stamp = mozpath.join(stamp_dir, f"{basename}.stamp")
+                    stamps.append(stamp)
+                    source = make_quote(f).replace(" ", "\\ ")
+                    dest = mozpath.join(install_location, basename)
+                    rules = [
+                        f"{stamp}: {source} backend.mk $(DEPTH)/config.status "
+                        f"{mozpath.join(stamp_dir, '.mkdir.done')} "
+                        f"$(if $(wildcard {dest}),,FORCE)",
+                        "\t@$(RM) $@",
+                        f"\t$(INSTALL) {make_quote(shell_quote(f))} {install_location}",
+                    ]
                     # Libraries installed this way are prebuilt, coming from
                     # outside the build, so unlike the ones we link ourselves,
                     # nothing has checked that they work on the systems we
                     # support. Do it here, as this is where they enter the build.
-                    if f.lower().endswith((".dll", ".so", ".dylib")):
+                    # check_binary --prebuilt only has checks for ELF files.
+                    if f.lower().endswith(".so"):
                         rules.append(
                             f"\t$(call py_action,check_binary {basename},"
-                            f"--prebuilt {mozpath.join(install_location, basename)})"
+                            f"--prebuilt {dest})"
                         )
-                backend_file.write("misc::\n%s\n" % "\n".join(rules))
+                    rules.append("\t@$(TOUCH) $@")
+                    backend_file.write("\n".join(rules) + "\n")
+                backend_file.write(f"misc:: {' '.join(stamps)}\n")
 
     def _add_built_file_install(self, obj, backend_file, tier, f, target, subpath):
         """Install a built file from the directory that builds it.
@@ -2626,7 +2665,7 @@ class RecursiveMakeBackend(MakeBackend):
             mk.dump(fh, removal_guard=False)
 
         backend_file = self._get_backend_file_for(webidls)
-        for f in sorted(global_define_files):
+        for f in global_define_files:
             backend_file.write(f"CPPSRCS += {f}\n")
         backend_file.write("CPPSRCS += $(unified_binding_cpp_files)\n")
 

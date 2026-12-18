@@ -4,9 +4,11 @@
 
 #include "PerformanceMainThread.h"
 
+#include <cmath>
 #include <memory>
 
 #include "LargestContentfulPaint.h"
+#include "PaintTimingInfo.h"
 #include "PerformanceContainerTiming.h"
 #include "PerformanceEventTiming.h"
 #include "PerformanceInteractionMetrics.h"
@@ -42,27 +44,38 @@ extern mozilla::LazyLogModule gLCPLogging;
 
 namespace {
 
-void GetURLSpecFromChannel(nsITimedChannel* aChannel, nsAString& aSpec) {
+void GetNavigationEntryName(nsITimedChannel* aChannel, Document* aDocument,
+                            nsAString& aSpec) {
   aSpec.AssignLiteral("document");
 
-  nsCOMPtr<nsIChannel> channel = do_QueryInterface(aChannel);
-  if (!channel) {
-    return;
+  nsCOMPtr<nsIURI> uri;
+  if (nsCOMPtr<nsIChannel> channel = do_QueryInterface(aChannel)) {
+    nsresult rv = channel->GetURI(getter_AddRefs(uri));
+    if (NS_WARN_IF(NS_FAILED(rv))) {
+      return;
+    }
+  } else if (aDocument) {
+    uri = aDocument->GetOriginalURI();
   }
 
-  nsCOMPtr<nsIURI> uri;
-  nsresult rv = channel->GetURI(getter_AddRefs(uri));
-  if (NS_WARN_IF(NS_FAILED(rv)) || !uri) {
+  if (!uri) {
     return;
   }
 
   nsAutoCString spec;
-  rv = FragmentDirective::GetSpecIgnoringFragmentDirective(uri, spec);
+  nsresult rv = FragmentDirective::GetSpecIgnoringFragmentDirective(uri, spec);
   if (NS_WARN_IF(NS_FAILED(rv))) {
     return;
   }
 
   CopyUTF8toUTF16(spec, aSpec);
+}
+
+// How long paint-timed entries wait for presentation feedback before they are
+// queued without a presentation time.
+TimeDuration PresentationFeedbackTimeout() {
+  return TimeDuration::FromMilliseconds(
+      StaticPrefs::dom_performance_presentation_time_feedback_timeout_ms());
 }
 
 bool MatchesNameAndType(PerformanceEntry* aEntry, const nsAString& aName,
@@ -85,6 +98,11 @@ NS_IMPL_CYCLE_COLLECTION_UNLINK_BEGIN_INHERITED(PerformanceMainThread,
       mInteractionMetrics, mCurrentEventTimingEntry, mPendingLCPCandidate)
   tmp->mTextFrameUnions.Clear();
   tmp->mContainerTimingRecords.Clear();
+  tmp->mPendingPaintTimedEntries.Clear();
+  if (tmp->mPaintTimedEntriesFlushTimer) {
+    tmp->mPaintTimedEntriesFlushTimer->Cancel();
+    tmp->mPaintTimedEntriesFlushTimer = nullptr;
+  }
   tmp->mMozMemory = nullptr;
 NS_IMPL_CYCLE_COLLECTION_UNLINK_END
 
@@ -96,7 +114,10 @@ NS_IMPL_CYCLE_COLLECTION_TRAVERSE_BEGIN_INHERITED(PerformanceMainThread,
       mPendingPointerDown, mPendingEventTimingEntries, mEventCounts,
       mTextFrameUnions, mContainerTimingRecords, mInteractionMetrics,
       mCurrentEventTimingEntry, mPendingLCPCandidate)
-
+  for (auto& group : tmp->mPendingPaintTimedEntries) {
+    ImplCycleCollectionTraverse(cb, group.mEntries, "mPendingPaintTimedEntries",
+                                0);
+  }
 NS_IMPL_CYCLE_COLLECTION_TRAVERSE_END
 
 NS_IMPL_CYCLE_COLLECTION_TRACE_BEGIN_INHERITED(PerformanceMainThread,
@@ -151,6 +172,9 @@ PerformanceMainThread::PerformanceMainThread(nsPIDOMWindowInner* aWindow,
 }
 
 PerformanceMainThread::~PerformanceMainThread() {
+  if (mPaintTimedEntriesFlushTimer) {
+    mPaintTimedEntriesFlushTimer->Cancel();
+  }
   profiler_remove_state_change_callback(reinterpret_cast<uintptr_t>(this));
   mozilla::DropJSObjects(this);
 }
@@ -241,9 +265,221 @@ void PerformanceMainThread::AddRawEntry(UniquePtr<PerformanceTimingData> aData,
 
 void PerformanceMainThread::SetFCPTimingEntry(PerformancePaintTiming* aEntry) {
   MOZ_ASSERT(aEntry);
-  if (!mFCPTiming) {
-    mFCPTiming = aEntry;
+  if (!mHadFCPTimingEntry) {
+    mHadFCPTimingEntry = true;
+    QueuePaintTimedEntry(aEntry);
+  }
+}
+
+void PerformanceMainThread::QueuePaintTimedEntry(PerformanceEntry* aEntry) {
+  MOZ_ASSERT(aEntry->GetPaintTimingInfo());
+
+  // https://w3c.github.io/paint-timing/#mark-paint-timing
+  // 20. If the user-agent does not support implementation-defined
+  //     presentation times, call flushPaintTimings and return.
+  if (!StaticPrefs::dom_performance_presentation_time_enabled()) {
+    FlushPaintTimedEntry(aEntry);
+    return;
+  }
+
+  if (!GetPresShell()) {
+    FlushPaintTimedEntry(aEntry);
+    return;
+  }
+  // Entries can be queued after their paint has allocated its transaction, so
+  // use the transaction recorded when the paint timing info was created.
+  const layers::TransactionId transactionId =
+      aEntry->GetPaintTimingInfo()->TransactionId();
+
+  // https://w3c.github.io/paint-timing/#queue-a-paint-timed-performanceentry
+  // 4. Append entry to document's pending paint-timed entries.
+  //
+  // Entries reported for one paint are grouped, which stands in for mark
+  // paint timing steps 14 to 18: each entry already holds its paint timing
+  // info, and navigation ids are not implemented.
+  //
+  // An image entry can reuse the paint timing info of an earlier paint, whose
+  // presentation feedback may already have arrived. That feedback is kept, so
+  // such an entry gets a group of its own that does not wait for another one.
+  const bool presented =
+      aEntry->GetPaintTimingInfo()->HasPresentationFeedback();
+  if (presented || mPendingPaintTimedEntries.IsEmpty() ||
+      mPendingPaintTimedEntries.LastElement().mTransactionId != transactionId ||
+      mPendingPaintTimedEntries.LastElement().mFlushTime) {
+    PendingPaintTimedEntries* group = mPendingPaintTimedEntries.AppendElement(
+        PendingPaintTimedEntries{transactionId, TimeStamp::Now()});
+    group->mEntries.AppendElement(aEntry);
+    if (presented) {
+      ResolvePaintTimedEntries(*group, TimeStamp());
+    }
+    if (mPendingPaintTimedEntries.Length() == 1) {
+      SchedulePaintTimedEntriesFlush();
+    }
+    return;
+  }
+  mPendingPaintTimedEntries.LastElement().mEntries.AppendElement(aEntry);
+}
+
+void PerformanceMainThread::NotifyPaintTimedEntriesPresented(
+    layers::TransactionId aTransactionId, const TimeStamp& aPresentationTime) {
+  if (mPendingPaintTimedEntries.IsEmpty()) {
+    return;
+  }
+
+  // https://w3c.github.io/paint-timing/#mark-paint-timing
+  // 21. Run the following steps in parallel:
+  //   1. Wait until an implementation-defined time when the current frame has
+  //      been presented to the user.
+  //   2. Set paintTimingInfo's implementation-defined presentation time to the
+  //      current high resolution time given window.
+  //
+  // window is the painted document's relevant global, i.e. the one this
+  // Performance belongs to. The time is stored as a TimeStamp and only made
+  // relative to window's time origin when it is exposed, see
+  // PaintTimingInfo::GetPresentationTime.
+  //
+  // Instead of the current time when this notification arrives, the time the
+  // compositor estimated for the frame is used. Earlier transactions that were
+  // superseded before being rendered get the same estimate, as their content
+  // is first shown by this frame, unless a later transaction removed it.
+  //
+  //   3. If document's cross-origin isolated capability is false, then:
+  //     1. Coarsen paintTimingInfo's implementation-defined presentation time
+  //        to the next multiple of 4 milliseconds, or coarser.
+  //
+  // This is done whenever the time is read, see
+  // PaintTimingInfo::CoarsenedPresentationTime.
+  for (PendingPaintTimedEntries& group : mPendingPaintTimedEntries) {
+    if (group.mFlushTime ||
+        (aTransactionId.IsValid() && group.mTransactionId > aTransactionId)) {
+      continue;
+    }
+    ResolvePaintTimedEntries(group, aPresentationTime);
+    if (&group == &mPendingPaintTimedEntries[0]) {
+      SchedulePaintTimedEntriesFlush();
+    }
+  }
+}
+
+void PerformanceMainThread::ResolvePaintTimedEntries(
+    PendingPaintTimedEntries& aGroup, const TimeStamp& aPresentationTime) {
+  MOZ_ASSERT(!aGroup.mFlushTime);
+  //     2. Wait until the current high resolution time is paintTimingInfo's
+  //        implementation-defined presentation time.
+  //
+  // This wait also applies when cross-origin isolated, since the estimate
+  // can be in the future. Comparing against the current time before time
+  // precision reduction is enough for presentationTime not to exceed
+  // performance.now() once the entry is observable, as that reduction never
+  // reorders times.
+  DOMHighResTimeStamp latestPresentationTime = 0;
+  for (PerformanceEntry* entry : aGroup.mEntries) {
+    PaintTimingInfo* info = entry->GetPaintTimingInfo();
+    info->SetPresentationFeedback(aPresentationTime);
+    if (Maybe<DOMHighResTimeStamp> presentationTime =
+            info->CoarsenedPresentationTime(this)) {
+      latestPresentationTime =
+          std::max(latestPresentationTime, *presentationTime);
+    }
+  }
+  const TimeDuration offset =
+      TimeDuration::FromMilliseconds(latestPresentationTime);
+  aGroup.mFlushTime = Some(CreationTimeStamp() + offset);
+}
+
+void PerformanceMainThread::SchedulePaintTimedEntriesFlush() {
+  if (mPendingPaintTimedEntries.IsEmpty()) {
+    if (mPaintTimedEntriesFlushTimer) {
+      mPaintTimedEntriesFlushTimer->Cancel();
+      mPaintTimedEntriesFlushTimer = nullptr;
+    }
+    return;
+  }
+
+  // Groups are flushed in order, so only the first one matters. If it is
+  // still waiting for presentation feedback, wake up when that wait times
+  // out. Otherwise the estimated or coarsened presentation time may
+  // still be in the future.
+  const PendingPaintTimedEntries& first = mPendingPaintTimedEntries[0];
+  const TimeStamp deadline =
+      first.mFlushTime ? *first.mFlushTime
+                       : first.mCreationTime + PresentationFeedbackTimeout();
+  const TimeDuration delay = deadline - TimeStamp::Now();
+
+  // https://w3c.github.io/paint-timing/#mark-paint-timing
+  // 21.4. Queue a global task on the performance timeline task source given
+  //       window to run flushPaintTimings.
+  //
+  // A timer callback is such a task; it also implements the wait of step
+  // 21.3.2.
+  const uint32_t delayMs =
+      delay > TimeDuration() ? uint32_t(std::ceil(delay.ToMilliseconds())) : 0;
+
+  if (!mPaintTimedEntriesFlushTimer) {
+    nsIGlobalObject* global = GetRelevantGlobal();
+    if (!global) {
+      return;
+    }
+    mPaintTimedEntriesFlushTimer = NS_NewTimer(global->SerialEventTarget());
+  }
+  mPaintTimedEntriesFlushTimer->InitWithNamedFuncCallback(
+      PaintTimedEntriesFlushTimerCallback, this, delayMs,
+      nsITimer::TYPE_ONE_SHOT,
+      "PerformanceMainThread::FlushPaintTimedEntries"_ns);
+}
+
+/* static */
+void PerformanceMainThread::PaintTimedEntriesFlushTimerCallback(
+    nsITimer* aTimer, void* aClosure) {
+  RefPtr<PerformanceMainThread> self =
+      static_cast<PerformanceMainThread*>(aClosure);
+  self->FlushReadyPaintTimedEntries();
+}
+
+void PerformanceMainThread::FlushReadyPaintTimedEntries() {
+  const TimeStamp now = TimeStamp::Now();
+
+  // Stop waiting for presentation feedback that is not going to arrive, for
+  // example because the tab was hidden, the refresh driver got throttled, the
+  // compositor was lost, or the transaction was never sent.
+  for (PendingPaintTimedEntries& group : mPendingPaintTimedEntries) {
+    if (!group.mFlushTime &&
+        now - group.mCreationTime >= PresentationFeedbackTimeout()) {
+      ResolvePaintTimedEntries(group, TimeStamp());
+    }
+  }
+
+  while (!mPendingPaintTimedEntries.IsEmpty()) {
+    const Maybe<TimeStamp>& flushTime = mPendingPaintTimedEntries[0].mFlushTime;
+    if (!flushTime || *flushTime > now) {
+      break;
+    }
+    nsTArray<RefPtr<PerformanceEntry>> entries =
+        std::move(mPendingPaintTimedEntries[0].mEntries);
+    mPendingPaintTimedEntries.RemoveElementAt(0);
+    for (PerformanceEntry* entry : entries) {
+      FlushPaintTimedEntry(entry);
+    }
+  }
+  SchedulePaintTimedEntriesFlush();
+}
+
+void PerformanceMainThread::FlushPaintTimedEntry(PerformanceEntry* aEntry) {
+  // https://w3c.github.io/paint-timing/#mark-paint-timing
+  // 19. Let flushPaintTimings be the following steps:
+  //   1. For each entry of pendingEntries:
+  //     1. Queue entry.
+  const nsAtom* type = aEntry->GetEntryType();
+  if (type == nsGkAtoms::paint) {
+    MOZ_ASSERT(!mFCPTiming);
+    mFCPTiming = static_cast<PerformancePaintTiming*>(aEntry);
     QueueEntry(aEntry);
+  } else if (type == nsGkAtoms::largestContentfulPaint) {
+    static_cast<LargestContentfulPaint*>(aEntry)->QueueEntry();
+  } else if (type == nsGkAtoms::container) {
+    QueueContainerTimingEntry(static_cast<PerformanceContainerTiming*>(aEntry));
+  } else {
+    MOZ_ASSERT_UNREACHABLE("Unexpected paint-timed entry type");
   }
 }
 
@@ -370,8 +606,8 @@ void PerformanceMainThread::FinalizeContainerTimingEntries() {
 
   // In case we paint outside a tick, this is null. That's okay and per the
   // spec we report it on the next paint.
-  TimeStamp paintTime = presContext->GetMarkPaintTimingStart();
-  if (paintTime.IsNull()) {
+  PaintTimingInfo* paintTimingInfo = presContext->GetPaintTimingInfo();
+  if (!paintTimingInfo) {
     return;
   }
 
@@ -390,8 +626,8 @@ void PerformanceMainThread::FinalizeContainerTimingEntries() {
       continue;
     }
 
-    if (record.mFirstRenderTime.IsNull()) {
-      record.mFirstRenderTime = paintTime;
+    if (!record.mFirstPaintTimingInfo) {
+      record.mFirstPaintTimingInfo = paintTimingInfo;
     }
 
     // The intersectionRect is the bounding box of the painted region; size is
@@ -401,15 +637,15 @@ void PerformanceMainThread::FinalizeContainerTimingEntries() {
         static_cast<uint64_t>(AppUnitsPerCSSPixel()) * AppUnitsPerCSSPixel();
     uint64_t sizeInPixels = record.mPaintedRegionArea / appUnitsPerPixelSquared;
 
-    // We emit once per frame from the paint pipeline, so mFirstRenderTime
+    // We emit once per frame from the paint pipeline, so mFirstPaintTimingInfo
     // stands in for the spec's per-record paintTimingInfo and the emit-frame
-    // paintTime stands in for lastNewPaintedAreaPaintTimingInfo.
+    // paintTimingInfo stands in for lastNewPaintedAreaPaintTimingInfo.
     RefPtr<PerformanceContainerTiming> containerEntry =
-        new PerformanceContainerTiming(this, containerRoot, record.mIdentifier,
-                                       intersectionRect, sizeInPixels,
-                                       record.mFirstRenderTime, paintTime,
-                                       record.mLastNewPaintedAreaElement);
-    QueueContainerTimingEntry(containerEntry);
+        new PerformanceContainerTiming(
+            this, containerRoot, record.mIdentifier, intersectionRect,
+            sizeInPixels, record.mFirstPaintTimingInfo, paintTimingInfo,
+            record.mLastNewPaintedAreaElement);
+    QueuePaintTimedEntry(containerEntry);
 
     record.ClearPendingChanges();
   }
@@ -683,7 +919,9 @@ void PerformanceMainThread::CreateNavigationTimingEntry() {
   }
 
   nsAutoString name;
-  GetURLSpecFromChannel(mChannel, name);
+  nsGlobalWindowInner* owner = GetOwnerWindow();
+  GetNavigationEntryName(mChannel, owner ? owner->GetExtantDoc() : nullptr,
+                         name);
 
   auto timing = std::make_unique<PerformanceTimingData>(mChannel, nullptr, 0);
 
@@ -893,7 +1131,8 @@ void PerformanceMainThread::ProcessElementTiming() {
   // as to what https://w3c.github.io/paint-timing/#mark-paint-timing step 2
   // defines.
   // TODO(sefeng): Check the timestamp after this issue is resolved.
-  TimeStamp rawNowTime = presContext->GetMarkPaintTimingStart();
+  PaintTimingInfo* paintTimingInfo = presContext->GetPaintTimingInfo();
+  MOZ_ASSERT(paintTimingInfo);
 
   MOZ_ASSERT(GetRelevantGlobal());
   Document* document = GetRelevantGlobal()->GetAsInnerWindow()->GetExtantDoc();
@@ -910,11 +1149,12 @@ void PerformanceMainThread::ProcessElementTiming() {
       continue;
     }
 
-    MOZ_ASSERT(imagePendingRendering.mLoadTime <= rawNowTime);
+    MOZ_ASSERT(imagePendingRendering.mLoadTime <=
+               paintTimingInfo->RenderingUpdateEndTime());
     if (imgRequestProxy* requestProxy =
             imagePendingRendering.GetImgRequestProxy()) {
       requestProxy->GetLCPTimings().Set(imagePendingRendering.mLoadTime,
-                                        rawNowTime);
+                                        paintTimingInfo);
     }
   }
 
@@ -925,6 +1165,18 @@ void PerformanceMainThread::FinalizeLCPEntriesForText() {
   nsPresContext* presContext = GetPresShell()->GetPresContext();
   MOZ_ASSERT(presContext);
 
+  // https://w3c.github.io/paint-timing/#mark-paint-timing only runs as part of
+  // a rendering update. A contentful paint outside of a refresh tick is only
+  // reported at the next tick, so the paint timing info is null until a
+  // contentful paint has been reported inside one. Keep the unions until then,
+  // as FinalizeContainerTimingEntries does, so that their entries get the
+  // timing of the rendering update that reports them rather than a zero render
+  // time.
+  PaintTimingInfo* paintTimingInfo = presContext->GetPaintTimingInfo();
+  if (!paintTimingInfo) {
+    return;
+  }
+
   bool canFinalize = StaticPrefs::dom_enable_largest_contentful_paint() &&
                      !presContext->HasStoppedGeneratingLCP();
   nsTHashMap<nsRefPtrHashKey<Element>, nsRect> textFrameUnion =
@@ -932,7 +1184,7 @@ void PerformanceMainThread::FinalizeLCPEntriesForText() {
   if (canFinalize) {
     for (const auto& textFrameUnion : textFrameUnion) {
       LCPHelpers::FinalizeLCPEntryForText(
-          this, presContext->GetMarkPaintTimingStart(), textFrameUnion.GetKey(),
+          this, paintTimingInfo, textFrameUnion.GetKey(),
           textFrameUnion.GetData(), presContext);
     }
   }
@@ -942,7 +1194,11 @@ void PerformanceMainThread::FinalizeLCPEntriesForText() {
 void PerformanceMainThread::QueuePendingLCPCandidate() {
   if (RefPtr<LargestContentfulPaint> candidate =
           std::move(mPendingLCPCandidate)) {
-    candidate->QueueEntry();
+    // The navigation timing only uses the rendering update end time, so it is
+    // reported now rather than when the entry is delivered, while the element
+    // is known to be alive and in this document.
+    candidate->ReportLCPToNavigationTimings();
+    QueuePaintTimedEntry(candidate);
   }
 }
 

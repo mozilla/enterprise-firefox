@@ -39,6 +39,7 @@
 #include "mozilla/ServoBindings.h"
 #include "mozilla/ServoStyleSet.h"
 #include "mozilla/StaticPrefs_bidi.h"
+#include "mozilla/StaticPrefs_dom.h"
 #include "mozilla/StaticPrefs_layout.h"
 #include "mozilla/StaticPrefs_widget.h"
 #include "mozilla/StaticPrefs_zoom.h"
@@ -61,6 +62,7 @@
 #include "mozilla/dom/MediaQueryList.h"
 #include "mozilla/dom/NotifyPaintEvent.h"
 #include "mozilla/dom/PBrowserParent.h"
+#include "mozilla/dom/PaintTimingInfo.h"
 #include "mozilla/dom/Performance.h"
 #include "mozilla/dom/PerformanceMainThread.h"
 #include "mozilla/dom/PerformancePaintTiming.h"
@@ -78,6 +80,7 @@
 #include "nsFontFaceLoader.h"
 #include "nsFontFaceUtils.h"
 #include "nsFrameLoader.h"
+#include "nsGlobalWindowInner.h"
 #include "nsHTMLDocument.h"
 #include "nsIConsoleService.h"
 #include "nsIContent.h"
@@ -2546,6 +2549,30 @@ void nsPresContext::NotifyDidPaintForSubtree(
       });
 }
 
+void nsPresContext::NotifyPaintTimingPresentedForSubtree(
+    TransactionId aTransactionId, const mozilla::TimeStamp& aPresentationTime) {
+  if (!StaticPrefs::dom_performance_presentation_time_enabled()) {
+    return;
+  }
+
+  if (nsGlobalWindowInner* window =
+          nsGlobalWindowInner::Cast(mDocument->GetInnerWindow())) {
+    if (auto* perf = static_cast<PerformanceMainThread*>(
+            window->GetPerformanceIfExists())) {
+      perf->NotifyPaintTimedEntriesPresented(aTransactionId, aPresentationTime);
+    }
+  }
+
+  mDocument->EnumerateSubDocuments(
+      [&aTransactionId, &aPresentationTime](dom::Document& aSubDoc) {
+        if (nsPresContext* pc = aSubDoc.GetPresContext()) {
+          pc->NotifyPaintTimingPresentedForSubtree(aTransactionId,
+                                                   aPresentationTime);
+        }
+        return CallState::Continue;
+      });
+}
+
 already_AddRefed<nsITimer> nsPresContext::CreateTimer(
     nsTimerCallbackFunc aCallback, const nsACString& aName, uint32_t aDelay) {
   nsCOMPtr<nsITimer> timer;
@@ -2772,8 +2799,19 @@ bool nsPresContext::HasStoppedGeneratingLCP() const {
   return true;
 }
 
+bool nsPresContext::ShouldNotifyContentfulPaint() const {
+  if (!mHadFirstContentfulPaint) {
+    return true;
+  }
+  auto* perf = GetPerformanceMainThread();
+  return perf && !perf->HasDispatchedScrollEvent() &&
+         (!perf->HasDispatchedInputEvent() ||
+          (StaticPrefs::dom_enable_container_timing() &&
+           mDocument->MayHaveContainerTimingAttributes()));
+}
+
 void nsPresContext::NotifyContentfulPaint() {
-  if (mHadFirstContentfulPaint && HasStoppedGeneratingLCP()) {
+  if (!ShouldNotifyContentfulPaint()) {
     MOZ_ASSERT(mHadNonTickContentfulPaint);
     return;
   }
@@ -2806,17 +2844,27 @@ void nsPresContext::NotifyContentfulPaint() {
   }
 
   if (auto* perf = GetPerformanceMainThread()) {
-    mMarkPaintTimingStart = TimeStamp::Now();
+    // https://w3c.github.io/paint-timing/#mark-paint-timing
+    // 2. Let paintTimingInfo be a new paint timing info, whose rendering
+    //    update end time is the current high resolution time given document's
+    //    relevant global object.
+    //
+    // A contentful paint outside of a refresh tick is only reported at the
+    // start of the next tick, so the time is sampled there, before that
+    // tick's style and layout flushes.
+    mPaintTimingInfo = MakeRefPtr<PaintTimingInfo>(
+        TimeStamp::Now(),
+        rootPresContext->RefreshDriver()->LastTransactionId().Next());
     MOZ_ASSERT(rootPresContext->RefreshDriver()->IsInRefresh(),
                "We should only notify contentful paint during refresh "
                "driver ticks");
     if (!perf->HadFCPTimingEntry()) {
-      TimeStamp nowTime = mMarkPaintTimingStart;
+      TimeStamp nowTime = mPaintTimingInfo->RenderingUpdateEndTime();
       MOZ_ASSERT(!nowTime.IsNull(),
                  "Most recent refresh timestamp should exist since we are in "
                  "a refresh driver tick");
       auto paintTiming = MakeRefPtr<PerformancePaintTiming>(
-          perf, u"first-contentful-paint"_ns, nowTime);
+          perf, u"first-contentful-paint"_ns, mPaintTimingInfo);
       perf->SetFCPTimingEntry(paintTiming);
 
       if (profiler_thread_is_being_profiled_for_markers()) {

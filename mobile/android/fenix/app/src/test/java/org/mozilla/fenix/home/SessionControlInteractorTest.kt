@@ -196,6 +196,18 @@ class SessionControlInteractorTest {
     }
 
     @Test
+    fun `WHEN onSportsWidgetGetStartedClicked is called THEN handleSportsWidgetGetStartedClicked is called`() {
+        interactor.onSportsWidgetGetStartedClicked()
+        verify { sportsWidgetController.handleSportsWidgetGetStartedClicked() }
+    }
+
+    @Test
+    fun `WHEN onSportsWidgetCloseClicked is called THEN handleSportsWidgetOnboardingCloseClicked is called`() {
+        interactor.onSportsWidgetOnboardingCloseClicked()
+        verify { sportsWidgetController.handleSportsWidgetOnboardingCloseClicked() }
+    }
+
+    @Test
     fun `WHEN recent synced tab is clicked THEN the tab is handled`() {
         val tab: RecentSyncedTab = mockk()
         interactor.onRecentSyncedTabClicked(tab)

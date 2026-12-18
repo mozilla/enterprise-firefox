@@ -37,6 +37,9 @@ support-files = [
   "file_use_counter_innerhtml_fast_path.html",
   "file_use_counter_outer.html",
   "file_use_counter_outer_display_none.html",
+  "file_use_counter_permissions_policy_allow.html",
+  "file_use_counter_permissions_policy_header.html",
+  "file_use_counter_permissions_policy_header.html^headers^",
   "file_use_counter_style.html",
   "file_use_counter_svg_getElementById.svg",
   "file_use_counter_svg_currentScale.svg",
@@ -311,6 +314,12 @@ support-files = [
 ]
 
 ["browser_script_loader_js_cache_module_preload.js"]
+support-files = [
+  "empty.html",
+  "file_js_cache_small.js",
+]
+
+["browser_script_loader_js_cache_preload.js"]
 support-files = [
   "empty.html",
   "file_js_cache_small.js",

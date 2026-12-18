@@ -3900,23 +3900,8 @@ class nsDisplayListFocus final : public nsPaintedDisplayItem {
   }
 
   Maybe<nsCSSBorderRenderer> Renderer(DrawTarget* aDt) const {
-    auto* listFrame = static_cast<nsListControlFrame*>(Frame());
-    auto* option = listFrame->GetCurrentOption();
-    if (!option) {
-      return {};
-    }
-    nsIFrame* frame = option->GetPrimaryFrame();
-    if (!frame) {
-      return {};
-    }
-    nscolor color = LookAndFeel::Color(
-        option->Selected() ? LookAndFeel::ColorID::Selecteditemtext
-                           : LookAndFeel::ColorID::Selecteditem,
-        frame);
-    auto rect = frame->GetRectRelativeToSelf() + frame->GetOffsetTo(listFrame) +
-                ToReferenceFrame();
-    return Some(
-        nsCSSRendering::GetBorderRendererForFocus(listFrame, aDt, rect, color));
+    return static_cast<nsListControlFrame*>(Frame())->ListFocusRenderer(
+        aDt, ToReferenceFrame());
   }
 
   MOZ_COUNTED_DTOR_FINAL(nsDisplayListFocus)
@@ -4193,13 +4178,12 @@ void ScrollContainerFrame::BuildDisplayList(nsDisplayListBuilder* aBuilder,
       // clipped to the displayport. This ensures that within the bounds
       // of the scroll frame, the scrolled content is always hit, even
       // if we are checkerboarding.
-      CompositorHitTestInfo info =
-          mScrolledFrame->GetCompositorHitTestInfoWithoutPointerEvents(
-              aBuilder);
-
-      if (mScrolledFrame->Style()->PointerEvents() !=
-              StylePointerEvents::None &&
-          info != CompositorHitTestInvisibleToHit) {
+      const CompositorHitTestInfo info =
+          mScrolledFrame->GetCompositorHitTestInfo(aBuilder);
+      if (info != CompositorHitTestInvisibleToHit) {
+        MOZ_ASSERT(
+            info ==
+            mScrolledFrame->GetCompositorHitTestInfoForDescendants(aBuilder));
         auto* hitInfo =
             MakeDisplayItemWithIndex<nsDisplayCompositorHitTestInfo>(
                 aBuilder, mScrolledFrame, 1);

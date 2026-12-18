@@ -6,6 +6,9 @@
 const { AppConstants } = ChromeUtils.importESModule(
   "resource://gre/modules/AppConstants.sys.mjs"
 );
+const { PingServer } = ChromeUtils.importESModule(
+  "resource://testing-common/GleanTestUtils.sys.mjs"
+);
 
 add_setup(async () => {
   do_get_profile();

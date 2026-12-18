@@ -56,6 +56,41 @@ class SportsWidgetReducerTest {
     }
 
     @Test
+    fun `GIVEN onboarding is shown WHEN OnboardingVisibilityChanged is dispatched with false THEN don't show onboarding`() {
+        val initialState = AppState(sportsWidgetState = SportsWidgetState(shouldShowOnboarding = true))
+
+        val updatedState =
+            SportsWidgetReducer.reduce(
+                initialState,
+                SportsWidgetAction.OnboardingVisibilityChanged(shouldShowOnboarding = false),
+            )
+
+        assertFalse(updatedState.sportsWidgetState.shouldShowOnboarding)
+    }
+
+    @Test
+    fun `GIVEN onboarding is not shown WHEN OnboardingVisibilityChanged is dispatched with true THEN show onboarding`() {
+        val initialState = AppState(sportsWidgetState = SportsWidgetState(shouldShowOnboarding = false))
+
+        val updatedState =
+            SportsWidgetReducer.reduce(
+                initialState,
+                SportsWidgetAction.OnboardingVisibilityChanged(shouldShowOnboarding = true),
+            )
+
+        assertTrue(updatedState.sportsWidgetState.shouldShowOnboarding)
+    }
+
+    @Test
+    fun `WHEN RegionChanged is dispatched THEN the state is unchanged`() {
+        val initialState =
+            AppState(sportsWidgetState = SportsWidgetState(isVisible = true, shouldShowOnboarding = true))
+
+        assertEquals(initialState, SportsWidgetReducer.reduce(initialState, SportsWidgetAction.RegionChanged(true)))
+        assertEquals(initialState, SportsWidgetReducer.reduce(initialState, SportsWidgetAction.RegionChanged(false)))
+    }
+
+    @Test
     fun `GIVEN isDebugToolVisible is false WHEN DebugToolVisibilityChanged is dispatched with true THEN isDebugToolVisible is true`() {
         val updatedState = SportsWidgetReducer.reduce(AppState(), SportsWidgetAction.DebugToolVisibilityChanged(true))
 

@@ -1,6 +1,5 @@
 [DEFAULT]
 firefox-appdir = "browser"
-head = "head.js"
 
 ["test_AttributionDistribution.js"]
 run-if = [
@@ -93,7 +92,7 @@ run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 run-if = ["os != 'android' && appname != 'thunderbird' && !enterprise"]
 
 ["test_ProfilerMarkers.js"]
-head = "head.js head_ProfilerMarkers.js"
+head = "head_ProfilerMarkers.js"
 
 ["test_ProfilerMarkersIPC.js"]
-head = "head.js head_ProfilerMarkers.js"
+head = "head_ProfilerMarkers.js"

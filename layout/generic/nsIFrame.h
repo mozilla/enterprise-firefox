@@ -4940,7 +4940,8 @@ class nsIFrame : public nsQueryFrame {
   inline bool IsAbsolutelyPositioned() const;
   inline bool IsTrueOverflowContainer() const;
 
-  // Does this frame have "column-span: all" style.
+  // Does this frame have "column-span: all" style, or is it a
+  // ::-moz-column-span-wrapper.
   //
   // Note this only checks computed style, but not testing whether the
   // containing block formatting context was established by a multicol. Callers
@@ -5369,12 +5370,12 @@ class nsIFrame : public nsQueryFrame {
 
   /**
    * Similar to GetCompositorHitTestInfo but this function doesn't consider
-   * pointer-events style.
+   * pointer-events and visibility styles, since descendants can override them.
    * This function should be used only for
    * nsDisplayBuilder::SetInheritedCompositorHitTestInfo.
    */
-  mozilla::gfx::CompositorHitTestInfo
-  GetCompositorHitTestInfoWithoutPointerEvents(nsDisplayListBuilder* aBuilder);
+  mozilla::gfx::CompositorHitTestInfo GetCompositorHitTestInfoForDescendants(
+      nsDisplayListBuilder* aBuilder);
 
   /**
    * The display list builder state that GetCompositorHitTestInfo depends on.
@@ -5395,8 +5396,7 @@ class nsIFrame : public nsQueryFrame {
       nsDisplayListBuilder* aBuilder);
   mozilla::gfx::CompositorHitTestInfo GetCompositorHitTestInfo(
       const CompositorHitTestContext& aContext);
-  mozilla::gfx::CompositorHitTestInfo
-  GetCompositorHitTestInfoWithoutPointerEvents(
+  mozilla::gfx::CompositorHitTestInfo GetCompositorHitTestInfoForDescendants(
       const CompositorHitTestContext& aContext);
 
   /**

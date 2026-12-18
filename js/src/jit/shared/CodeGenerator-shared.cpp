@@ -1006,6 +1006,8 @@ void CodeGeneratorShared::markSafepointAt(uint32_t offset, LInstruction* ins) {
   // this is a localized early tripwire that fires at the offending call if new
   // JS Ion code ever breaks the invariant.
   if (LSafepoint* sp = ins->safepoint()) {
+    MOZ_ASSERT(gen->compilingWasm() || sp->hasOsiPoint(),
+               "Safepoint from assignSafepointForLiveRegs used for a call");
     MOZ_ASSERT_IF(sp->recordedInSafepointIndices(),
                   gen->compilingWasm() || graph.extraSafepointUses() > 0);
     sp->setRecordedInSafepointIndices();
@@ -1050,15 +1052,18 @@ class OutOfLineTruncateSlow : public OutOfLineCodeBase<CodeGeneratorShared> {
   Register dest_;
   bool widenFloatToDouble_;
   wasm::BytecodeOffset bytecodeOffset_;
+  LInstruction* lir_;
 
  public:
   OutOfLineTruncateSlow(FloatRegister src, Register dest,
                         bool widenFloatToDouble,
-                        wasm::BytecodeOffset bytecodeOffset)
+                        wasm::BytecodeOffset bytecodeOffset,
+                        LInstruction* lir = nullptr)
       : src_(src),
         dest_(dest),
         widenFloatToDouble_(widenFloatToDouble),
-        bytecodeOffset_(bytecodeOffset) {}
+        bytecodeOffset_(bytecodeOffset),
+        lir_(lir) {}
 
   void accept(CodeGeneratorShared* codegen) override {
     codegen->visitOutOfLineTruncateSlow(this);
@@ -1067,6 +1072,7 @@ class OutOfLineTruncateSlow : public OutOfLineCodeBase<CodeGeneratorShared> {
   Register dest() const { return dest_; }
   bool widenFloatToDouble() const { return widenFloatToDouble_; }
   wasm::BytecodeOffset bytecodeOffset() const { return bytecodeOffset_; }
+  LInstruction* lir() const { return lir_; }
 };
 
 OutOfLineCode* CodeGeneratorShared::oolTruncateDouble(
@@ -1077,6 +1083,17 @@ OutOfLineCode* CodeGeneratorShared::oolTruncateDouble(
   OutOfLineTruncateSlow* ool = new (alloc())
       OutOfLineTruncateSlow(src, dest, /* float32 */ false, bytecodeOffset);
   addOutOfLineCode(ool, mir);
+  return ool;
+}
+
+OutOfLineCode* CodeGeneratorShared::oolTruncateDouble(FloatRegister src,
+                                                      Register dest,
+                                                      LInstruction* lir) {
+  MOZ_ASSERT(!IsCompilingWasm());
+
+  OutOfLineTruncateSlow* ool = new (alloc()) OutOfLineTruncateSlow(
+      src, dest, /* float32 */ false, wasm::BytecodeOffset(), lir);
+  addOutOfLineCode(ool, lir->mirRaw()->toInstruction());
   return ool;
 }
 
@@ -1113,10 +1130,18 @@ void CodeGeneratorShared::visitOutOfLineTruncateSlow(
   FloatRegister src = ool->src();
   Register dest = ool->dest();
 
-  saveVolatile(dest);
+  if (LInstruction* lir = ool->lir()) {
+    saveLiveVolatileWithoutTemps(lir, dest);
+  } else {
+    saveVolatile(dest);
+  }
   masm.outOfLineTruncateSlow(src, dest, ool->widenFloatToDouble(),
                              gen->compilingWasm(), ool->bytecodeOffset());
-  restoreVolatile(dest);
+  if (LInstruction* lir = ool->lir()) {
+    restoreLiveVolatileWithoutTemps(lir, dest);
+  } else {
+    restoreVolatile(dest);
+  }
 
   masm.jump(ool->rejoin());
 }

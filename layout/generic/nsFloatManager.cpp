@@ -202,10 +202,14 @@ nsFlowAreaRect nsFloatManager::GetFlowArea(
       // consider a point along the y axis rather than a band.
       const nscoord bandBlockEnd =
           aBandInfoType == BandInfoType::BandFromPoint ? blockStart : blockEnd;
+      // A shape is clipped to its float's margin box, so there's no need to
+      // compute its edge if the margin box can't shrink our band's width.
       if (floatStyle == UsedFloat::Left) {
         // A left float
         nscoord lineRightEdge =
-            fi.LineRight(aShapeType, blockStart, bandBlockEnd);
+            fi.LineRight() > lineLeft
+                ? fi.LineRight(aShapeType, blockStart, bandBlockEnd)
+                : fi.LineRight();
         if (lineRightEdge > lineLeft) {
           lineLeft = lineRightEdge;
           // Only set haveFloats to true if the float is inside our
@@ -221,7 +225,9 @@ nsFlowAreaRect nsFloatManager::GetFlowArea(
       } else {
         // A right float
         nscoord lineLeftEdge =
-            fi.LineLeft(aShapeType, blockStart, bandBlockEnd);
+            fi.LineLeft() < lineRight
+                ? fi.LineLeft(aShapeType, blockStart, bandBlockEnd)
+                : fi.LineLeft();
         if (lineLeftEdge < lineRight) {
           lineRight = lineLeftEdge;
           // See above.
@@ -332,7 +338,10 @@ NS_DECLARE_FRAME_PROPERTY_DELETABLE(FloatRegionProperty, nsMargin)
 
 LogicalRect nsFloatManager::GetRegionFor(WritingMode aWM, nsIFrame* aFloat,
                                          const nsSize& aContainerSize) {
-  LogicalRect region = aFloat->GetLogicalRect(aWM, aContainerSize);
+  // The region is stored relative to the float's normal rect, since relative
+  // and sticky positioning don't affect the float's region, and they can change
+  // the float's position without reflowing it.
+  LogicalRect region(aWM, aFloat->GetNormalRect(), aContainerSize);
   if (nsMargin* storedRegion = aFloat->GetProperty(FloatRegionProperty())) {
     region.Inflate(aWM, LogicalMargin(aWM, *storedRegion));
   }
@@ -343,7 +352,7 @@ void nsFloatManager::StoreRegionFor(WritingMode aWM, nsIFrame* aFloat,
                                     const LogicalRect& aRegion,
                                     const nsSize& aContainerSize) {
   nsRect region = aRegion.GetPhysicalRect(aWM, aContainerSize);
-  nsRect rect = aFloat->GetRect();
+  nsRect rect = aFloat->GetNormalRect();
   if (region.IsEqualEdges(rect)) {
     aFloat->RemoveProperty(FloatRegionProperty());
   } else {
@@ -1620,6 +1629,12 @@ nscoord nsFloatManager::PolygonShapeInfo::ComputeLineIntercept(
     const nscoord aLineInterceptInitialValue) const {
   MOZ_ASSERT(aBStart <= aBEnd,
              "The band's block start is greater than its block end?");
+
+  // A band outside the polygon's block extent, or merely touching its edge,
+  // doesn't intersect any line segment.
+  if (mBStart != mBEnd && (aBEnd <= mBStart || aBStart >= mBEnd)) {
+    return aLineInterceptInitialValue;
+  }
 
   const size_t len = mVertices.Length();
   nscoord lineIntercept = aLineInterceptInitialValue;

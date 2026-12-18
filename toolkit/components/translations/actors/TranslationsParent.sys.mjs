@@ -2354,6 +2354,28 @@ export class TranslationsParent extends JSWindowActorParent {
   static mockedPlatform = null;
 
   /**
+   * Returns whether the website language list was saved as empty
+   * so that Translations can fall back to the app locale.
+   *
+   * @returns {boolean}
+   */
+  static #hasClearedWebsiteLanguages() {
+    // Clearing the list writes an empty string to the pref.
+    return Services.prefs.getStringPref(ACCEPT_LANGUAGES_PREF, "und") === "";
+  }
+
+  /**
+   * Returns whether the website language pref has its default value so that
+   * Translations can ignore default English fallbacks in non-English app locales.
+   *
+   * @returns {boolean}
+   */
+  static #usesDefaultWebsiteLanguages() {
+    // The raw pref uses "und" for the default website languages.
+    return Services.prefs.getStringPref(ACCEPT_LANGUAGES_PREF, "und") === "und";
+  }
+
+  /**
    * The "Accept-Language" values that the localizer or user has indicated for
    * the preferences for the web. https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept-Language
    *
@@ -2364,37 +2386,41 @@ export class TranslationsParent extends JSWindowActorParent {
    */
   static getWebContentLanguages() {
     if (!TranslationsParent.#webContentLanguages) {
-      const values = Services.locale.acceptLanguages.split(/\s*,\s*/g);
-
       TranslationsParent.#webContentLanguages = new Set();
 
-      for (const locale of values) {
-        try {
-          // Wrap this in a try statement since users can manually edit this pref.
-          TranslationsParent.#webContentLanguages.add(
-            new Intl.Locale(locale).baseName
-          );
-        } catch {
-          // The locale was invalid, discard it.
-        }
+      // LocaleService returns the defaults when the pref has been cleared to empty.
+      // In this situation, Translations should explicitly fall back to the app locale,
+      // rather than using the default list returned by LocaleService.
+      const locales = TranslationsParent.#hasClearedWebsiteLanguages()
+        ? []
+        : Services.locale.acceptLanguages;
+
+      for (const locale of locales) {
+        TranslationsParent.#webContentLanguages.add(
+          new Intl.Locale(locale).baseName
+        );
       }
 
+      const appLocale = Services.locale.appLocale;
       if (
-        !Services.prefs.prefHasUserValue(ACCEPT_LANGUAGES_PREF) &&
-        Services.locale.appLocale !== "en" &&
-        !Services.locale.appLocale.startsWith("en-")
+        TranslationsParent.#usesDefaultWebsiteLanguages() &&
+        appLocale !== "en" &&
+        !appLocale.startsWith("en-")
       ) {
         // The user hasn't customized their accept languages, this means that English
         // is always provided as a fallback language, even if it is not available.
-        TranslationsParent.#webContentLanguages.delete("en");
-        TranslationsParent.#webContentLanguages.delete("en-US");
+        for (const locale of TranslationsParent.#webContentLanguages) {
+          if (locale === "en" || locale.startsWith("en-")) {
+            TranslationsParent.#webContentLanguages.delete(locale);
+          }
+        }
       }
 
       if (TranslationsParent.#webContentLanguages.size === 0) {
         // The user has removed all of their web content languages, default to the
         // app locale.
         TranslationsParent.#webContentLanguages.add(
-          new Intl.Locale(Services.locale.appLocale).baseName
+          new Intl.Locale(appLocale).baseName
         );
       }
     }
@@ -2496,15 +2522,7 @@ export class TranslationsParent extends JSWindowActorParent {
     }
 
     /**
-     * This one pref is special and requires its own observer.
-     * through Services.prefs.
-     *
-     * We cannot make a lazy pref getter for this pref, because
-     * it needs to be retrieved using Ci.nsIPrefLocalizedString
-     * which defineLazyPreferenceGetter does not currently support.
-     *
-     * Retrieving the pref with Ci.nsIPrefLocalizedString allows
-     * its default value to be pulled from a properties file.
+     * Observe the website language pref to invalidate the cached languages.
      *
      * @see {TranslationsParent.getWebContentLanguages}
      */

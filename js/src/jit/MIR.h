@@ -1419,6 +1419,88 @@ enum class StringCase {
 
 enum class DOMObjectKind : uint8_t { Proxy, Native };
 
+class MBigIntBinaryArithInstruction : public MBinaryInstruction,
+                                      public BigIntArithPolicy::Data {
+ protected:
+  MBigIntBinaryArithInstruction(Opcode op, MDefinition* left,
+                                MDefinition* right)
+      : MBinaryInstruction(op, left, right) {
+    setResultType(MIRType::BigInt);
+    setMovable();
+  }
+
+ public:
+  bool congruentTo(const MDefinition* ins) const override {
+    return binaryCongruentTo(ins);
+  }
+
+  AliasSet getAliasSet() const override { return AliasSet::None(); }
+};
+
+class MBigIntUnaryArithInstruction : public MUnaryInstruction,
+                                     public BigIntArithPolicy::Data {
+ protected:
+  MBigIntUnaryArithInstruction(Opcode op, MDefinition* input)
+      : MUnaryInstruction(op, input) {
+    setResultType(MIRType::BigInt);
+    setMovable();
+  }
+
+ public:
+  bool congruentTo(const MDefinition* ins) const override {
+    return congruentIfOperandsEqual(ins);
+  }
+
+  AliasSet getAliasSet() const override { return AliasSet::None(); }
+};
+
+class MBigIntPtrBinaryArithInstruction : public MBinaryInstruction,
+                                         public NoTypePolicy::Data {
+ protected:
+  MBigIntPtrBinaryArithInstruction(Opcode op, MDefinition* left,
+                                   MDefinition* right)
+      : MBinaryInstruction(op, left, right) {
+    MOZ_ASSERT(left->type() == MIRType::IntPtr);
+    MOZ_ASSERT(right->type() == MIRType::IntPtr);
+    setResultType(MIRType::IntPtr);
+    setMovable();
+  }
+
+  static bool isMaybeZero(MDefinition* ins);
+  static bool isMaybeNegative(MDefinition* ins);
+
+ public:
+  MDefinition* foldsTo(TempAllocator& alloc) override;
+
+  bool congruentTo(const MDefinition* ins) const override {
+    return binaryCongruentTo(ins);
+  }
+
+  AliasSet getAliasSet() const override { return AliasSet::None(); }
+};
+
+class MBigIntPtrBinaryBitwiseInstruction : public MBinaryInstruction,
+                                           public NoTypePolicy::Data {
+ protected:
+  MBigIntPtrBinaryBitwiseInstruction(Opcode op, MDefinition* left,
+                                     MDefinition* right)
+      : MBinaryInstruction(op, left, right) {
+    MOZ_ASSERT(left->type() == MIRType::IntPtr);
+    MOZ_ASSERT(right->type() == MIRType::IntPtr);
+    setResultType(MIRType::IntPtr);
+    setMovable();
+  }
+
+ public:
+  MDefinition* foldsTo(TempAllocator& alloc) override;
+
+  bool congruentTo(const MDefinition* ins) const override {
+    return binaryCongruentTo(ins);
+  }
+
+  AliasSet getAliasSet() const override { return AliasSet::None(); }
+};
+
 #include "jit/MIROpClassesGenerated.h"
 
 // Truncation barrier. This is intended for protecting its input against
@@ -2814,29 +2896,6 @@ class MUnreachable : public MAryControlInstruction<0, 0>,
   AliasSet getAliasSet() const override { return AliasSet::None(); }
 };
 
-class MAssertRecoveredOnBailout : public MUnaryInstruction,
-                                  public NoTypePolicy::Data {
-  bool mustBeRecovered_;
-
-  MAssertRecoveredOnBailout(MDefinition* ins, bool mustBeRecovered)
-      : MUnaryInstruction(classOpcode, ins), mustBeRecovered_(mustBeRecovered) {
-    setResultType(MIRType::Value);
-    setRecoveredOnBailout();
-    setGuard();
-  }
-
- public:
-  INSTRUCTION_HEADER(AssertRecoveredOnBailout)
-  TRIVIAL_NEW_WRAPPERS
-
-  // Needed to assert that float32 instructions are correctly recovered.
-  bool canConsumeFloat32(MUse* use) const override { return true; }
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-};
-
 class MCompare : public MBinaryInstruction, public ComparePolicy::Data {
  public:
   enum CompareType {
@@ -3166,31 +3225,6 @@ class MUnbox final : public MUnaryInstruction, public BoxInputsPolicy::Data {
   ALLOW_CLONE(MUnbox)
 };
 
-class MAssertRange : public MUnaryInstruction, public NoTypePolicy::Data {
-  // This is the range checked by the assertion. Don't confuse this with the
-  // range_ member or the range() accessor. Since MAssertRange doesn't return
-  // a value, it doesn't use those.
-  const Range* assertedRange_;
-
-  MAssertRange(MDefinition* ins, const Range* assertedRange)
-      : MUnaryInstruction(classOpcode, ins), assertedRange_(assertedRange) {
-    setGuard();
-    setResultType(MIRType::None);
-  }
-
- public:
-  INSTRUCTION_HEADER(AssertRange)
-  TRIVIAL_NEW_WRAPPERS
-
-  const Range* assertedRange() const { return assertedRange_; }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-#ifdef JS_JITSPEW
-  void printOpcode(GenericPrinter& out) const override;
-#endif
-};
-
 // Eager initialization of arguments object for inlined function
 class MCreateInlinedArgumentsObject : public MVariadicInstruction,
                                       public NoFloatPolicyAfter<0>::Data {
@@ -3498,29 +3532,6 @@ class MToFloat16 : public MToFPInstruction {
   bool canRecoverOnBailout() const override { return true; }
 
   ALLOW_CLONE(MToFloat16)
-};
-
-// Converts a uint32 to a float32.
-class MUnsignedToFloat32 : public MUnaryInstruction, public NoTypePolicy::Data {
-  explicit MUnsignedToFloat32(MDefinition* def)
-      : MUnaryInstruction(classOpcode, def) {
-    setResultType(MIRType::Float32);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(UnsignedToFloat32)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  bool canProduceFloat32() const override { return true; }
-
-  ALLOW_CLONE(MUnsignedToFloat32)
 };
 
 // Converts an int32 value to intptr by sign-extending it.
@@ -3923,40 +3934,6 @@ class MTypeOf : public MUnaryInstruction,
   [[nodiscard]] bool writeRecoverData(
       CompactBufferWriter& writer) const override;
   bool canRecoverOnBailout() const override { return true; }
-};
-
-class MTypeOfIs : public MUnaryInstruction, public NoTypePolicy::Data {
-  JSOp jsop_;
-  JSType jstype_;
-
-  MTypeOfIs(MDefinition* def, JSOp jsop, JSType jstype)
-      : MUnaryInstruction(classOpcode, def), jsop_(jsop), jstype_(jstype) {
-    MOZ_ASSERT(def->type() == MIRType::Object || def->type() == MIRType::Value);
-
-    setResultType(MIRType::Boolean);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(TypeOfIs)
-  TRIVIAL_NEW_WRAPPERS
-
-  JSOp jsop() const { return jsop_; }
-  JSType jstype() const { return jstype_; }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    if (!congruentIfOperandsEqual(ins)) {
-      return false;
-    }
-    return jsop() == ins->toTypeOfIs()->jsop() &&
-           jstype() == ins->toTypeOfIs()->jstype();
-  }
-
-#ifdef JS_JITSPEW
-  void printOpcode(GenericPrinter& out) const override;
-#endif
 };
 
 class MBinaryBitwiseInstruction : public MBinaryInstruction,
@@ -5217,81 +5194,6 @@ class MMod : public MBinaryArithInstruction {
   ALLOW_CLONE(MMod)
 };
 
-class MBigIntBinaryArithInstruction : public MBinaryInstruction,
-                                      public BigIntArithPolicy::Data {
- protected:
-  MBigIntBinaryArithInstruction(Opcode op, MDefinition* left,
-                                MDefinition* right)
-      : MBinaryInstruction(op, left, right) {
-    setResultType(MIRType::BigInt);
-    setMovable();
-  }
-
- public:
-  bool congruentTo(const MDefinition* ins) const override {
-    return binaryCongruentTo(ins);
-  }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MBigIntAdd : public MBigIntBinaryArithInstruction {
-  MBigIntAdd(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-
-    // Don't guard this instruction even though adding two BigInts can throw
-    // JSMSG_BIGINT_TOO_LARGE. This matches the behavior when adding too large
-    // strings in MConcat.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntAdd)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntAdd)
-};
-
-class MBigIntSub : public MBigIntBinaryArithInstruction {
-  MBigIntSub(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntSub)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntSub)
-};
-
-class MBigIntMul : public MBigIntBinaryArithInstruction {
-  MBigIntMul(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntMul)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntMul)
-};
-
 class MBigIntDiv : public MBigIntBinaryArithInstruction {
   bool canBeDivideByZero_;
 
@@ -5458,256 +5360,6 @@ class MBigIntPow : public MBigIntBinaryArithInstruction {
   ALLOW_CLONE(MBigIntPow)
 };
 
-class MBigIntBitAnd : public MBigIntBinaryArithInstruction {
-  MBigIntBitAnd(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-
-    // We don't need to guard this instruction because it can only fail on OOM.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntBitAnd)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntBitAnd)
-};
-
-class MBigIntBitOr : public MBigIntBinaryArithInstruction {
-  MBigIntBitOr(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-
-    // We don't need to guard this instruction because it can only fail on OOM.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntBitOr)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntBitOr)
-};
-
-class MBigIntBitXor : public MBigIntBinaryArithInstruction {
-  MBigIntBitXor(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-
-    // We don't need to guard this instruction because it can only fail on OOM.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntBitXor)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntBitXor)
-};
-
-class MBigIntLsh : public MBigIntBinaryArithInstruction {
-  MBigIntLsh(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntLsh)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntLsh)
-};
-
-class MBigIntRsh : public MBigIntBinaryArithInstruction {
-  MBigIntRsh(MDefinition* left, MDefinition* right)
-      : MBigIntBinaryArithInstruction(classOpcode, left, right) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntRsh)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntRsh)
-};
-
-class MBigIntUnaryArithInstruction : public MUnaryInstruction,
-                                     public BigIntArithPolicy::Data {
- protected:
-  MBigIntUnaryArithInstruction(Opcode op, MDefinition* input)
-      : MUnaryInstruction(op, input) {
-    setResultType(MIRType::BigInt);
-    setMovable();
-  }
-
- public:
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MBigIntIncrement : public MBigIntUnaryArithInstruction {
-  explicit MBigIntIncrement(MDefinition* input)
-      : MBigIntUnaryArithInstruction(classOpcode, input) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntIncrement)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntIncrement)
-};
-
-class MBigIntDecrement : public MBigIntUnaryArithInstruction {
-  explicit MBigIntDecrement(MDefinition* input)
-      : MBigIntUnaryArithInstruction(classOpcode, input) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntDecrement)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntDecrement)
-};
-
-class MBigIntNegate : public MBigIntUnaryArithInstruction {
-  explicit MBigIntNegate(MDefinition* input)
-      : MBigIntUnaryArithInstruction(classOpcode, input) {
-    // We don't need to guard this instruction because it can only fail on OOM.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntNegate)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntNegate)
-};
-
-class MBigIntBitNot : public MBigIntUnaryArithInstruction {
-  explicit MBigIntBitNot(MDefinition* input)
-      : MBigIntUnaryArithInstruction(classOpcode, input) {
-    // See MBigIntAdd for why we don't guard this instruction.
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntBitNot)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntBitNot)
-};
-
-class MBigIntPtrBinaryArithInstruction : public MBinaryInstruction,
-                                         public NoTypePolicy::Data {
- protected:
-  MBigIntPtrBinaryArithInstruction(Opcode op, MDefinition* left,
-                                   MDefinition* right)
-      : MBinaryInstruction(op, left, right) {
-    MOZ_ASSERT(left->type() == MIRType::IntPtr);
-    MOZ_ASSERT(right->type() == MIRType::IntPtr);
-    setResultType(MIRType::IntPtr);
-    setMovable();
-  }
-
-  static bool isMaybeZero(MDefinition* ins);
-  static bool isMaybeNegative(MDefinition* ins);
-
- public:
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return binaryCongruentTo(ins);
-  }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MBigIntPtrAdd : public MBigIntPtrBinaryArithInstruction {
-  MBigIntPtrAdd(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrAdd)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrAdd)
-};
-
-class MBigIntPtrSub : public MBigIntPtrBinaryArithInstruction {
-  MBigIntPtrSub(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryArithInstruction(classOpcode, left, right) {}
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrSub)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrSub)
-};
-
-class MBigIntPtrMul : public MBigIntPtrBinaryArithInstruction {
-  MBigIntPtrMul(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryArithInstruction(classOpcode, left, right) {
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrMul)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrMul)
-};
-
 class MBigIntPtrDiv : public MBigIntPtrBinaryArithInstruction {
   bool canBeDivideByZero_;
 
@@ -5786,79 +5438,6 @@ class MBigIntPtrPow : public MBigIntPtrBinaryArithInstruction {
   bool canRecoverOnBailout() const override { return true; }
 
   ALLOW_CLONE(MBigIntPtrPow)
-};
-
-class MBigIntPtrBinaryBitwiseInstruction : public MBinaryInstruction,
-                                           public NoTypePolicy::Data {
- protected:
-  MBigIntPtrBinaryBitwiseInstruction(Opcode op, MDefinition* left,
-                                     MDefinition* right)
-      : MBinaryInstruction(op, left, right) {
-    MOZ_ASSERT(left->type() == MIRType::IntPtr);
-    MOZ_ASSERT(right->type() == MIRType::IntPtr);
-    setResultType(MIRType::IntPtr);
-    setMovable();
-  }
-
- public:
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return binaryCongruentTo(ins);
-  }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MBigIntPtrBitAnd : public MBigIntPtrBinaryBitwiseInstruction {
-  MBigIntPtrBitAnd(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryBitwiseInstruction(classOpcode, left, right) {
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrBitAnd)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrBitAnd)
-};
-
-class MBigIntPtrBitOr : public MBigIntPtrBinaryBitwiseInstruction {
-  MBigIntPtrBitOr(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryBitwiseInstruction(classOpcode, left, right) {
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrBitOr)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrBitOr)
-};
-
-class MBigIntPtrBitXor : public MBigIntPtrBinaryBitwiseInstruction {
-  MBigIntPtrBitXor(MDefinition* left, MDefinition* right)
-      : MBigIntPtrBinaryBitwiseInstruction(classOpcode, left, right) {
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(BigIntPtrBitXor)
-  TRIVIAL_NEW_WRAPPERS
-
-  [[nodiscard]] bool writeRecoverData(
-      CompactBufferWriter& writer) const override;
-  bool canRecoverOnBailout() const override { return true; }
-
-  ALLOW_CLONE(MBigIntPtrBitXor)
 };
 
 class MBigIntPtrLsh : public MBigIntPtrBinaryBitwiseInstruction {
@@ -6256,33 +5835,6 @@ class MBinaryCache : public MBinaryInstruction,
   TRIVIAL_NEW_WRAPPERS
 
   JSOp jsop() const;
-};
-
-// Checks if a value is JS_UNINITIALIZED_LEXICAL, bailout out if so, leaving
-// it to baseline to throw at the correct pc.
-class MLexicalCheck : public MUnaryInstruction, public BoxPolicy<0>::Data {
-  explicit MLexicalCheck(MDefinition* input)
-      : MUnaryInstruction(classOpcode, input) {
-    setResultType(MIRType::Value);
-    setMovable();
-    setGuard();
-
-    // If this instruction bails out, we will set a flag to prevent
-    // lexical checks in this script from being moved.
-    setBailoutKind(BailoutKind::UninitializedLexical);
-  }
-
- public:
-  INSTRUCTION_HEADER(LexicalCheck)
-  TRIVIAL_NEW_WRAPPERS
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  MDefinition* foldsTo(TempAllocator& alloc) override;
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return congruentIfOperandsEqual(ins);
-  }
 };
 
 class MStringReplace : public MTernaryInstruction,
@@ -7262,84 +6814,6 @@ class MTypedArraySubarray : public MTernaryInstruction,
   bool canRecoverOnBailout() const override { return scalarReplaced_; }
 };
 
-// Compute a 3-component "effective address":
-//   base + index * scale + displacement
-class MEffectiveAddress3 : public MBinaryInstruction,
-                           public NoTypePolicy::Data {
-  MEffectiveAddress3(MDefinition* base, MDefinition* index, Scale scale,
-                     int32_t displacement)
-      : MBinaryInstruction(classOpcode, base, index),
-        scale_(scale),
-        displacement_(displacement) {
-    MOZ_ASSERT(base->type() == MIRType::Int32);
-    MOZ_ASSERT(index->type() == MIRType::Int32);
-    setMovable();
-    setResultType(MIRType::Int32);
-  }
-
-  Scale scale_;
-  int32_t displacement_;
-
- public:
-  INSTRUCTION_HEADER(EffectiveAddress3)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* base() const { return lhs(); }
-  MDefinition* index() const { return rhs(); }
-  Scale scale() const { return scale_; }
-  int32_t displacement() const { return displacement_; }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-#ifdef JS_JITSPEW
-  void getExtras(ExtrasCollector* extras) const override {
-    char buf[64];
-    SprintfLiteral(buf, "(disp=%d, scale=%s)", int(displacement_),
-                   StringFromScale(scale_));
-    extras->add(buf);
-  }
-#endif
-
-  ALLOW_CLONE(MEffectiveAddress3)
-};
-
-// Compute a 2-component "effective address":
-//   index * scale + displacement
-class MEffectiveAddress2 : public MUnaryInstruction, public NoTypePolicy::Data {
-  MEffectiveAddress2(MDefinition* index, Scale scale, int32_t displacement)
-      : MUnaryInstruction(classOpcode, index),
-        scale_(scale),
-        displacement_(displacement) {
-    MOZ_ASSERT(index->type() == MIRType::Int32);
-    setMovable();
-    setResultType(MIRType::Int32);
-  }
-
-  Scale scale_;
-  int32_t displacement_;
-
- public:
-  INSTRUCTION_HEADER(EffectiveAddress2)
-  TRIVIAL_NEW_WRAPPERS
-
-  MDefinition* index() const { return input(); }
-  Scale scale() const { return scale_; }
-  int32_t displacement() const { return displacement_; }
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-#ifdef JS_JITSPEW
-  void getExtras(ExtrasCollector* extras) const override {
-    char buf[64];
-    SprintfLiteral(buf, "(disp=%d, scale=%s)", int(displacement_),
-                   StringFromScale(scale_));
-    extras->add(buf);
-  }
-#endif
-
-  ALLOW_CLONE(MEffectiveAddress2)
-};
-
 class MLoadFixedSlot : public MUnaryInstruction,
                        public SingleObjectPolicy::Data {
   size_t slot_;
@@ -7612,27 +7086,6 @@ class MGuardValue : public MUnaryInstruction, public BoxInputsPolicy::Data {
   }
   MDefinition* foldsTo(TempAllocator& alloc) override;
   AliasSet getAliasSet() const override { return AliasSet::None(); }
-};
-
-class MGuardTagNotEqual
-    : public MBinaryInstruction,
-      public MixPolicy<UnboxedInt32Policy<0>, UnboxedInt32Policy<1>>::Data {
-  MGuardTagNotEqual(MDefinition* left, MDefinition* right)
-      : MBinaryInstruction(classOpcode, left, right) {
-    setGuard();
-    setMovable();
-    setCommutative();
-  }
-
- public:
-  INSTRUCTION_HEADER(GuardTagNotEqual)
-  TRIVIAL_NEW_WRAPPERS
-
-  AliasSet getAliasSet() const override { return AliasSet::None(); }
-
-  bool congruentTo(const MDefinition* ins) const override {
-    return binaryCongruentTo(ins);
-  }
 };
 
 // Load from vp[slot] (slots that are not inline in an object).
@@ -8618,16 +8071,6 @@ class MAtomicTypedArrayElementBinop
   }
 };
 
-class MDebugger : public MNullaryInstruction {
-  MDebugger() : MNullaryInstruction(classOpcode) {
-    setBailoutKind(BailoutKind::Debugger);
-  }
-
- public:
-  INSTRUCTION_HEADER(Debugger)
-  TRIVIAL_NEW_WRAPPERS
-};
-
 class MConstantProto : public MUnaryInstruction,
                        public SingleObjectPolicy::Data {
   // NOTE: we're not going to actually use the underlying receiver object for
@@ -8831,35 +8274,6 @@ class MUnreachableResult : public MNullaryInstruction {
   }
   AliasSet getAliasSet() const override { return AliasSet::None(); }
 };
-
-#ifdef FUZZING_JS_FUZZILLI
-class MFuzzilliHash : public MUnaryInstruction, public NoTypePolicy::Data {
-  explicit MFuzzilliHash(MDefinition* obj)
-      : MUnaryInstruction(classOpcode, obj) {
-    setResultType(MIRType::Int32);
-    setMovable();
-  }
-
- public:
-  INSTRUCTION_HEADER(FuzzilliHash);
-  TRIVIAL_NEW_WRAPPERS
-  ALLOW_CLONE(MFuzzilliHash)
-
-#  ifdef DEBUG
-  bool isConsistentFloat32Use(MUse* use) const override { return true; }
-#  endif
-
-  AliasSet getAliasSet() const override {
-    MDefinition* obj = getOperand(0);
-    if (obj->type() == MIRType::Object || obj->type() == MIRType::Value) {
-      return AliasSet::Load(AliasSet::ObjectFields | AliasSet::FixedSlot |
-                            AliasSet::DynamicSlot | AliasSet::Element |
-                            AliasSet::UnboxedElement);
-    }
-    return AliasSet::None();
-  }
-};
-#endif
 
 void MUse::init(MDefinition* producer, MNode* consumer) {
   MOZ_ASSERT(!consumer_, "Initializing MUse that already has a consumer");

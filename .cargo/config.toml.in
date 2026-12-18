@@ -20,9 +20,9 @@ git = "https://github.com/franziskuskiefer/cose-rust"
 rev = "43c22248d136c8b38fe42ea709d08da6355cf04b"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/gfx-rs/wgpu?rev=bce463b5194ae1b28e05c1b7afc90af586df9210"]
+[source."git+https://github.com/gfx-rs/wgpu?rev=f872ef51a4c01cdb0a2de7e9240d917ee9d5d2cb"]
 git = "https://github.com/gfx-rs/wgpu"
-rev = "bce463b5194ae1b28e05c1b7afc90af586df9210"
+rev = "f872ef51a4c01cdb0a2de7e9240d917ee9d5d2cb"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/glandium/allocator-api2?rev=ad5f3d56a5a4519eff52af4ff85293431466ef5c"]
@@ -80,9 +80,9 @@ git = "https://github.com/mozilla/cubeb-pulse-rs"
 rev = "2d9188726b7abeff324f94b659e5abc1051be537"
 replace-with = "vendored-sources"
 
-[source."git+https://github.com/mozilla/glean?tag=v71.0.0"]
+[source."git+https://github.com/mozilla/glean?tag=v72.0.0"]
 git = "https://github.com/mozilla/glean"
-tag = "v71.0.0"
+tag = "v72.0.0"
 replace-with = "vendored-sources"
 
 [source."git+https://github.com/mozilla/happy-eyeballs?tag=v2.0.0"]

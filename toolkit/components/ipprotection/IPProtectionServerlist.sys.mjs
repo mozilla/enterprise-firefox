@@ -481,11 +481,11 @@ export class PrefServerList extends IPProtectionServerlistBase {
     );
   }
   static get prefValue() {
-    if (!PrefServerList.hasPrefValue) {
+    const value = Services.prefs.getStringPref(this.PREF_NAME, "");
+    if (!value) {
       return null;
     }
     try {
-      const value = Services.prefs.getStringPref(this.PREF_NAME);
       return JSON.parse(value);
     } catch (e) {
       lazy.logConsole.error(

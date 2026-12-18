@@ -64,6 +64,7 @@
 #include "mozilla/dom/Selection.h"
 #include "mozilla/dom/Text.h"
 #include "mozilla/gfx/2D.h"
+#include "mozilla/gfx/Logging.h"
 #include "mozilla/gfx/PathHelpers.h"
 #include "mozilla/intl/BidiEmbeddingLevel.h"
 #include "nsAnimationManager.h"
@@ -689,28 +690,35 @@ void nsIFrame::Init(nsIContent* aContent, nsContainerFrame* aParent,
     PresContext()->ConstructedFrame();
   }
 
-  if (GetParent()) {
-    if (MOZ_UNLIKELY(mContent == PresContext()->Document()->GetRootElement() &&
-                     mContent == GetParent()->GetContent())) {
-      // Our content is the root element and we have the same content as our
-      // parent. That is, we are the internal anonymous frame of the root
-      // element. Copy the used mWritingMode from our parent because
-      // mDocElementContainingBlock gets its mWritingMode from <body>.
-      mWritingMode = GetParent()->GetWritingMode();
+  if (auto* parent = GetParent()) {
+    const bool inheritWritingMode = [&] {
+      if (mContent && mContent->IsRootElement() &&
+          mContent == parent->GetContent()) [[unlikely]] {
+        // Our content is the root element and we have the same content as our
+        // parent. That is, we are the internal anonymous frame of the root
+        // element. Copy the used mWritingMode from our parent because
+        // mDocElementContainingBlock gets its mWritingMode from <body>.
+        return true;
+      }
+      if (Style()->GetPseudoType() == PseudoStyleType::MozColumnSpanWrapper) {
+        // column-span wrappers are non-inheriting anon boxes, but we still want
+        // to keep the writing-mode of our parent.
+        return true;
+      }
+      return false;
+    }();
+
+    if (inheritWritingMode) {
+      mWritingMode = parent->GetWritingMode();
     }
 
     // Copy some state bits from our parent (the bits that should apply
     // recursively throughout a subtree). The bits are sorted according to their
     // order in nsFrameStateBits.h.
-
-    // clang-format off
-    AddStateBits(GetParent()->GetStateBits() &
-                 (NS_FRAME_GENERATED_CONTENT |
-                  NS_FRAME_IS_SVG_TEXT |
-                  NS_FRAME_IN_POPUP |
-                  NS_FRAME_IS_NONDISPLAY));
-    // clang-format on
-
+    constexpr auto kBitsToInherit = NS_FRAME_GENERATED_CONTENT |
+                                    NS_FRAME_IS_SVG_TEXT | NS_FRAME_IN_POPUP |
+                                    NS_FRAME_IS_NONDISPLAY;
+    AddStateBits(parent->GetStateBits() & kBitsToInherit);
     if (HasAnyStateBits(NS_FRAME_IN_POPUP) && TrackingVisibility()) {
       // Assume all frames in popups are visible.
       IncApproximateVisibleCount();
@@ -3045,7 +3053,7 @@ static void UpdateCurrentHitTestInfo(nsDisplayListBuilder* aBuilder,
   CheckForApzAwareEventHandlers(aBuilder, aFrame);
 
   const CompositorHitTestInfo info =
-      aFrame->GetCompositorHitTestInfoWithoutPointerEvents(aBuilder);
+      aFrame->GetCompositorHitTestInfoForDescendants(aBuilder);
   aBuilder->SetInheritedCompositorHitTestInfo(info);
 }
 
@@ -3453,20 +3461,8 @@ void nsIFrame::BuildDisplayListForStackingContext(
     StickyScrollContainer* stickyScrollContainer =
         StickyScrollContainer::GetOrCreateForFrame(this);
     if (stickyScrollContainer && aBuilder->IsPaintingToWindow()) {
-      if (!aBuilder->IsInViewTransitionCapture() &&
-          stickyScrollContainer->ScrollContainer()
-              ->IsMaybeAsynchronouslyScrolled()) {
-        shouldFlattenStickyItem = false;
-      }
-      // The flattening decision stored on the StickyScrollContainer is shared
-      // by every sticky frame that it scrolls, so only store decisions which
-      // apply to all of them. Being inside a view transition capture flattens
-      // just the captured frame (which gets no display item at all), so
-      // storing that decision would incorrectly flatten the container's other
-      // sticky frames as well.
-      if (!aBuilder->IsInViewTransitionCapture()) {
-        stickyScrollContainer->SetShouldFlatten(shouldFlattenStickyItem);
-      }
+      shouldFlattenStickyItem = stickyScrollContainer->UpdateShouldFlatten(
+          aBuilder->IsInViewTransitionCapture());
     }
 
     if (shouldFlattenStickyItem) {
@@ -4115,6 +4111,27 @@ static nsDisplayItem* WrapInWrapList(nsDisplayListBuilder* aBuilder,
   // to/from a wrap list without invalidating correctly.
   bool needsWrapList =
       aList->Length() > 1 || item->Frame() != aFrame || item->GetChildren();
+
+#ifdef MOZ_DIAGNOSTIC_ASSERT_ENABLED
+  // If we used a wrap list last time, nothing here removes it, so it would
+  // stay in the retained display list alongside the explicit container item.
+  // A partial build that has already failed is thrown away, so it doesn't
+  // matter there (blend containers rely on that). When reusing stacking context
+  // items the explicit container item can itself be an nsDisplayContainer.
+  if (aBuiltContainerItem && aBuilder->IsPartialUpdate() &&
+      !aBuilder->PartialBuildFailed() && !aBuilder->InInvalidSubtree() &&
+      !(aBuilder->IsReusingStackingContextItems() &&
+        item->GetType() == DisplayItemType::TYPE_CONTAINER) &&
+      aFrame->HasDisplayItem(uint32_t(DisplayItemType::TYPE_CONTAINER))) {
+    gfxCriticalNoteOnce
+        << "Explicit container item replaced a wrap list without "
+           "invalidation, frame type "
+        << int(aFrame->Type()) << " position "
+        << int(aFrame->StyleDisplay()->mPosition) << " container type "
+        << int(item->GetType()) << " root content doc "
+        << aFrame->PresContext()->IsRootContentDocumentCrossProcess();
+  }
+#endif
 
   // If we have an explicit container item (that can't change without an
   // invalidation) or we're doing a full build and don't need a wrap list, then
@@ -12585,19 +12602,20 @@ CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfo(
 
 CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfo(
     const CompositorHitTestContext& aContext) {
-  if (Style()->PointerEvents() == StylePointerEvents::None) {
+  if (Style()->PointerEvents() == StylePointerEvents::None ||
+      !StyleVisibility()->IsVisible()) {
     return CompositorHitTestInvisibleToHit;
   }
-  return GetCompositorHitTestInfoWithoutPointerEvents(aContext);
+  return GetCompositorHitTestInfoForDescendants(aContext);
 }
 
-CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfoWithoutPointerEvents(
+CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfoForDescendants(
     nsDisplayListBuilder* aBuilder) {
-  return GetCompositorHitTestInfoWithoutPointerEvents(
+  return GetCompositorHitTestInfoForDescendants(
       GetCompositorHitTestContext(aBuilder));
 }
 
-CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfoWithoutPointerEvents(
+CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfoForDescendants(
     const CompositorHitTestContext& aContext) {
   CompositorHitTestInfo result = CompositorHitTestInvisibleToHit;
 
@@ -12613,7 +12631,7 @@ CompositorHitTestInfo nsIFrame::GetCompositorHitTestInfoWithoutPointerEvents(
     // frames, are the event targets for any regions viewport frames may cover.
     return result;
   }
-  if (!StyleVisibility()->IsVisible()) {
+  if (!IsVisibleOrMayHaveVisibleDescendants()) {
     return result;
   }
 

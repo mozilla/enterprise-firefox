@@ -8,8 +8,10 @@
 
 #include "HttpLog.h"
 #include "mozilla/Atomics.h"
+#include "mozilla/Maybe.h"
 #include "mozilla/StaticPrefs_network.h"
 #include "mozilla/SyncRunnable.h"
+#include "mozilla/TextUtils.h"
 #include "mozilla/TimeStamp.h"
 #include "mozilla/dom/PContent.h"
 #include "mozilla/glean/NetwerkProtocolHttpMetrics.h"
@@ -31,6 +33,21 @@
 namespace mozilla {
 namespace net {
 
+// Returns the port of an alt-authority, which RFC 7838 limits to digits, or
+// Nothing if it isn't a number that fits in an int32_t.
+static Maybe<int32_t> ParsePort(const nsACString& aPort) {
+  if (!std::all_of(aPort.BeginReading(), aPort.EndReading(),
+                   IsAsciiDigit<char>)) {
+    return Nothing();
+  }
+  nsresult rv;
+  int32_t port = aPort.ToInteger(&rv);
+  if (NS_FAILED(rv)) {
+    return Nothing();
+  }
+  return Some(port);
+}
+
 // function places true in outIsHTTPS if scheme is https, false if
 // http, and returns an error if neither. originScheme passed into
 // alternate service should already be normalized to those lower case
@@ -47,6 +64,15 @@ static nsresult SchemeIsHTTPS(const nsACString& originScheme,
     return NS_ERROR_UNEXPECTED;
   }
   return NS_OK;
+}
+
+// Whether validating an alternate for a connection through |pi| uses Happy
+// Eyeballs. Through a proxy that needs the inner connection path, which is
+// gated by the tunnel pref on top of the proxy one.
+static bool UseHappyEyeballsForValidation(nsProxyInfo* pi) {
+  return StaticPrefs::network_http_happy_eyeballs_enabled() &&
+         (!pi || (StaticPrefs::network_http_happy_eyeballs_proxy_enabled() &&
+                  StaticPrefs::network_http_happy_eyeballs_tunnel_enabled()));
 }
 
 bool AltSvcMapping::AcceptableProxy(nsProxyInfo* proxyInfo) {
@@ -126,6 +152,7 @@ void AltSvcMapping::ProcessHeader(
     nsAutoCString npnToken;
     int32_t portno = originPort;
     bool clearEntry = false;
+    bool invalidPort = false;
     SupportedAlpnRank alpnRank = SupportedAlpnRank::NOT_SUPPORTED;
 
     for (uint32_t pairIndex = 0;
@@ -149,8 +176,15 @@ void AltSvcMapping::ProcessHeader(
 
         int32_t colonIndex = currentValue.FindChar(':');
         if (colonIndex >= 0) {
-          portno =
-              atoi(PromiseFlatCString(currentValue).get() + colonIndex + 1);
+          const nsDependentCSubstring portStr =
+              Substring(currentValue, colonIndex + 1);
+          if (Maybe<int32_t> port = ParsePort(portStr)) {
+            portno = *port;
+          } else {
+            invalidPort = true;
+            LOG(("Alt Svc ignoring invalid port '%s'",
+                 PromiseFlatCString(portStr).get()));
+          }
         } else {
           colonIndex = 0;
         }
@@ -170,6 +204,10 @@ void AltSvcMapping::ProcessHeader(
            originPort, suffix.get()));
       gHttpHandler->AltServiceCache()->ClearHostMapping(originHost, originPort,
                                                         originAttributes);
+      continue;
+    }
+
+    if (invalidPort) {
       continue;
     }
 
@@ -454,8 +492,7 @@ void AltSvcMapping::GetConnectionInfo(
   // connection manager connection information hash with this attribute
   ci = ci->Mutate()
            .SetInsecureScheme(!mHttps && !mMixedScheme)
-           .SetHappyEyeballsEnabled(
-               StaticPrefs::network_http_happy_eyeballs_enabled() && !pi)
+           .SetHappyEyeballsEnabled(UseHappyEyeballsForValidation(pi))
            .SetPrivate(mPrivate)
            .Finalize();
   ci.forget(outCI);
@@ -897,11 +934,8 @@ void AltSvcCache::UpdateAltServiceMapping(
   caps |= ci->GetAnonymous() ? NS_HTTP_LOAD_ANONYMOUS : 0;
   caps |= NS_HTTP_ERROR_SOFTLY;
 
-  // Only when there is no proxy (!pi), matching
-  // AltSvcMapping::GetConnectionInfo and Http3FirstAltSvcMapping: Happy
-  // Eyeballs cannot reach an h3 alternate through a CONNECT proxy yet, so
-  // validating one would hang (bug 2071358).
-  if (StaticPrefs::network_http_happy_eyeballs_enabled() && !pi) {
+  // Matches AltSvcMapping::GetConnectionInfo and Http3FirstAltSvcMapping.
+  if (UseHappyEyeballsForValidation(pi)) {
     // Validating an h3 alternate must establish an h3 connection; don't let
     // Happy Eyeballs race h1/h2 and settle on a non-h3 connection.
     ci = ci->Mutate()
@@ -1164,8 +1198,7 @@ void Http3FirstAltSvcMapping::GetConnectionInfo(
       mOriginHost, mOriginPort, mNPNToken, mUsername, pi, originAttributes,
       mAlternateHost, mAlternatePort, mIsHttp3, false);
   ci = ci->Mutate()
-           .SetHappyEyeballsEnabled(
-               StaticPrefs::network_http_happy_eyeballs_enabled() && !pi)
+           .SetHappyEyeballsEnabled(UseHappyEyeballsForValidation(pi))
            .SetPrivate(mPrivate)
            .Finalize();
   ci.forget(outCI);
