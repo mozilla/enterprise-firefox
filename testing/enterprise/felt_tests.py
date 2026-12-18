@@ -395,6 +395,11 @@ class ConsoleHttpHandler(LocalHttpRequestHandler):
                 }
             })
 
+        if self.server.policy_private_browsing_availability.value >= 0:
+            policy_content.update({
+                "PrivateBrowsingModeAvailability": self.server.policy_private_browsing_availability.value
+            })
+
         if self.server.policy_disable_safe_mode.value >= 0:
             policy_content.update({
                 "DisableSafeMode": self.server.policy_disable_safe_mode.value == 1
@@ -862,6 +867,7 @@ def serve(  # noqa: PLR0913
     policy_extensions=None,
     policy_watermark=None,
     policy_disable_safe_mode=None,
+    policy_private_browsing_availability=None,
     policy_disable_third_party_module_blocking=None,
     policy_signout_crash_action=None,
     policy_access_token=None,
@@ -904,6 +910,10 @@ def serve(  # noqa: PLR0913
         httpd.policy_extensions = policy_extensions
     if policy_watermark is not None:
         httpd.policy_watermark = policy_watermark
+    if policy_private_browsing_availability is not None:
+        httpd.policy_private_browsing_availability = (
+            policy_private_browsing_availability
+        )
     if policy_disable_safe_mode is not None:
         httpd.policy_disable_safe_mode = policy_disable_safe_mode
     if policy_disable_third_party_module_blocking is not None:
@@ -1047,6 +1057,7 @@ class FeltTestsBase(ConsoleSSOPortMixin, EnterpriseTestsBase):
         self.policy_extensions = Value("B", 0)
         self.policy_watermark = Value("b", 0)
         self.policy_disable_safe_mode = Value("b", -1)
+        self.policy_private_browsing_availability = Value("b", -1)
         self.policy_disable_third_party_module_blocking = Value("b", -1)
         self.policy_signout_crash_action = SharedString("")
         self.policies_fail_request = Value("B", 0)
@@ -1082,6 +1093,7 @@ class FeltTestsBase(ConsoleSSOPortMixin, EnterpriseTestsBase):
                 policy_extensions=self.policy_extensions,
                 policy_watermark=self.policy_watermark,
                 policy_disable_safe_mode=self.policy_disable_safe_mode,
+                policy_private_browsing_availability=self.policy_private_browsing_availability,
                 policy_disable_third_party_module_blocking=self.policy_disable_third_party_module_blocking,
                 policy_signout_crash_action=self.policy_signout_crash_action,
                 policy_access_token=self.policy_access_token,

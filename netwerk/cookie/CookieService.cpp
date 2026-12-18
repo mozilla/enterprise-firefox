@@ -17,6 +17,7 @@
 #include "mozilla/ConsoleReportCollector.h"
 #include "mozilla/ContentBlockingNotifier.h"
 #include "mozilla/RefPtr.h"
+#include "mozilla/StaticPrefs_browser.h"
 #include "mozilla/StaticPrefs_network.h"
 #include "mozilla/StoragePrincipalHelper.h"
 #include "mozilla/dom/Document.h"
@@ -749,6 +750,9 @@ CookieService::AddNativeForFelt(
     int64_t aExpiry, int32_t aSameSite, nsICookie::schemeType aSchemeMap,
     bool aIsPartitioned) {
   OriginAttributes attrs;
+  if (StaticPrefs::browser_privatebrowsing_autostart()) {
+    attrs.mPrivateBrowsingId = 1;
+  }
 
   nsCOMPtr<nsICookieValidation> validation;
   nsresult rv = AddInternal(nullptr, aHost, aPath, aName, aValue, aIsSecure,
