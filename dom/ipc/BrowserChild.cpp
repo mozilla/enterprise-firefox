@@ -1214,11 +1214,14 @@ mozilla::ipc::IPCResult BrowserChild::RecvChildToParentMatrix(
     mContentTransformPromise = nullptr;
   }
 
-  // Trigger an intersection observation update since ancestor viewports
+  // Trigger an intersection observation update and determine the proximity to
+  // the viewport of content-visibility: auto elements, since ancestor viewports
   // changed.
   if (RefPtr<Document> toplevelDoc = GetTopLevelDocument()) {
     if (nsPresContext* pc = toplevelDoc->GetPresContext()) {
-      pc->RefreshDriver()->EnsureIntersectionObservationsUpdateHappens();
+      pc->RefreshDriver()->ScheduleRenderingPhases(
+          {RenderingPhase::Layout,
+           RenderingPhase::UpdateIntersectionObservations});
     }
   }
 
@@ -3500,16 +3503,16 @@ BrowserChild* BrowserChild::GetFrom(layers::LayersId aLayersId) {
   return sBrowserChildren->Get(uint64_t(aLayersId));
 }
 
-void BrowserChild::DidComposite(mozilla::layers::TransactionId aTransactionId,
-                                const TimeStamp& aCompositeStart,
-                                const TimeStamp& aCompositeEnd) {
+void BrowserChild::DidComposite(
+    mozilla::layers::TransactionId aTransactionId,
+    const mozilla::layers::CompositeTimings& aTimings) {
   MOZ_ASSERT(mPuppetWidget);
   RefPtr<WebRenderLayerManager> lm =
       mPuppetWidget->GetWindowRenderer()->AsWebRender();
   MOZ_ASSERT(lm);
 
   if (lm) {
-    lm->DidComposite(aTransactionId, aCompositeStart, aCompositeEnd);
+    lm->DidComposite(aTransactionId, aTimings);
   }
 }
 

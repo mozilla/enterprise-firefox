@@ -3,9 +3,13 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 import functools
+import multiprocessing
 import os
 import pickle
+import threading
 import unittest
+from concurrent.futures import ProcessPoolExecutor
+from unittest import mock
 
 import mozpack.path as mozpath
 from mozfile import json
@@ -14,7 +18,11 @@ from mozpack.manifests import InstallManifest
 from mozunit import main
 
 from mozbuild.backend import get_backend_class
-from mozbuild.backend.recursivemake import RecursiveMakeBackend, RecursiveMakeTraversal
+from mozbuild.backend.recursivemake import (
+    RecursiveMakeBackend,
+    RecursiveMakeTraversal,
+    _start_worker,
+)
 from mozbuild.backend.test_manifest import TestManifestBackend
 from mozbuild.frontend.emitter import TreeMetadataEmitter
 from mozbuild.frontend.reader import BuildReader
@@ -1966,9 +1974,11 @@ class TestRecursiveMakeBackend(BackendTester):
         # The files only need to exist for the moz.build to be read, and *.pdb
         # is ignored tree-wide, so create them in the objdir rather than
         # checking them in.
+        pdb = mozpath.join(env.topobjdir, "with space", "libfoo.pdb")
+        dll = mozpath.join(env.topobjdir, "libfoo.dll")
         so = mozpath.join(env.topobjdir, "libfoo.so")
-        pdb = mozpath.join(env.topobjdir, "libfoo.pdb")
-        for path in (so, pdb):
+        os.makedirs(mozpath.dirname(pdb))
+        for path in (pdb, dll, so):
             open(path, "a").close()
 
         self._consume("final-target-files-absolute", RecursiveMakeBackend, env=env)
@@ -1976,16 +1986,49 @@ class TestRecursiveMakeBackend(BackendTester):
         backend_path = mozpath.join(env.topobjdir, "backend.mk")
         lines = [l.strip() for l in open(backend_path).readlines()[2:]]
 
+        escaped_pdb = pdb.replace(" ", "\\ ")
+        deps = "backend.mk $(DEPTH)/config.status $(MDDEPDIR)/dist/bin/.mkdir.done"
+
+        def missing(name):
+            return f"$(if $(wildcard $(DEPTH)/dist/bin/{name}),,FORCE)"
+
         expected = [
-            # Debug information is installed, but there is nothing to check.
-            f"$(INSTALL) {pdb} $(DEPTH)/dist/bin/",
+            f"$(MDDEPDIR)/dist/bin/libfoo.dll.stamp: {dll} {deps} {missing('libfoo.dll')}",
+            "@$(RM) $@",
+            f"$(INSTALL) {dll} $(DEPTH)/dist/bin/",
+            "@$(TOUCH) $@",
+            f"$(MDDEPDIR)/dist/bin/libfoo.so.stamp: {so} {deps} {missing('libfoo.so')}",
+            "@$(RM) $@",
             f"$(INSTALL) {so} $(DEPTH)/dist/bin/",
             "$(call py_action,check_binary libfoo.so,--prebuilt "
             "$(DEPTH)/dist/bin/libfoo.so)",
+            "@$(TOUCH) $@",
+            # Debug information is installed, but there is nothing to check.
+            f"$(MDDEPDIR)/dist/bin/libfoo.pdb.stamp: {escaped_pdb} {deps} "
+            f"{missing('libfoo.pdb')}",
+            "@$(RM) $@",
+            f"$(INSTALL) '{pdb}' $(DEPTH)/dist/bin/",
+            "@$(TOUCH) $@",
+            "misc:: $(MDDEPDIR)/dist/bin/libfoo.dll.stamp "
+            "$(MDDEPDIR)/dist/bin/libfoo.so.stamp "
+            "$(MDDEPDIR)/dist/bin/libfoo.pdb.stamp",
         ]
 
-        found = [str for str in lines if "libfoo." in str]
+        found = [
+            str
+            for str in lines
+            if "libfoo." in str or str in ("@$(RM) $@", "@$(TOUCH) $@")
+        ]
         self.assertEqual(found, expected)
+
+    def test_final_target_files_absolute_space(self):
+        env = self._get_environment("final-target-files-absolute-space")
+        open(mozpath.join(env.topobjdir, "lib foo.dll"), "a").close()
+
+        with self.assertRaisesRegex(Exception, "must not have a space in their file"):
+            self._consume(
+                "final-target-files-absolute-space", RecursiveMakeBackend, env=env
+            )
 
     def test_final_target_files_directory_wildcard(self):
         _, reg = self._dist_bin_registry("final-target-files-directory-wildcard")
@@ -3079,6 +3122,34 @@ class TestRecursiveMakeBackend(BackendTester):
         self.assertIn("dir1/Makefile", serial)
         self.assertIn("dir2/backend.mk", serial)
         self.assertEqual(serial, parallel)
+
+    def test_directory_files_writers_started_on_error(self):
+        backend = RecursiveMakeBackend(self._get_environment("stub0"))
+        backend._directory_files_writer_count = 4
+        backend._directory_files_writer = mock.Mock(**{
+            "submit.side_effect": [None, OSError("spawn")]
+        })
+        started = threading.Event()
+        with self.assertRaises(OSError):
+            backend._start_directory_files_writers(started)
+        self.assertTrue(started.is_set())
+
+    def test_directory_files_writers_start_error_raised(self):
+        env, objs = self._emit("stub0")
+        backend = RecursiveMakeBackend(env)
+        backend._directory_files_writer_count = 4
+        spawn = multiprocessing.get_context("spawn")
+        submit = ProcessPoolExecutor.submit
+
+        def submit_failing_start(executor, fn, *args):
+            if fn is _start_worker:
+                raise OSError("spawn failed")
+            return submit(executor, fn, *args)
+
+        with mock.patch("multiprocessing.get_context", return_value=spawn):
+            with mock.patch.object(ProcessPoolExecutor, "submit", submit_failing_start):
+                with self.assertRaisesRegex(OSError, "spawn failed"):
+                    backend.consume(objs)
 
     def test_makefile_in_moz_build_variable(self):
         """Errors in worker processes are raised."""

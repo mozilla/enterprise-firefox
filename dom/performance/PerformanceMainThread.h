@@ -6,9 +6,11 @@
 #define mozilla_dom_PerformanceMainThread_h
 
 #include "LargestContentfulPaint.h"
+#include "PaintTimingInfo.h"
 #include "Performance.h"
 #include "PerformanceInteractionMetrics.h"
 #include "PerformanceStorage.h"
+#include "mozilla/layers/LayersTypes.h"
 #include "nsRegion.h"
 #include "nsTextFrame.h"
 
@@ -31,7 +33,7 @@ struct ContainerTimingRecord {
   nsRegion mPaintedRegion;
   uint64_t mPaintedRegionArea = 0;
   nsString mIdentifier;
-  TimeStamp mFirstRenderTime;
+  RefPtr<PaintTimingInfo> mFirstPaintTimingInfo;
   RefPtr<Element> mLastNewPaintedAreaElement;
   uint64_t mLastNewPaintedAreaSize = 0;
   bool mHasPendingChanges = false;
@@ -78,7 +80,17 @@ class PerformanceMainThread final : public Performance,
                    const nsAString& aInitiatorType,
                    const nsAString& aEntryName);
   virtual void SetFCPTimingEntry(PerformancePaintTiming* aEntry) override;
-  bool HadFCPTimingEntry() const { return mFCPTiming; }
+  bool HadFCPTimingEntry() const { return mHadFCPTimingEntry; }
+
+  // https://w3c.github.io/paint-timing/#queue-a-paint-timed-performanceentry
+  // aEntry must include PaintTimingMixin.
+  void QueuePaintTimedEntry(PerformanceEntry* aEntry);
+
+  // Called once the transaction aTransactionId, or a later one, has been
+  // composited. aPresentationTime is null when it is unknown. An invalid
+  // aTransactionId means everything painted so far has been presented.
+  void NotifyPaintTimedEntriesPresented(layers::TransactionId aTransactionId,
+                                        const TimeStamp& aPresentationTime);
 
   void InsertEventTimingEntry(PerformanceEventTiming*) override;
   void BufferEventTimingEntryIfNeeded(PerformanceEventTiming*) override;
@@ -289,6 +301,36 @@ class PerformanceMainThread final : public Performance,
   InteractionTelemetry mInteractionTelemetry;
 
   ContainerTimingRecordMap mContainerTimingRecords;
+
+  // Entries produced by one paint, in the order they were reported.
+  // https://w3c.github.io/paint-timing/#pending-paint-timed-entries
+  struct PendingPaintTimedEntries {
+    // The transaction that composites the paint.
+    layers::TransactionId mTransactionId;
+    TimeStamp mCreationTime;
+    nsTArray<RefPtr<PerformanceEntry>> mEntries;
+    // Set once presentation feedback has been handled. The entries are queued
+    // once this time has passed and every earlier group has been queued.
+    Maybe<TimeStamp> mFlushTime;
+  };
+
+  // Runs flushPaintTimings for aEntry: queues it with its type-specific side
+  // effects.
+  void FlushPaintTimedEntry(PerformanceEntry* aEntry);
+  // Applies presentation feedback, possibly null, to aGroup and sets its
+  // flush time.
+  void ResolvePaintTimedEntries(PendingPaintTimedEntries& aGroup,
+                                const TimeStamp& aPresentationTime);
+  void FlushReadyPaintTimedEntries();
+  void SchedulePaintTimedEntriesFlush();
+  static void PaintTimedEntriesFlushTimerCallback(nsITimer* aTimer,
+                                                  void* aClosure);
+
+  nsTArray<PendingPaintTimedEntries> mPendingPaintTimedEntries;
+  // Its closure is a raw pointer to this object; this is safe because the
+  // timer is cancelled in the destructor and on unlink.
+  nsCOMPtr<nsITimer> mPaintTimedEntriesFlushTimer;
+  bool mHadFCPTimingEntry = false;
 };
 
 inline void ImplCycleCollectionTraverse(

@@ -33,6 +33,9 @@ const { RemoteSettings } = ChromeUtils.importESModule(
 const { AppConstants } = ChromeUtils.importESModule(
   "resource://gre/modules/AppConstants.sys.mjs"
 );
+const { PrefServerList } = ChromeUtils.importESModule(
+  "moz-src:///toolkit/components/ipprotection/IPProtectionServerlist.sys.mjs"
+);
 const { IPProtectionActivator } = ChromeUtils.importESModule(
   "moz-src:///toolkit/components/ipprotection/IPProtectionActivator.sys.mjs"
 );
@@ -172,10 +175,7 @@ function maybeSetEnterpriseServerlistOverride(countries) {
   }
   Services.prefs
     .getDefaultBranch("")
-    .setStringPref(
-      "browser.ipProtection.override.serverlist",
-      JSON.stringify(countries)
-    );
+    .setStringPref(PrefServerList.PREF_NAME, JSON.stringify(countries));
 }
 /* exported maybeSetEnterpriseServerlistOverride */
 

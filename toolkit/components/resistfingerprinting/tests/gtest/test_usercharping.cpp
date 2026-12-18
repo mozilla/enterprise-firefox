@@ -20,9 +20,9 @@ TEST(ResistFingerprinting, UserCharacteristics_Simple)
   ASSERT_TRUE(mozilla::glean_pings::UserCharacteristics.TestSubmission(
       [](const nsACString& aReason) {
         ASSERT_EQ(
-            7, mozilla::glean::characteristics::max_touch_points.TestGetValue()
-                   .unwrap()
-                   .ref());
+            7u, mozilla::glean::characteristics::max_touch_points.TestGetValue()
+                    .unwrap()
+                    .ref());
       },
       []() { mozilla::glean_pings::UserCharacteristics.Submit(); }));
 }
@@ -54,7 +54,7 @@ TEST(ResistFingerprinting, UserCharacteristics_Complex)
                 .value()
                 .get());
         ASSERT_EQ(
-            testing::MaxTouchPoints(),
+            (uint32_t)testing::MaxTouchPoints(),
             mozilla::glean::characteristics::max_touch_points.TestGetValue()
                 .unwrap()
                 .ref());

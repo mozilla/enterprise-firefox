@@ -771,6 +771,20 @@ sealed class AppAction : Action {
         data class ErrorStateChanged(val errorState: SportCardErrorState?) : SportsWidgetAction()
 
         /**
+         * Dispatched when the user's region changes.
+         *
+         * @property isInDefaultOnRegion Whether the user has a home region where the sports widget is shown by default.
+         */
+        data class RegionChanged(val isInDefaultOnRegion: Boolean) : SportsWidgetAction()
+
+        /**
+         * Dispatched when the sports widget onboarding should be shown or hidden.
+         *
+         * @property shouldShowOnboarding Whether to show the sports widget onboarding.
+         */
+        data class OnboardingVisibilityChanged(val shouldShowOnboarding: Boolean) : SportsWidgetAction()
+
+        /**
          * Dispatched when the widget debug tool is shown or hidden.
          *
          * @property isVisible Whether the debug tool should be displayed.

@@ -139,6 +139,8 @@ TC_PLATFORM_PER_FTP = {
     "win64-aarch64": "win64-aarch64-shippable",
 }
 
+PARTNER_FLAGS = ("upload_to_candidates", "publish_to_releases", "repack_stub_installer")
+
 TASKCLUSTER_PROXY_SECRET_ROOT = "http://taskcluster/secrets/v1/secret"
 
 LOCALES_FILE = os.path.join(
@@ -264,6 +266,30 @@ def get_partners(manifestRepo, token, use_path_for_name=False):
     return partners
 
 
+def _parse_partner_flag(name, value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.lower()
+        if text in ("true", "false"):
+            return text == "true"
+    raise ValueError(f"Invalid value for {name}: {value!r}. Expected true or false.")
+
+
+def normalize_partner_flags(entry):
+    """Convert flags from repack.cfg, action inputs and saved graphs in place."""
+    for key in PARTNER_FLAGS:
+        if key in entry:
+            entry[key] = _parse_partner_flag(key, entry[key])
+
+
+def should_publish_partner(entry):
+    """Only publish explicit opt-ins, including string flags from saved graphs."""
+    return _parse_partner_flag(
+        "publish_to_releases", entry.get("publish_to_releases", False)
+    )
+
+
 def parse_registry_reference(value):
     """Normalize a ``registry_reference`` value into an ``https`` url.
 
@@ -281,41 +307,28 @@ def parse_registry_reference(value):
     return url.geturl()
 
 
-def parse_config(data, platform_mapping):
-    """Parse a single repack.cfg file into a python dictionary.
-    data is contents of the file, in "foo=bar\nbaz=buzz" style. We do some translation on
-    locales, platforms and registry_reference data, otherwise passthrough
-    """
-    ALLOWED_KEYS = (
-        "locales",
-        "platforms",
-        "registry_reference",
-        "upload_to_candidates",
-        "repack_stub_installer",
-        "publish_to_releases",
-    )
+def parse_config(data, platform_mapping=TC_PLATFORM_PER_FTP):
+    """Parse the locales, platforms, registry_reference and boolean options in repack.cfg."""
     config = {"platforms": []}
-    for l in data.splitlines():
-        if "=" in l:
-            l = str(l)
-            key, value = l.split("=", 1)
-            value = value.strip("'\"").rstrip("'\"")
-            if key in platform_mapping.keys():
-                if value.lower() == "true":
-                    config["platforms"].append(platform_mapping[key])
-                continue
-            if key not in ALLOWED_KEYS:
-                continue
-            if key == "locales":
-                # a list please
-                value = value.split(" ")
-            elif key == "registry_reference":
-                value = parse_registry_reference(value)
+    for line in data.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip().strip("'\"")
+        if key in platform_mapping:
+            if _parse_partner_flag(key, value):
+                config["platforms"].append(platform_mapping[key])
+        elif key == "locales":
+            config[key] = value.split(" ")
+        elif key == "registry_reference":
+            config[key] = parse_registry_reference(value)
+        elif key == "platforms" or key in PARTNER_FLAGS:
             config[key] = value
+    normalize_partner_flags(config)
     return config
 
 
-def get_repack_configs(repackRepo, token, platform_mapping):
+def get_repack_configs(repackRepo, token, platform_mapping=TC_PLATFORM_PER_FTP):
     """For a partner repository, retrieve all the repack.cfg files and parse them into a dict"""
     log.debug("Querying for configs in %s", repackRepo)
     query = REPACK_CFG_QUERY % repackRepo
@@ -328,7 +341,11 @@ def get_repack_configs(repackRepo, token, platform_mapping):
         for file in sub_config["object"].get("entries", []):
             if file["name"] != "repack.cfg":
                 continue
-            configs[name] = parse_config(file["object"]["text"], platform_mapping)
+            try:
+                configs[name] = parse_config(file["object"]["text"], platform_mapping)
+            except ValueError as exc:
+                repo = f"{repackRepo['owner']}/{repackRepo['repo']}"
+                raise ValueError(f"{repo}/desktop/{name}/repack.cfg: {exc}") from exc
     return configs
 
 
@@ -460,6 +477,8 @@ def get_partner_config_subset(partner_config, partners=None, kinds=None):
                     for name, entries in selected[kind].items()
                     if name in partners
                 }
+    for _, _, _, entry in get_partner_config_entries(selected):
+        normalize_partner_flags(entry)
     return selected
 
 
@@ -500,7 +519,7 @@ def get_partner_config_to_publish(config):
     for kind in ("release-partner-repack", "release-partner-attribution"):
         selected = {kind: get_partner_config_by_kind(config, kind)}
         for _, partner, subpartner, entry in get_partner_config_entries(selected):
-            if not entry.get("publish_to_releases"):
+            if not should_publish_partner(entry):
                 continue
             publish_config = {
                 "build_number": entry["build_number"],
@@ -556,6 +575,7 @@ def fix_partner_config(orig_config):
                         _fix_subpartner_locales(subpartner_config, all_locales)
                     )
     for _, partner, subpartner, entry in get_partner_config_entries(pc):
+        normalize_partner_flags(entry)
         number = entry.setdefault("build_number", 1)
         if type(number) is not int or number < 1:
             raise ValueError(
@@ -682,7 +702,7 @@ def _get_repack_partners(config):
 
     for partner, subconfigs in repack_partner_config.items():
         for sub_config_name, sub_config in subconfigs.items():
-            if sub_config.get("publish_to_releases"):
+            if should_publish_partner(sub_config):
                 partners.append((partner, sub_config_name, sub_config["platforms"]))
 
     return partners
@@ -695,7 +715,7 @@ def _get_attribution_partners(config):
     partners = []
 
     for entry in attribution_partner_config.get("configs", []):
-        if entry.get("publish_to_releases"):
+        if should_publish_partner(entry):
             partners.append((entry["campaign"], entry["content"], entry["platforms"]))
 
     return partners

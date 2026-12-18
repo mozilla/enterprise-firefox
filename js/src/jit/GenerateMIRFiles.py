@@ -161,6 +161,7 @@ alias_set_flags = {
     "GlobalGenerationCounter",
     "SharedArrayRawBufferLength",
     "GeneratorResumeState",
+    "WasmInstanceScratchWords",
     "Any",
 }
 
@@ -250,6 +251,15 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
     can_consume_float32,
     wasm_ref_type,
     assert_valid,
+    base_class,
+    commutative,
+    recovered_on_bailout,
+    bailout_kind,
+    can_produce_float32,
+    is_consistent_float32_use,
+    compute_wasm_ref_type,
+    print_opcode,
+    get_extras,
 ):
     """Generates class definition for a single MIR opcode."""
 
@@ -294,16 +304,26 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
             mir_types.append(operands[oper_name])
             # Collecting named operands for defining accessors.
             named_operands.append(f"({current_oper_num}, {oper_name})")
-        type_policy = decide_type_policy(name, mir_types, op_type_policy)
+        if not base_class:
+            type_policy = decide_type_policy(name, mir_types, op_type_policy)
+        else:
+            assert all(t in type_policies for t in mir_types), (
+                f"{name}: invalid operand type for {base_class}"
+            )
 
     class_name = "M" + name
 
-    assert len(mir_operands) < 6
-    base_class = mir_base_class[len(mir_operands)]
-    assert base_class
-    if base_class != "MNullaryInstruction":
-        assert type_policy
-        type_policy = f", public {type_policy}::Data"
+    if base_class:
+        assert op_type_policy is None, (
+            f"{name}: the type policy is inherited from {base_class}"
+        )
+        type_policy = ""
+    else:
+        assert len(mir_operands) < 6
+        base_class = mir_base_class[len(mir_operands)]
+        if base_class != "MNullaryInstruction":
+            assert type_policy
+            type_policy = f", public {type_policy}::Data"
     code = f"class {class_name} : public {base_class}{type_policy} {{\n"
 
     # Arguments to class constructor that require accessors.
@@ -352,6 +372,13 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
                 or type_policies.get(mir_type) == "NoTypePolicy"
             ):
                 code += f"    MOZ_ASSERT({oper_name}->type() == MIRType::{mir_type});\n"
+    if commutative:
+        assert len(mir_operands) == 2, f"{name}: commutative requires two operands"
+        code += "    setCommutative();\n"
+    if recovered_on_bailout:
+        code += "    setRecoveredOnBailout();\n"
+    if bailout_kind:
+        code += f"    setBailoutKind(BailoutKind::{bailout_kind});\n"
     if guard:
         code += "    setGuard();\n"
     if movable:
@@ -427,7 +454,11 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
                 f"can't request congruent_to = 'if_operands_equal' for {name} because the instruction has arguments"
             )
 
-            operands_and_args = ["congruentIfOperandsEqual(ins)"]
+            operands_and_args = [
+                "binaryCongruentTo(ins)"
+                if commutative
+                else "congruentIfOperandsEqual(ins)"
+            ]
             if arguments and congruent_to == "if_operands_and_arguments_equal":
                 for arg_name in arguments:
                     operands_and_args.append(
@@ -460,6 +491,25 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
         code += "  ALLOW_CLONE(" + class_name + ")\n"
     if can_consume_float32:
         code += "  bool canConsumeFloat32(MUse* use) const override { return true; }\n"
+    if can_produce_float32 == "custom":
+        code += "  bool canProduceFloat32() const override;\n"
+    elif can_produce_float32:
+        code += "  bool canProduceFloat32() const override { return true; }\n"
+    if is_consistent_float32_use:
+        code += "#ifdef DEBUG\n"
+        code += (
+            "  bool isConsistentFloat32Use(MUse* use) const override { return true; }\n"
+        )
+        code += "#endif\n"
+    if compute_wasm_ref_type:
+        code += "  wasm::MaybeRefType computeWasmRefType() const override;\n"
+    if print_opcode or get_extras:
+        code += "#ifdef JS_JITSPEW\n"
+        if print_opcode:
+            code += "  void printOpcode(GenericPrinter& out) const override;\n"
+        if get_extras:
+            code += "  void getExtras(ExtrasCollector* extras) const override;\n"
+        code += "#endif\n"
     code += "};\n"
     return code
 
@@ -585,6 +635,40 @@ def gen_mir_ops(yaml_path):
             assert_valid = op.get("assert_valid", None)
             assert assert_valid in (None, "custom")
 
+            base_class = op.get("base_class", None)
+            assert base_class is None or (
+                isinstance(base_class, str) and base_class.isidentifier()
+            ), f"{name}: expected a base class name"
+
+            commutative = op.get("commutative", False)
+            assert isinstance(commutative, bool)
+
+            recovered_on_bailout = op.get("recovered_on_bailout", None)
+            assert recovered_on_bailout in (None, True, False)
+
+            bailout_kind = op.get("bailout_kind", None)
+            assert bailout_kind is None or (
+                isinstance(bailout_kind, str) and len(bailout_kind) > 0
+            )
+
+            can_produce_float32 = op.get("can_produce_float32", None)
+            assert can_produce_float32 in (None, True, False, "custom")
+
+            is_consistent_float32_use = op.get("is_consistent_float32_use", None)
+            assert is_consistent_float32_use in (None, True, False)
+
+            compute_wasm_ref_type = op.get("compute_wasm_ref_type", None)
+            assert compute_wasm_ref_type in (None, "custom")
+            assert not (compute_wasm_ref_type and wasm_ref_type), (
+                f"{name}: wasm_ref_type and compute_wasm_ref_type are exclusive"
+            )
+
+            print_opcode = op.get("print_opcode", None)
+            assert print_opcode in (None, "custom")
+
+            get_extras = op.get("get_extras", None)
+            assert get_extras in (None, "custom")
+
             code = gen_mir_class(
                 name,
                 operands,
@@ -605,14 +689,22 @@ def gen_mir_ops(yaml_path):
                 can_consume_float32,
                 wasm_ref_type,
                 assert_valid,
+                base_class,
+                commutative,
+                recovered_on_bailout,
+                bailout_kind,
+                can_produce_float32,
+                is_consistent_float32_use,
+                compute_wasm_ref_type,
+                print_opcode,
+                get_extras,
             )
             if doc is not None:
                 code = gen_doc_comment(doc) + code
             mir_op_classes.append(code)
 
             if arguments:
-                for argument in arguments:
-                    arg_type = arguments[argument]
+                for arg_type in arguments.values():
                     if arg_type not in gc_pointer_types:
                         seen_non_gc_pointer_argument_types.add(arg_type)
 

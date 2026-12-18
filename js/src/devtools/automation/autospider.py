@@ -423,12 +423,11 @@ def resolve_path(dirs, *components):
 if use_minidump:
     env.setdefault("MINIDUMP_SAVE_PATH", env["MOZ_UPLOAD_DIR"])
 
-    injector_basename = {
-        "Linux": "libbreakpadinjector.so",
-        "Darwin": "breakpadinjector.dylib",
-    }.get(platform.system())
+    # The shell and jsapi-tests write minidumps here when built with
+    # --enable-js-minidumps. mozcrash collects them at the end of the run.
+    env["JS_MINIDUMP_DIR"] = os.getenv("TMPDIR", "/tmp")
+    CONFIGURE_ARGS += " --enable-js-minidumps"
 
-    injector_lib = resolve_path((DIR.fetches,), "injector", injector_basename)
     stackwalk = resolve_path((DIR.fetches,), "minidump-stackwalk", "minidump-stackwalk")
     if stackwalk is not None:
         env.setdefault("MINIDUMP_STACKWALK", stackwalk)
@@ -436,12 +435,9 @@ if use_minidump:
     if dump_syms is not None:
         env.setdefault("DUMP_SYMS", dump_syms)
 
-    if injector_lib is None:
-        use_minidump = False
-
     info(f"use_minidump is {use_minidump}")
     info("  MINIDUMP_SAVE_PATH={}".format(env["MINIDUMP_SAVE_PATH"]))
-    info(f"  injector lib is {injector_lib}")
+    info("  JS_MINIDUMP_DIR={}".format(env["JS_MINIDUMP_DIR"]))
     info("  MINIDUMP_STACKWALK={}".format(env.get("MINIDUMP_STACKWALK")))
 
 
@@ -473,16 +469,8 @@ if not args.nobuild:
         cmd_env = env.copy()
         cmd_env["MOZ_SOURCE_REPO"] = "file://" + DIR.source
         cmd_env["RUSTC_COMMIT"] = "0"
-        cmd_env["MOZ_CRASHREPORTER"] = "1"
         cmd_env["MOZ_AUTOMATION_BUILD_SYMBOLS"] = "1"
-        run_mach_command(
-            [
-                "build",
-                "syms",
-            ],
-            check=True,
-            env=cmd_env,
-        )
+        run_mach_command(["build", "syms"], check=True, env=cmd_env)
 
 COMMAND_PREFIX = []
 # On Linux, disable ASLR to make shell builds a bit more reproducible.
@@ -498,10 +486,7 @@ def run_test_command(command, **kwargs):
 
 
 def run_jsapitests(args):
-    test_env = env.copy()
-    if use_minidump and platform.system() == "Linux":
-        test_env["LD_PRELOAD"] = injector_lib
-    st = run_mach_command(["jsapi-tests"], env=test_env)
+    st = run_mach_command(["jsapi-tests"], env=env)
     if st < 0:
         info = " ".join(["jsapi-tests"] + args)
         print(f"PROCESS-CRASH | {info} | application crashed")
@@ -565,15 +550,6 @@ print(
     f"{jittest_workers}/{worker_max} for jittest"
 )
 
-if use_minidump:
-    # Set up later js invocations to run with the breakpad injector loaded.
-    # Originally, I intended for this to be used with LD_PRELOAD, but when
-    # cross-compiling from 64- to 32-bit, that will fail and produce stderr
-    # output when running any 64-bit commands, which breaks eg mozconfig
-    # processing. So use the --dll command line mechanism universally.
-    for suite in ("jstests", "jit-test"):
-        extra_args[suite].append(f"--args=--dll {injector_lib}")
-
 # Report longest running tests in automation.
 for suite in ("jstests", "jit-test"):
     extra_args[suite].append("--show-slow")
@@ -581,6 +557,18 @@ for suite in ("jstests", "jit-test"):
 # Always run all enabled tests, even if earlier ones failed. But return the
 # first failed status.
 results = [("(make-nonempty)", 0)]
+
+if use_minidump and not args.nobuild:
+    results.append((
+        "check-minidump",
+        run_mach_command([
+            "python",
+            "--virtualenv=build",
+            os.path.join(DIR.scripts, "check-minidump.py"),
+            os.path.join(OBJDIR, "dist", "bin", "js"),
+            os.path.join(OBJDIR, "dist", "crashreporter-symbols"),
+        ]),
+    ))
 
 if "checks" in test_suites:
     results.append(("make check", run_test_command([MAKE, "check"])))

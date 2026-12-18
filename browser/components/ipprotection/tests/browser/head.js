@@ -550,8 +550,8 @@ async function putServerInRemoteSettings(
     code: "US",
     cities: [TEST_US_CITY],
   };
+  // MOZ_ENTERPRISE builds read the serverlist from a pref, not RemoteSettings.
   if (AppConstants.MOZ_ENTERPRISE) {
-    // Enterprise uses a pref-based server list instead of RemoteSettings.
     Services.prefs.setStringPref(
       PrefServerList.PREF_NAME,
       JSON.stringify([US])

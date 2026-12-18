@@ -893,7 +893,7 @@ class MetricControllerTest {
                 metadata =
                     mapOf(
                         CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS to
-                            CreditCardAutofillDialogFacts.CardStatus.EXISTING_CARD_WITHOUT_CVV
+                            CreditCardAutofillDialogFacts.CardStatus.EXISTING_CARD_WITHOUT_CVV.value
                     ),
             )
 
@@ -916,9 +916,9 @@ class MetricControllerTest {
                 metadata =
                     mapOf(
                         CreditCardAutofillDialogFacts.MetadataKeys.DISMISS_METHOD to
-                            CreditCardAutofillDialogFacts.DismissMethod.OUTSIDE_SHEET,
+                            CreditCardAutofillDialogFacts.DismissMethod.OUTSIDE_SHEET.value,
                         CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS to
-                            CreditCardAutofillDialogFacts.CardStatus.NEW_CARD,
+                            CreditCardAutofillDialogFacts.CardStatus.NEW_CARD.value,
                     ),
             )
 
@@ -941,13 +941,13 @@ class MetricControllerTest {
                 CreditCardAutofillDialogFacts.Items.AUTOFILL_CREDIT_CARD_SAVE_PROMPT_EDITED,
                 metadata =
                     mapOf(
-                        CreditCardAutofillDialogFacts.EditedField.CARD_NUMBER to false,
-                        CreditCardAutofillDialogFacts.EditedField.NAME_ON_CARD to false,
-                        CreditCardAutofillDialogFacts.EditedField.EXPIRY_MONTH to false,
-                        CreditCardAutofillDialogFacts.EditedField.EXPIRY_YEAR to true,
-                        CreditCardAutofillDialogFacts.EditedField.SECURITY_CODE to true,
+                        CreditCardAutofillDialogFacts.EditedField.CARD_NUMBER.value to false,
+                        CreditCardAutofillDialogFacts.EditedField.NAME_ON_CARD.value to false,
+                        CreditCardAutofillDialogFacts.EditedField.EXPIRY_MONTH.value to false,
+                        CreditCardAutofillDialogFacts.EditedField.EXPIRY_YEAR.value to true,
+                        CreditCardAutofillDialogFacts.EditedField.SECURITY_CODE.value to true,
                         CreditCardAutofillDialogFacts.MetadataKeys.CARD_STATUS to
-                            CreditCardAutofillDialogFacts.CardStatus.EXISTING_CARD_WITH_CVV,
+                            CreditCardAutofillDialogFacts.CardStatus.EXISTING_CARD_WITH_CVV.value,
                     ),
             )
 
@@ -1324,7 +1324,7 @@ class MetricControllerTest {
             addClickedInSearchFact.process()
         }
         assertNotNull(BrowserSearch.adClicks["provider"].testGetValue())
-        assertEquals(1, BrowserSearch.adClicks["provider"].testGetValue())
+        assertEquals(1u, BrowserSearch.adClicks["provider"].testGetValue())
 
         // the user opened a Search Engine Result Page of one of our search providers which contains ads
         val searchWithAdsOpenedFact =
@@ -1342,7 +1342,7 @@ class MetricControllerTest {
         }
 
         assertNotNull(BrowserSearch.withAds["provider"].testGetValue())
-        assertEquals(1, BrowserSearch.withAds["provider"].testGetValue())
+        assertEquals(1u, BrowserSearch.withAds["provider"].testGetValue())
 
         // the user performed a search
         val inContentSearchFact =
@@ -1360,14 +1360,14 @@ class MetricControllerTest {
         }
 
         assertNotNull(BrowserSearch.inContent["provider"].testGetValue())
-        assertEquals(1, BrowserSearch.inContent["provider"].testGetValue())
+        assertEquals(1u, BrowserSearch.inContent["provider"].testGetValue())
 
         // the user performed another search
         controller.run {
             inContentSearchFact.process()
         }
 
-        assertEquals(2, BrowserSearch.inContent["provider"].testGetValue())
+        assertEquals(2u, BrowserSearch.inContent["provider"].testGetValue())
     }
 
     @Test
@@ -1459,7 +1459,7 @@ class MetricControllerTest {
                         .process()
                 }
 
-                assertEquals(1, BrowserThumbnails.captureAttempted[trigger].testGetValue())
+                assertEquals(1u, BrowserThumbnails.captureAttempted[trigger].testGetValue())
             }
     }
 
@@ -1510,7 +1510,7 @@ class MetricControllerTest {
                         .process()
                 }
 
-                assertEquals(1, BrowserThumbnails.captureResult[result].testGetValue())
+                assertEquals(1u, BrowserThumbnails.captureResult[result].testGetValue())
             }
     }
 
@@ -1556,7 +1556,7 @@ class MetricControllerTest {
 
         val distribution = BrowserThumbnails.captureDuration.testGetValue()
         assertNotNull(distribution)
-        assertEquals(1L, distribution.count)
+        assertEquals(1uL, distribution.count)
     }
 
     @Test
@@ -1638,9 +1638,9 @@ class MetricControllerTest {
                 .process()
         }
 
-        assertEquals(1L, SessionStorage.saveDuration.testGetValue()?.count)
-        assertEquals(900L, SessionStorage.saveFileSize.testGetValue()?.sum)
-        assertEquals(300L, SessionStorage.saveBytesPerTab.testGetValue()?.sum)
+        assertEquals(1uL, SessionStorage.saveDuration.testGetValue()?.count)
+        assertEquals(900uL, SessionStorage.saveFileSize.testGetValue()?.sum)
+        assertEquals(300uL, SessionStorage.saveBytesPerTab.testGetValue()?.sum)
     }
 
     @Test
@@ -1680,9 +1680,9 @@ class MetricControllerTest {
                 .process()
         }
 
-        assertEquals(2048L, SessionStorage.engineStateLength.testGetValue()?.sum)
-        assertEquals(1L, SessionStorage.historyEntries.testGetValue()?.count)
-        assertEquals(12L, SessionStorage.historyEntries.testGetValue()?.sum)
+        assertEquals(2048uL, SessionStorage.engineStateLength.testGetValue()?.sum)
+        assertEquals(1uL, SessionStorage.historyEntries.testGetValue()?.count)
+        assertEquals(12uL, SessionStorage.historyEntries.testGetValue()?.sum)
     }
 
     @Test
@@ -1703,7 +1703,7 @@ class MetricControllerTest {
 
         val distribution = BrowserThumbnails.diskWriteDuration.testGetValue()
         assertNotNull(distribution)
-        assertEquals(1L, distribution.count)
+        assertEquals(1uL, distribution.count)
     }
 
     @Test

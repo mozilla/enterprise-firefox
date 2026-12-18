@@ -1458,10 +1458,7 @@ void nsDisplayListBuilder::LeavePresShell(const nsIFrame* aReferenceFrame,
       }
     }
     nsRootPresContext* rootPresContext = pc->GetRootPresContext();
-    // NotifyContentfulPaint is responsible for dropping LCP entries that
-    // arrive after scroll.
-    if (rootPresContext &&
-        (!pc->HadFirstContentfulPaint() || !pc->HasStoppedGeneratingLCP())) {
+    if (rootPresContext && pc->ShouldNotifyContentfulPaint()) {
       if (!CurrentPresShellState()->mIsBackgroundOnly) {
         if (pc->HasEverBuiltInvisibleText() ||
             DisplayListIsContentful(this, aPaintedContents)) {
@@ -2368,9 +2365,8 @@ void nsDisplayList::PaintRoot(nsDisplayListBuilder* aBuilder, gfxContext* aCtx,
           return;
         }
       }
+      layerManager->SetTransactionIdAllocator(presContext->RefreshDriver());
     }
-
-    layerManager->SetTransactionIdAllocator(presContext->RefreshDriver());
 
     bool sent = false;
     if (aFlags & PAINT_IDENTICAL_DISPLAY_LIST) {
@@ -5497,9 +5493,30 @@ bool nsDisplayOwnLayer::IsRootScrollbarContainer() const {
 }
 
 bool nsDisplayOwnLayer::IsScrollbarLayerForRoot() const {
-  return mFrame->PresContext()->IsRootContentDocumentCrossProcess() &&
-         mScrollbarData.mTargetViewId ==
-             nsLayoutUtils::ScrollIdForRootScrollFrame(mFrame->PresContext());
+  return IsScrollbarLayerForRoot(mFrame, mScrollbarData.mTargetViewId);
+}
+
+/* static */
+bool nsDisplayOwnLayer::IsScrollbarLayerForRoot(nsIFrame* aFrame,
+                                                ViewID aTargetViewId) {
+  return aFrame->PresContext()->IsRootContentDocumentCrossProcess() &&
+         aTargetViewId ==
+             nsLayoutUtils::ScrollIdForRootScrollFrame(aFrame->PresContext());
+}
+
+/* static */
+LayerIntRect nsDisplayOwnLayer::ScrollThumbVisibleRect(nsIFrame* aFrame,
+                                                       const nsRect& aBounds,
+                                                       ViewID aTargetViewId) {
+  LayoutDeviceRect bounds = LayoutDeviceIntRect::FromAppUnits(
+      aBounds, aFrame->PresContext()->AppUnitsPerDevPixel());
+  // Subframe scrollbars are subject to the pinch-zoom scale,
+  // but root scrollbars are not because they are outside of the
+  // region that is zoomed.
+  const float resolution = IsScrollbarLayerForRoot(aFrame, aTargetViewId)
+                               ? 1.0f
+                               : aFrame->PresShell()->GetCumulativeResolution();
+  return RoundedOut(bounds * LayoutDeviceToLayerScale(resolution));
 }
 
 bool nsDisplayOwnLayer::IsZoomingLayer() const {
@@ -5617,18 +5634,8 @@ bool nsDisplayOwnLayer::UpdateScrollData(WebRenderScrollData* aData,
 
   if (IsScrollThumbLayer()) {
     aLayerData->SetScrollbarAnimationId(mWrAnimationId);
-    LayoutDeviceRect bounds = LayoutDeviceIntRect::FromAppUnits(
-        mBounds, mFrame->PresContext()->AppUnitsPerDevPixel());
-    // Subframe scrollbars are subject to the pinch-zoom scale,
-    // but root scrollbars are not because they are outside of the
-    // region that is zoomed.
-    const float resolution =
-        IsScrollbarLayerForRoot()
-            ? 1.0f
-            : mFrame->PresShell()->GetCumulativeResolution();
-    LayerIntRect layerBounds =
-        RoundedOut(bounds * LayoutDeviceToLayerScale(resolution));
-    aLayerData->SetVisibleRect(layerBounds);
+    aLayerData->SetVisibleRect(
+        ScrollThumbVisibleRect(mFrame, mBounds, mScrollbarData.mTargetViewId));
   }
   return true;
 }
@@ -5917,14 +5924,20 @@ bool nsDisplayFixedPosition::UpdateScrollData(
 }
 
 bool nsDisplayFixedPosition::ShouldGetFixedAnimationId() {
+  return ShouldGetFixedAnimationId(mFrame, GetScrollTargetId());
+}
+
+/* static */
+bool nsDisplayFixedPosition::ShouldGetFixedAnimationId(nsIFrame* aFrame,
+                                                       ViewID aScrollTargetId) {
 #if defined(MOZ_WIDGET_ANDROID)
-  return mFrame->PresContext()->IsRootContentDocumentCrossProcess() &&
-         nsLayoutUtils::ScrollIdForRootScrollFrame(mFrame->PresContext()) ==
-             GetScrollTargetId();
+  return aFrame->PresContext()->IsRootContentDocumentCrossProcess() &&
+         nsLayoutUtils::ScrollIdForRootScrollFrame(aFrame->PresContext()) ==
+             aScrollTargetId;
 #else
-  return HasDynamicToolbar() &&
-         (nsLayoutUtils::ScrollIdForRootScrollFrame(mFrame->PresContext()) ==
-          GetScrollTargetId());
+  return HasDynamicToolbar(aFrame) &&
+         (nsLayoutUtils::ScrollIdForRootScrollFrame(aFrame->PresContext()) ==
+          aScrollTargetId);
 #endif
 }
 
@@ -5993,8 +6006,10 @@ nsDisplayStickyPosition::nsDisplayStickyPosition(
   MOZ_COUNT_CTOR(nsDisplayStickyPosition);
 }
 
-StickyScrollContainer* nsDisplayStickyPosition::GetStickyScrollContainer() {
-  auto* ssc = StickyScrollContainer::GetOrCreateForFrame(mFrame);
+/* static */
+StickyScrollContainer* nsDisplayStickyPosition::GetStickyScrollContainer(
+    nsIFrame* aFrame) {
+  auto* ssc = StickyScrollContainer::GetOrCreateForFrame(aFrame);
   if (!ssc) {
     return nullptr;
   }
@@ -6020,7 +6035,8 @@ WebRenderCommandsResult nsDisplayStickyPosition::CreateWebRenderCommands(
     wr::DisplayListBuilder& aBuilder, wr::IpcResourceUpdateQueue& aResources,
     const StackingContextHelper& aSc, RenderRootStateManager* aManager,
     nsDisplayListBuilder* aDisplayListBuilder) {
-  StickyScrollContainer* stickyScrollContainer = GetStickyScrollContainer();
+  StickyScrollContainer* stickyScrollContainer =
+      GetStickyScrollContainer(mFrame);
 
   Maybe<wr::SpaceAndClipChainHelper> saccHelper;
 
@@ -6042,13 +6058,14 @@ WebRenderCommandsResult nsDisplayStickyPosition::CreateWebRenderCommands(
       aBuilder, aResources, sc, aManager, aDisplayListBuilder);
 }
 
+/* static */
 void nsDisplayStickyPosition::CalculateLayerScrollRanges(
-    StickyScrollContainer* aStickyScrollContainer, float aAppUnitsPerDevPixel,
-    float aScaleX, float aScaleY, LayerRectAbsolute& aStickyOuter,
-    LayerRectAbsolute& aStickyInner) {
+    nsIFrame* aFrame, StickyScrollContainer* aStickyScrollContainer,
+    float aAppUnitsPerDevPixel, float aScaleX, float aScaleY,
+    LayerRectAbsolute& aStickyOuter, LayerRectAbsolute& aStickyInner) {
   nsRectAbsolute outer;
   nsRectAbsolute inner;
-  aStickyScrollContainer->GetScrollRanges(mFrame, &outer, &inner);
+  aStickyScrollContainer->GetScrollRanges(aFrame, &outer, &inner);
   aStickyOuter.SetBox(
       NSAppUnitsToFloatPixels(outer.X(), aAppUnitsPerDevPixel) * aScaleX,
       NSAppUnitsToFloatPixels(outer.Y(), aAppUnitsPerDevPixel) * aScaleY,
@@ -6061,32 +6078,38 @@ void nsDisplayStickyPosition::CalculateLayerScrollRanges(
       NSAppUnitsToFloatPixels(inner.YMost(), aAppUnitsPerDevPixel) * aScaleY);
 }
 
+/* static */
+void nsDisplayStickyPosition::SetStickyScrollData(
+    nsIFrame* aFrame, StickyScrollContainer* aStickyScrollContainer,
+    WebRenderLayerScrollData* aLayerData) {
+  float auPerDevPixel = aFrame->PresContext()->AppUnitsPerDevPixel();
+  float cumulativeResolution = aFrame->PresShell()->GetCumulativeResolution();
+  LayerRectAbsolute stickyOuter;
+  LayerRectAbsolute stickyInner;
+  CalculateLayerScrollRanges(aFrame, aStickyScrollContainer, auPerDevPixel,
+                             cumulativeResolution, cumulativeResolution,
+                             stickyOuter, stickyInner);
+  aLayerData->SetStickyScrollRangeOuter(stickyOuter);
+  aLayerData->SetStickyScrollRangeInner(stickyInner);
+
+  SideBits sides = nsLayoutUtils::GetSideBitsForFixedPositionContent(aFrame);
+  aLayerData->SetFixedPositionSides(sides);
+
+  ScrollableLayerGuid::ViewID scrollId =
+      nsLayoutUtils::FindOrCreateIDFor(aStickyScrollContainer->ScrollContainer()
+                                           ->GetScrolledFrame()
+                                           ->GetContent());
+  aLayerData->SetStickyPositionScrollContainerId(scrollId);
+}
+
 bool nsDisplayStickyPosition::UpdateScrollData(
     WebRenderScrollData* aData, WebRenderLayerScrollData* aLayerData) {
   bool hasDynamicToolbar = HasDynamicToolbar();
   if (aLayerData && hasDynamicToolbar) {
-    StickyScrollContainer* stickyScrollContainer = GetStickyScrollContainer();
+    StickyScrollContainer* stickyScrollContainer =
+        GetStickyScrollContainer(mFrame);
     if (stickyScrollContainer) {
-      float auPerDevPixel = mFrame->PresContext()->AppUnitsPerDevPixel();
-      float cumulativeResolution =
-          mFrame->PresShell()->GetCumulativeResolution();
-      LayerRectAbsolute stickyOuter;
-      LayerRectAbsolute stickyInner;
-      CalculateLayerScrollRanges(stickyScrollContainer, auPerDevPixel,
-                                 cumulativeResolution, cumulativeResolution,
-                                 stickyOuter, stickyInner);
-      aLayerData->SetStickyScrollRangeOuter(stickyOuter);
-      aLayerData->SetStickyScrollRangeInner(stickyInner);
-
-      SideBits sides =
-          nsLayoutUtils::GetSideBitsForFixedPositionContent(mFrame);
-      aLayerData->SetFixedPositionSides(sides);
-
-      ScrollableLayerGuid::ViewID scrollId = nsLayoutUtils::FindOrCreateIDFor(
-          stickyScrollContainer->ScrollContainer()
-              ->GetScrolledFrame()
-              ->GetContent());
-      aLayerData->SetStickyPositionScrollContainerId(scrollId);
+      SetStickyScrollData(mFrame, stickyScrollContainer, aLayerData);
     }
 
     if (ShouldGetStickyAnimationId()) {
@@ -8493,6 +8516,7 @@ struct CachedClipPathShape {
   nsPoint mToUserSpace;
   int32_t mAppUnitsPerDevPixel;
   StyleZoom mZoom;
+  gfx::Size mAntialiasOutset;
   RefPtr<CachedWrPath> mPath;
 };
 
@@ -8505,29 +8529,30 @@ template <typename RecordFn>
 static RefPtr<CachedWrPath> GetOrRecordClipPathShape(
     nsIFrame* aFrame, const StyleBasicShape& aShape, const nsRect& aRefBox,
     const nsPoint& aToUserSpace, int32_t aAppUnitsPerDevPixel,
-    RecordFn&& aRecord) {
+    const gfx::Size& aAntialiasOutset, RecordFn&& aRecord) {
   const StyleZoom zoom = aFrame->Style()->EffectiveZoom();
   const auto* cached = aFrame->GetProperty(CachedClipPathShapeProperty());
   if (cached && cached->mShape == aShape && cached->mRefBox == aRefBox &&
       cached->mToUserSpace == aToUserSpace &&
       cached->mAppUnitsPerDevPixel == aAppUnitsPerDevPixel &&
-      cached->mZoom == zoom) {
+      cached->mZoom == zoom && cached->mAntialiasOutset == aAntialiasOutset) {
     return cached->mPath;
   }
   RefPtr<WrPathRecorder> recorder = MakeRefPtr<WrPathRecorder>();
   aRecord(recorder.get());
-  RefPtr<CachedWrPath> path = recorder->TakeCachedPath();
-  aFrame->SetProperty(
-      CachedClipPathShapeProperty(),
-      new CachedClipPathShape{aShape, aRefBox, aToUserSpace,
-                              aAppUnitsPerDevPixel, zoom, path});
+  RefPtr<CachedWrPath> path =
+      recorder->TakeCachedPath(gfx::Matrix(), aAntialiasOutset);
+  aFrame->SetProperty(CachedClipPathShapeProperty(),
+                      new CachedClipPathShape{aShape, aRefBox, aToUserSpace,
+                                              aAppUnitsPerDevPixel, zoom,
+                                              aAntialiasOutset, path});
   return path;
 }
 
 /* static */
 Maybe<wr::WrClipChainId> nsDisplayMasksAndClipPaths::CreateSimpleClipRegion(
     nsIFrame* frame, const nsPoint& aToReferenceFrame,
-    wr::DisplayListBuilder& aBuilder) {
+    const gfx::Matrix& aToDevice, wr::DisplayListBuilder& aBuilder) {
   const auto* style = frame->StyleSVGReset();
   MOZ_ASSERT(style->HasClipPath() || style->HasMask());
   if (!SVGUtils::DetermineMaskUsage(frame, false).IsSimpleClipShape()) {
@@ -8577,12 +8602,14 @@ Maybe<wr::WrClipChainId> nsDisplayMasksAndClipPaths::CreateSimpleClipRegion(
       toReferenceFrame.PostScale(cssToDev.scale, cssToDev.scale)
           .PostTranslate(offset.x, offset.y);
       const gfx::Matrix transform = gfx::ToMatrix(toReferenceFrame);
+      const gfx::Size antialiasOutset =
+          WrPathRecorder::AntialiasOutset(aToDevice);
       RefPtr<CachedWrPath> path = geometry.mElement->GetCachedWrPath();
-      if (!path || !path->Matches(transform)) {
+      if (!path || !path->Matches(transform, antialiasOutset)) {
         RefPtr<WrPathRecorder> recorder = MakeRefPtr<WrPathRecorder>();
         RefPtr<gfx::Path> unused = geometry.mElement->BuildPath(recorder);
         unused = recorder->Finish();
-        path = recorder->TakeCachedPath(transform);
+        path = recorder->TakeCachedPath(transform, antialiasOutset);
         geometry.mElement->SetCachedWrPath(path);
       }
       clipId = path->DefineClip(aBuilder,
@@ -8688,6 +8715,7 @@ Maybe<wr::WrClipChainId> nsDisplayMasksAndClipPaths::CreateSimpleClipRegion(
           ClipPathToUserSpaceOffset(frame, toReferenceFrame);
       RefPtr<CachedWrPath> path = GetOrRecordClipPathShape(
           frame, shape, refBox, toUserSpace, appUnitsPerDevPixel,
+          WrPathRecorder::AntialiasOutset(aToDevice),
           [&](WrPathRecorder* aRecorder) {
             RefPtr<gfx::Path> unused = ShapeUtils::BuildPolygonPath(
                 shape, refBox + toUserSpace, appUnitsPerDevPixel, aRecorder);
@@ -8709,6 +8737,7 @@ Maybe<wr::WrClipChainId> nsDisplayMasksAndClipPaths::CreateSimpleClipRegion(
                                         : shape.AsPathOrShape().AsShape().fill;
       RefPtr<CachedWrPath> path = GetOrRecordClipPathShape(
           frame, shape, refBox, toUserSpace, appUnitsPerDevPixel,
+          WrPathRecorder::AntialiasOutset(aToDevice),
           [&](WrPathRecorder* aRecorder) {
             const gfx::Point offset =
                 LayoutDevicePoint::FromAppUnits(refBox.TopLeft() + toUserSpace,
@@ -8795,7 +8824,8 @@ static Maybe<wr::WrClipChainId> CreateWRClipPathAndMasks(
     const StackingContextHelper& aSc, RenderRootStateManager* aManager,
     nsDisplayListBuilder* aDisplayListBuilder) {
   if (auto clip = nsDisplayMasksAndClipPaths::CreateSimpleClipRegion(
-          aDisplayItem->Frame(), aDisplayItem->ToReferenceFrame(), aBuilder)) {
+          aDisplayItem->Frame(), aDisplayItem->ToReferenceFrame(),
+          aSc.GetInheritedTransform(), aBuilder)) {
     return clip;
   }
 

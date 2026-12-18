@@ -86,7 +86,6 @@
 #include "nsIPermissionManager.h"
 #include "nsIPromptFactory.h"
 #include "nsIScriptError.h"
-#include "nsISupportsPriority.h"
 #include "nsITimedChannel.h"
 #include "nsIURI.h"
 #include "nsIURIMutator.h"
@@ -2749,40 +2748,6 @@ nsresult XMLHttpRequestMainThread::CreateChannel() {
   return NS_OK;
 }
 
-void XMLHttpRequestMainThread::MaybeLowerChannelPriority() {
-  nsCOMPtr<Document> doc = GetDocumentIfCurrent();
-  if (!doc) {
-    return;
-  }
-
-  AutoJSAPI jsapi;
-  if (!jsapi.Init(GetRelevantGlobal())) {
-    return;
-  }
-
-  JSContext* cx = jsapi.cx();
-
-  if (!doc->IsScriptTracking(cx)) {
-    return;
-  }
-
-  if (StaticPrefs::network_http_tailing_enabled()) {
-    nsCOMPtr<nsIClassOfService> cos = do_QueryInterface(mChannel);
-    if (cos) {
-      // Adding TailAllowed to overrule the Unblocked flag, but to preserve
-      // the effect of Unblocked when tailing is off.
-      cos->AddClassFlags(nsIClassOfService::Throttleable |
-                         nsIClassOfService::Tail |
-                         nsIClassOfService::TailAllowed);
-    }
-  }
-
-  nsCOMPtr<nsISupportsPriority> p = do_QueryInterface(mChannel);
-  if (p) {
-    p->SetPriority(nsISupportsPriority::PRIORITY_LOWEST);
-  }
-}
-
 nsresult XMLHttpRequestMainThread::InitiateFetch(
     already_AddRefed<nsIInputStream> aUploadStream, int64_t aUploadLength,
     nsACString& aUploadContentType) {
@@ -2813,6 +2778,13 @@ nsresult XMLHttpRequestMainThread::InitiateFetch(
         // is safe to live with it.
         mChannel = preload->Channel();
         MOZ_ASSERT(mChannel);
+        // Follow redirects of an in-flight preload so mChannel stays current. A
+        // finished channel won't redirect and would never release callbacks.
+        if (!preload->HasStopped()) {
+          mChannel->GetNotificationCallbacks(
+              getter_AddRefs(mNotificationCallbacks));
+          mChannel->SetNotificationCallbacks(this);
+        }
         EnsureChannelContentType();
         return NS_OK;
       }
@@ -2953,12 +2925,6 @@ nsresult XMLHttpRequestMainThread::InitiateFetch(
   // because JS wouldn't be able to use it. So create a listener around 'this'.
   // Make sure to hold a strong reference so that we don't leak the wrapper.
   nsCOMPtr<nsIStreamListener> listener = new net::nsStreamListenerWrapper(this);
-
-  // Check if this XHR is created from a tracking script.
-  // If yes, lower the channel's priority.
-  if (StaticPrefs::privacy_trackingprotection_lower_network_priority()) {
-    MaybeLowerChannelPriority();
-  }
 
   // Associate any originating stack with the channel.
   NotifyNetworkMonitorAlternateStack(mChannel, std::move(mOriginStack));

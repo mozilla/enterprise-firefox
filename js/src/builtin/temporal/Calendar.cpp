@@ -28,6 +28,7 @@
 #include "jstypes.h"
 #include "NamespaceImports.h"
 
+#include "builtin/Date.h"
 #include "builtin/Number.h"
 #include "builtin/temporal/CalendarFields.h"
 #include "builtin/temporal/Duration.h"
@@ -96,7 +97,7 @@ bool js::temporal::WrapCalendarValue(JSContext* cx,
  */
 static constexpr bool IsISOLeapYear(int32_t year) {
   // Steps 1-5.
-  int32_t d = (year % 100 != 0) ? 4 : 16;
+  int32_t d = (year % 25 != 0) ? 4 : 16;
   return (year & (d - 1)) == 0;
 }
 
@@ -130,28 +131,6 @@ int32_t js::temporal::ISODaysInMonth(int32_t year, int32_t month) {
 }
 
 /**
- * 21.4.1.6 Week Day
- *
- * Compute the week day from |day| without first expanding |day| into a full
- * date through |MakeDate(day, 0)|:
- *
- *   WeekDay(MakeDate(day, 0))
- * = WeekDay(day × msPerDay + 0)
- * = WeekDay(day × msPerDay)
- * = 𝔽(ℝ(Day(day × msPerDay) + 4𝔽) modulo 7)
- * = 𝔽(ℝ(𝔽(floor(ℝ((day × msPerDay) / msPerDay))) + 4𝔽) modulo 7)
- * = 𝔽(ℝ(𝔽(floor(ℝ(day))) + 4𝔽) modulo 7)
- * = 𝔽(ℝ(𝔽(day) + 4𝔽) modulo 7)
- */
-static int32_t WeekDay(int32_t day) {
-  int32_t result = (day + 4) % 7;
-  if (result < 0) {
-    result += 7;
-  }
-  return result;
-}
-
-/**
  * ISODayOfWeek ( isoDate )
  */
 static int32_t ISODayOfWeek(const ISODate& isoDate) {
@@ -160,11 +139,24 @@ static int32_t ISODayOfWeek(const ISODate& isoDate) {
   // Step 1.
   int32_t day = MakeDay(isoDate);
 
-  // Step 2.
-  int32_t dayOfWeek = WeekDay(day);
+  // Steps 2-3.
+  // Uses Ben Joffe's "Mul-Add-Shift" algorithm widened to 64 bits to
+  // cover the full int32_t range, producing a result in [1, 7].
+  // https://www.benjoffe.com/fast-day-of-week#widen
+  //
+  // The algorithm uses the identity x modulo 7 = floor(x × 8 / 7) modulo 8.
+  // Multiplying day by M = ceil(2^40 / 7) × 2^24 ≈ 8 / 7 × 2^61 places
+  // floor(day × 8 / 7) modulo 8 = day modulo 7 in the top 3 bits.
+  //
+  // Adding Z = 4.5 × 2^61 rotates the result so that the epoch falls on
+  // Thursday (day 4). The rotation also ensures that the result falls in the
+  // range [1, 7], and absorbs rounding error in M.
+  constexpr uint64_t M = ((uint64_t(1) << 40) / 7 + 1) << 24;
+  constexpr uint64_t Z = uint64_t(0x9000) << 48;
+  int32_t dayOfWeek = (uint64_t(day) * M + Z) >> 61;
 
-  // Steps 3-4.
-  return dayOfWeek != 0 ? dayOfWeek : 7;
+  // Step 4.
+  return dayOfWeek;
 }
 
 static constexpr auto FirstDayOfMonth(int32_t year) {
@@ -195,25 +187,6 @@ static int32_t ISODayOfYear(const ISODate& isoDate) {
   // date to the day within the year, directly lookup the first day of the month
   // and then add the additional days.
   return firstDayOfMonth[IsISOLeapYear(year)][month - 1] + day;
-}
-
-static int32_t FloorDiv(int32_t dividend, int32_t divisor) {
-  MOZ_ASSERT(divisor > 0);
-
-  int32_t quotient = dividend / divisor;
-  int32_t remainder = dividend % divisor;
-  if (remainder < 0) {
-    quotient -= 1;
-  }
-  return quotient;
-}
-
-/**
- * 21.4.1.3 Year Number, DayFromYear
- */
-static int32_t DayFromYear(int32_t year) {
-  return 365 * (year - 1970) + FloorDiv(year - 1969, 4) -
-         FloorDiv(year - 1901, 100) + FloorDiv(year - 1601, 400);
 }
 
 /**
@@ -248,7 +221,9 @@ static int64_t MakeTime(const Time& time) {
 int32_t js::temporal::MakeDay(const ISODate& date) {
   MOZ_ASSERT(IsValidISODate(date));
 
-  return DayFromYear(date.year) + ISODayOfYear(date) - 1;
+  auto [year, month, day] = date;
+
+  return FromYearMonthDay(year, month, day);
 }
 
 /**

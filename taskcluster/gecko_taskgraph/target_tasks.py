@@ -94,7 +94,9 @@ def index_exists(index_path, reason=""):
 
 def cron_index_exists(graph_config, parameters, cron_name):
     """Check the taskcluster index for an existing decision task with the same name on the same revision"""
-    if not os.environ.get("MOZ_AUTOMATION"):
+    if not os.environ.get("MOZ_AUTOMATION") or os.environ.get(
+        "TASKGRAPH_SKIP_CRON_INDEX_CHECK"
+    ):
         return False
     index_path = (
         f"{graph_config['trust-domain']}.v2.{parameters['project']}.revision."
@@ -1624,6 +1626,12 @@ def target_tasks_build_linux64_clang_trunk_perf(
         return False
 
     return [l for l, t in full_task_graph.tasks.items() if filter(t.label)]
+
+
+@register_target_task("linux64_gcc_snapshot")
+def target_tasks_linux64_gcc_snapshot(full_task_graph, parameters, graph_config):
+    """Select the linux64 debug build with gcc-snapshot"""
+    return ["build-linux64-gcc-snapshot/debug"]
 
 
 @register_target_task("linux64_mold_debug")

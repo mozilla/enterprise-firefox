@@ -4118,6 +4118,10 @@ nsresult nsDocShell::ReloadNavigable(
     }
   }
 
+  // Cancel form navigations. This isn't specified, but it matches Chrome's
+  // behavior. See related issue https://github.com/whatwg/html/issues/11562
+  CancelPlannedFormNavigation();
+
   // The following steps are implemented by the remainder of ReloadNavigable.
 
   // Send notifications to the HistoryListener if any, about the impending
@@ -4420,10 +4424,12 @@ nsresult nsDocShell::StopInternal(
       // XXX Consider using a flag on LoadGroup instead of CanceledReason
       mLoadGroup->SetCanceledReason("navigation"_ns);
     }
-    // Cancel <form> planned navigations.
-    // Not currently in the spec, but it follows other browsers' behaviour:
-    // https://github.com/whatwg/html/issues/12609
-    CancelPlannedFormNavigation();
+    if (aUnsetOngoingNavigation == UnsetOngoingNavigation::Yes) {
+      // Cancel <form> planned navigations.
+      // Not currently in the spec, but it follows other browsers' behaviour:
+      // https://github.com/whatwg/html/issues/11562
+      CancelPlannedFormNavigation();
+    }
     Stop();
 
     // Clear out mChannelToDisconnectOnPageHide. This page won't go in the
@@ -5606,7 +5612,7 @@ nsresult nsDocShell::Embed(nsIDocumentViewer* aDocumentViewer,
   // setting up new document
   PersistLayoutHistoryState();
 
-  nsresult rv = SetupNewViewer(aDocumentViewer, aWindowActor);
+  nsresult rv = SetupNewViewer(aDocumentViewer, aWindowActor, aRequest);
   NS_ENSURE_SUCCESS(rv, rv);
 
   // XXX What if SetupNewViewer fails?
@@ -7409,7 +7415,8 @@ nsresult nsDocShell::NewDocumentViewerObj(const nsACString& aContentType,
 }
 
 nsresult nsDocShell::SetupNewViewer(nsIDocumentViewer* aNewViewer,
-                                    WindowGlobalChild* aWindowActor) {
+                                    WindowGlobalChild* aWindowActor,
+                                    nsIRequest* aRequest) {
   MOZ_ASSERT(!mIsBeingDestroyed);
 
   int32_t x = 0;
@@ -7460,6 +7467,16 @@ nsresult nsDocShell::SetupNewViewer(nsIDocumentViewer* aNewViewer,
   LayoutDeviceIntRect bounds(x, y, cx, cy);
 
   mDocumentViewer->SetNavigationTiming(mTiming);
+
+  // Background loads never reach EndPageLoad. Drop the docshell's reference
+  // before Init can synchronously trigger another navigation.
+  nsLoadFlags loadFlags = 0;
+  if (aRequest) {
+    aRequest->GetLoadFlags(&loadFlags);
+  }
+  if (loadFlags & nsIRequest::LOAD_BACKGROUND) {
+    mTiming = nullptr;
+  }
 
   nsresult rv =
       MOZ_KnownLive(mDocumentViewer)->Init(widget, bounds, aWindowActor);
@@ -8213,8 +8230,7 @@ nsresult nsDocShell::HandleSameDocumentNavigation(
       MaybeFireTraverseHistory(aLoadState);
     }
 
-    if (mIsBeingDestroyed) {
-      // navigate handler destroyed this docshell.
+    if (mIsBeingDestroyed || GetExtantDocument() != doc) {
       return NS_ERROR_NOT_AVAILABLE;
     }
   }
@@ -9156,6 +9172,13 @@ nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,
                         UnsetOngoingNavigation::No);
     }
 
+    // Cancel form navigations. This isn't specified, but it matches Chrome's
+    // behavior. See related issue https://github.com/whatwg/html/issues/11562
+    // For reloads, we do this in ReloadNavigable rather than here, since
+    // reload queues a task to call InternalLoad().
+    if (!(aLoadState->LoadType() & LOAD_CMD_RELOAD)) {
+      CancelPlannedFormNavigation();
+    }
     if (NS_FAILED(rv)) {
       return rv;
     }
@@ -11144,7 +11167,8 @@ nsresult nsDocShell::AddState(JS::Handle<JS::Value> aData,
     NS_ENSURE_SUCCESS(rv, rv);
 
     RefPtr<Document> newDocument = GetDocument();
-    if (!newDocument) {
+    // document is known to be not-null
+    if (newDocument != document) {
       return NS_ERROR_DOM_SECURITY_ERR;
     }
     nsCOMPtr<nsIPrincipal> newPrincipal = newDocument->NodePrincipal();
@@ -11227,7 +11251,7 @@ nsresult nsDocShell::AddState(JS::Handle<JS::Value> aData,
           /* aNavigationAPIState */ nullptr, scContainer);
 
       // Step 9
-      if (!shouldContinue) {
+      if (!shouldContinue || GetExtantDocument() != document) {
         return NS_OK;
       }
     }

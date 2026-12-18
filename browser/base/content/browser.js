@@ -1778,13 +1778,13 @@ function OpenBrowserWindow(options) {
  * still work and just lazily disable them as needed when the user presses a
  * shortcut.
  *
- * This doesn't work on Mac, since Mac menus flash when users press their
- * keyboard shortcuts, so edit UI is essentially always visible on the Mac,
- * and we need to always update the edit commands.  Thus on Mac this function
- * is a no op.
+ * This does not work with a native menubar, whose Edit menu can show at any
+ * time without its popup opening (on Mac, its menus also flash when users
+ * press their keyboard shortcuts), so we need to always update the edit
+ * commands.  Thus with a native menubar this function is a no op.
  */
 function updateEditUIVisibility() {
-  if (AppConstants.platform == "macosx") {
+  if (Services.appinfo.nativeMenubar) {
     return;
   }
 
@@ -3508,24 +3508,24 @@ var gUIDensity = {
 
 const DynamicShortcutTooltip = {
   nodeToTooltipMap: {
-    "bookmarks-menu-button": "bookmarksMenuButton.tooltip",
-    "context-reload": "reloadButton.tooltip",
-    "context-stop": "stopButton.tooltip",
-    "downloads-button": "downloads.tooltip",
-    "fullscreen-button": "fullscreenButton.tooltip",
-    "appMenu-fullscreen-button2": "fullscreenButton.tooltip",
-    "new-window-button": "newWindowButton.tooltip",
-    "new-tab-button": "newTabButton.tooltip",
-    "tabs-newtab-button": "newTabButton.tooltip",
-    "reload-button": "reloadButton.tooltip",
-    "stop-button": "stopButton.tooltip",
-    "urlbar-zoom-button": "urlbar-zoom-button.tooltip",
-    "appMenu-zoomEnlarge-button2": "zoomEnlarge-button.tooltip",
-    "appMenu-zoomReset-button2": "zoomReset-button.tooltip",
-    "appMenu-zoomReduce-button2": "zoomReduce-button.tooltip",
-    "reader-mode-button": "reader-mode-button.tooltip",
-    "reader-mode-button-icon": "reader-mode-button.tooltip",
-    "vertical-tabs-newtab-button": "newTabButton.tooltip",
+    "bookmarks-menu-button": "dynamic-shortcut-tooltip-bookmarks-menu",
+    "context-reload": "dynamic-shortcut-tooltip-reload",
+    "context-stop": "dynamic-shortcut-tooltip-stop",
+    "downloads-button": "dynamic-shortcut-tooltip-downloads",
+    "fullscreen-button": "dynamic-shortcut-tooltip-fullscreen",
+    "appMenu-fullscreen-button2": "dynamic-shortcut-tooltip-fullscreen",
+    "new-window-button": "dynamic-shortcut-tooltip-new-window",
+    "new-tab-button": "dynamic-shortcut-tooltip-new-tab",
+    "tabs-newtab-button": "dynamic-shortcut-tooltip-new-tab",
+    "reload-button": "dynamic-shortcut-tooltip-reload",
+    "stop-button": "dynamic-shortcut-tooltip-stop",
+    "urlbar-zoom-button": "dynamic-shortcut-tooltip-urlbar-zoom-reset",
+    "appMenu-zoomEnlarge-button2": "dynamic-shortcut-tooltip-zoom-in",
+    "appMenu-zoomReset-button2": "dynamic-shortcut-tooltip-zoom-reset",
+    "appMenu-zoomReduce-button2": "dynamic-shortcut-tooltip-zoom-out",
+    "reader-mode-button": "dynamic-shortcut-tooltip-reader-mode",
+    "reader-mode-button-icon": "dynamic-shortcut-tooltip-reader-mode",
+    "vertical-tabs-newtab-button": "dynamic-shortcut-tooltip-new-tab",
   },
 
   nodeToShortcutMap: {
@@ -3549,11 +3549,18 @@ const DynamicShortcutTooltip = {
     "vertical-tabs-newtab-button": "key_newNavigatorTab",
   },
 
+  _l10n: null,
+
+  /** @type {Localization} */
+  get l10n() {
+    return (this._l10n ??= new Localization(["browser/browser.ftl"], true));
+  },
+
   getText(nodeId) {
     if (!(nodeId in this.nodeToTooltipMap)) {
       return "";
     }
-    let args = [];
+    let args = {};
     if (nodeId in this.nodeToShortcutMap) {
       let shortcut = document.getElementById(this.nodeToShortcutMap[nodeId]);
       if (shortcut) {
@@ -3565,13 +3572,11 @@ const DynamicShortcutTooltip = {
             node.getAttribute("aria-label") || node.getAttribute("label") || ""
           );
         }
-        args.push(ShortcutUtils.prettifyShortcut(shortcut));
+        args.shortcut = ShortcutUtils.prettifyShortcut(shortcut);
       }
     }
-    return gNavigatorBundle.getFormattedString(
-      this.nodeToTooltipMap[nodeId],
-      args
-    );
+    // Formatted synchronously so that the tooltip opens with its text.
+    return this.l10n.formatValueSync(this.nodeToTooltipMap[nodeId], args);
   },
 
   /**

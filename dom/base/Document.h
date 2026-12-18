@@ -2364,7 +2364,7 @@ class Document : public nsINode,
   // to document observers
   void RuleChanged(StyleSheet&, css::Rule*, const StyleRuleChange&);
   void RuleAdded(StyleSheet&, css::Rule&);
-  void RuleRemoved(StyleSheet&, css::Rule&);
+  void RuleWillBeRemoved(StyleSheet&, css::Rule&);
   void SheetCloned(StyleSheet&) {}
   void ImportRuleLoaded(StyleSheet&);
 
@@ -4327,10 +4327,6 @@ class Document : public nsINode,
   // determine whether some code is being called from a tracking script.
   void NoteScriptTrackingStatus(const nsACString& aURL,
                                 net::ClassificationFlags& aFlags);
-  // The JSContext passed to this method represents the context that we want to
-  // determine if it belongs to a tracker.
-  bool IsScriptTracking(JSContext* aCx) const;
-
   // Acquires the script tracking flags for the currently executing script. If
   // the currently executing script is not a tracker, it will return the
   // classification flags of the document.

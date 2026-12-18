@@ -214,6 +214,14 @@ class nsBlockFrame : public nsContainerFrame {
   // combinedArea.ys and combinedArea.yMosts are non-decreasing.
   void SetupLineCursorForDisplay();
 
+  // The color of the accessibility backplate drawn behind the text of the
+  // block's inline lines, if one is drawn.
+  mozilla::Maybe<nscolor> GetBackplateColorIfNeeded();
+
+  // The area of aLine's visible inline text relative to the block, or an
+  // empty rect if it has none.
+  static nsRect GetLineBackplateArea(nsLineBox* aLine);
+
   // Ensure the frame has a query line cursor, initializing it to the first
   // line if it is not already present. (If there's an existing cursor, it is
   // left untouched.)
@@ -789,10 +797,12 @@ class nsBlockFrame : public nsContainerFrame {
       const ReflowInput& aReflowInput, nsBlockFrame* aLineClampRoot);
   Maybe<LineClampTarget> FindLineClampNumberedTarget(
       nsBlockFrame* aLineClampRoot) const;
-  void ApplyLineClamp(LineClampTarget aLineClampTarget,
+  void ApplyLineClamp(BlockReflowState& aState,
+                      LineClampTarget aLineClampTarget,
                       nsBlockFrame* aLineClampRoot);
   // Helper for calling ApplyLineClamp with automatic and line-based sizing.
   Maybe<nscoord> ApplySmallestLineClamp(
+      BlockReflowState& aState,
       Maybe<nsBlockFrame::LineClampTarget> aLineClampAutoTarget,
       Maybe<nsBlockFrame::LineClampTarget> aLineClampNumberedTarget,
       nsBlockFrame* aLineClampRoot);

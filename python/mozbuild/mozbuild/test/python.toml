@@ -157,6 +157,8 @@ subsuite = "mozbuild"
 
 ["test_base.py"]
 
+["test_buildconfig.py"]
+
 ["test_config_status.py"]
 
 ["test_confvars.py"]
@@ -174,6 +176,8 @@ subsuite = "mozbuild"
 ["test_legacy_test.py"]
 
 ["test_license_collection.py"]
+
+["test_license_credits.py"]
 
 ["test_licenses.py"]
 
