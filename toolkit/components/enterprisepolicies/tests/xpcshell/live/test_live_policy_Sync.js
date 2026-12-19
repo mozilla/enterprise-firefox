@@ -33,6 +33,7 @@ const ENGINE_PREFS = {
   Bookmarks: "services.sync.engine.bookmarks",
   History: "services.sync.engine.history",
   Passwords: "services.sync.engine.passwords",
+  PaymentMethods: "services.sync.engine.creditcards",
   Addresses: "services.sync.engine.addresses",
 };
 
@@ -268,4 +269,50 @@ add_task(async function test_locked_engine_prefs_override_and_revert() {
   checkEnginePref(ENGINE_PREFS.Bookmarks, initialBookmarks, false);
   checkEnginePref(ENGINE_PREFS.History, initialHistory, false);
   checkSyncFeatureAllowed(true);
+});
+
+// Policy can never turn on passwords or payment methods, locked or not.
+add_task(async function test_cannot_enable_consent_required_engines() {
+  for (const Locked of [false, true]) {
+    await EnterprisePolicyTesting.setupEngineWithRemotePolicies(
+      {
+        policies: {
+          Sync: {
+            Locked,
+            Bookmarks: true,
+            Passwords: true,
+            PaymentMethods: true,
+          },
+        },
+      },
+      null
+    );
+
+    checkEnginePref(ENGINE_PREFS.Bookmarks, true, Locked);
+    checkEnginePref(ENGINE_PREFS.Passwords, false, false);
+    checkEnginePref(ENGINE_PREFS.PaymentMethods, false, false);
+
+    await updatePolicies({ policies: {} });
+  }
+});
+
+// Policy can still lock passwords and payment methods off, and removing it
+// leaves them off and unlocked so the user can opt in.
+add_task(async function test_can_lock_off_consent_required_engines() {
+  await EnterprisePolicyTesting.setupEngineWithRemotePolicies(
+    {
+      policies: {
+        Sync: { Locked: true, Passwords: false, PaymentMethods: false },
+      },
+    },
+    null
+  );
+
+  checkEnginePref(ENGINE_PREFS.Passwords, false, true);
+  checkEnginePref(ENGINE_PREFS.PaymentMethods, false, true);
+
+  await updatePolicies({ policies: {} });
+
+  checkEnginePref(ENGINE_PREFS.Passwords, false, false);
+  checkEnginePref(ENGINE_PREFS.PaymentMethods, false, false);
 });

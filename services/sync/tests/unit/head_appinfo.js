@@ -22,6 +22,21 @@ Services.prefs.setStringPref(
   "http://token-server"
 );
 
+// Enterprise builds default passwords sync off; these tests expect it on. Set
+// the default branch because some tests clear user prefs under services.sync.
+if (
+  ChromeUtils.importESModule("resource://gre/modules/AppConstants.sys.mjs")
+    .AppConstants.MOZ_ENTERPRISE
+) {
+  const syncEngineDefaults = Services.prefs.getDefaultBranch(
+    "services.sync.engine."
+  );
+  syncEngineDefaults.setBoolPref("passwords", true);
+  registerCleanupFunction(() => {
+    syncEngineDefaults.setBoolPref("passwords", false);
+  });
+}
+
 // Make sure to provide the right OS so crypto loads the right binaries
 function getOS() {
   switch (mozinfo.os) {

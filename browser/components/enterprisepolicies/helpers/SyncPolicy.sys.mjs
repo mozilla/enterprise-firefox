@@ -33,6 +33,10 @@ const ENGINE_PREFS = {
 const SYNC = "sync";
 const SYNC_TABS = "sync-tabs";
 
+// Policy may turn these engines off but never on: the org holds the Sync key,
+// so syncing them requires the user to opt in locally.
+const CONSENT_REQUIRED_ENGINES = new Set(["Passwords", "PaymentMethods"]);
+
 /**
  * Customizes Sync settings (all settings are optional):
  *    - Whether sync is enabled/disabled
@@ -62,8 +66,8 @@ export const SyncPolicy = {
    * @property {boolean} [Bookmarks] Whether syncing bookmarks should be enabled
    * @property {boolean} [History] Whether syncing history should be enabled
    * @property {boolean} [OpenTabs] Whether syncing open tabs should be enabled
-   * @property {boolean} [Passwords] Whether syncing passwords should be enabled
-   * @property {boolean} [PaymentMethods] Whether syncing payment methods should be enabled
+   * @property {boolean} [Passwords] Can only disable syncing passwords
+   * @property {boolean} [PaymentMethods] Can only disable syncing payment methods
    * @property {boolean} [Settings] Whether syncing settings should be enabled
    */
 
@@ -102,6 +106,14 @@ export const SyncPolicy = {
 
     for (const [type, value] of Object.entries(typeSettings)) {
       const pref = ENGINE_PREFS[type];
+
+      if (CONSENT_REQUIRED_ENGINES.has(type) && value !== false) {
+        lazy.log.warn(
+          `Ignoring policy request to enable ${type}; it requires local user opt-in.`
+        );
+        continue;
+      }
+
       if (isIgnoringUserPreferences) {
         lazy.log.debug(`Setting and locking ${type}: ${pref} : ${value}`);
         lazy.PoliciesUtils.setAndLockPref(pref, value);

@@ -503,6 +503,23 @@ Preferences.addSetting({
   },
 });
 
+Preferences.addSetting({
+  id: "syncManagedNotice",
+  visible() {
+    return AppConstants.MOZ_ENTERPRISE;
+  },
+  getControlConfig(config) {
+    let optInPossible = [
+      "services.sync.engine.passwords",
+      "services.sync.engine.creditcards",
+    ].some(pref => !Services.prefs.prefIsLocked(pref));
+    config.l10nId = optInPossible
+      ? "sync-managed-notice"
+      : "sync-managed-notice-locked";
+    return config;
+  },
+});
+
 // Sync section - Syncing is OFF
 Preferences.addSetting({
   id: "syncNotConfigured",
@@ -1015,6 +1032,13 @@ SettingGroupManager.registerGroups({
     hidden: !accountsEnabled,
     subcategory: "sync",
     items: [
+      {
+        id: "syncManagedNotice",
+        control: "moz-message-bar",
+        controlAttrs: {
+          role: "status",
+        },
+      },
       {
         id: "syncCwtsMigrationNotification",
         l10nId: "sync-cwts-migration-notification",

@@ -8,6 +8,11 @@ tags = "os_integration"
 
 ["browser_sync_chooseWhatToSync.js"]
 
+["browser_sync_managed_notice.js"]
+# The notice only exists in enterprise builds, where the management console
+# holds the Sync key.
+run-if = ["enterprise"]
+
 ["browser_sync_pairing.js"]
 
 ["browser_sync_settings_ui.js"]
