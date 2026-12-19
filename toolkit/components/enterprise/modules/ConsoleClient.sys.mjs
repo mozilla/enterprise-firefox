@@ -9,6 +9,10 @@ const FELT_REFRESH_TIMEOUT = 60000;
 // Bound a single console request so a stalled server can't wedge the poller.
 const XHR_TIMEOUT_MS = 60000;
 
+// The sign-in window waits on the signout, so it must give up well before the
+// default request timeout.
+const SIGNOUT_TIMEOUT_MS = 10000;
+
 // The login flow this client speaks, reported on the SSO login URL: a callback
 // carrying a one-time token that the token endpoint redeems with the posture.
 const SSO_LOGIN_VERSION = "v2";
@@ -362,16 +366,23 @@ export const ConsoleClient = {
    * @param {string|null} [options.body=null] - Request body
    * @param {""|"arraybuffer"} [options.responseType=""] - XHR response type -
    *   use "arraybuffer" for binary responses and "" for text responses.
+   * @param {number} [options.timeoutMs=XHR_TIMEOUT_MS] - Request timeout.
    * @returns {Promise<{ok: boolean, status: number, json: Function, text: Function, arrayBuffer: Function}>}
    */
   _xhrFetch(
     url,
-    { method = "GET", headers = {}, body = null, responseType = "" } = {}
+    {
+      method = "GET",
+      headers = {},
+      body = null,
+      responseType = "",
+      timeoutMs = XHR_TIMEOUT_MS,
+    } = {}
   ) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open(method, url, true);
-      xhr.timeout = XHR_TIMEOUT_MS;
+      xhr.timeout = timeoutMs;
       xhr.responseType = responseType;
 
       // Handle both plain objects and Headers instances
@@ -488,11 +499,15 @@ export const ConsoleClient = {
    *
    * @param {string} path - Console API to request
    * @param {"GET"|"POST"} method - Console API method to use
-   * @param {{ jsonBody?: object }} [options]
+   * @param {{ jsonBody?: object, timeoutMs?: number }} [options]
    * @throws {Error}
    * @returns {Promise<any>} Parsed JSON response body.
    */
-  async _fetch(path, method, { jsonBody = null } = {}) {
+  async _fetch(
+    path,
+    method,
+    { jsonBody = null, timeoutMs = XHR_TIMEOUT_MS } = {}
+  ) {
     if (method !== "GET" && method !== "POST") {
       throw new TypeError(
         `Invalid method: ${method}. Expected "GET" or "POST".`
@@ -509,6 +524,7 @@ export const ConsoleClient = {
       method,
       headers,
       body: jsonBody === null ? undefined : JSON.stringify(jsonBody),
+      timeoutMs,
     });
 
     if (res.ok) {
@@ -783,7 +799,9 @@ export const ConsoleClient = {
    * @returns {Promise<any>}
    */
   async performServerSignout() {
-    return this._post(this._paths.SIGNOUT);
+    return this._fetch(this._paths.SIGNOUT, "POST", {
+      timeoutMs: SIGNOUT_TIMEOUT_MS,
+    });
   },
 
   /**

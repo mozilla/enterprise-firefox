@@ -116,6 +116,11 @@ async function connectToConsole(email) {
     return;
   }
   signInInFlight = true;
+
+  // Wait for the previous session's signout teardown to finish.
+  if (lazy.FeltCommon.pendingSignOut) {
+    await waitForPendingSignOut();
+  }
   const attempt = ++signInGeneration;
   pendingSignInEmail = email;
 
@@ -360,6 +365,32 @@ async function listenFormEmailSubmission() {
       connectToConsole(emailInput.value);
     }
   });
+}
+
+/**
+ * Shows a signing out pane in place of the email form until the previous
+ * session's signout has cleared its credentials.
+ */
+async function waitForPendingSignOut() {
+  const pendingSignOut = lazy.FeltCommon.pendingSignOut;
+  if (!pendingSignOut) {
+    return;
+  }
+  // A class only this function touches, as the update check and captive portal
+  // both toggle the login and email panes.
+  const loginPane = document.querySelector(".felt-login");
+  loginPane.classList.add("felt-login--signing-out");
+  try {
+    await pendingSignOut;
+  } catch (err) {
+    lazy.log.error(`Pending signout failed: ${err}`);
+  } finally {
+    loginPane.classList.remove("felt-login--signing-out");
+    // The signout may have dropped a locking token, so refresh the button.
+    document
+      .getElementById("felt-form__email")
+      .dispatchEvent(new Event("input"));
+  }
 }
 
 function informAboutPotentialStartupFailure() {
@@ -637,6 +668,7 @@ window.addEventListener(
     setupContextMenu();
     setupBackButton();
     listenFormEmailSubmission();
+    waitForPendingSignOut();
     focusEmailOnLoginVisible();
     informAboutPotentialStartupFailure();
     macosActivateApplication();
