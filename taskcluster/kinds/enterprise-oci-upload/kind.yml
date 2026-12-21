@@ -15,7 +15,8 @@ transforms:
 
 kind-dependencies:
     - enterprise-repack-repackage-signing
-    - repackage-signing-msi  # msix not supported by console yet
+    - repackage-signing-msi
+    - repackage-signing-msix
     - repackage-deb
     - enterprise-repack-repackage-pkg-notarization
     - enterprise-repack-repackage-pkg-signing
@@ -37,6 +38,7 @@ task-defaults:
         kinds:
             - enterprise-repack-repackage-signing
             - repackage-signing-msi
+            - repackage-signing-msix
             - repackage-deb
             - enterprise-repack-repackage-pkg-notarization
             - enterprise-repack-repackage-pkg-signing

@@ -91,6 +91,10 @@ BLOB_SPECS = {
         "windows_msi",
         lambda repack_config, locale: f"{locale}/target.installer.msi",
     ),
+    "repackage-signing-msix": (
+        "windows_msix",
+        lambda repack_config, locale: f"{locale}/target.installer.msix",
+    ),
     "repackage-deb": (
         "linux_deb",
         lambda repack_config, locale: f"{locale}/target.deb",
