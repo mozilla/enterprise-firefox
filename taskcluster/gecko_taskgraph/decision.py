@@ -40,11 +40,17 @@ from .parameters import (
 )
 from .util.ab import resolve_ab_base_builds
 from .util.attributes import ENTERPRISE_PROMOTION_PROJECTS
-from .util.backstop import ANDROID_PERFTEST_BACKSTOP_INDEX, BACKSTOP_INDEX, is_backstop
+from .util.backstop import (
+    ANDROID_PERFTEST_BACKSTOP_INDEX,
+    BACKSTOP_INDEX,
+    is_backstop,
+    is_expanded,
+)
 from .util.bugbug import (
     PUSH_SCHEDULES_ENV,
     SUPPORTED_PROJECTS,
     is_try_auto,
+    previous_push_schedules,
     push_rev,
     push_schedules,
     read_push_schedules_data,
@@ -387,6 +393,25 @@ def taskgraph_decision(options, parameters, bugbug_result_path=None):
             )
 
 
+def _set_enterprise_repack_parameters(parameters, graph_config, project):
+    # Resolving the partner config crawls the partner repositories on Github and
+    # needs a token, so only do it for the cron scheduling the repacks that
+    # consume it, the same way `release_promotion` does it for a release.
+    if not (
+        "enterprise" in project
+        and parameters.get("tasks_for") == "cron"
+        and parameters.get("target_tasks_method") == "nightly_enterprise"
+    ):
+        return
+    parameters["release_enable_enterprise_repack"] = True
+    # They silently depend on release_type / release_product parameters
+    parameters["release_partner_config"] = get_release_partner_config(
+        parameters, graph_config
+    )
+    # Depends on the values from the previous call
+    parameters["release_partners"] = get_release_partners(parameters)
+
+
 def get_decision_parameters(graph_config, options):
     """
     Load parameters from the command-line options for 'taskgraph decision'.
@@ -467,6 +492,8 @@ def get_decision_parameters(graph_config, options):
     parameters["release_enable_emefree"] = False
     parameters["release_product"] = None
     parameters["test_manifest_loader"] = "default"
+    parameters["bugbug_confidence_threshold"] = "low"
+    parameters["bugbug_num_pushes"] = 1
     parameters["try_mode"] = None
     parameters["try_task_config"] = {}
 
@@ -502,22 +529,8 @@ def get_decision_parameters(graph_config, options):
     if options.get("target_tasks_method"):
         parameters["target_tasks_method"] = options["target_tasks_method"]
 
-    # Resolving the partner config crawls the partner repositories on Github and
-    # needs a token, so only do it for the cron scheduling the repacks that
-    # consume it, the same way `release_promotion` does it for a release. Has to
-    # come after `target_tasks_method` is resolved.
-    if (
-        "enterprise" in project
-        and parameters.get("tasks_for") == "cron"
-        and parameters.get("target_tasks_method") == "nightly_enterprise"
-    ):
-        parameters["release_enable_enterprise_repack"] = True
-        # They silently depend on release_type / release_product parameters
-        parameters["release_partner_config"] = get_release_partner_config(
-            parameters, graph_config
-        )
-        # Depends on the values from the previous call
-        parameters["release_partners"] = get_release_partners(parameters)
+    # Has to come after `target_tasks_method` is resolved.
+    _set_enterprise_repack_parameters(parameters, graph_config, project)
 
     if options.get("include_push_tasks"):
         get_existing_tasks(options.get("rebuild_kinds", []), parameters, graph_config)
@@ -548,6 +561,12 @@ def get_decision_parameters(graph_config, options):
 
     # Determine if this should be a backstop push.
     parameters["backstop"] = is_backstop(parameters)
+
+    # Expanded autoland pushes run the tests bugbug selects for the last 10 pushes,
+    # at a lower threshold.
+    if project == "autoland" and is_expanded(parameters):
+        parameters["bugbug_confidence_threshold"] = "very_low"
+        parameters["bugbug_num_pushes"] = 10
 
     # For the android perf tasks, run them 50% less often
     parameters["android_perftest_backstop"] = is_backstop(
@@ -693,6 +712,25 @@ def shared_bugbug_query(options):
         proc.wait()
         os.environ.pop(PUSH_SCHEDULES_ENV, None)
         shutil.rmtree(result_dir, ignore_errors=True)
+
+
+def prefetch_previous_push_schedules(parameters):
+    """Fetch bugbug's replies for the pushes before the current one, if the test
+    kinds use them, so that the processes loading the kinds share them."""
+    if (
+        create.testing
+        or parameters["test_manifest_loader"] != "bugbug"
+        or parameters["bugbug_num_pushes"] <= 1
+        or parameters["backstop"]
+        or parameters["project"] not in SUPPORTED_PROJECTS
+    ):
+        return
+
+    previous_push_schedules(
+        parameters["project"],
+        int(parameters["pushlog_id"]),
+        parameters["bugbug_num_pushes"],
+    )
 
 
 def get_try_task_config_file(options):

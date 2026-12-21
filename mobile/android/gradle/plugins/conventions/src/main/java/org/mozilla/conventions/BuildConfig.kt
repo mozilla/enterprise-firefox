@@ -6,7 +6,6 @@ package org.mozilla.conventions
 
 import com.charleskorn.kaml.Yaml
 import kotlinx.serialization.Serializable
-import org.gradle.api.Action
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -59,7 +58,7 @@ fun getManifestVersionString(componentsVersion: String, topobjdir: String, mozBu
 // in local development or for releases. In both cases, we want to make sure the latest version
 // of all extensions (including their latest changes) are installed on first start-up.
 fun updateExtensionVersion(task: Copy, extDir: String, componentsVersion: String) {
-    val mozconfig = task.project.gradle.extensions.extraProperties["mozconfig"] as Map<*, *>
+    val mozconfig = task.project.extensions.extraProperties["mozconfig"] as Map<*, *>
     val topobjdir = mozconfig["topobjdir"] as String
     val mozBuildDate = task.project.providers.environmentVariable("MOZ_BUILD_DATE").orNull
 
@@ -171,7 +170,6 @@ fun includeProjects(
         settings.project(":components").projectDir = componentsDir
     }
 
-    val descriptions = mutableMapOf<String, String>()
     var includedCount = 0
 
     buildConfig.projects
@@ -183,21 +181,8 @@ fun includeProjects(
                 settings.project(":$name").projectDir = File(baseDir, path)
             }
 
-            config.description?.let { descriptions[":$name"] = it }
             includedCount++
         }
-
-    if (descriptions.isNotEmpty()) {
-        settings.gradle.beforeProject(Action {
-            descriptions[path]?.let {
-                extensions.extraProperties.set("description", it)
-            }
-        })
-    }
-
-    settings.gradle.projectsLoaded(Action {
-        rootProject.extensions.extraProperties["buildConfig"] = buildConfig
-    })
 
     BuildConfig.logger.debug("BuildConfig> Loaded $includedCount projects")
 }

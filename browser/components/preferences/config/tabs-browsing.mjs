@@ -10,6 +10,7 @@ import {
   AI_CONTROL_SIDEBAR_CHATBOT,
   AI_CONTROL_SMART_TAB_GROUPS,
   CHATBOT_PROVIDER,
+  canShowAiFeature,
 } from "chrome://browser/content/preferences/settings/aiFeatures.mjs";
 
 const XPCOMUtils = ChromeUtils.importESModule(
@@ -283,7 +284,7 @@ Preferences.addSetting({
     aiControlSmartTabGroups,
   }) => {
     return (
-      window.canShowAiFeature(aiControlSmartTabGroups, aiControlDefault) &&
+      canShowAiFeature(aiControlSmartTabGroups, aiControlDefault) &&
       !!tabGroups.value &&
       !!smartTabGroups.value &&
       Services.locale.appLocale.startsWith("en")
@@ -472,7 +473,7 @@ Preferences.addSetting({
   deps: [AI_CONTROL_DEFAULT, AI_CONTROL_LINK_PREVIEWS],
   visible: ({ aiControlDefault, aiControlLinkPreviews }) => {
     return (
-      window.canShowAiFeature(aiControlLinkPreviews, aiControlDefault) &&
+      canShowAiFeature(aiControlLinkPreviews, aiControlDefault) &&
       // LinkPreview.canShowKeyPoints depends on the global genai pref.
       // @ts-ignore bug 1996860
       lazy.LinkPreview.canShowKeyPoints
@@ -545,7 +546,7 @@ Preferences.addSetting({
   pref: "browser.ml.chat.shortcuts",
   deps: [AI_CONTROL_DEFAULT, AI_CONTROL_SIDEBAR_CHATBOT, CHATBOT_PROVIDER],
   visible: ({ aiControlDefault, aiControlSidebarChatbot }) =>
-    window.canShowAiFeature(aiControlSidebarChatbot, aiControlDefault) &&
+    canShowAiFeature(aiControlSidebarChatbot, aiControlDefault) &&
     lazy.GenAI.canOfferChatbot,
   onUserChange(checked) {
     recordHighlightToSearchToggle("ai", checked);
@@ -923,82 +924,6 @@ SettingGroupManager.registerGroups({
         l10nId: "browsing-cfr-features",
         supportPage: "extensionrecommendations",
         subcategory: "cfrfeatures",
-      },
-    ],
-  },
-  // Bug 2028609: the following sections are needed to ensure settings keep
-  // working in legacy views, and can be removed when the pref is flipped
-  drm: {
-    l10nId: "drm-group",
-    headingLevel: 2,
-    subcategory: "drm",
-    hidden: srdEnabled,
-    items: [
-      {
-        id: "playDRMContent",
-        l10nId: "play-drm-content",
-        supportPage: "drm-content",
-      },
-    ],
-  },
-  browsing: {
-    l10nId: "browsing-group",
-    headingLevel: 1,
-    hidden: srdEnabled,
-    items: [
-      {
-        id: "pictureInPictureToggleEnabled",
-        l10nId: "browsing-picture-in-picture-toggle-enabled-2",
-        supportPage: "picture-in-picture",
-        items: [
-          {
-            id: "pictureInPictureEnableWhenSwitchingTabs",
-            l10nId: "browsing-picture-in-picture-enable-when-switching-tabs",
-          },
-        ],
-      },
-      {
-        id: "cfrRecommendations",
-        l10nId: "browsing-cfr-recommendations",
-        supportPage: "extensionrecommendations",
-        subcategory: "cfraddons",
-      },
-      {
-        id: "cfrRecommendations-features",
-        l10nId: "browsing-cfr-features",
-        supportPage: "extensionrecommendations",
-        subcategory: "cfrfeatures",
-      },
-      {
-        id: "linkPreviewEnabled",
-        l10nId: "link-preview-settings-enable",
-        subcategory: "link-preview",
-        items: [
-          {
-            id: "linkPreviewKeyPoints",
-            l10nId: "link-preview-settings-key-points",
-          },
-          {
-            id: "linkPreviewLongPress",
-            l10nId: "link-preview-settings-long-press",
-          },
-        ],
-      },
-      {
-        id: "highlightToSearchEnabled",
-        l10nId: "highlight-to-search-settings-enable",
-        subcategory: "highlight-to-search",
-        items: [
-          { id: "highlightToSearchAskChatbot" },
-          {
-            id: "highlightToSearchSearch",
-            l10nId: "highlight-to-search-settings-search",
-          },
-          {
-            id: "highlightToSearchCopy",
-            l10nId: "highlight-to-search-settings-copy",
-          },
-        ],
       },
     ],
   },

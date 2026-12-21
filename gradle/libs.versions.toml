@@ -9,7 +9,7 @@ kotlin = "2.5.0"
 serialization = "1.13.0"
 
 # AndroidX
-activity = "1.13.0"
+activity = "1.13.1"
 annotation = "1.11.0"
 annotation-experimental = "1.6.0"
 appcompat = "1.8.0"
@@ -66,7 +66,7 @@ play-services-ads-id = "18.3.0"
 play-services-auth-blockstore = "16.4.0"
 play-services-base = "18.11.1"
 play-services-fido = "21.3.1"
-protobuf = "4.36.1"
+protobuf = "4.37.0"
 
 # Gradle plugins
 dependency-analysis = "3.21.0"
@@ -156,7 +156,6 @@ androidx-concurrent = { module = "androidx.concurrent:concurrent-futures-ktx", v
 androidx-constraintlayout = { module = "androidx.constraintlayout:constraintlayout", version.ref = "constraintlayout" }
 androidx-coordinatorlayout = { module = "androidx.coordinatorlayout:coordinatorlayout", version.ref = "coordinatorlayout" }
 androidx-core = { module = "androidx.core:core", version.ref = "core" }
-androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "core-splashscreen" }
 androidx-datastore = { module = "androidx.datastore:datastore", version.ref = "datastore" }
 androidx-datastore-core = { module = "androidx.datastore:datastore-core", version.ref = "datastore" }

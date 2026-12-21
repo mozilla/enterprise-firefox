@@ -746,6 +746,15 @@ export const AIWindowUI = {
   },
 
   /**
+   * @param {Window} win
+   * @returns {boolean} Whether the open sidebar shows its conversation
+   *   starters, which it doesn't once its chat has started.
+   */
+  sidebarShowsStarters(win) {
+    return !!this._getSidebarAiWindow(win)?.showStarters;
+  },
+
+  /**
    * Gets the sidebar instance of the ai-window component
    *
    * @param {Window} win
@@ -784,6 +793,19 @@ export const AIWindowUI = {
       submitType,
       aitabSource,
     });
+  },
+
+  /**
+   * Opens the sidebar on a new chat and picks up a journey there, as its
+   * journey starter does.
+   *
+   * @param {Window} win
+   * @param {{memory: object, content: object}} journey - The journey matching
+   *   the page, from JourneyManager.matchJourneyForUrls.
+   */
+  async resumeJourneyInSidebar(win, journey) {
+    await this.openSidebar(win);
+    await this._getSidebarAiWindow(win)?.resumeJourney(journey);
   },
 
   /**

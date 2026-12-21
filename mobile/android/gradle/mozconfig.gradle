@@ -254,11 +254,12 @@ if (!machEnvFile.exists()) {
 }
 
 def slurper = new JsonSlurper()
+def machEnvContents = readFileContents(machEnvFile)
 def json
 try {
-    json = slurper.parse(machEnvFile)
+    json = slurper.parseText(machEnvContents)
 } catch (Exception e) {
-    logger.error("mozconfig.gradle> Failed to parse: ${machEnvFile.text}")
+    logger.error("mozconfig.gradle> Failed to parse: ${machEnvContents}")
     throw new GradleException("Failed to parse ${machEnvFile.absolutePath}: ${e.message}")
 }
 
@@ -308,6 +309,7 @@ if (sourceRepoFile.canRead()) {
 // In Groovy, pass `delegate` from within a `repositories { }` closure, since
 // `delegate` refers to the RepositoryHandler that receives method calls.
 // In Kotlin, pass `this`.
+// Keep in sync with the project repositories in `ProjectPlugin`.
 gradle.ext.configureMavenRepositories = { handler ->
     gradle.mozconfig.substs.GRADLE_MAVEN_REPOSITORIES.each { repository ->
         handler.maven {

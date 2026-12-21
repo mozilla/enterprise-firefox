@@ -485,8 +485,6 @@ class _QuickSuggestTestUtils {
       heuristic: false,
       payload: {
         title: fullKeyword,
-        subtitle: title,
-        bottomTextL10n: { id: "urlbar-result-action-sponsored" },
         url,
         originalUrl,
         requestId,
@@ -502,6 +500,18 @@ class _QuickSuggestTestUtils {
         telemetryType: "adm_sponsored",
       },
     };
+
+    if (lazy.UrlbarPrefs.get("uiImprovements2098337.featureGate")) {
+      result.payload.reasonL10n = { id: "urlbar-result-action-sponsored" };
+      if (bestMatchType == lazy.UrlbarShared.BEST_MATCH_TYPE.LARGE) {
+        result.payload.description = title;
+      } else {
+        result.payload.subtitle = title;
+      }
+    } else {
+      result.payload.subtitle = title;
+      result.payload.bottomTextL10n = { id: "urlbar-result-action-sponsored" };
+    }
 
     if (result.payload.source == "rust") {
       result.payload.iconBlob = iconBlob;
@@ -589,7 +599,6 @@ class _QuickSuggestTestUtils {
       payload: {
         title: fullKeyword,
         subtitle: title,
-        bottomTextL10n: { id: "urlbar-result-suggestion-recommended" },
         url,
         icon,
         iconBlob,
@@ -599,6 +608,17 @@ class _QuickSuggestTestUtils {
         isSponsored: false,
       },
     };
+
+    if (!lazy.UrlbarPrefs.get("uiImprovements2098337.featureGate")) {
+      result.payload.bottomTextL10n = {
+        id: "urlbar-result-suggestion-recommended",
+      };
+    } else {
+      result.payload.reasonL10n = {
+        id: "urlbar-result-suggestion-recommended",
+      };
+      result.showUrlOnHover = true;
+    }
 
     if (source == "rust") {
       result.payload.suggestionObject = new lazy.Suggestion.Wikipedia({
@@ -1060,9 +1080,6 @@ class _QuickSuggestTestUtils {
         source,
         provider,
         telemetryType: "yelp",
-        bottomTextL10n: {
-          id: "urlbar-result-action-sponsored",
-        },
         url,
         originalUrl,
         title,
@@ -1072,6 +1089,12 @@ class _QuickSuggestTestUtils {
         subtitleL10n: { id: "urlbar-result-yelp-subtitle" },
       },
     };
+
+    if (lazy.UrlbarPrefs.get("uiImprovements2098337.featureGate")) {
+      result.payload.reasonL10n = { id: "urlbar-result-action-sponsored" };
+    } else {
+      result.payload.bottomTextL10n = { id: "urlbar-result-action-sponsored" };
+    }
 
     if (source == "rust") {
       result.payload.suggestionObject = new lazy.Suggestion.Yelp({
@@ -1266,14 +1289,16 @@ class _QuickSuggestTestUtils {
       );
     }
 
-    let bottomLabel = row._elements.get("bottomLabel");
-    this.Assert.ok(bottomLabel, "Result bottom label should exist");
+    let label = row._elements.get(
+      result.payload.reasonL10n ? "reason" : "bottomLabel"
+    );
+    this.Assert.ok(label, "Result label should exist");
     this.Assert.deepEqual(
-      window.document.l10n.getAttributes(bottomLabel),
+      window.document.l10n.getAttributes(label),
       isSponsored
         ? { id: "urlbar-result-action-sponsored", args: null }
         : { id: "urlbar-result-suggestion-recommended", args: null },
-      "Result bottom label should have correct l10n"
+      "Result label should have correct l10n"
     );
 
     this.Assert.ok(

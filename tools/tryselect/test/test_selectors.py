@@ -392,10 +392,11 @@ def full_task_set(target_task_set):
               Calculated try_task_config.json:
               {
                   "parameters": {
+                      "bugbug_confidence_threshold": "medium",
                       "filters": [
                           "try_auto"
                       ],
-                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection_medium",
+                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection",
                       "optimize_target_tasks": true,
                       "test_manifest_loader": "bugbug",
                       "try_mode": "try_auto",
@@ -411,6 +412,37 @@ def full_task_set(target_task_set):
         ),
         pytest.param(
             "auto",
+            ["try", "auto", "--test-load", "light"],
+            dedent(
+                """
+              Commit message:
+              Tasks automatically selected.
+
+              mach try command: `./mach try auto --test-load light`
+
+              Pushed via `mach try auto`
+              Calculated try_task_config.json:
+              {
+                  "parameters": {
+                      "bugbug_confidence_threshold": "high",
+                      "filters": [
+                          "try_auto"
+                      ],
+                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection",
+                      "optimize_target_tasks": true,
+                      "test_manifest_loader": "bugbug",
+                      "try_mode": "try_auto",
+                      "try_task_config": {}
+                  },
+                  "version": 2
+              }
+
+            """
+            ).lstrip(),
+            id="auto test load",
+        ),
+        pytest.param(
+            "auto",
             ["try", "auto", "--closed-tree"],
             dedent(
                 """
@@ -423,10 +455,11 @@ def full_task_set(target_task_set):
               Calculated try_task_config.json:
               {
                   "parameters": {
+                      "bugbug_confidence_threshold": "medium",
                       "filters": [
                           "try_auto"
                       ],
-                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection_medium",
+                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection",
                       "optimize_target_tasks": true,
                       "test_manifest_loader": "bugbug",
                       "try_mode": "try_auto",
@@ -454,10 +487,11 @@ def full_task_set(target_task_set):
               Calculated try_task_config.json:
               {
                   "parameters": {
+                      "bugbug_confidence_threshold": "medium",
                       "filters": [
                           "try_auto"
                       ],
-                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection_medium",
+                      "optimize_strategies": "gecko_taskgraph.optimize:tryselect.bugbug_reduced_manifests_config_selection",
                       "optimize_target_tasks": true,
                       "test_manifest_loader": "bugbug",
                       "try_mode": "try_auto",

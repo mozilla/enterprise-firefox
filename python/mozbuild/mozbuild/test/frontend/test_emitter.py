@@ -36,6 +36,7 @@ from mozbuild.frontend.data import (
     Program,
     RustLibrary,
     RustProgram,
+    RustTests,
     SharedLibrary,
     SimpleProgram,
     Sources,
@@ -2213,6 +2214,16 @@ class TestEmitterBasic(unittest.TestCase):
         self.assertIsInstance(prog, RustProgram)
         self.assertEqual(prog.features, ["musthave", "cantlivewithout"])
 
+    def test_rust_tests_use_libs(self):
+        reader = self.reader("rust-tests-use-libs")
+        emitter = TreeMetadataEmitter(reader.config)
+        linked = None
+        for obj in emitter.emit(reader.read_topsrcdir()):
+            if isinstance(obj, RustTests):
+                linked = [lib.basename for lib in obj.linked_libraries]
+
+        self.assertEqual(linked, ["foo"])
+
     def test_rust_program_duplicate_features(self):
         """Test that duplicate RustProgram features are rejected."""
         reader = self.reader("rust-program-duplicate-features")
@@ -2420,6 +2431,9 @@ class TestEmitterBasic(unittest.TestCase):
             set(flags.flags["WASM_DEFINES"]),
             set(["-DFOO", '-DBAZ="abcd"', "-UQUX", "-DBAR=7", "-DVALUE=xyz"]),
         )
+        self.assertNotIn("LIBRARY_DEFINES", flags.flags)
+        self.assertNotIn("MOZBUILD_CFLAGS", flags.flags)
+        self.assertNotIn("MOZBUILD_CXXFLAGS", flags.flags)
 
     def _assert_wasm_link_flags(self, optimize, stack_size):
         reader = self.reader(

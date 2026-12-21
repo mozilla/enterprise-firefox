@@ -244,14 +244,13 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
     congruent_to,
     alias_set,
     might_alias,
-    possibly_calls,
+    probably_calls,
     compute_range,
     can_recover,
     clone,
     can_consume_float32,
     wasm_ref_type,
     assert_valid,
-    base_class,
     commutative,
     recovered_on_bailout,
     bailout_kind,
@@ -304,26 +303,15 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
             mir_types.append(operands[oper_name])
             # Collecting named operands for defining accessors.
             named_operands.append(f"({current_oper_num}, {oper_name})")
-        if not base_class:
-            type_policy = decide_type_policy(name, mir_types, op_type_policy)
-        else:
-            assert all(t in type_policies for t in mir_types), (
-                f"{name}: invalid operand type for {base_class}"
-            )
+        type_policy = decide_type_policy(name, mir_types, op_type_policy)
 
     class_name = "M" + name
 
-    if base_class:
-        assert op_type_policy is None, (
-            f"{name}: the type policy is inherited from {base_class}"
-        )
-        type_policy = ""
-    else:
-        assert len(mir_operands) < 6
-        base_class = mir_base_class[len(mir_operands)]
-        if base_class != "MNullaryInstruction":
-            assert type_policy
-            type_policy = f", public {type_policy}::Data"
+    assert len(mir_operands) < 6
+    base_class = mir_base_class[len(mir_operands)]
+    if base_class != "MNullaryInstruction":
+        assert type_policy
+        type_policy = f", public {type_policy}::Data"
     code = f"class {class_name} : public {base_class}{type_policy} {{\n"
 
     # Arguments to class constructor that require accessors.
@@ -473,11 +461,11 @@ def gen_mir_class(  # noqa: PLR0912, PLR0913, PLR0915
     if value_hash:
         assert value_hash == "custom"
         code += "  HashNumber valueHash() const override;\n"
-    if possibly_calls:
-        if possibly_calls == "custom":
-            code += "  bool possiblyCalls() const override;\n"
+    if probably_calls:
+        if probably_calls == "custom":
+            code += "  bool probablyCalls() const override;\n"
         else:
-            code += "  bool possiblyCalls() const override { return true; }\n"
+            code += "  bool probablyCalls() const override { return true; }\n"
     if compute_range:
         code += "  void computeRange(TempAllocator& alloc) override;\n"
     if can_recover:
@@ -614,8 +602,8 @@ def gen_mir_ops(yaml_path):
             might_alias = op.get("might_alias", None)
             assert might_alias in (None, "custom")
 
-            possibly_calls = op.get("possibly_calls", None)
-            assert possibly_calls in (None, True, "custom")
+            probably_calls = op.get("probably_calls", None)
+            assert probably_calls in (None, True, "custom")
 
             compute_range = op.get("compute_range", None)
             assert compute_range in (None, "custom")
@@ -634,11 +622,6 @@ def gen_mir_ops(yaml_path):
 
             assert_valid = op.get("assert_valid", None)
             assert assert_valid in (None, "custom")
-
-            base_class = op.get("base_class", None)
-            assert base_class is None or (
-                isinstance(base_class, str) and base_class.isidentifier()
-            ), f"{name}: expected a base class name"
 
             commutative = op.get("commutative", False)
             assert isinstance(commutative, bool)
@@ -682,14 +665,13 @@ def gen_mir_ops(yaml_path):
                 congruent_to,
                 alias_set,
                 might_alias,
-                possibly_calls,
+                probably_calls,
                 compute_range,
                 can_recover,
                 clone,
                 can_consume_float32,
                 wasm_ref_type,
                 assert_valid,
-                base_class,
                 commutative,
                 recovered_on_bailout,
                 bailout_kind,

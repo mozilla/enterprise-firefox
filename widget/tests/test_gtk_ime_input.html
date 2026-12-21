@@ -507,6 +507,27 @@ add_task(function test_bug1516323() {
   ], "IBus synthesized event without IBUS_IGNORED_MASK");
 });
 
+// Test composition where last range has no formatting
+add_task(function test_bug1525867() {
+  setUpEditContextForTask();
+  emulator.sendPreeditStartSignal();
+  let formats;
+  editContext.addEventListener("textformatupdate", e => {
+    formats = e.getTextFormats();
+  }, {once: true});
+  emulator.sendPreeditChangedSignal("abc", 3, [
+    {start: 0, end: 1, underline: PANGO_UNDERLINE_SINGLE},
+    {start: 1, end: 3},
+  ]);
+  emulator.sendPreeditEndSignal();
+  is(editContext.text, "abc", "Final value is correct.");
+  ok(formats, "textformatupdate should be fired.");
+  // XXX This might change to using the default composition style (bug 2107447)
+  is(formats?.map(stringifyTextFormat).join(),
+      "0-1 solid thin,1-3 none none",
+      "Text formats should be correct.");
+});
+
 // We should expect asynchronous key handling if the IM name is "fcitx5".
 add_task(function test_bug1683027() {
   emulator.setContextID("fcitx5");
@@ -523,6 +544,84 @@ add_task(function test_bug1683027() {
     {type:"input", data:"a"},
     {type:"keyup", key:"a"}
   ], "Direct input with Fcitx5");
+});
+
+// No composition events should be fired if commit signal
+// is received without native key or composition signals.
+add_task(function test_bug1712269() {
+  emulator.sendCommitSignal("abc");
+  is(input.value, "abc", "Final value is correct.");
+  checkEvents([
+    {type:"input", data:"abc", inputType:"insertText"},
+  ], "Commit without key events");
+});
+
+
+// If commit is received without a composition, it shouldn't reset the IME.
+// Otherwise FCITX preedit-disabled mode is broken since a key press may commit
+// the previous composition and immediately start a new one.
+add_task(function test_bug1742039() {
+  for (const contextID of ["fcitx", "fcitx5"]) {
+    input.value = "";
+    emulator.setContextID(contextID);
+    emulator.sendKeyPress("a", () => {
+      emulator.sendRetrieveSurroundingSignal();
+      return true;
+    });
+    emulator.sendKeyRelease("a", () => {
+      emulator.sendRetrieveSurroundingSignal();
+      return false;
+    });
+    emulator.sendKeyPress("b", () => {
+      emulator.sendRetrieveSurroundingSignal();
+      return true;
+    });
+    didResetIME = false;
+    emulator.sendCommitSignal("abc");
+    is(didResetIME, false, "Shouldn't reset IME due to commit.");
+    emulator.sendKeyRelease("b", () => {
+      emulator.sendRetrieveSurroundingSignal();
+      return false;
+    });
+    is(input.value, "abc", "Final value is correct.");
+    checkEvents([
+      // FIXME: There should be a Process keydown for the A key press.
+      {type:"keyup", key:"a"},
+      {type:"keydown", key:"Process"},
+      {type:"input", data:"abc"},
+      {type:"keyup", key:"b"},
+    ], `${contextID} with preedit disabled`);
+  }
+});
+
+// In some cases, IBus handles key presses asynchronously without
+// resynthesizing the key press.
+add_task(function test_bug1810406() {
+  emulator.setContextID("ibus");
+  emulator.sendKeyPress("a", true);
+  emulator.sendPreeditStartSignal();
+  emulator.sendPreeditChangedSignal("abc", 0);
+  emulator.sendKeyRelease("a", true);
+  emulator.sendKeyRelease({keyval: "a", state: IBUS_IGNORED_MASK}, false);
+  emulator.sendKeyPress(" ", true);
+  emulator.sendCommitSignal("def");
+  emulator.sendPreeditEndSignal();
+  emulator.sendKeyRelease(" ", true);
+  emulator.sendKeyRelease({keyval: " ", state: IBUS_IGNORED_MASK}, false);
+  is(input.value, "def", "Final value is correct.");
+  checkEvents([
+    {type:"keydown", key:"Process"},
+    {type:"compositionstart", data:""},
+    {type:"compositionupdate", data:"abc"},
+    {type:"input", data:"abc"},
+    {type:"keyup", key:"a"},
+    {type:"keydown", key:"Process"},
+    {type:"compositionupdate", data:"def"},
+    {type:"input", data:"def"},
+    {type:"compositionend", data:"def"},
+    {type:"input", data:"def"},
+    {type:"keyup", key:" "},
+  ], "IBus handling key press without resynthesizing the event");
 });
 
 </script>

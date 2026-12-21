@@ -8,9 +8,19 @@ plugins {
 import groovy.json.JsonOutput
 import org.mozilla.conventions.WriteRuntimeDependencies
 
-// The SDK binding generation tasks depend on the JAR creation task of the
-// :annotations project.
-evaluationDependsOn(':annotations')
+configurations {
+    geckoAnnotationProcessors {
+        canBeConsumed = false
+        canBeResolved = true
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        }
+    }
+}
+
+dependencies {
+    geckoAnnotationProcessors project(':annotations')
+}
 
 android {
     buildToolsVersion = project.ext.buildToolsVersion
@@ -368,7 +378,7 @@ afterEvaluate {
     }
 }
 
-version = getVersionNumber()
+version = versionNumber
 println("GeckoView version = " + version)
 group = 'org.mozilla.geckoview'
 
@@ -418,14 +428,14 @@ afterEvaluate {
             }
 
             scm {
-                if (gradle.mozconfig.substs.MOZ_INCLUDE_SOURCE_INFO) {
+                if (project.mozconfig.substs.MOZ_INCLUDE_SOURCE_INFO) {
                     // URL is like "https://hg.mozilla.org/mozilla-central/rev/1e64b8a0c546a49459d404aaf930d5b1f621246a"
                     // or "https://github.com/mozilla-firefox/firefox/commit/1e64b8a0c546a49459d404aaf930d5b1f621246a".
-                    def sourceRepo = gradle.mozconfig.source_repo.MOZ_SOURCE_REPO
+                    def sourceRepo = project.mozconfig.source_repo.MOZ_SOURCE_REPO
                     def scmProvider = sourceRepo?.contains('hg.mozilla.org') ? 'hg' : 'git'
                     connection = "scm:${scmProvider}:${sourceRepo}"
-                    url = gradle.mozconfig.source_repo.MOZ_SOURCE_URL
-                    tag = gradle.mozconfig.source_repo.MOZ_SOURCE_STAMP
+                    url = project.mozconfig.source_repo.MOZ_SOURCE_URL
+                    tag = project.mozconfig.source_repo.MOZ_SOURCE_STAMP
                 } else {
                     // Default to the main Firefox repository.
                     connection = 'scm:git:https://github.com/mozilla-firefox/firefox/'
@@ -487,9 +497,7 @@ def generateSdkBindingsArgsProvider = project.provider { project.hasProperty('ge
 // be somewhere where the Android plugin is available so that we can fish the
 // path to "android.jar".
 tasks.register("generateSDKBindings", JavaExec) {
-    classpath project(':annotations').jar.archiveFile
-    classpath project(':annotations').compileJava.classpath
-    classpath project(':annotations').sourceSets.main.runtimeClasspath
+    classpath configurations.geckoAnnotationProcessors
 
     mainClass = 'org.mozilla.gecko.annotationProcessors.SDKProcessor'
 
@@ -522,8 +530,7 @@ tasks.register("generateSDKBindings", JavaExec) {
 
     outputs.dir("${topobjdir}/widget/android/bindings")
 
-    dependsOn project(':annotations').jar
-    dependsOn rootProject.verifyGleanVersion
+    dependsOn ":verifyGleanVersion"
 }
 
 // The published variant is the one the AAR brings into an application.

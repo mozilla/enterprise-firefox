@@ -9,9 +9,10 @@ const { DigestManager } = ChromeUtils.importESModule(
 const { DigestStore } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/memories/digests/DigestStore.sys.mjs"
 );
-const { DIGEST_STATUS, DIGEST_SCHEDULE_TYPE } = ChromeUtils.importESModule(
-  "moz-src:///browser/components/aiwindow/models/memories/digests/DigestConstants.sys.mjs"
-);
+const { DEFAULT_DIGEST_SCHEDULE, DIGEST_STATUS, DIGEST_SCHEDULE_TYPE } =
+  ChromeUtils.importESModule(
+    "moz-src:///browser/components/aiwindow/models/memories/digests/DigestConstants.sys.mjs"
+  );
 const { MemoryStore } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/models/memories/MemoryStore.sys.mjs"
 );
@@ -36,8 +37,16 @@ const { loadPrompt } = ChromeUtils.importESModule(
 const { MockEngineManager } = ChromeUtils.importESModule(
   "resource://testing-common/AIWindowTestUtils.sys.mjs"
 );
+const { AITabStore } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/ui/modules/AITabStore.sys.mjs"
+);
+const { AITab } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/models/aitab/AITab.sys.mjs"
+);
 
 let gMockEngineManager;
+let gFetchDigestContent;
+let gCreateDigestReportAITab;
 
 /**
  * Builds the fields required to create a digest, with optional overrides.
@@ -119,8 +128,22 @@ async function runDigestGeneration(answerRequests) {
 }
 
 /**
- * Run a task with history enabled and fresh model engine mocks, then check
- * every model request was answered and reset memories, history, and digests.
+ * Makes report generation succeed, with a page at each digest's suggested slug
+ * or one named for its id if it has none.
+ */
+function stubReportGeneration() {
+  gFetchDigestContent.resolves([
+    { title: "News", url: "https://news.example.com/", snippet: "News." },
+  ]);
+  gCreateDigestReportAITab.callsFake(async digest => ({
+    slug: digest.ai_tab_slug[0]?.slug ?? `report-${digest.id}`,
+  }));
+}
+
+/**
+ * Run a task with history enabled, fresh model engine mocks, and report
+ * search and page generation stubbed, then check every model request was
+ * answered and reset memories, history, and digests.
  *
  * @param {Function} task
  */
@@ -132,10 +155,18 @@ async function withDigestGeneration(task) {
     ],
   });
   gMockEngineManager = new MockEngineManager();
+  const reportSandbox = sinon.createSandbox();
+  gFetchDigestContent = reportSandbox
+    .stub(DigestManager, "_fetchDigestContent")
+    .resolves([]);
+  gCreateDigestReportAITab = reportSandbox
+    .stub(DigestManager, "_createDigestReportAITab")
+    .resolves(null);
   try {
     await task();
     gMockEngineManager.assertAllRequestsHandled();
   } finally {
+    reportSandbox.restore();
     await gMockEngineManager.cleanupMocks();
     gMockEngineManager = null;
     const memories = await MemoryStore.getMemories({
@@ -502,6 +533,7 @@ add_task(async function test_attach_chats_to_memories() {
  */
 add_task(async function test_generate_and_persist_digest_suggestions() {
   await withDigestGeneration(async () => {
+    stubReportGeneration();
     const pageUrl = "https://www.portonews.example/match";
     await PlacesTestUtils.addVisits({
       url: pageUrl,
@@ -587,10 +619,16 @@ add_task(async function test_generate_and_persist_digest_suggestions() {
     Assert.equal(saved[0].memory_id, porto.id, "Saved for the right memory");
     Assert.equal(saved[0].title, "FC Porto Match News", "Saves the title");
     Assert.deepEqual(saved[0].domains, ["portonews.example"], "Saves domains");
+    const { best, other } = await DigestManager.getSuggestedDigests();
     Assert.deepEqual(
-      (await DigestManager.getSuggestedDigests()).map(({ id }) => id),
-      [existing.id, saved[0].id],
-      "The existing suggestion is kept alongside the new one"
+      best.map(({ id }) => id),
+      [existing.id],
+      "The existing suggestion, for the strongest memory, is the best"
+    );
+    Assert.deepEqual(
+      other.map(({ id }) => id),
+      [saved[0].id],
+      "The new suggestion is kept alongside it"
     );
   });
 });
@@ -678,7 +716,23 @@ add_task(async function test_persist_digest_suggestions() {
       "Keep me updated on events in Porto.",
       "Description is saved"
     );
-    Assert.strictEqual(digest.schedule, null, "Saved without a schedule");
+    Assert.deepEqual(
+      digest.schedule,
+      DEFAULT_DIGEST_SCHEDULE,
+      "The only suggestion is the best, so it gets the default schedule"
+    );
+    Assert.equal(digest.ai_tab_slug.length, 1, "Saved with one slug");
+    Assert.stringMatches(
+      digest.ai_tab_slug[0].slug,
+      /^porto-weekend-events-\d{8}-\d{6}$/,
+      "The suggested slug is the title's slug and the current date and time"
+    );
+    Assert.strictEqual(
+      digest.ai_tab_slug[0].ran_at,
+      null,
+      "The suggested slug has no page"
+    );
+    Assert.ok(digest.best_suggestion, "The only suggestion is the best");
     Assert.deepEqual(
       await DigestManager.getDigests(),
       saved,
@@ -727,12 +781,10 @@ add_task(async function test_generate_digest_suggestions_replaces_stale() {
       { memory_summary: "Tracking Lisbon apartment rents" },
     ]);
     await DigestManager.createDigest(makeDigestPartial({ memory_id: kept.id }));
-    const suggestedMemoryIds = async () =>
-      new Set(
-        (await DigestManager.getSuggestedDigests()).map(
-          ({ memory_id }) => memory_id
-        )
-      );
+    const suggestedMemoryIds = async () => {
+      const { best, other } = await DigestManager.getSuggestedDigests();
+      return new Set([...best, ...other].map(({ memory_id }) => memory_id));
+    };
     const result = (id, title) => ({ id, title, description: title });
 
     Assert.deepEqual(
@@ -841,3 +893,562 @@ add_task(
     });
   }
 );
+
+/**
+ * Tests suggestions with the same title get different suggested slugs, which
+ * are free again once generation finishes
+ */
+add_task(async function test_digest_suggestion_slugs_are_unique() {
+  await withDigestGeneration(async () => {
+    // addCandidateMemories seeds strengths 2000, 1999, ... in list order, so
+    // the first memory is the strongest, and so on
+    await addCandidateMemories([
+      { memory_summary: "Following Lisbon news" },
+      { memory_summary: "Following more Lisbon news" },
+    ]);
+    const saved = await runDigestGeneration(() =>
+      answerDigestSuggestions([
+        { id: 0, title: "Lisbon News", description: "Lisbon news." },
+        { id: 1, title: "Lisbon News", description: "More Lisbon news." },
+      ])
+    );
+    const [first, second] = saved.map(({ ai_tab_slug }) => ai_tab_slug);
+    Assert.stringMatches(
+      first[0].slug,
+      /^lisbon-news-\d{8}-\d{6}$/,
+      "The first suggestion gets the slug of its title and the time"
+    );
+    Assert.notEqual(
+      second[0].slug,
+      first[0].slug,
+      "The second suggestion gets a different slug"
+    );
+    Assert.strictEqual(first[0].ran_at, null, "The first slug has no page");
+    Assert.strictEqual(second[0].ran_at, null, "The second slug has no page");
+
+    const probe = await AITabStore.reserveSlug(first[0].slug);
+    AITabStore.releaseSlug(probe);
+    Assert.equal(probe, first[0].slug, "The suggested slugs are not held");
+  });
+});
+
+/**
+ * Tests a result whose slug can't be suggested is not saved
+ */
+add_task(async function test_digest_suggestion_slug_failure_rejects() {
+  await withDigestGeneration(async () => {
+    await addCandidateMemories([{ memory_summary: "Following Lisbon news" }]);
+    const stub = sinon
+      .stub(AITabStore, "reserveSlug")
+      .rejects(new Error("database is locked"));
+    try {
+      Assert.deepEqual(
+        await runDigestGeneration(() =>
+          answerDigestSuggestions([
+            { id: 0, title: "Lisbon News", description: "Lisbon news." },
+          ])
+        ),
+        [],
+        "Nothing is saved"
+      );
+      Assert.deepEqual(await DigestManager.getDigests(), [], "Nothing stored");
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
+/**
+ * Tests generation marks the suggestion for the strongest candidate memory as
+ * the best, and moves the mark when strengths change
+ */
+add_task(async function test_digest_suggestion_best_follows_strength() {
+  await withDigestGeneration(async () => {
+    stubReportGeneration();
+    const [strong, weak] = await addCandidateMemories([
+      { memory_summary: "Following FC Porto matches" },
+      { memory_summary: "Tracking Lisbon apartment rents" },
+    ]);
+    const saved = await runDigestGeneration(() =>
+      answerDigestSuggestions([
+        { id: 1, title: "Lisbon Rents", description: "Lisbon rents." },
+        { id: 0, title: "Porto Matches", description: "Porto matches." },
+      ])
+    );
+    const [strongDigest, weakDigest] = [strong, weak].map(memory =>
+      saved.find(digest => digest.memory_id === memory.id)
+    );
+    Assert.ok(strongDigest.best_suggestion, "The strongest memory's is best");
+    Assert.ok(!weakDigest.best_suggestion, "The other is not");
+    Assert.deepEqual(
+      strongDigest.schedule,
+      DEFAULT_DIGEST_SCHEDULE,
+      "The best gets the default schedule"
+    );
+    Assert.strictEqual(weakDigest.schedule, null, "The other has no schedule");
+
+    await MemoryStore.updateMemory(weak.id, { strength: strong.strength + 1 });
+    Assert.deepEqual(
+      await DigestManager.generateAndPersistDigestSuggestions({
+        retryDelayMs: 0,
+      }),
+      [],
+      "No request is sent when every candidate has a suggestion"
+    );
+    const { best, other } = await DigestManager.getSuggestedDigests();
+    Assert.deepEqual(
+      best.map(({ id }) => id),
+      [weakDigest.id],
+      "The mark moves to the now strongest memory's suggestion"
+    );
+    Assert.deepEqual(
+      other.map(({ id }) => id),
+      [strongDigest.id],
+      "The previous best is unmarked"
+    );
+    Assert.deepEqual(
+      best[0].schedule,
+      DEFAULT_DIGEST_SCHEDULE,
+      "The new best gets the default schedule"
+    );
+    Assert.strictEqual(
+      other[0].schedule,
+      null,
+      "The previous best loses its schedule"
+    );
+  });
+});
+
+/**
+ * Seeds the best of two suggestions, with a pregenerated report page, and the
+ * other with only its suggested slug.
+ *
+ * @returns {Promise<object>} The memories, digests, and report page.
+ */
+async function seedBestSuggestionWithReport() {
+  const [strong, weak] = await addCandidateMemories([
+    { memory_summary: "Following FC Porto matches" },
+    { memory_summary: "Tracking Lisbon apartment rents" },
+  ]);
+  const page = await AITabStore.create({
+    convId: "lisbon-rents-chat",
+    toolConvId: "lisbon-rents-tool",
+    slug: "lisbon-rents-20261215-090000",
+    title: "Lisbon Rents",
+  });
+  const previousBest = await DigestStore.addDigest(
+    makeDigestPartial({
+      memory_id: weak.id,
+      best_suggestion: true, // Seed this one as the best, which is cleared when _markBestDigestSuggestion is run
+      ai_tab_slug: [{ slug: page.slug, ran_at: 1000 }],
+      last_run_time: 1000,
+    })
+  );
+  const nextBest = await DigestStore.addDigest(
+    makeDigestPartial({
+      memory_id: strong.id,
+      schedule: null,
+      ai_tab_slug: [{ slug: "porto-matches-20261215-090000", ran_at: null }],
+    })
+  );
+  return { memories: [strong, weak], previousBest, nextBest, page };
+}
+
+/**
+ * Tests a suggestion that loses the best mark has its pregenerated report
+ * deleted and goes back to never having run
+ */
+add_task(async function test_mark_best_digest_suggestion_resets_previous() {
+  await withDigestGeneration(async () => {
+    const { memories, previousBest, nextBest, page } =
+      await seedBestSuggestionWithReport();
+
+    const best = await DigestManager._markBestDigestSuggestion(memories);
+    Assert.equal(best.id, nextBest.id, "Returns the new best");
+    Assert.ok(best.best_suggestion, "The returned best is marked");
+    Assert.deepEqual(
+      best.schedule,
+      DEFAULT_DIGEST_SCHEDULE,
+      "The returned best has the default schedule"
+    );
+
+    const demoted = await DigestManager.getDigestById(previousBest.id);
+    Assert.ok(!demoted.best_suggestion, "The previous best is unmarked");
+    Assert.strictEqual(demoted.schedule, null, "It loses its schedule");
+    Assert.deepEqual(
+      demoted.ai_tab_slug,
+      [{ slug: page.slug, ran_at: null }],
+      "Its report's slug becomes its suggested slug again"
+    );
+    Assert.strictEqual(demoted.last_run_time, null, "Its last run is cleared");
+    Assert.strictEqual(
+      await AITabStore.getBySlug(page.slug),
+      null,
+      "Its report page is deleted"
+    );
+
+    Assert.strictEqual(
+      await DigestManager._markBestDigestSuggestion([]),
+      null,
+      "Returns null when no suggestion backs a candidate memory"
+    );
+  });
+});
+
+/**
+ * Tests a suggestion that loses the best mark keeps its report when the page
+ * can't be deleted, without failing the run
+ */
+add_task(
+  async function test_mark_best_digest_suggestion_keeps_undeleted_report() {
+    await withDigestGeneration(async () => {
+      const { memories, previousBest, nextBest, page } =
+        await seedBestSuggestionWithReport();
+      const stub = sinon
+        .stub(AITabStore, "deleteBySlug")
+        .rejects(new Error("database is locked"));
+      let best;
+      try {
+        best = await DigestManager._markBestDigestSuggestion(memories);
+      } finally {
+        stub.restore();
+      }
+      Assert.equal(best.id, nextBest.id, "The new best is still marked");
+
+      const demoted = await DigestManager.getDigestById(previousBest.id);
+      Assert.ok(!demoted.best_suggestion, "The previous best is unmarked");
+      Assert.strictEqual(demoted.schedule, null, "It loses its schedule");
+      Assert.deepEqual(
+        demoted.ai_tab_slug,
+        previousBest.ai_tab_slug,
+        "It keeps its report when it can't be deleted, so a later delete can find it"
+      );
+      Assert.equal(demoted.last_run_time, 1000, "It keeps its last run");
+
+      await AITabStore.deleteBySlug(page.slug);
+    });
+  }
+);
+
+/**
+ * Tests pregenerating a best suggestion's report generates the new one as a
+ * first run, then deletes the report an earlier run pregenerated
+ */
+add_task(async function test_pregenerate_best_digest_report_replaces_report() {
+  await withDigestGeneration(async () => {
+    const { previousBest: best, page } = await seedBestSuggestionWithReport();
+    const newPage = { slug: "lisbon-rents-20261216-090000" };
+    const results = [
+      { title: "Rents", url: "https://news.example.com/", snippet: "Rents." },
+    ];
+
+    // Only the search and the page generation are stubbed, so the real
+    // generateDigestReport saves the report on the digest
+    gFetchDigestContent.resolves(results);
+    // Stub captures the original page and returns the new prepared one
+    let earlierPageAtGeneration;
+    gCreateDigestReportAITab.callsFake(async () => {
+      earlierPageAtGeneration = await AITabStore.getBySlug(page.slug);
+      return newPage;
+    });
+
+    const before = Date.now();
+    Assert.strictEqual(
+      await DigestManager._pregenerateBestDigestReport(best),
+      newPage,
+      "Returns the new report's page"
+    );
+    Assert.ok(
+      earlierPageAtGeneration,
+      "The earlier report's page still exists while the new one is generated"
+    );
+    Assert.strictEqual(
+      await AITabStore.getBySlug(page.slug),
+      null,
+      "The earlier report's page is deleted once the new one is saved"
+    );
+
+    Assert.ok(gCreateDigestReportAITab.calledOnce, "One report is generated");
+    const [digestAtGeneration, resultsAtGeneration] =
+      gCreateDigestReportAITab.firstCall.args;
+    Assert.strictEqual(
+      digestAtGeneration.last_run_time,
+      null,
+      "The report is generated as a first run"
+    );
+    Assert.deepEqual(
+      resultsAtGeneration,
+      results,
+      "The report is generated from the search results"
+    );
+
+    const updated = await DigestManager.getDigestById(best.id);
+    Assert.greaterOrEqual(
+      updated.last_run_time,
+      before,
+      "last_run_time is from this run"
+    );
+    Assert.deepEqual(
+      updated.ai_tab_slug,
+      [{ slug: newPage.slug, ran_at: updated.last_run_time }],
+      "The new page replaces the earlier one, ran at its last_run_time"
+    );
+    Assert.ok(!updated.unread, "The suggestion is not marked unread");
+    Assert.strictEqual(
+      updated.next_run_time,
+      null,
+      "The suggestion is not scheduled"
+    );
+
+    gFetchDigestContent.resetHistory();
+    Assert.strictEqual(
+      await DigestManager._pregenerateBestDigestReport(null),
+      null,
+      "Returns null without a best suggestion"
+    );
+    Assert.ok(
+      gFetchDigestContent.notCalled,
+      "Nothing is searched without a best"
+    );
+  });
+});
+
+/**
+ * Tests pregenerating a best suggestion's report keeps the earlier report when
+ * the search fails, and keeps its undeletable page tracked after a new report
+ * is saved
+ */
+add_task(async function test_pregenerate_best_digest_report_failures() {
+  await withDigestGeneration(async () => {
+    const { previousBest: best, page } = await seedBestSuggestionWithReport();
+    const search = gFetchDigestContent.rejects(new Error("Search unavailable"));
+
+    Assert.strictEqual(
+      await DigestManager._pregenerateBestDigestReport(best),
+      null,
+      "Returns null when the search fails"
+    );
+    Assert.ok(search.calledOnce, "A search was attempted");
+    const kept = await DigestManager.getDigestById(best.id);
+    Assert.deepEqual(
+      kept.ai_tab_slug,
+      best.ai_tab_slug,
+      "The best keeps its earlier report"
+    );
+    Assert.equal(kept.last_run_time, 1000, "The best keeps its last run");
+    Assert.ok(
+      await AITabStore.getBySlug(page.slug),
+      "The earlier report's page is kept"
+    );
+
+    const newPage = { slug: "lisbon-rents-20261216-090000" };
+    gFetchDigestContent.resolves([
+      { title: "Rents", url: "https://news.example.com/", snippet: "Rents." },
+    ]);
+    gCreateDigestReportAITab.resolves(newPage);
+    const deleteBySlug = sinon
+      .stub(AITabStore, "deleteBySlug")
+      .rejects(new Error("database is locked"));
+    try {
+      Assert.strictEqual(
+        await DigestManager._pregenerateBestDigestReport(best),
+        newPage,
+        "Returns the new page when the earlier report can't be deleted"
+      );
+    } finally {
+      deleteBySlug.restore();
+    }
+    const updated = await DigestManager.getDigestById(best.id);
+    Assert.deepEqual(
+      updated.ai_tab_slug,
+      [
+        { slug: page.slug, ran_at: 1000 },
+        { slug: newPage.slug, ran_at: updated.last_run_time },
+      ],
+      "The undeleted page stays tracked so a later delete can find it"
+    );
+
+    await AITabStore.deleteBySlug(page.slug);
+  });
+});
+
+/**
+ * Tests each suggestion run pregenerates a report for its best suggestion
+ * only. A run without new candidates keeps a report under a day old and
+ * regenerates an older one as a first run
+ */
+add_task(async function test_generate_digest_suggestions_pregenerates_report() {
+  await withDigestGeneration(async () => {
+    const [strong, weak] = await addCandidateMemories([
+      { memory_summary: "Following FC Porto matches" },
+      { memory_summary: "Tracking Lisbon apartment rents" },
+    ]);
+    gFetchDigestContent.resolves([
+      { title: "Porto", url: "https://news.example.com/", snippet: "Porto." },
+    ]);
+    let reportCount = 0;
+    gCreateDigestReportAITab.callsFake(async digest => ({
+      slug: `${digest.ai_tab_slug[0].slug}${reportCount++ ? "-new" : ""}`,
+    }));
+
+    const saved = await runDigestGeneration(() =>
+      answerDigestSuggestions([
+        { id: 0, title: "Porto Matches", description: "Porto matches." },
+        { id: 1, title: "Lisbon Rents", description: "Lisbon rents." },
+      ])
+    );
+    const [best, other] = [strong, weak].map(memory =>
+      saved.find(digest => digest.memory_id === memory.id)
+    );
+    Assert.ok(
+      gCreateDigestReportAITab.calledOnce,
+      "Only one report is generated"
+    );
+    Assert.equal(
+      gCreateDigestReportAITab.firstCall.args[0].id,
+      best.id,
+      "The report is generated for the best suggestion"
+    );
+    Assert.equal(best.ai_tab_slug.length, 1, "The best has one slug");
+    Assert.equal(
+      best.ai_tab_slug[0].ran_at,
+      best.last_run_time,
+      "The returned best carries its pregenerated report"
+    );
+    Assert.notStrictEqual(best.last_run_time, null, "The best has run");
+    Assert.strictEqual(
+      other.ai_tab_slug[0].ran_at,
+      null,
+      "The other suggestion has no report"
+    );
+    Assert.strictEqual(other.last_run_time, null, "The other has not run");
+
+    Assert.deepEqual(
+      await DigestManager.generateAndPersistDigestSuggestions({
+        retryDelayMs: 0,
+      }),
+      [],
+      "No request is sent when every candidate has a suggestion"
+    );
+    Assert.ok(
+      gCreateDigestReportAITab.calledOnce,
+      "The best's report is under a day old, so it is kept"
+    );
+
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    await DigestStore.updateDigest(best.id, {
+      last_run_time: twoDaysAgo,
+      ai_tab_slug: [{ slug: best.ai_tab_slug[0].slug, ran_at: twoDaysAgo }],
+    });
+    await DigestManager.generateAndPersistDigestSuggestions({
+      retryDelayMs: 0,
+    });
+    Assert.ok(
+      gCreateDigestReportAITab.calledTwice,
+      "The best's report is generated again once it is over a day old"
+    );
+    const regenerated = gCreateDigestReportAITab.secondCall.args[0];
+    Assert.equal(regenerated.id, best.id, "It is the same best suggestion");
+    Assert.strictEqual(
+      regenerated.last_run_time,
+      null,
+      "It is regenerated as a first run"
+    );
+    const updated = await DigestManager.getDigestById(best.id);
+    Assert.deepEqual(
+      updated.ai_tab_slug,
+      [
+        {
+          slug: `${best.ai_tab_slug[0].slug}-new`,
+          ran_at: updated.last_run_time,
+        },
+      ],
+      "The regenerated report replaces the earlier one"
+    );
+  });
+});
+
+/**
+ * Tests a failed suggestion model call pregenerates no report, and a failed
+ * report or stale suggestion delete doesn't fail the suggestion run
+ */
+add_task(async function test_generate_digest_suggestions_report_failures() {
+  await withDigestGeneration(async () => {
+    await addCandidateMemories([{ memory_summary: "Following Lisbon news" }]);
+    Assert.deepEqual(
+      await runDigestGeneration(async () =>
+        (await nextDigestSuggestionRequest()).reject(
+          new Error("Non-retryable failure")
+        )
+      ),
+      [],
+      "A failed model call saves nothing"
+    );
+    Assert.ok(gFetchDigestContent.notCalled, "No report is searched for");
+
+    const stalePage = await AITabStore.create({
+      convId: "stale-chat",
+      toolConvId: "stale-tool",
+      slug: "stale-20261215-090000",
+      title: "Stale",
+    });
+    const stale = await DigestStore.addDigest(
+      makeDigestPartial({
+        memory_id: "mem.stale",
+        ai_tab_slug: [{ slug: stalePage.slug, ran_at: 1000 }],
+        last_run_time: 1000,
+      })
+    );
+    gFetchDigestContent.rejects(new Error("Search unavailable"));
+    const deleteStub = sinon
+      .stub(AITabStore, "deleteBySlug")
+      .rejects(new Error("database is locked"));
+    let saved;
+    try {
+      saved = await runDigestGeneration(() =>
+        answerDigestSuggestions([
+          { id: 0, title: "Lisbon News", description: "Lisbon news." },
+        ])
+      );
+    } finally {
+      deleteStub.restore();
+    }
+    Assert.equal(saved.length, 1, "The suggestion is still saved");
+    Assert.ok(saved[0].best_suggestion, "It is still marked the best");
+    Assert.ok(gFetchDigestContent.calledOnce, "A report was attempted");
+    Assert.strictEqual(
+      saved[0].ai_tab_slug[0].ran_at,
+      null,
+      "It has no report after the failed search"
+    );
+    Assert.ok(
+      await DigestManager.getDigestById(stale.id),
+      "A stale suggestion whose page can't be deleted is kept"
+    );
+
+    await AITabStore.deleteBySlug(stalePage.slug);
+  });
+});
+
+/**
+ * Tests a long title's suggested slug is shortened so it keeps the time and
+ * passes through AITab.slugify unchanged
+ */
+add_task(async function test_digest_suggestion_slug_long_title() {
+  await withDigestGeneration(async () => {
+    await addCandidateMemories([{ memory_summary: "Following Lisbon news" }]);
+    const title =
+      "Everything happening in Lisbon this week across food music and art";
+    const [digest] = await runDigestGeneration(() =>
+      answerDigestSuggestions([{ id: 0, title, description: "Lisbon." }])
+    );
+    const { slug } = digest.ai_tab_slug[0];
+    Assert.lessOrEqual(slug.length, 60, "The slug fits 60 characters");
+    Assert.stringMatches(
+      slug,
+      /^everything-happening-in-lisbon[a-z0-9-]*[a-z0-9]-\d{8}-\d{6}$/,
+      "The title part is shortened, without a trailing hyphen, before the time"
+    );
+    Assert.equal(AITab.slugify(slug), slug, "slugify leaves the slug as is");
+  });
+});

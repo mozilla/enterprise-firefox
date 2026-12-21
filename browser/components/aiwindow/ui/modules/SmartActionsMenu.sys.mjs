@@ -15,13 +15,18 @@ import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
 const PREFS = {
   autoSuggest: "browser.smartwindow.actionsToolbar.autoSuggest",
+  blockedActions: "browser.smartwindow.actionsToolbar.blockedActions",
   continueChat: "browser.smartwindow.actionsToolbar.continueChat",
   disabledActions: "browser.smartwindow.actionsToolbar.disabledActions",
   // TODO: Bug 2104010 - off by default before the toolbar is offered to users
   experimental: "browser.smartwindow.actionsToolbar.experimental",
+  experimentalMenu: "browser.smartwindow.actionsToolbar.experimentalMenu",
   localActions: "browser.smartwindow.actionsToolbar.localActions",
+  moveChatsToSidebar: "browser.smartwindow.actionsToolbar.moveChatsToSidebar",
   openSearchInTab: "browser.smartwindow.actionsToolbar.openSearchInTab",
+  sidebarMenu: "browser.smartwindow.actionsToolbar.sidebarMenu",
   skipPlaceholders: "browser.smartwindow.actionsToolbar.skipPlaceholders",
+  visible: "browser.smartwindow.actionsToolbar.visible",
 };
 
 const prefValues = XPCOMUtils.declareLazy(
@@ -41,8 +46,18 @@ const lazy = XPCOMUtils.declareLazy({
     "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsToolbar.sys.mjs",
 });
 
+const VISIBILITY_MARKUP = `
+  <menu data-l10n-id="smart-actions-visibility">
+    <menupopup>
+      <menuitem data-l10n-id="smart-actions-always-show" data-visible="true" type="radio"/>
+      <menuitem data-l10n-id="smart-actions-never-show" data-visible="false" type="radio"/>
+    </menupopup>
+  </menu>`;
+
 const OPTIONS_MARKUP = `
   <menuitem data-command="suggestAgain" data-l10n-id="smart-actions-refresh"/>
+  <menuseparator/>
+  ${VISIBILITY_MARKUP}
   <menu data-l10n-id="smart-actions-customize">
     <menupopup>
       <menuitem data-action="chat" data-l10n-id="smart-actions-customize-chat"
@@ -58,6 +73,8 @@ const OPTIONS_MARKUP = `
       <menuitem data-action="group" data-l10n-id="smart-actions-customize-group"
                 type="checkbox"/>
       <menuitem data-action="back_to_results" data-l10n-id="smart-actions-customize-back"
+                type="checkbox"/>
+      <menuitem data-action="resume" data-l10n-id="smart-actions-customize-resume"
                 type="checkbox"/>
     </menupopup>
   </menu>
@@ -85,12 +102,21 @@ const EXPERIMENTAL_MARKUP = `
             type="checkbox"/>
   <menuitem data-l10n-id="smart-actions-menu-continue-chat" data-pref="continueChat"
             type="checkbox"/>
+  <menuitem data-l10n-id="smart-actions-menu-chats-to-sidebar" data-pref="moveChatsToSidebar"
+            type="checkbox"/>
+  <menuitem data-l10n-id="smart-actions-menu-sidebar-menu" data-pref="sidebarMenu"
+            type="checkbox"/>
   <menu data-l10n-id="smart-actions-menu-prompt" hidden="true">
     <menupopup data-prompts=""/>
   </menu>
   <menuseparator/>
   <menuitem data-command="copyDetails"
-            data-l10n-id="smart-actions-menu-copy-details"/>`;
+            data-l10n-id="smart-actions-menu-copy-details"/>
+  <menuitem data-command="copyPrompts"
+            data-l10n-id="smart-actions-menu-copy-prompts"/>
+  <menuseparator/>
+  <menuitem data-command="hideExperimental"
+            data-l10n-id="smart-actions-menu-hide-experimental"/>`;
 
 /**
  * @param {object} value
@@ -106,6 +132,9 @@ const COMMANDS = {
       ...(action.suggestion ?? { label, type: action.type }),
     }),
   copyDetails: win => copyJSON(lazy.SmartActionsToolbar.debugDetails(win)),
+  copyPrompts: win => copyJSON(lazy.SmartActionsToolbar.sentPrompts(win)),
+  hideExperimental: () =>
+    Services.prefs.setBoolPref(PREFS.experimentalMenu, false),
   suggestAgain: win => lazy.SmartActionsToolbar.suggestAgain(win),
 };
 
@@ -159,7 +188,30 @@ function onCommand(win, item, shown) {
   }
 }
 
+/**
+ * @param {DocumentFragment} items - Includes the Show Suggestions submenu.
+ */
+function setupVisibility(items) {
+  for (const item of items.querySelectorAll("[data-visible]")) {
+    const visible = item.dataset.visible == "true";
+    item.toggleAttribute("checked", prefValues.visible == visible);
+    item.addEventListener("command", () =>
+      Services.prefs.setBoolPref(PREFS.visible, visible)
+    );
+  }
+}
+
 export const SmartActionsMenu = {
+  /**
+   * @param {ChromeWindow} win
+   * @returns {XULElement} The visibility submenu for the toolbar context menu.
+   */
+  createVisibilityMenu(win) {
+    const items = win.MozXULElement.parseXULToFragment(VISIBILITY_MARKUP);
+    setupVisibility(items);
+    return items.firstElementChild;
+  },
+
   /**
    * Builds the bar's options and any experimental items.
    *
@@ -169,7 +221,10 @@ export const SmartActionsMenu = {
   createOptionsItems(popup) {
     const win = popup.documentGlobal;
     const items = win.MozXULElement.parseXULToFragment(OPTIONS_MARKUP);
-    if (prefValues.experimental) {
+    setupVisibility(items);
+    items.querySelector("[data-pref=experimental]").hidden =
+      !prefValues.experimentalMenu;
+    if (prefValues.experimental && prefValues.experimentalMenu) {
       items.append(
         popup.ownerDocument.createXULElement("menuseparator"),
         win.MozXULElement.parseXULToFragment(EXPERIMENTAL_MARKUP)
@@ -177,7 +232,10 @@ export const SmartActionsMenu = {
     }
     const button = popup.triggerNode?.closest("moz-button");
     // Read now, since the button's action can change while the menu is open.
-    const shown = button && { action: button.smartAction, label: button.label };
+    const shown = button && {
+      action: button.smartAction,
+      label: button.label ?? button.smartAction.label,
+    };
     const source = shown?.action.source;
     for (const item of items.querySelectorAll("[data-for]")) {
       const { for: shownFor } = item.dataset;
@@ -187,9 +245,15 @@ export const SmartActionsMenu = {
       item.toggleAttribute("checked", prefValues[item.dataset.pref]);
     }
     const disabled = lazy.parsePrefList(prefValues.disabledActions);
+    const blocked = lazy.parsePrefList(prefValues.blockedActions);
     for (const item of items.querySelectorAll("[data-action]")) {
       item.toggleAttribute("checked", !disabled.has(item.dataset.action));
+      item.hidden = blocked.has(item.dataset.action);
     }
+    const customize = items.querySelector(
+      '[data-l10n-id="smart-actions-customize"]'
+    );
+    customize.hidden = !customize.querySelector("[data-action]:not([hidden])");
     const prompts = items.querySelector("[data-prompts]");
     if (prompts) {
       fillPromptMenu(prompts);
