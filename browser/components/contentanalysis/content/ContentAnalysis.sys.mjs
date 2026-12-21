@@ -571,17 +571,20 @@ export const ContentAnalysis = {
   _updateLocalCopyIndicator(aWindow, aInfo) {
     const show = this._shouldShowLocalCopyDot(aInfo);
     const doc = aWindow.document;
-    let state;
+    let localCopyTooltipId;
     if (show) {
       switch (aInfo.state) {
         case Ci.nsIContentAnalysisLocalCopyInfo.PENDING:
-          state = "pending";
+          localCopyTooltipId =
+            "content-analysis-indicator-local-copy-pending-tooltip";
           break;
         case Ci.nsIContentAnalysisLocalCopyInfo.WARN:
-          state = "warn";
+          localCopyTooltipId =
+            "content-analysis-indicator-local-copy-warn-tooltip";
           break;
         default:
-          state = "blocked";
+          localCopyTooltipId =
+            "content-analysis-indicator-local-copy-blocked-tooltip";
           break;
       }
     }
@@ -590,11 +593,9 @@ export const ContentAnalysis = {
     )) {
       if (show) {
         indicator.setAttribute("badge-status", LOCAL_COPY_BADGE);
-        doc.l10n.setAttributes(
-          indicator,
-          "content-analysis-indicator-local-copy-tooltip",
-          { agentName: lazy.agentName, state }
-        );
+        doc.l10n.setAttributes(indicator, localCopyTooltipId, {
+          agentName: lazy.agentName,
+        });
       } else {
         indicator.removeAttribute("badge-status");
         doc.l10n.setAttributes(

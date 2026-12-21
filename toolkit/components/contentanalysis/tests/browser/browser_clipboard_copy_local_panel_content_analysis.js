@@ -62,14 +62,13 @@ function waitForDot(expected, win = window) {
 // one if aState is null.
 function checkIndicatorTooltip(aState, win = window) {
   for (let indicator of indicators(win)) {
-    let { id, args } = win.document.l10n.getAttributes(indicator);
+    let { id } = win.document.l10n.getAttributes(indicator);
     if (aState) {
       is(
         id,
-        "content-analysis-indicator-local-copy-tooltip",
-        "the indicator tooltip describes the local copy"
+        `content-analysis-indicator-local-copy-${aState}-tooltip`,
+        `the indicator tooltip describes the local copy for ${aState}`
       );
-      is(args.state, aState, `the indicator tooltip is for ${aState}`);
     } else {
       is(
         id,
