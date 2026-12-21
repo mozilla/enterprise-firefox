@@ -9,6 +9,7 @@ import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.FilterConfiguration
+import com.diffplug.gradle.spotless.SpotlessExtension
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
@@ -63,23 +64,37 @@ import java.util.zip.ZipFile
 class ProjectPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val mozilla = project.extensions.create("mozilla", ProjectExtension::class.java)
-        mozilla.androidComponentsProject.convention(false)
         mozilla.ktfmtSourcePaths.convention(emptyList())
         mozilla.detektSourcePaths.convention(emptyList())
         mozilla.detektAutoCorrect.convention(true)
         mozilla.detektReports.convention(emptyMap())
 
-        val extraProperties = project.gradle.extensions.extraProperties
+        val extraProperties = project.extensions.extraProperties
         val mozconfig = extraProperties["mozconfig"] as Map<*, *>
         val topsrcdir = mozconfig["topsrcdir"] as String
         val topobjdir = mozconfig["topobjdir"] as String
         val substs = mozconfig["substs"] as Map<*, *>
-        val configureMavenRepositories = extraProperties["configureMavenRepositories"] as groovy.lang.Closure<*>
+        val formatters = extraProperties["formatters"] as Formatters
 
+        // Keep in sync with `configureMavenRepositories` in mobile/android/gradle/mozconfig.gradle.
         project.repositories.apply {
-            configureMavenRepositories.call(this)
+            (substs["GRADLE_MAVEN_REPOSITORIES"] as List<*>).forEach { repository ->
+                maven {
+                    setUrl(repository as String)
+                    if (substs["ALLOW_INSECURE_GRADLE_REPOSITORIES"].isTruthy()) {
+                        isAllowInsecureProtocol = true
+                    }
+                    if (Regex("maven\\.mozilla\\.org|/mozilla/?$").containsMatchIn(repository)) {
+                        content {
+                            includeGroupAndSubgroups("org.mozilla")
+                            includeGroupAndSubgroups("com.github.mozsearch")
+                        }
+                    }
+                }
+            }
             maven { setUrl("${topobjdir}/gradle/maven") }
         }
+        val isTopLevelBuild = File(topsrcdir).canonicalFile == project.rootDir.canonicalFile
 
         configureBuildDirectory(project, topsrcdir, topobjdir)
         configureJniKeepDebugSymbols(project)
@@ -92,11 +107,16 @@ class ProjectPlugin : Plugin<Project> {
         configureGleanSubstitution(project, extraProperties)
         configureGleanPythonEnvDir(project, substs)
         configureGleanVersionResolution(project)
-        configureKtfmt(project, mozilla)
+        configureCoreKtxAlignment(project)
+        configureKtfmt(project, mozilla, formatters.ktfmt)
+        configureGeckoViewSpotless(project, mozilla, formatters.googleJavaFormat)
         configureDetekt(project, mozilla)
         configureAndroidLint(project)
+        if (isTopLevelBuild) {
+            configureLintChecks(project)
+        }
         configureRoomImplementationCheck(project)
-        configureUnitTests(project)
+        configureUnitTests(project, isTopLevelBuild)
         configurePackagingResourcesExcludes(project)
         configureBuildMetadata(project)
         registerPrintVariantsTask(project)
@@ -482,6 +502,19 @@ class ProjectPlugin : Plugin<Project> {
         project.pluginManager.withPlugin("com.android.application", action)
     }
 
+    // androidx.core constrains core-ktx to its own version only in its runtime variant, so compile classpaths
+    // otherwise resolve whatever core-ktx other AndroidX libraries request, whose copies of core's Kotlin
+    // extensions lack core's newer deprecations and can shadow them.
+    private fun configureCoreKtxAlignment(project: Project) {
+        project.pluginManager.withPlugin("com.android.base") {
+            val libs = project.extensions.getByType(VersionCatalogsExtension::class.java).named("libs")
+            val coreKtx = "androidx.core:core-ktx:${libs.findVersion("core").get().requiredVersion}"
+            project.configurations.matching { it.name == "implementation" }.configureEach {
+                project.dependencies.constraints.add(name, coreKtx)
+            }
+        }
+    }
+
     companion object {
         private const val LOCAL_SNAPSHOT_VERSION = "0.0.1-SNAPSHOT-+"
         private val APP_SERVICES_GROUPS = setOf("org.mozilla.appservices", "org.mozilla.appservices.nightly")
@@ -630,7 +663,44 @@ class ProjectPlugin : Plugin<Project> {
         }
     }
 
-    private fun configureUnitTests(project: Project) {
+    // Perform spotless lint in GeckoView projects only.
+    // Sync with spotless_projects in mobile/android/gradle.configure.
+    private fun configureGeckoViewSpotless(project: Project, mozilla: ProjectExtension, googleJavaFormatLibrary: Library) {
+        val name = project.name
+        if (project.path == ":" ||
+            !(name.startsWith("geckoview") || name in setOf("annotations", "messaging_example", "port_messaging_example", "test_runner"))
+        ) {
+            return
+        }
+        mozilla.ktfmtSourcePaths.set(listOf("**/*.kt", "!**/thirdparty/**"))
+
+        project.extensions.configure(SpotlessExtension::class.java) {
+            java {
+                target(project.fileTree(project.projectDir) {
+                    include("**/*.java")
+                    exclude("**/thirdparty/**")
+                })
+                googleJavaFormat(googleJavaFormatLibrary.version)
+            }
+        }
+
+        // Work around https://github.com/diffplug/spotless/issues/1958 by
+        // explicitly depending on Spotless plugin dependencies.
+        project.configurations.register("googleJavaFormat")
+        project.dependencies.add("googleJavaFormat", "${googleJavaFormatLibrary.module}:${googleJavaFormatLibrary.version}")
+    }
+
+    private fun configureLintChecks(project: Project) {
+        val projectDir = project.projectDir.absolutePath
+        if (!(projectDir.contains("android-components") || project.name == "fenix" || project.name == "focus-android")) {
+            return
+        }
+        project.pluginManager.withPlugin("com.android.base") {
+            project.dependencies.add("lintChecks", project.dependencies.project(mapOf("path" to ":components:tooling-lint")))
+        }
+    }
+
+    private fun configureUnitTests(project: Project, isTopLevelBuild: Boolean) {
         val automation = project.providers.environmentVariable("MOZ_AUTOMATION").isPresent
         val fetches = project.providers.environmentVariable("MOZ_FETCHES_DIR")
         val mockitoAgent = project.configurations.register("mockitoAgent") {
@@ -654,6 +724,9 @@ class ProjectPlugin : Plugin<Project> {
             })
         }
         project.pluginManager.withPlugin("com.android.base") {
+            if (isTopLevelBuild) {
+                project.extensions.getByType<CommonExtension>().testOptions.unitTests.isIncludeAndroidResources = true
+            }
             project.tasks.withType(Test::class.java).configureEach {
                 systemProperty("robolectric.logging", "stdout")
                 systemProperty("logging.test-mode", "true")

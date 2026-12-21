@@ -55,7 +55,7 @@ export const OUTPUT_DIRECTORY = "widget-generator";
  * The longest prompt that GeneratedWidgetManifest in builtin_widget.json
  * accepts.
  */
-export const MAX_PROMPT_LENGTH = 2000;
+const MAX_PROMPT_LENGTH = 2000;
 
 const ENDPOINT_PREF = "browser.widgets.generated.endpoint";
 const CUSTOM_ENDPOINT_PREF = "browser.widgets.generated.customEndpoint";
@@ -78,7 +78,7 @@ const DEFAULT_PARAMETERS = Object.freeze({
  * The record version this build reads. Bump it when the tools or file checks
  * change.
  */
-export const PROMPT_MAJOR_VERSION = 2;
+export const PROMPT_MAJOR_VERSION = 3;
 
 /**
  * The codes of a WidgetGeneratorError.
@@ -108,7 +108,10 @@ export const GENERATION_ERRORS = Object.freeze({
   TOOL_ERROR: "tool_error",
   /** The model was still calling tools after the last turn. */
   TURN_LIMIT: "turn_limit",
-  /** The model's manifest.json is missing, not valid JSON or has no name. */
+  /**
+   * The model's manifest.json is missing, not valid JSON or has no name or
+   * description.
+   */
   INVALID_MANIFEST: "invalid_manifest",
   /** The model didn't write the widget page. */
   MISSING_PAGE: "missing_page",
@@ -163,18 +166,23 @@ const REQUEST_ERRORS = new Map([
 ]);
 
 /**
- * @param {Error} error - the error of a failed model request
+ * @param {Error|object} error - the error of a failed model request, or the
+ *   failed progress chunk of a streamed one
+ * @param {number} [error.status] - its HTTP status
+ * @param {number} [error.error] - its MLPA error code
+ * @param {object} [error.metadata] - the progress chunk's metadata, which
+ *   holds its MLPA error code in errorMessage
  * @returns {string} OFFLINE when it got no response while the device has no
  *   connection, or else the GENERATION_ERRORS code for its MLPA error code or
  *   its HTTP status
  */
-function requestErrorCode(error) {
-  if (!error?.status && (Services.io.offline || !Services.io.connectivity)) {
+function requestErrorCode({ status, error, metadata }) {
+  if (!status && (Services.io.offline || !Services.io.connectivity)) {
     return GENERATION_ERRORS.OFFLINE;
   }
   return (
-    MLPA_REQUEST_ERRORS.get(error?.error) ??
-    REQUEST_ERRORS.get(error?.status) ??
+    MLPA_REQUEST_ERRORS.get(error ?? metadata?.errorMessage) ??
+    REQUEST_ERRORS.get(status) ??
     GENERATION_ERRORS.SERVICE
   );
 }
@@ -214,11 +222,13 @@ class _WidgetGenerator {
    *
    * @param {object} options
    * @param {string} options.prompt - what the user asks for
+   * @param {?Map<string, string>} [options.files] - the files of the widget
+   *   to update
    * @param {AbortSignal} [options.signal] - aborting it ends generation at the
    *   next step
    * @returns {Promise<GenerationResult>} the zip file and its generation metadata
    */
-  async generate({ prompt, signal }) {
+  async generate({ prompt, files = null, signal }) {
     let start = ChromeUtils.now();
     signal?.throwIfAborted();
     if (prompt.length > MAX_PROMPT_LENGTH) {
@@ -264,24 +274,25 @@ class _WidgetGenerator {
       engine,
       prompt,
     });
-    let { files, usage } = await this.#runConversation(conversation, {
+    let written = await this.#runConversation(conversation, {
+      files,
       token,
       signal,
     });
-    if (!files.size) {
+    if (!written.changed || !written.files.size) {
       throw new WidgetGeneratorError(
         "The model wrote no files",
         GENERATION_ERRORS.NO_FILES
       );
     }
-    let path = await this.#package({ prompt, files, signal });
+    let path = await this.#package({ files: written.files, signal });
     return {
       path,
       meta: {
         model: model ?? "",
         prompt_version: config.version ?? "",
         effort: config.parameters?.reasoning_effort ?? "",
-        ...usage,
+        ...written.usage,
         duration: Math.round(ChromeUtils.now() - start),
       },
     };
@@ -476,15 +487,18 @@ class _WidgetGenerator {
    *
    * @param {object} conversation - the conversation holding the request
    * @param {object} options
+   * @param {?Map<string, string>} options.files - the files the model starts
+   *   with, by path, or null for none
    * @param {?string} options.token - null when the custom endpoint pref is set
    * @param {AbortSignal} [options.signal] - aborting it ends the request in
    *   progress
-   * @returns {Promise<{files: Map<string, string>, usage: object}>} the files
-   *   the model wrote, by path, and the turns, prompt_tokens,
+   * @returns {Promise<{files: Map<string, string>, changed: boolean, usage: object}>}
+   *   the widget's files after the model's tool calls, by path, whether a
+   *   tool call wrote, edited or deleted a file, and the turns, prompt_tokens,
    *   completion_tokens and cached_tokens across its replies
    */
-  async #runConversation(conversation, { token, signal }) {
-    let workspace = new Workspace();
+  async #runConversation(conversation, { files, token, signal }) {
+    let workspace = new Workspace(files);
     let turns = [];
     let lastError;
     let maxTurns = Services.prefs.getIntPref(MAX_TURNS_PREF, 30);
@@ -509,6 +523,7 @@ class _WidgetGenerator {
         }
         return {
           files: workspace.files,
+          changed: workspace.changed,
           usage: {
             turns: turns.length,
             prompt_tokens: Math.sumPrecise(
@@ -573,18 +588,26 @@ class _WidgetGenerator {
   }
 
   /**
-   * Checks the manifest has a name and the files have a widget page.
+   * Checks the manifest has a name and a description and the files have a
+   * widget page.
    *
    * @param {object} manifest - the model's manifest
    * @param {Map<string, string>} files - the model's files, by path
-   * @throws {WidgetGeneratorError} when the name is missing or the files have
-   *   no widget.html
+   * @throws {WidgetGeneratorError} when the name or description is missing or
+   *   the files have no widget.html
    */
   #validate(manifest, files) {
     let name = manifest?.name;
     if (typeof name != "string" || !name.trim()) {
       throw new WidgetGeneratorError(
         "The widget has no name",
+        GENERATION_ERRORS.INVALID_MANIFEST
+      );
+    }
+    let description = manifest.description;
+    if (typeof description != "string" || !description.trim()) {
+      throw new WidgetGeneratorError(
+        "The widget has no description",
         GENERATION_ERRORS.INVALID_MANIFEST
       );
     }
@@ -597,19 +620,22 @@ class _WidgetGenerator {
   }
 
   /**
-   * Packages the widget's files and a widget.json with the model's name and the
-   * prompt.
+   * Packages the widget's files and a widget.json with the manifest's name and
+   * its description, cut to MAX_PROMPT_LENGTH, as the prompt.
    *
    * @param {object} widget
-   * @param {string} widget.prompt - the request that made the widget
    * @param {Map<string, string>} widget.files - the files the model wrote, by
    *   path
    * @param {AbortSignal} [widget.signal] - checked once the zip is written
    * @returns {Promise<string>} the path of the new zip file
    */
-  async #package({ prompt, files, signal }) {
+  async #package({ files, signal }) {
     let manifest = this.#readManifest(files);
     this.#validate(manifest, files);
+    let prompt = manifest.description.slice(0, MAX_PROMPT_LENGTH);
+    if (/[\uD800-\uDBFF]$/.test(prompt)) {
+      prompt = prompt.slice(0, -1);
+    }
     let packaged = new Map(files);
     packaged.delete("manifest.json");
     packaged.set(

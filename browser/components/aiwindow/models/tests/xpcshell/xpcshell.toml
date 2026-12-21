@@ -7,6 +7,10 @@ firefox-appdir = "browser"
 
 ["test_AITask.js"]
 
+["test_AccessService.js"]
+
+["test_AccessService_startup.js"]
+
 ["test_AuthImplSelector.js"]
 
 ["test_Chat.js"]
@@ -43,6 +47,8 @@ firefox-appdir = "browser"
 
 ["test_PromptOptimizer.js"]
 
+["test_RunSearch.js"]
+
 ["test_SearchBrowsingHistory.js"]
 
 ["test_SearchBrowsingHistoryDomainBoost.js"]
@@ -50,6 +56,8 @@ firefox-appdir = "browser"
 ["test_SecurityProperties.js"]
 
 ["test_SensitiveInfoDetector.js"]
+
+["test_TabUtils.js"]
 
 ["test_TelemetryManager.js"]
 
@@ -63,13 +71,9 @@ firefox-appdir = "browser"
 
 ["test_Tools_GetOpenTabs.js"]
 
-["test_Tools_GetTabList.js"]
-
 ["test_Tools_GetUserMemories.js"]
 
 ["test_Tools_ManageTabs.js"]
-
-["test_Tools_RunSearch.js"]
 
 ["test_Tools_SearchBrowsingHistory.js"]
 

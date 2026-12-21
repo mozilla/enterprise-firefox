@@ -139,7 +139,7 @@ export const AITAB_PERSIST_ACTIONS = Object.freeze({
  * display. Not sent to the viewer, which only receives the surface.
  *
  * @typedef {object} AITabMetadata
- * @property {string} id - Slug of `title` (see `#slugify`), or the slug being
+ * @property {string} id - Slug of `title` (see `slugify`), or the slug being
  *   revised when this generation modified an existing page.
  * @property {string} [convId] - Id of the chat that owns the page being
  *   revised, which keeps it whichever chat asked for the revision. Absent for
@@ -347,8 +347,8 @@ export class AITab {
    * @param {number} [options.pageType] - One of AITAB_PAGE_TYPES, for a new
    *   page. A revision keeps the type of the page it revises.
    * @param {string} [options.howInitiated] - How the generation was requested,
-   *   for telemetry: tab_list, tab_group, fxms, chat, chat_followup or
-   *   refresh.
+   *   for telemetry: tab_list, tab_group, fxms, chat, chat_followup,
+   *   digest or refresh.
    * @param {AbortSignal} [options.signal] - Cancels the generation. Checked at
    *   every await boundary here and in #generateStructuredSurface, and passed to
    *   the page extractions so they can be torn down early.
@@ -605,7 +605,7 @@ export class AITab {
     let reservedSlug;
     try {
       reservedSlug = await lazy.AITabStore.reserveSlug(
-        AITab.#slugify(slugSuggestion)
+        AITab.slugify(slugSuggestion)
       );
     } catch (error) {
       lazy.console.error("Could not reserve an AI Tab slug", error);
@@ -767,7 +767,7 @@ export class AITab {
 
     /** @type {AITabMetadata} */
     const metadata = {
-      id: prior ? prior.page.slug : AITab.#slugify(title),
+      id: prior ? prior.page.slug : AITab.slugify(title),
       convId: prior?.page.convId,
       pageType: effectivePageType,
       toolConvId: toolConversation.id,
@@ -1401,7 +1401,7 @@ export class AITab {
    * @param {string} title
    * @returns {string}
    */
-  static #slugify(title) {
+  static slugify(title) {
     const slug = title
       .slice(0, 60)
       .toLowerCase()

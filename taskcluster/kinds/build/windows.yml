@@ -48,6 +48,7 @@ win32/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -98,6 +99,7 @@ win32/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -148,6 +150,7 @@ win32-fuzzing/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -201,6 +204,7 @@ win64/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -258,6 +262,7 @@ win64-enterprise/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -308,6 +313,7 @@ win64-non-unified/plain:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -359,6 +365,7 @@ win64-fuzzing/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -459,6 +466,7 @@ win64/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -514,6 +522,7 @@ win64-enterprise/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -563,6 +572,7 @@ win64-appservices/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -799,6 +809,7 @@ win32-shippable/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-upx
             - linux64-winchecksec
@@ -856,6 +867,7 @@ win64-shippable/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-upx
             - linux64-winchecksec
@@ -909,6 +921,7 @@ win64-nightlyasrelease/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-upx
             - linux64-winchecksec
@@ -954,6 +967,7 @@ win32-add-on-devel/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -999,6 +1013,7 @@ win64-add-on-devel/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1046,6 +1061,7 @@ win64-noopt/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1093,6 +1109,7 @@ win32-noopt/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1428,6 +1445,7 @@ win64-asan/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1479,6 +1497,7 @@ win64-asan/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1526,6 +1545,7 @@ win64-asan-fuzzing/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-upx
@@ -1596,6 +1616,7 @@ win32-devedition/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-upx
             - linux64-winchecksec
@@ -1654,6 +1675,7 @@ win64-devedition/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-upx
             - linux64-winchecksec
@@ -1704,6 +1726,7 @@ win64-aarch64/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-winchecksec
@@ -1758,6 +1781,7 @@ win64-aarch64-enterprise/debug:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-winchecksec
@@ -1814,6 +1838,7 @@ win64-aarch64/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-winchecksec
@@ -1868,6 +1893,7 @@ win64-aarch64-enterprise/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-sccache
             - linux64-winchecksec
@@ -1932,6 +1958,7 @@ win64-aarch64-shippable/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-winchecksec
             - linux64-wine
@@ -1990,6 +2017,7 @@ win64-aarch64-devedition/opt:
             - linux64-nasm
             - linux64-node
             - linux64-cbindgen
+            - linux64-mozmake
             - linux64-dump_syms
             - linux64-winchecksec
             - linux64-wine

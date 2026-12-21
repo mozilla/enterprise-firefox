@@ -40,6 +40,7 @@ private val EmptyPageWidth = 200.dp
  * UI for displaying the Synced Tabs Page in the Tab Manager.
  *
  * @param state The current snapshot of [SyncState].
+ * @param isPerDeviceSyncCopyEnabled Whether the signed-out page uses the per-device Sync copy.
  * @param onTabClick Invoked when the user clicks on a tab.
  * @param onTabClose Invoked when the user clicks to close a tab.
  * @param onSignInClick Invoked when an unauthenticated user clicks to sign-in.
@@ -48,6 +49,7 @@ private val EmptyPageWidth = 200.dp
 @Composable
 internal fun SyncedTabsPage(
     state: SyncState,
+    isPerDeviceSyncCopyEnabled: Boolean,
     onTabClick: OnSyncedTabClick,
     onTabClose: OnSyncedTabClose,
     onSignInClick: () -> Unit,
@@ -62,7 +64,10 @@ internal fun SyncedTabsPage(
             onSectionExpansionToggled = onSectionExpansionToggled,
         )
     } else {
-        UnauthenticatedSyncedTabsPage(onSignInClick = onSignInClick)
+        UnauthenticatedSyncedTabsPage(
+            isPerDeviceSyncCopyEnabled = isPerDeviceSyncCopyEnabled,
+            onSignInClick = onSignInClick,
+        )
     }
 }
 
@@ -70,11 +75,13 @@ internal fun SyncedTabsPage(
  * UI for the Synced Tabs Page when the user is not signed-in.
  *
  * @param modifier The [Modifier] to be applied to the layout.
+ * @param isPerDeviceSyncCopyEnabled Whether the signed-out page uses the per-device Sync copy.
  * @param onSignInClick Invoked when an unauthenticated user clicks to sign-in.
  */
 @Composable
 private fun UnauthenticatedSyncedTabsPage(
     modifier: Modifier = Modifier,
+    isPerDeviceSyncCopyEnabled: Boolean,
     onSignInClick: () -> Unit,
 ) {
     EmptyTabPage(modifier = modifier.testTag(TabsTrayTestTag.UNAUTHENTICATED_SYNCED_TABS_PAGE)) {
@@ -87,7 +94,7 @@ private fun UnauthenticatedSyncedTabsPage(
                 contentDescription = null,
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static100))
 
             Text(
                 text = stringResource(id = R.string.tab_manager_empty_synced_tabs_page_header),
@@ -95,10 +102,17 @@ private fun UnauthenticatedSyncedTabsPage(
                 style = FirefoxTheme.typography.headline7,
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static50))
 
             Text(
-                text = stringResource(id = R.string.tab_manager_empty_synced_tabs_page_description),
+                text =
+                    stringResource(
+                        if (isPerDeviceSyncCopyEnabled) {
+                            R.string.tab_manager_empty_synced_tabs_page_description_2
+                        } else {
+                            R.string.tab_manager_empty_synced_tabs_page_description
+                        }
+                    ),
                 textAlign = TextAlign.Center,
                 style = FirefoxTheme.typography.caption,
             )
@@ -119,6 +133,19 @@ private fun UnauthenticatedSyncedTabsPagePreview() {
         UnauthenticatedSyncedTabsPage(
             modifier = Modifier.background(color = MaterialTheme.colorScheme.surface),
             onSignInClick = {},
+            isPerDeviceSyncCopyEnabled = false,
+        )
+    }
+}
+
+@FlexibleWindowLightDarkPreview
+@Composable
+private fun UnauthenticatedSyncedTabsPagePerDeviceSyncCopyPreview() {
+    FirefoxTheme {
+        UnauthenticatedSyncedTabsPage(
+            modifier = Modifier.background(color = MaterialTheme.colorScheme.surface),
+            onSignInClick = {},
+            isPerDeviceSyncCopyEnabled = true,
         )
     }
 }

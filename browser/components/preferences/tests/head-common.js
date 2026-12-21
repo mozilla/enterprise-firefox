@@ -320,10 +320,6 @@ async function evaluateSearchResults(
       continue;
     }
     if (child.localName == "setting-group") {
-      // Skip migrated setting-groups to avoid interference with legacy tests
-      if (child.hasAttribute("data-srd-migrated")) {
-        continue;
-      }
       if (searchResults.includes(child.groupId)) {
         is_element_visible(
           child,
@@ -526,7 +522,7 @@ async function waitForPaneChange(
 /**
  * Navigate an already-open preferences window to the named pane via
  * `location.hash`. No-op if the pane is already the current pane (e.g.
- * legacy chrome already on paneGeneral).
+ * already on the default pane).
  *
  * @param {string} paneName - Unprefixed pane name (e.g. "tabsBrowsing")
  * @param {Window} [win] - Window to navigate (defaults to selected tab)
@@ -575,6 +571,46 @@ async function settingControlRenders(settingId, win) {
     await control.updateComplete;
   }
   return control;
+}
+
+/**
+ * Like settingControlRenders(), but for the control in the setting-group with
+ * groupId, for settings whose controls render on more than one pane with the
+ * same ids.
+ *
+ * @param {string} groupId - The groupid of the setting-group.
+ * @param {string} settingId - The setting identifier.
+ * @param {Window} win - The preferences window.
+ * @returns {Promise<Element>} The rendered setting control element.
+ */
+async function settingControlRendersInGroup(groupId, settingId, win) {
+  const selector = `setting-group[groupid="${groupId}"] #setting-control-${settingId}`;
+  await BrowserTestUtils.waitForMutationCondition(
+    win.document.documentElement,
+    { childList: true, subtree: true },
+    () => !!win.document.querySelector(selector)
+  );
+  let control = win.document.querySelector(selector);
+  if (control?.updateComplete) {
+    await control.updateComplete;
+  }
+  return control;
+}
+
+/**
+ * Waits until an element is visible, including its ancestors. E.g. a
+ * setting-group hides while none of its controls is visible, and shows again
+ * only after a control's own hidden attribute changed.
+ *
+ * @param {Element} element - The element to wait for.
+ * @returns {Promise<void>}
+ */
+function waitForElementVisible(element) {
+  return BrowserTestUtils.waitForMutationCondition(
+    element.ownerDocument.body,
+    { attributes: true, childList: true, subtree: true },
+    () => BrowserTestUtils.isVisible(element)
+  );
 }
 
 function synthesizeClick(el) {

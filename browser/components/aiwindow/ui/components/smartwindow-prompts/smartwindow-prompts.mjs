@@ -3,17 +3,16 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import {
-  html,
-  nothing,
   classMap,
+  guard,
+  html,
+  ifDefined,
+  nothing,
 } from "chrome://global/content/vendor/lit.all.mjs";
 import { MozLitElement } from "chrome://global/content/lit-utils.mjs";
 // eslint-disable-next-line import-x/no-unassigned-import
 import "chrome://global/content/elements/moz-button.mjs";
-
-// The favicon cluster shows at most this many icons; beyond that, the
-// last slot becomes a "+N" overflow badge instead of an icon.
-const MAX_VISIBLE_FAVICONS = 3;
+import { createPreviewFavicons } from "chrome://browser/content/aiwindow/preview-favicons.mjs";
 
 /**
  * @param {object} [swPrompt]
@@ -28,7 +27,7 @@ function promptKey(swPrompt) {
  * A component for displaying conversation starter prompts.
  * Renders a list of prompt buttons that can be clicked to start a conversation.
  *
- * @property {Array<{text: string, type: string, previewIcons?: Array<{iconSrc: string}>, memory?: object, content?: object, id?: string, highlightExpiresAt?: number}>} prompts
+ * @property {Array<{text: string, type: string, iconSrc?: string, popup?: string, previewIcons?: Array<{iconSrc: string}>, memory?: object, content?: object, id?: string, highlightExpiresAt?: number}>} prompts
  *   - Array of prompt objects to display. "digest" prompts render as
  *   smartwindow-digest-prompt, and a "digest-create" prompt renders as
  *   smartwindow-digest-create-menu with its `suggestions`.
@@ -149,17 +148,23 @@ export class SmartWindowPrompts extends MozLitElement {
     pills[targetIndex].scrollIntoView({ inline: "start", block: "nearest" });
   }
 
-  #promptSelected(swPrompt) {
+  /**
+   * @param {object} swPrompt
+   * @param {MouseEvent} click - The click choosing it.
+   */
+  #promptSelected(swPrompt, click) {
     const { text, type } = swPrompt;
-    const detail =
-      type === "resume"
-        ? {
-            text,
-            type,
-            memory: swPrompt.memory,
-            content: swPrompt.content,
-          }
-        : { text, type };
+    let detail = { text, type };
+    if (type === "resume") {
+      detail = {
+        text,
+        type,
+        memory: swPrompt.memory,
+        content: swPrompt.content,
+      };
+    } else if (type === "action") {
+      detail = { text, type, run: () => swPrompt.run(click) };
+    }
 
     const event = new CustomEvent("SmartWindowPrompt:prompt-selected", {
       detail,
@@ -171,59 +176,6 @@ export class SmartWindowPrompts extends MozLitElement {
 
   #hasInteracted(e) {
     e.currentTarget.classList.add("has-interacted");
-  }
-
-  #promptDismissed(e, swPrompt) {
-    e.stopPropagation();
-    this.dispatchEvent(
-      new CustomEvent("SmartWindowPrompt:prompt-dismissed", {
-        detail: { memory: swPrompt.memory },
-        bubbles: true,
-        composed: true,
-      })
-    );
-  }
-
-  /**
-   * Renders a decorative favicon cluster for a prompt's previewIcons, if
-   * any. Shows up to MAX_VISIBLE_FAVICONS icons; beyond that, the last
-   * slot becomes a "+N" badge for the remaining count.
-   *
-   * @param {Array<{iconSrc: string}>} [previewIcons]
-   */
-  #renderFavicons(previewIcons) {
-    if (!previewIcons?.length) {
-      return nothing;
-    }
-
-    const showOverflow = previewIcons.length > MAX_VISIBLE_FAVICONS;
-    const visibleIcons = previewIcons.slice(
-      0,
-      showOverflow ? MAX_VISIBLE_FAVICONS - 1 : MAX_VISIBLE_FAVICONS
-    );
-    const overflowCount = previewIcons.length - visibleIcons.length;
-
-    return html`
-      <span class="sw-prompt-favicons">
-        ${visibleIcons.map(
-          icon => html`
-            <img
-              class="sw-prompt-favicon"
-              src=${icon.iconSrc}
-              alt=""
-              @error=${e => {
-                e.target.src = "chrome://global/skin/icons/defaultFavicon.svg";
-              }}
-            />
-          `
-        )}
-        ${showOverflow
-          ? html`<span class="sw-prompt-favicon-overflow"
-              >+${overflowCount}</span
-            >`
-          : nothing}
-      </span>
-    `;
   }
 
   /**
@@ -273,43 +225,23 @@ export class SmartWindowPrompts extends MozLitElement {
   }
 
   /**
-   * Renders a starter pill with a sibling dismiss button for resume pills.
-   *
    * @param {object} swPrompt
    */
   #renderPrompt(swPrompt) {
-    const pillButton = html`
-      <moz-button
-        class="sw-prompt-button"
-        @click=${() => this.#promptSelected(swPrompt)}
-        @mouseenter=${this.#hasInteracted}
-        @focusin=${this.#hasInteracted}
-        aria-label=${swPrompt.text}
-      >
-        ${this.#renderFavicons(swPrompt.previewIcons)}${swPrompt.text}
-      </moz-button>
-    `;
-
-    if (swPrompt.type !== "resume" || this.mode !== "fullpage") {
-      return pillButton;
-    }
-
     return html`
-      <span class="sw-prompt">
-        ${pillButton}
-        <button
-          class="sw-prompt-dismiss"
-          @click=${e => this.#promptDismissed(e, swPrompt)}
-          data-l10n-id="aiwindow-starter-dismiss"
-          data-l10n-args=${JSON.stringify({ text: swPrompt.text })}
-        >
-          <img
-            class="sw-prompt-dismiss-icon"
-            src="chrome://global/skin/icons/close.svg"
-            alt=""
-          />
-        </button>
-      </span>
+      <moz-button
+        aria-label=${swPrompt.text}
+        .ariaHasPopup=${swPrompt.popup ?? null}
+        class="sw-prompt-button"
+        @click=${event => this.#promptSelected(swPrompt, event)}
+        @focusin=${this.#hasInteracted}
+        iconsrc=${ifDefined(swPrompt.iconSrc)}
+        @mouseenter=${this.#hasInteracted}
+      >
+        ${guard([swPrompt.previewIcons], () =>
+          createPreviewFavicons(this.ownerDocument, swPrompt.previewIcons)
+        )}${swPrompt.text}
+      </moz-button>
     `;
   }
 

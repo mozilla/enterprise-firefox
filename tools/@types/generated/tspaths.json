@@ -43,6 +43,9 @@
       "chrome://browser/content/aiwindow/components/ai-grouped-chip-container.mjs": [
         "../../../browser/components/aiwindow/ui/components/ai-grouped-chip-container/ai-grouped-chip-container.mjs"
       ],
+      "chrome://browser/content/aiwindow/components/ai-research-card.mjs": [
+        "../../../browser/components/aiwindow/ui/components/ai-research-card/ai-research-card.mjs"
+      ],
       "chrome://browser/content/aiwindow/components/ai-sff-form-review.mjs": [
         "../../../browser/components/aiwindow/ui/components/ai-sff-form-review/ai-sff-form-review.mjs"
       ],
@@ -142,6 +145,12 @@
       "chrome://browser/content/aiwindow/components/monitors-display.mjs": [
         "../../../browser/components/aiwindow/ui/components/monitors-display/monitors-display.mjs"
       ],
+      "chrome://browser/content/aiwindow/components/research-display.mjs": [
+        "../../../browser/components/aiwindow/ui/components/research-display/research-display.mjs"
+      ],
+      "chrome://browser/content/aiwindow/components/research-report-item.mjs": [
+        "../../../browser/components/aiwindow/ui/components/research-report-item/research-report-item.mjs"
+      ],
       "chrome://browser/content/aiwindow/components/smartwindow-chip.mjs": [
         "../../../browser/components/aiwindow/ui/components/smartwindow-chip/smartwindow-chip.mjs"
       ],
@@ -150,6 +159,9 @@
       ],
       "chrome://browser/content/aiwindow/components/smartwindow-confirmation-modal.mjs": [
         "../../../browser/components/aiwindow/ui/components/smartwindow-confirmation-modal/smartwindow-confirmation-modal.mjs"
+      ],
+      "chrome://browser/content/aiwindow/components/smartwindow-digest-create-menu.mjs": [
+        "../../../browser/components/aiwindow/ui/components/smartwindow-digest-create-menu/smartwindow-digest-create-menu.mjs"
       ],
       "chrome://browser/content/aiwindow/components/smartwindow-digest-delete-modal.mjs": [
         "../../../browser/components/aiwindow/ui/components/smartwindow-digest-delete-modal/smartwindow-digest-delete-modal.mjs"
@@ -172,8 +184,8 @@
       "chrome://browser/content/aiwindow/components/smartwindow-group-tabs.mjs": [
         "../../../browser/components/aiwindow/ui/components/smartwindow-group-tabs/smartwindow-group-tabs.mjs"
       ],
-      "chrome://browser/content/aiwindow/components/smartwindow-history-menu.mjs": [
-        "../../../browser/components/aiwindow/ui/components/smartwindow-history-menu/smartwindow-history-menu.mjs"
+      "chrome://browser/content/aiwindow/components/smartwindow-more-menu.mjs": [
+        "../../../browser/components/aiwindow/ui/components/smartwindow-more-menu/smartwindow-more-menu.mjs"
       ],
       "chrome://browser/content/aiwindow/components/smartwindow-onboarding.mjs": [
         "../../../browser/components/aiwindow/ui/components/smartwindow-onboarding/smartwindow-onboarding.mjs"
@@ -231,6 +243,9 @@
       ],
       "chrome://browser/content/aiwindow/modules/TrustedInternalURLs.mjs": [
         "../../../browser/components/aiwindow/ui/content/modules/TrustedInternalURLs.mjs"
+      ],
+      "chrome://browser/content/aiwindow/preview-favicons.mjs": [
+        "../../../browser/components/aiwindow/ui/content/preview-favicons.mjs"
       ],
       "chrome://browser/content/asrouter/components/menu-message.mjs": [
         "../../../browser/components/asrouter/content/components/menu-message/menu-message.mjs"
@@ -402,6 +417,12 @@
       ],
       "chrome://browser/content/preferences/settings/permissions.mjs": [
         "../../../browser/components/preferences/settings/permissions.mjs"
+      ],
+      "chrome://browser/content/preferences/settings/privateBrowsing.mjs": [
+        "../../../browser/components/preferences/settings/privateBrowsing.mjs"
+      ],
+      "chrome://browser/content/preferences/widgets/extension-message.mjs": [
+        "../../../browser/components/preferences/widgets/extension-message/extension-message.mjs"
       ],
       "chrome://browser/content/preferences/widgets/nav-notice.mjs": [
         "../../../browser/components/preferences/widgets/nav-notice/nav-notice.mjs"
@@ -2209,9 +2230,6 @@
       "resource://devtools/client/accessibility/components/KeyboardCheck.js": [
         "../../../devtools/client/accessibility/components/KeyboardCheck.js"
       ],
-      "resource://devtools/client/accessibility/components/LearnMoreLink.js": [
-        "../../../devtools/client/accessibility/components/LearnMoreLink.js"
-      ],
       "resource://devtools/client/accessibility/components/MainFrame.js": [
         "../../../devtools/client/accessibility/components/MainFrame.js"
       ],
@@ -2526,6 +2544,9 @@
       ],
       "resource://devtools/client/framework/components/MeatballMenu.js": [
         "../../../devtools/client/framework/components/MeatballMenu.js"
+      ],
+      "resource://devtools/client/framework/components/OnboardingPage.js": [
+        "../../../devtools/client/framework/components/OnboardingPage.js"
       ],
       "resource://devtools/client/framework/components/ToolboxTab.js": [
         "../../../devtools/client/framework/components/ToolboxTab.js"
@@ -7461,6 +7482,9 @@
       ],
       "resource://testing-common/GeolocationTestUtils.sys.mjs": [
         "../../../browser/components/urlbar/tests/quicksuggest/GeolocationTestUtils.sys.mjs"
+      ],
+      "resource://testing-common/GleanTestUtils.sys.mjs": [
+        "../../../toolkit/components/glean/tests/utils/GleanTestUtils.sys.mjs"
       ],
       "resource://testing-common/HandlerServiceTestUtils.sys.mjs": [
         "../../../uriloader/exthandler/tests/HandlerServiceTestUtils.sys.mjs"

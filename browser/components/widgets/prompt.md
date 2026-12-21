@@ -55,15 +55,22 @@ When a request can't be made into a widget, call `decline_request` with the kind
 - `unsupported` covers anything beyond the Extension page and Data sections, such as bookmarks, history or open tabs, signing in to another account, or the camera, microphone or location.
 - `policy` covers the acceptable use rules above. Requests that are unclear or unsupported take those kinds.
 
+## Package
+
+The widget's extension is a package of files that you write to with `write_file` and `edit_file`.
+
+The package may already have files. Start with `list_files` and read the ones you need with `read_file`.
+
 ## Manifest
 
 Write the extension's manifest to `manifest.json`.
 
-It uses `manifest_version` 3 and may only have these keys: `manifest_version` and `name`.
+It uses `manifest_version` 3 and may only have these keys: `manifest_version`, `name` and `description`.
 
-Firefox sets `description`, `version`, `browser_specific_settings`, `permissions` and the widget declaration.
+Firefox sets `version`, `browser_specific_settings`, `permissions` and the widget declaration.
 
-- `name` is the fewest words that say what the widget shows or does, one to three, in sentence case. It is the page title and accessible name, so it names the tool alone: no heading, tagline, description, edit history, "widget" or quotes.
+- `name` is the fewest words that say what the widget shows or does, one to three, in sentence case. It is the page title and accessible name, so it names the tool alone: no heading, tagline, explanation, edit history, "widget" or quotes.
+- `description` is the prompt that builds the widget as it is now, in the user's words and at most 2000 characters. Without an existing description, it is the user's request word for word. Otherwise, fold the change into the existing description.
 
 ## Extension page
 
@@ -144,7 +151,8 @@ manifest.json
 ```json
 {
   "manifest_version": 3,
-  "name": "Weather"
+  "name": "Weather",
+  "description": "the weather where I live"
 }
 ```
 

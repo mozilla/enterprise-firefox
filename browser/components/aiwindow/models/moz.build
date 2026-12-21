@@ -22,6 +22,7 @@ BROWSER_CHROME_MANIFESTS += [
 ]
 
 MOZ_SRC_FILES += [
+    "AccessService.sys.mjs",
     "AuthProvider.sys.mjs",
     "Chat.sys.mjs",
     "ChatUtils.sys.mjs",
@@ -31,7 +32,9 @@ MOZ_SRC_FILES += [
     "IntentClassifier.sys.mjs",
     "ManageTabs.sys.mjs",
     "Message.sys.mjs",
+    "MLPAErrors.sys.mjs",
     "openAIEngine.sys.mjs",
+    "PageContent.sys.mjs",
     "PreferencesNavMap.sys.mjs",
     "PromptLoader.sys.mjs",
     "PromptOptimizer.sys.mjs",
@@ -40,12 +43,12 @@ MOZ_SRC_FILES += [
     "SecurityProperties.sys.mjs",
     "SmartFormFillModel.sys.mjs",
     "SmartWindowLocation.sys.mjs",
+    "TabUtils.sys.mjs",
     "TelemetryManager.sys.mjs",
     "TelemetryQueue.sys.mjs",
     "TelemetryUtils.sys.mjs",
     "TitleGeneration.sys.mjs",
     "TokenStreamParser.sys.mjs",
-    "Tools.sys.mjs",
     "Utils.sys.mjs",
 ]
 

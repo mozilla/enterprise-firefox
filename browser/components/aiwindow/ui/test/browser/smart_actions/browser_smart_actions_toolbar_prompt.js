@@ -365,10 +365,10 @@ describe("Smart actions toolbar prompt", () => {
         suggestionButtons(page.win).find(candidate => candidate.label == label),
       "Waiting for the suggestion"
     );
-    Assert.equal(
-      button.tooltipText,
-      label,
-      "The tooltip shows the whole suggestion"
+    // The reused button keeps its last tooltip until Fluent translates this one.
+    await TestUtils.waitForCondition(
+      () => button.tooltipText == `Ask Smart Window: ${label}`,
+      "Waiting for the tooltip to show the whole suggestion"
     );
   });
 
@@ -424,7 +424,7 @@ describe("Smart actions toolbar prompt", () => {
     Assert.stringMatches(
       content,
       new RegExp(
-        `^Suggest 3 for ${RegExp.escape(RECIPE_URL)} at ${getLocalIsoTime().slice(0, 10)}T\\d{2}:\\d{2}:\\d{2} ${RegExp.escape(Intl.DateTimeFormat().resolvedOptions().timeZone)}$`
+        `^Suggest 6 for ${RegExp.escape(RECIPE_URL)} at ${getLocalIsoTime().slice(0, 10)}T\\d{2}:\\d{2}:\\d{2} ${RegExp.escape(Intl.DateTimeFormat().resolvedOptions().timeZone)}$`
       ),
       "Has the local time and its timezone, and drops the empty open tabs section"
     );

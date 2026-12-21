@@ -5989,7 +5989,16 @@ static nscoord ContentContribution(const GridItemInfo& aGridItem,
       // Below, we try to resolve the child's grid-area size in its inline-axis
       // to use as the CB/Available size in the MeasuringReflow that follows.
       if (child->GetParent() != aGridRI.mFrame) {
-        // This item is a child of a subgrid descendant.
+        // This item is a child of a subgrid descendant. Its inline-axis is our
+        // other axis. If we haven't sized that axis yet, its size must be
+        // estimated rather than resolved (step 1 of
+        // https://drafts.csswg.org/css-grid-2/#algo-grid-sizing), and resolving
+        // the subgrid's tracks in it can recurse back into sizing this axis.
+        // Like for our direct children, we treat it as indefinite, which
+        // ignores rows with a definite max track sizing function.
+        const bool canResolveOtherAxis =
+            aGridRI.TracksFor(GetOrthogonalAxis(aAxis))
+                .mCanResolveLineRangeSize;
         auto* subgridFrame =
             static_cast<nsGridContainerFrame*>(child->GetParent());
         MOZ_ASSERT(subgridFrame->IsGridContainerFrame());
@@ -5998,7 +6007,9 @@ static nscoord ContentContribution(const GridItemInfo& aGridItem,
         // The grid-item's inline-axis as expressed in the subgrid's WM.
         const auto subgridAxis = childWM.ConvertAxisTo(
             LogicalAxis::Inline, subgridFrame->GetWritingMode());
-        uts->ResolveTrackSizesForAxis(subgridFrame, subgridAxis, *rc);
+        if (canResolveOtherAxis) {
+          uts->ResolveTrackSizesForAxis(subgridFrame, subgridAxis, *rc);
+        }
         if (uts->mCanResolveLineRangeSize[subgridAxis]) {
           auto* subgrid =
               subgridFrame->GetProperty(nsGridContainerFrame::Subgrid::Prop());
@@ -7144,7 +7155,8 @@ void nsGridContainerFrame::Tracks::ResolveIntrinsicSize(
     const TrackSize::StateBits state = StateBitsForRange(lineRange);
     // Set flex sizing flag as soon as possible to ensure
     // MinContributionDependsOnAutoMinSize will function properly.
-    if (state & TrackSize::eFlexMaxSizing) {
+    // A subgrid is empty in its subgridded axis; its items contribute instead.
+    if ((state & TrackSize::eFlexMaxSizing) && !gridItem.IsSubgrid(mAxis)) {
       gridItem.mState[mAxis] |= ItemState::eIsFlexing;
     }
 
@@ -10350,11 +10362,35 @@ nscoord nsGridContainerFrame::ComputeIntrinsicISize(
           ? aInput.mPercentageBasisForChildren->BSize(gridRI.mWM)
           : NS_UNCONSTRAINEDSIZE;
 
-  if (IsRowSubgrid() && contentBoxBSize == NS_UNCONSTRAINEDSIZE) {
-    // Our rows are the parent grid's rows, and IntrinsicISize() gave us their
-    // size as our percentage basis. If it's indefinite, the parent hasn't
-    // resolved them yet: we're being measured as part of its column sizing,
-    // and resolving the rows here would recurse back into it.
+  const bool needToComputeRowSizes = [&] {
+    if (IsRowSubgrid() && contentBoxBSize == NS_UNCONSTRAINEDSIZE) {
+      // Our rows are the parent grid's rows, and IntrinsicISize() gave us their
+      // size as our percentage basis. If it's indefinite, the parent hasn't
+      // resolved them yet: we're being measured as part of its column sizing,
+      // and resolving the rows here would recurse back into it.
+      return false;
+    }
+    if (HasAnyStateBits(NS_FRAME_DESCENDANT_INTRINSIC_ISIZE_DEPENDS_ON_BSIZE)) {
+      // We have an intrinsic size descendant depending on our bSize.
+      return true;
+    }
+    // If we have any subgrid, orthogonal item, or aspect ratio items that can
+    // transfer a block size into the inline axis, we do need to do row sizing.
+    for (const GridItemInfo& item : gridRI.mGridItems) {
+      if (item.IsSubgrid()) {
+        return true;
+      }
+      auto* f = item.mFrame;
+      if (f->GetWritingMode().IsOrthogonalTo(gridRI.mWM) ||
+          f->GetAspectRatio()) {
+        return true;
+      }
+    }
+    // We could prove that none of our descendant sizes depend on the row sizes.
+    return false;
+  }();
+
+  if (!needToComputeRowSizes) {
     return gridRI.mCols.TotalTrackSizeWithoutAlignment(this);
   }
 
