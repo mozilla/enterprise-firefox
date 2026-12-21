@@ -19527,6 +19527,21 @@
 #endif
   mirror: always
 
+#if defined(XP_MACOSX)
+# Whether the process is launched with TCC responsibility disclaimed when
+# the parent process is not responsible for itself, e.g. when launched from a
+# terminal.
+- name: security.sandbox.gpu.disclaim-inherited-tcc
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
+- name: security.sandbox.gmp.disclaim-inherited-tcc
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+#endif
+
 # Enrollment preferences for the win32k experiment, set and managed by Normandy
 - name: security.sandbox.content.win32k-experiment.enrollmentStatus
   type: uint32_t
@@ -20434,6 +20449,13 @@
 - name: svg.use-element.block-inline-event-handlers
   type: bool
   value: @IS_NIGHTLY_BUILD@
+  mirror: always
+
+# Whether external resource documents (e.g. the documents referenced by
+# <svg:use href="other.svg#id">) may only load data: URL subresources.
+- name: svg.external-resource-document.only-allow-data-urls
+  type: bool
+  value: true
   mirror: always
 
 #---------------------------------------------------------------------------
