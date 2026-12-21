@@ -92,6 +92,19 @@ export var Subprocess = {
    * security permission prompts and decisions. This option is ignored on
    * platforms that do not support it.
    *
+   * @param {number[]} [options.inheritedHandles]
+   * Extra native handles for the child to inherit, in addition to its standard
+   * streams: file descriptors on Unix, HANDLE values (as numbers) on Windows.
+   * On Unix the child gets each descriptor at the same number. The descriptors
+   * can stay close-on-exec in this process, because the child is given its own
+   * copies. On Windows the handles are added to the child's
+   * PROC_THREAD_ATTRIBUTE_HANDLE_LIST, and the caller is responsible for making
+   * them inheritable beforehand. On every platform this process's copies are
+   * closed once the launch has been attempted, whether or not it succeeded.
+   * The handles must be distinct integers, and on Unix they cannot be 0 to 3,
+   * which the child's standard streams and the pipe that monitors its exit
+   * occupy. Otherwise the call is rejected and the handles are left open.
+   *
    * @returns {Promise<Process>}
    *
    * @throws {Error}
@@ -112,6 +125,24 @@ export var Subprocess = {
     options.stderr = options.stderr || "ignore";
     options.workdir = options.workdir || null;
     options.disclaim = options.disclaim || false;
+
+    options.inheritedHandles = Array.from(options.inheritedHandles || []);
+    // The worker closes these by number, so a duplicate would be closed twice.
+    // On Unix the child's descriptors 0 to 3 are its standard streams and the
+    // pipe used to monitor its exit.
+    let minHandle = AppConstants.platform == "win" ? 1 : 4;
+    if (
+      options.inheritedHandles.some(
+        handle => !Number.isSafeInteger(handle) || handle < minHandle
+      ) ||
+      new Set(options.inheritedHandles).size != options.inheritedHandles.length
+    ) {
+      return Promise.reject(
+        new Error(
+          `inheritedHandles must be distinct integers of at least ${minHandle}`
+        )
+      );
+    }
 
     let environment = {};
     if (!options.environment || options.environmentAppend) {
