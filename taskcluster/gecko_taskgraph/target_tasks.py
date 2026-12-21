@@ -675,11 +675,8 @@ def is_skipped_android_on_enterprise(task):
 
 
 def is_disabled_test_on_enterprise(task):
-    name = task.attributes.get("unittest_try_name") or ""
-    return any(
-        name == disabled or name.startswith(f"{disabled}-")
-        for disabled in ENTERPRISE_DISABLED_TESTS
-    )
+    name = task.attributes.get("unittest_suite") or ""
+    return name in ENTERPRISE_DISABLED_TESTS
 
 
 def is_skipped_on_enterprise(task):
