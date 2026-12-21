@@ -242,19 +242,15 @@ linux-enterprise-tests:
     - mochitest-browser-media
     - mochitest-browser-translations
     - mochitest-chrome
+    - mochitest-plain
     - telemetry-tests-client
     - xpcshell
 
-linux-tests-enterprise:
+linux-enterprise-integration-tests:
     - enterprise-end2end-current
     - enterprise-end2end-main
     - enterprise-end2end-minimal
-    - gtest
-    - marionette-integration
     - marionette-enterprise
-    - mochitest-browser-chrome
-    - mochitest-plain
-    - xpcshell
 
 linux-2404-tsan-tests:
     - cppunittest
