@@ -1,0 +1,52 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+---
+# Labels containing "enterprise" are reserved for tasks on enterprise platforms.
+upstream-first:
+    description: Checks that en-US strings are not added directly to Enterprise
+    always-target: true
+    treeherder:
+        symbol: l10n(enterprise)
+        kind: test
+        tier: 1
+    platform: lint/opt
+    worker-type: t-linux-docker-amd
+    worker:
+        docker-image: {in-tree: "lint"}
+        max-run-time: 1800
+        env:
+            # On GitHub, run-task replaces the base revision with the merge base.
+            GECKO_BASE_REV: "{base_rev}"
+            GECKO_BASE_REF: "{base_ref}"
+        artifacts:
+            - type: file
+              name: public/code-review/mozlint.json
+              path: /builds/worker/mozlint.json
+    # Authenticates run-task's GitHub requests for the base revision.
+    secrets:
+        by-repository_type:
+            git:
+                - type: github-repo-token
+                  app: read
+            default: []
+    task-context:
+        from-parameters:
+            base_rev: base_rev
+            base_ref: base_ref
+            repository_type: repository_type
+        substitution-fields:
+            - secrets
+            - worker.env.GECKO_BASE_REV
+            - worker.env.GECKO_BASE_REF
+    run:
+        using: mach
+        use-caches: [checkout, pip, uv]
+        mach: lint -v -l enterprise-l10n -f treeherder -f json:/builds/worker/mozlint.json .
+    optimization:
+        skip-unless-mozlint-or-if-changed:
+            - enterprise-l10n.yml
+            # Daily merges and channel promotions bring in upstream's strings. They
+            # are recognized by these files, which other changes don't touch.
+            - - browser/locales/l10n-changesets.json
+              - config/milestone.txt
