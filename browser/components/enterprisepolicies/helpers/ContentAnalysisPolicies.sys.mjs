@@ -248,7 +248,11 @@ function applyBuiltinDlp(dlpParam) {
 
   // The pref only exists in Enterprise builds.
   if (AppConstants.MOZ_ENTERPRISE) {
-    lazy.PoliciesUtils.setAndLockPref(KEEP_BLOCKED_DATA_PREF, true);
+    lazy.PoliciesUtils.setAndLockPref(
+      KEEP_BLOCKED_DATA_PREF,
+      dlpParam.InterceptionPoints?.ClipboardCopy?.KeepBlockedDataForSamePage ??
+        true
+    );
   }
 
   lazy.PoliciesUtils.setPrefIfPresentAndLock(
