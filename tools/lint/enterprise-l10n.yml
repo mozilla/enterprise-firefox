@@ -1,0 +1,29 @@
+---
+enterprise-l10n:
+    description: >
+        Flags en-US strings added or changed directly in Enterprise; they must
+        land in mozilla-central first
+    include:
+        - browser/branding/enterprise/locales/en-US
+        - browser/branding/official/locales/en-US
+        - browser/locales/en-US
+        - devtools/client/locales/en-US
+        - devtools/shared/locales/en-US
+        - devtools/startup/locales/en-US
+        - dom/locales/en-US
+        - mobile/android/locales/en-US
+        - netwerk/locales/en-US
+        - security/manager/locales/en-US
+        - toolkit/locales/en-US
+    extensions:
+        - dtd
+        - ftl
+        - inc
+        - ini
+        - properties
+    level: error
+    type: external
+    payload: enterprise-l10n:lint
+    support-files:
+        - 'tools/lint/enterprise-l10n.yml'
+        - 'tools/lint/enterprise-l10n/**'
