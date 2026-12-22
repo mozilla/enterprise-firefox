@@ -289,3 +289,6 @@ content-analysis-local-copy-source = Copied from { $host }
 # Puts the flagged copy on the system clipboard anyway.
 content-analysis-local-copy-release-button =
     .label = Release
+
+# Throwaway string to exercise the enterprise-l10n linter. Do not land.
+enterprise-l10n-linter-test = This string must not land
