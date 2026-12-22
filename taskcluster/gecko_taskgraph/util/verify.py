@@ -268,6 +268,10 @@ def verify_task_graph_symbol_enterprise(
     if task.kind in ("complete",):
         return
 
+    # A linter, which runs on the lint platform like the others.
+    if task.label == "source-test-mozlint-enterprise-l10n":
+        return
+
     task_dict = task.task
     if "extra" in task_dict:
         extra = task_dict["extra"]
