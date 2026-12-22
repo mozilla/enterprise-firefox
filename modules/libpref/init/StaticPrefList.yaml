@@ -5205,6 +5205,15 @@
   value: true
   mirror: always
 
+# When true, speculation-rules prefetch candidate enactment is deferred while
+# the Document is hidden. Deferred candidates are retried when the Document
+# becomes visible again. Matches Chromium's PrefetchDocumentManager::
+# CanPrefetchNow visibility gate.
+- name: dom.speculation_rules.gate_on_visibility
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
 # How long (ms) the cursor has to rest on a link before an "eager" eagerness
 # prefetch candidate matching it is enacted.
 - name: dom.speculation_rules.eager_hover_delay_ms
@@ -7622,13 +7631,6 @@
   type: int32_t
   value: 0
   mirror: once
-
-#if defined(XP_DARWIN)
-- name: gfx.cairo_quartz_cg_layer.enabled
-  type: bool
-  value: true
-  mirror: always
-#endif
 
 - name: gfx.canvas.accelerated
   type: bool
@@ -18641,14 +18643,6 @@
 #---------------------------------------------------------------------------
 # Prefs starting with "print."
 #---------------------------------------------------------------------------
-
-# Variation fonts can't always be embedded in certain output formats
-# such as PDF. To work around this, draw the variation fonts using
-# paths instead of using font embedding.
-- name: print.font-variations-as-paths
-  type: RelaxedAtomicBool
-  value: true
-  mirror: always
 
 # Whether we always print silently (without a print dialog).
 - name: print.always_print_silent

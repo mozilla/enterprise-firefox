@@ -1501,22 +1501,6 @@ os.environment:
     record_in_processes:
       - main
 
-preferences:
-  prefs_file_was_invalid:
-    bug_numbers:
-      - 1367813
-      - 1682571
-    description: >-
-      Set to true if a failure occurred reading profile/prefs.js.
-    expires: never
-    kind: boolean
-    notification_emails:
-      - kwright@mozilla.com
-    release_channel_collection: opt-out
-    products:
-      - 'firefox'
-    record_in_processes:
-      - main
 media:
   element_in_page_count:
     bug_numbers:
@@ -1976,79 +1960,6 @@ printing:
     kind: uint
     notification_emails:
       - jwatt@jwatt.org
-    release_channel_collection: opt-out
-    products:
-      - 'firefox'
-    record_in_processes:
-      - 'main'
-
-widget:
-  dark_mode:
-    bug_numbers:
-      - 1601846
-    description: >
-      Whether the OS theme is dark.
-    expires: never
-    kind: boolean
-    notification_emails:
-      - layout-telemetry-alerts@mozilla.com
-      - cmccormack@mozilla.com
-    release_channel_collection: opt-out
-    products:
-      - 'firefox'
-      - 'fennec'
-    record_in_processes:
-      - 'main'
-
-  ime_name_on_mac:
-    bug_numbers:
-      - 1215818
-    description: >
-      Name of IME which was selected by users on macOS.  The value is Input
-      Source ID if non-Japanese IME was open.  Otherwise, if Japanese IME was
-      open, the value is Bundle ID.  Input Source ID includes input mode, but
-      Bundle ID does not include input mode.
-    keyed: true
-    expires: never
-    kind: boolean
-    notification_emails:
-      - mnakano.birchill@mozilla.com
-    release_channel_collection: opt-out
-    products:
-      - 'firefox'
-      - 'fennec'
-    record_in_processes:
-      - 'main'
-
-  ime_name_on_linux:
-    bug_numbers:
-      - 1215818
-    description: >
-      Name of active IM (e.g., xim, fcitx, ibus, etc) which was actually set by
-      env on Linux.  Different from Windows and macOS, this value includes
-      non-IME users even though this is recoded when first compositionstart
-      event because dead key is also implemented by IME on Linux.
-    keyed: true
-    expires: never
-    kind: boolean
-    notification_emails:
-      - mnakano.birchill@mozilla.com
-    release_channel_collection: opt-out
-    products:
-      - 'firefox'
-      - 'fennec'
-    record_in_processes:
-      - 'main'
-
-  gtk_version:
-    bug_numbers:
-      - 1670145
-    description: >
-      The version of Gtk 3 in use.
-    kind: string
-    expires: never
-    notification_emails:
-      - layout-telemetry-alerts@mozilla.com
     release_channel_collection: opt-out
     products:
       - 'firefox'

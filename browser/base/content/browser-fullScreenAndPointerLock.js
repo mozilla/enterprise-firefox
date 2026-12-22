@@ -466,6 +466,12 @@ var FullScreen = {
 
       // In DOM fullscreen mode, we hide toolbars with CSS
       if (!document.fullscreenElement) {
+        if (
+          Services.prefs.getBoolPref("browser.fullscreen.autohide") &&
+          gNavToolbox.contains(document.commandDispatcher.focusedElement)
+        ) {
+          gBrowser.selectedBrowser.focus();
+        }
         this.hideNavToolbox(true);
       }
 
@@ -1192,13 +1198,12 @@ var FullScreen = {
       return;
     }
 
-    // a textbox in chrome is focused (location bar anyone?): don't collapse chrome
-    // unless we are kiosk mode
+    // a textbox in the toolbox is focused (location bar anyone?): don't collapse
+    // chrome unless we are kiosk mode
     let focused = document.commandDispatcher.focusedElement;
     if (
-      focused &&
-      focused.ownerDocument == document &&
-      focused.localName == "input" &&
+      focused?.localName == "input" &&
+      gNavToolbox.contains(focused) &&
       !BrowserHandler.kiosk
     ) {
       // But try collapse the chrome again when anything happens which can make
