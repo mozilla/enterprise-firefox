@@ -1471,7 +1471,12 @@
               "Type": "warn",
               "Message": "Pasting work data into AI services may violate company policy."
             }
-          ]
+          ],
+          "InterceptionPoints": {
+            "ClipboardCopy": {
+              "KeepBlockedDataForSamePage": false
+            }
+          }
         }
       ],
       "properties": {
@@ -1524,6 +1529,24 @@
               }
             },
             "required": ["Name", "Actions", "Domains", "Type"]
+          }
+        },
+        "InterceptionPoints": {
+          "type": "object",
+          "x-compatibility": {
+            "firefox": { "version_added": false },
+            "firefox_esr": { "version_added": false },
+            "firefox_enterprise": { "version_added": "164" }
+          },
+          "properties": {
+            "ClipboardCopy": {
+              "type": "object",
+              "properties": {
+                "KeepBlockedDataForSamePage": {
+                  "type": "boolean"
+                }
+              }
+            }
           }
         }
       }
