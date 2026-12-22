@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.ColorScheme
@@ -65,6 +64,7 @@ import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.compose.base.modifier.safeImePadding
 import mozilla.components.compose.base.modifier.thenConditional
 import mozilla.components.compose.base.snackbar.Snackbar
 import mozilla.components.compose.base.snackbar.displaySnackbar
@@ -774,7 +774,7 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
                                 Modifier.fillMaxSize()
                                     .systemBarsPadding()
                                     .displayCutoutPadding()
-                                    .imePadding()
+                                    .safeImePadding()
                                     .nestedScroll(collapsingTopBarState.nestedScrollConnection),
                             topBar = {
                                 HomeTopBar(

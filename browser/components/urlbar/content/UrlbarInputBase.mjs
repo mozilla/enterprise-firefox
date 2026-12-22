@@ -20,6 +20,7 @@ import { UrlbarShared } from "chrome://browser/content/urlbar/UrlbarShared.mjs";
  * @import { UrlbarLoadRequest, LoadURLParams } from "chrome://browser/content/urlbar/UrlbarShared.mjs"
  * @import { UrlbarAutofillData } from "chrome://browser/content/urlbar/UrlbarResult.mjs"
  * @import { UrlbarSearchData } from "moz-src:///browser/components/urlbar/UrlbarParentController.sys.mjs"
+ * @import { OpenLinkInWhere } from "resource:///modules/URILoadingHelper.sys.mjs"
  */
 
 /**
@@ -369,7 +370,9 @@ ${
   constructor() {
     super();
 
-    this.isPrivate = UrlbarContentUtils.isWindowPrivate(window);
+    this.isPrivate = UrlbarContentUtils.isWindowPrivate(
+      this.browserWindow ?? window
+    );
 
     UrlbarPrefs.addObserver(this);
     window.addEventListener("unload", () => {
@@ -573,11 +576,6 @@ ${
   sapInit() {}
 
   /**
-   * Hook for subclass-specific context-menu items. Default no-op.
-   */
-  initSapContextMenuItems() {}
-
-  /**
    * Hook for subclass-specific work at the end of connection. Default no-op.
    */
   sapConnectedCallback() {}
@@ -605,6 +603,16 @@ ${
     return !this.connectPref || UrlbarPrefs.get(this.connectPref);
   }
 
+  /**
+   * The window whose key and mouse events may focus this input or should
+   * close its view.
+   *
+   * @type {Window}
+   */
+  get eventWindow() {
+    return window;
+  }
+
   connectedCallback() {
     if (!this.#shouldConnect()) {
       return;
@@ -615,7 +623,9 @@ ${
     }
 
     // After #init(), which creates the view AddSearchEngineHelper needs.
-    this.#initContextMenuItems();
+    if (window.EditContextMenu) {
+      this.initContextMenuItems();
+    }
 
     this.searchModeSwitcher.connect();
 
@@ -640,12 +650,12 @@ ${
     }
 
     // These are on the window to detect focusing shortcuts like F6.
-    window.addEventListener("keydown", this);
-    window.addEventListener("keyup", this);
+    this.eventWindow.addEventListener("keydown", this);
+    this.eventWindow.addEventListener("keyup", this);
 
-    window.addEventListener("mousedown", this);
+    this.eventWindow.addEventListener("mousedown", this);
     if (UrlbarContentUtils.getPlatform() == "win") {
-      window.addEventListener("draggableregionleftmousedown", this);
+      this.eventWindow.addEventListener("draggableregionleftmousedown", this);
     }
     this.addEventListener("mousedown", this);
     if (this.#isAddressbar) {
@@ -711,12 +721,15 @@ ${
     }
 
     // These are on the window to detect focusing shortcuts like F6.
-    window.removeEventListener("keydown", this);
-    window.removeEventListener("keyup", this);
+    this.eventWindow.removeEventListener("keydown", this);
+    this.eventWindow.removeEventListener("keyup", this);
 
-    window.removeEventListener("mousedown", this);
+    this.eventWindow.removeEventListener("mousedown", this);
     if (UrlbarContentUtils.getPlatform() == "win") {
-      window.removeEventListener("draggableregionleftmousedown", this);
+      this.eventWindow.removeEventListener(
+        "draggableregionleftmousedown",
+        this
+      );
     }
     this.removeEventListener("mousedown", this);
     if (this.#isAddressbar) {
@@ -759,25 +772,20 @@ ${
   #contextMenuItemSets = [];
 
   /**
-   * Contributes this input's own items to the text context menu. A window
-   * without one, i.e. any but a chrome window, gets no items.
+   * Contributes this input's own items to the text context menu. Only called
+   * in a window that has one, i.e. a chrome window.
    */
-  #initContextMenuItems() {
-    if (!window.EditContextMenu) {
-      return;
-    }
-
-    this.#initPasteAndGo();
-    if (this.#isAddressbar && UrlbarContentUtils.getPlatform() == "macosx") {
-      // The share group handles the strip-on-share item on macOS.
-      this.#initShareURL();
-    } else {
-      this._initStripOnShare();
-    }
+  initContextMenuItems() {
+    this.initPasteAndGo();
     if (this.#isAddressbar) {
+      if (UrlbarContentUtils.getPlatform() == "macosx") {
+        // The share group handles the strip-on-share item on macOS.
+        this.#initShareURL();
+      } else {
+        this._initStripOnShare();
+      }
       this._initAutofillDismiss();
     }
-    this.initSapContextMenuItems();
     this.#initAddSearchEngines();
   }
 
@@ -1625,7 +1633,7 @@ ${
   /**
    * @typedef {object} HandleNavigationOneOffParams
    *
-   * @property {string} openWhere
+   * @property {OpenLinkInWhere} openWhere
    *   Where we expect the result to be opened.
    * @property {object} openParams
    *   The parameters related to where the result will be opened.
@@ -1715,7 +1723,7 @@ ${
    *
    * @param {PartialSearchEngine|SearchEngine} engine The engine to search.
    * @param {string} searchString The string to search for.
-   * @param {string} where Where the SERP will open.
+   * @param {OpenLinkInWhere} where Where the SERP will open.
    * @param {LoadURLParams} openParams The load's params.
    * @param {object} details
    * @param {?Event} details.event The triggering event.
@@ -2194,6 +2202,7 @@ ${
     let resultUrl = element?.dataset.url;
     let originalUntrimmedValue = this.untrimmedValue;
 
+    /** @type {OpenLinkInWhere} */
     let where;
     let openParams = {
       allowInheritPrincipal: false,
@@ -3111,7 +3120,7 @@ ${
    * @param {object} options
    * @param {PartialSearchEngine|SearchEngine} options.searchEngine
    * @param {Event} options.event
-   * @param {string} options.where
+   * @param {OpenLinkInWhere} options.where
    * @param {boolean} [options.inBackground]
    */
   openSearchEnginePage(
@@ -4563,7 +4572,7 @@ ${
    *   What to load.
    * @param {Event} options.event
    *   The event that triggered to load the url.
-   * @param {string} options.where
+   * @param {OpenLinkInWhere} options.where
    *   Where we expect the result to be opened.
    * @param {LoadURLParams} options.params
    *   The parameters related to how and where the result will be opened.
@@ -4890,7 +4899,7 @@ ${
     stripOnShare.removeAttribute("disabled");
   }
 
-  #initPasteAndGo() {
+  initPasteAndGo() {
     this.addContextMenuItems({
       after: "edit-contextmenu-paste",
       createItems: () => {
@@ -5843,7 +5852,7 @@ ${
         });
         break;
       }
-      case window:
+      case this.eventWindow:
         if (this._mousedownOnUrlbarDescendant) {
           this._mousedownOnUrlbarDescendant = false;
           break;
@@ -6240,7 +6249,7 @@ ${
       return;
     }
 
-    if (event.currentTarget == window) {
+    if (event.currentTarget == this.eventWindow) {
       // It would be great if we could more easily detect the user focusing the
       // address bar through a keyboard shortcut, but F6 and TAB bypass are
       // not going through commands handling.
@@ -6307,7 +6316,7 @@ ${
   }
 
   _on_keyup(event) {
-    if (event.currentTarget == window) {
+    if (event.currentTarget == this.eventWindow) {
       this._untrimOnFocusAfterKeydown = false;
       return;
     }
