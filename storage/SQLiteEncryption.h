@@ -26,6 +26,13 @@ namespace mozilla::storage {
 // need not have populated it.
 void InitEncryptionKeystore();
 
+// Record the profile a Profile Refresh is copying from, so a copied database
+// whose DEK is missing from this profile's keystore can have it transferred
+// from the source profile's keystore on first open. Must be called by the
+// reset itself, before any database is opened; the path is kept in memory only
+// and is forgotten at shutdown.
+void SetProfileRefreshSource(const nsACString& aSourceProfilePath);
+
 // How a caller intends to open a database, so the key lookup mints a DEK only
 // for genuinely new databases and treats a missing DEK for an existing one as
 // an error rather than silently creating a fresh key (which would make the

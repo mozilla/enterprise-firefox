@@ -52,6 +52,7 @@
 #  include "mozilla/toolkit/components/felt/felt.h"
 #  include "nsIFelt.h"
 #  include "SpecialSystemDirectory.h"
+#  include "mozilla/storage/SQLiteEncryption.h"
 #endif
 
 #include "nsAppRunner.h"
@@ -7133,46 +7134,19 @@ nsresult XREMain::XRE_mainRun() {
             }
 
 #if defined(MOZ_ENTERPRISE)
-            // SQLite at-rest encryption: record the source profile path in the
-            // new profile so the storage layer can transfer the source's
-            // per-database DEKs into the refreshed keystore on first open. The
-            // migrator copies the (encrypted) databases, but their DEKs live in
-            // the source keystore; without the source DEK the storage layer
-            // would mint a fresh one and the copied contents would be
-            // unreadable. Written here -- before migration and before
-            // profile-do-change, hence before any database service opens --
-            // because the migrator's own resources run too late to beat the
-            // earliest opens (e.g. permissions, logins).
-            nsCOMPtr<nsIFile> newProfDir;
-            if (!aProfilePath.IsEmpty() &&
-                NS_SUCCEEDED(NS_GetSpecialDirectory(
-                    NS_APP_USER_PROFILE_50_DIR, getter_AddRefs(newProfDir)))) {
-              nsCOMPtr<nsIFile> marker;
-              if (NS_SUCCEEDED(newProfDir->Clone(getter_AddRefs(marker)))) {
-                marker->Append(u".sqlite-refresh-source"_ns);
-                nsCOMPtr<nsIOutputStream> out;
-                nsresult mrv =
-                    NS_NewLocalFileOutputStream(getter_AddRefs(out), marker);
-                if (NS_SUCCEEDED(mrv)) {
-                  uint32_t written = 0;
-                  mrv = out->Write(aProfilePath.get(), aProfilePath.Length(),
-                                   &written);
-                  if (NS_SUCCEEDED(mrv) && written != aProfilePath.Length()) {
-                    mrv = NS_ERROR_UNEXPECTED;
-                  }
-                  nsresult crv = out->Close();
-                  if (NS_SUCCEEDED(mrv)) {
-                    mrv = crv;
-                  }
-                }
-                if (NS_FAILED(mrv)) {
-                  // A truncated marker would point the refreshed browser's DEK
-                  // transfer at a wrong source path, so remove it instead of
-                  // leaving a partial file behind.
-                  marker->Remove(/* aRecursive */ false);
-                  NS_WARNING("Failed to write .sqlite-refresh-source marker");
-                }
-              }
+            // SQLite at-rest encryption: hand the source profile path to the
+            // storage layer so it can transfer the source's per-database DEKs
+            // into the refreshed keystore on first open. The migrator copies
+            // the (encrypted) databases, but their DEKs live in the source
+            // keystore; without the source DEK the storage layer would mint a
+            // fresh one and the copied contents would be unreadable. Done
+            // here -- before migration and before profile-do-change, hence
+            // before any database service opens -- because the migrator's own
+            // resources run too late to beat the earliest opens (e.g.
+            // permissions, logins). Kept in memory rather than in a profile
+            // file so that nothing outside a real reset can set it.
+            if (!aProfilePath.IsEmpty()) {
+              mozilla::storage::SetProfileRefreshSource(aProfilePath);
             }
 #endif
           }
