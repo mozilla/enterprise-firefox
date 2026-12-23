@@ -192,51 +192,51 @@ browsertime-responsiveness:
             default: []
 
 browsertime-tp6-essential:
-    <<: *tp6-defaults
-    <<: &tp6-essential-defaults
-        mozharness:
-            extra-options:
-                by-test-platform:
-                    windows.*-64.*shippable.*:
-                        - --chimera
-                        - --browsertime-no-ffwindowrecorder
-                        - --conditioned-profile=settled
-                        - --collect-perfstats
-                        - --extra-profiler-run
-                    default:
-                        - --chimera
-                        - --conditioned-profile=settled
-                        - --extra-profiler-run
-        raptor:
-            apps: [firefox]
-            test: tp6
-            run-visual-metrics: true
-            subtests:
-                - amazon
-                - [bing-search, bing]
-                - cnn
-                - fandom
-                - [google-slides, gslides]
-                - twitter
-                - wikipedia
-        run-on-projects:
-            by-app:
-                firefox:
-                    by-test-platform:
-                        .*64(?!.*nightlyasrelease).*shippable.*: [autoland]
-                        default: []
-                default: []
-        tier:
-            by-app:
-                firefox:
-                    by-test-platform:
-                        linux.*clang-trunk.*: 2
-                        default: 1
-                default: 3
+    <<:
+        - &tp6-essential-defaults
+          mozharness:
+              extra-options:
+                  by-test-platform:
+                      windows.*-64.*shippable.*:
+                          - --chimera
+                          - --browsertime-no-ffwindowrecorder
+                          - --conditioned-profile=settled
+                          - --collect-perfstats
+                          - --extra-profiler-run
+                      default:
+                          - --chimera
+                          - --conditioned-profile=settled
+                          - --extra-profiler-run
+          raptor:
+              apps: [firefox]
+              test: tp6
+              run-visual-metrics: true
+              subtests:
+                  - amazon
+                  - [bing-search, bing]
+                  - cnn
+                  - fandom
+                  - [google-slides, gslides]
+                  - twitter
+                  - wikipedia
+          run-on-projects:
+              by-app:
+                  firefox:
+                      by-test-platform:
+                          .*64(?!.*nightlyasrelease).*shippable.*: [autoland]
+                          default: []
+                  default: []
+          tier:
+              by-app:
+                  firefox:
+                      by-test-platform:
+                          linux.*clang-trunk.*: 2
+                          default: 1
+                  default: 3
+        - *tp6-defaults
 
 browsertime-tp6-bytecode:
-    <<: *tp6-defaults
-    <<: *tp6-essential-defaults
+    <<: [*tp6-essential-defaults, *tp6-defaults]
     raptor:
         apps: [firefox]
         test: tp6
