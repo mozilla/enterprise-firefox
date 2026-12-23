@@ -24,6 +24,7 @@ import org.mozilla.fenix.bookmarks.BookmarksGlobalResultReport
 import org.mozilla.fenix.browser.StandardSnackbarError
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.components.AppStore
+import org.mozilla.fenix.components.appstate.blockedtrackers.TrackerCategoryHosts
 import org.mozilla.fenix.components.appstate.setup.checklist.ChecklistItem
 import org.mozilla.fenix.components.appstate.webcompat.WebCompatState
 import org.mozilla.fenix.components.metrics.MetricsUtils
@@ -181,9 +182,6 @@ sealed class AppAction : Action {
 
     /** [Action]s related to interactions with the Messaging Framework. */
     sealed class MessagingAction : AppAction() {
-        /** Restores the [Message] state from the storage. */
-        object Restore : MessagingAction()
-
         /**
          * Evaluates if a new messages should be shown to users.
          *
@@ -205,8 +203,13 @@ sealed class AppAction : Action {
         /** Updates [MessagingState.messageToShow] with the given [message]. */
         data class ConsumeMessageToShow(val surface: MessageSurfaceId) : MessagingAction()
 
-        /** Updates [MessagingState.messages] with the given [messages]. */
-        data class UpdateMessages(val messages: List<Message>) : MessagingAction()
+        /**
+         * Updates [MessagingState.messages] with the given [messages].
+         *
+         * @property messages The new messages.
+         * @property source Where the update comes from, to make it clear in logs and profiles, or null if unspecified.
+         */
+        data class UpdateMessages(val messages: List<Message>, val source: String? = null) : MessagingAction()
 
         /**
          * Indicates the message with the given [id] was displayed to the user by its surface.
@@ -718,20 +721,23 @@ sealed class AppAction : Action {
         data class UpdateTrackersBlockedCount(val count: Int) : BlockedTrackersAction()
 
         /**
-         * Updates the details about what trackers have been blocked this week.
+         * Updates the details about what trackers have been blocked in the last 30 days.
          *
-         * @property blockedTrackerCategories The list of trackers blocked this week as a tracker category split.
+         * @property blockedTrackerCategories The list of trackers blocked in the last 30 days as a tracker category
+         *   split.
          */
-        data class UpdateTrackersBlockedThisWeek(val blockedTrackerCategories: List<TrackersBlockedCategory>) :
+        data class UpdateTrackersBlockedLast30Days(val blockedTrackerCategories: List<TrackersBlockedCategory>) :
             BlockedTrackersAction()
 
         /**
-         * Updates the earliest date for which we have information about blocked trackers.
+         * Updates the blocked tracker hosts loaded for the opened dashboard category details.
          *
-         * @property date The earliest date for which we have information about blocked trackers as a Unix time stamp.
-         *   May be `null` if this information is not available.
+         * @property trackerCategoryHosts The category and its blocked tracker hosts.
          */
-        data class UpdateEarliestTrackingDate(val date: Long?) : BlockedTrackersAction()
+        data class UpdateTrackerCategoryHosts(val trackerCategoryHosts: TrackerCategoryHosts) : BlockedTrackersAction()
+
+        /** Clears the loaded blocked tracker hosts when leaving or resetting category details. */
+        data object ClearTrackerCategoryHosts : BlockedTrackersAction()
     }
 
     /** [AppAction]s related to the Wrexham widget on the homepage. */

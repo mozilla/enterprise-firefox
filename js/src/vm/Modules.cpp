@@ -1469,8 +1469,11 @@ ModuleNamespaceObject* js::GetOrCreateModuleNamespace(
 
   // Step 1. Assert: If module is a Cyclic Module Record, then module.[[Status]]
   //         is not new or unlinked.
-  MOZ_ASSERT(module->status() != ModuleStatus::New &&
-             module->status() != ModuleStatus::Unlinked);
+  //
+  // Note: GetModuleNamespace may be called when the module.[[Status]] is
+  // Unlinked.
+  // See https://github.com/tc39/ecma262/issues/3114.
+  MOZ_ASSERT(module->status() != ModuleStatus::New);
 
   // Step 2. If phase is defer, then let namespace be
   //         module.[[DeferredNamespace]]. Otherwise, let namespace be
@@ -2542,11 +2545,6 @@ static bool ModuleEvaluate(JSContext* cx, Handle<ModuleObject*> moduleArg,
 static bool InnerModuleEvaluation(JSContext* cx, Handle<ModuleObject*> module,
                                   MutableHandle<ModuleVector> stack,
                                   size_t index, size_t* indexOut) {
-  AutoCheckRecursionLimit recursion(cx);
-  if (!recursion.check(cx)) {
-    return false;
-  }
-
   // Step 1: If module is not a Cyclic Module Record, then
   if (!module->hasCyclicModuleFields()) {
     // Step 1.a. Perform ? EvaluateModuleSync(module). Skipped: evaluating a
@@ -2580,6 +2578,11 @@ static bool InnerModuleEvaluation(JSContext* cx, Handle<ModuleObject*> module,
 
   // Step 4. Assert: module.[[Status]] is linked.
   MOZ_ASSERT(module->status() == ModuleStatus::Linked);
+
+  AutoCheckRecursionLimit recursion(cx);
+  if (!recursion.check(cx)) {
+    return false;
+  }
 
   // Step 12. Append module to stack.
   // Do this before changing the status so that we can recover on failure.

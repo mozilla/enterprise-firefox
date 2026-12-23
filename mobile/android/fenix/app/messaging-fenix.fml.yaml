@@ -34,6 +34,8 @@ import:
               # Using custom attributes for the browser
               I_AM_DEFAULT_BROWSER: "is_default_browser"
               I_AM_NOT_DEFAULT_BROWSER: "is_default_browser == false"
+              HAS_FIREFOX_DEFAULT_BROWSER: "has_firefox_default_browser"
+              HAS_NO_FIREFOX_DEFAULT_BROWSER: "has_firefox_default_browser == false"
 
               NOTIFICATIONS_ARE_ENABLED: "are_notifications_enabled == true"
               NOTIFICATIONS_ARE_DISABLED: "are_notifications_enabled == false"
@@ -54,6 +56,8 @@ import:
               # See https://experimenter.info/mobile-behavioral-targeting for more info
               RECENTLY_PRINTED:  "'print_tapped'|eventLastSeen('Hours') <= 24"
               SECOND_HOMEPAGE_VIEW: "'home_screen_displayed'|eventSum('Years', 4, 0) >= 2"
+              HAS_SEEN_VPN_ONBOARDING: "'vpn.onboarding_shown'|eventSum('Years', 4, 0) >= 1"
+              HAS_USED_VPN: "'vpn.enabled_by_user'|eventSum('Years', 4, 0) >= 1"
               PERFORMED_A_SEARCH_AGAIN_RECENTLY: "'performed_search'|eventSum('Years', 4, 0) >= 2 && 'performed_search'|eventLastSeen('Minutes') < 1"
               FXA_CURRENTLY_SIGNED_IN: "is_fxa_signed_in == true"
               FXA_MORE_THAN_1_DEVICE: "fxa_connected_devices > 1"
@@ -77,6 +81,10 @@ import:
               USER_CORE_ACTIVE: "'app_opened'|eventCountNonZero('Days', 28) >= 21"
 
               LAUNCHED_ONCE_THIS_WEEK: "'app_opened'|eventSum('Days', 7) == 1"
+
+              # Search widget feature triggers
+              IS_PIN_SEARCH_WIDGET_SUPPORTED: "is_pin_search_widget_supported == true"
+              SEARCH_WIDGET_IS_INSTALLED: "search_widget_is_installed == true"
 
             actions:
               ENABLE_PRIVATE_BROWSING: ://enable_private_browsing

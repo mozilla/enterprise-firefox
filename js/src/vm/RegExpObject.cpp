@@ -754,27 +754,57 @@ bool RegExpShared::quickCheckRejects(const JS::Latin1Char* chars, size_t length,
   return false;
 }
 
+#ifdef NIGHTLY_BUILD
+static RegExpRunStatus UpdateGlobalModeCache(
+    JSContext::RegExpGlobalCacheData& cache, size_t pairsPerMatch,
+    RegExpRunStatus result, VectorMatchPairs* matches) {
+  MOZ_ASSERT(result.isSuccess() || result.isNotFound());
+  if (!result.isSuccess()) {
+    return result;
+  }
+
+  cache.pairsPerMatch = static_cast<int32_t>(pairsPerMatch);
+  cache.successfulMatches = result.numMatches() * cache.pairsPerMatch;
+  MOZ_RELEASE_ASSERT(cache.successfulMatches <= GlobalModeCachePairCount);
+  cache.reachedEnd =
+      cache.successfulMatches + cache.pairsPerMatch <= GlobalModeCachePairCount;
+
+  PodCopy(&(*matches)[0], cache.matches, cache.pairsPerMatch);
+  cache.currentMatch = cache.pairsPerMatch;
+
+  return RegExpRunStatus::Success();
+}
+#endif
+
 /* static */
 RegExpRunStatus RegExpShared::execute(JSContext* cx,
                                       MutableHandleRegExpShared re,
                                       Handle<JSLinearString*> input,
-                                      size_t start, VectorMatchPairs* matches) {
+                                      size_t start, bool useGlobalModeCache,
+                                      VectorMatchPairs* matches) {
   MOZ_ASSERT(matches);
-
-  // TODO: Add tracelogger support
 
   /* Compile the code at point-of-use. */
   if (!compileIfNecessary(cx, re, input, RegExpShared::CodeKind::Any)) {
-    return RegExpRunStatus::Error;
+    return RegExpRunStatus::Error();
   }
 
   if (re->hasQuickCheck() && input->hasLatin1Chars()) {
     AutoCheckCannotGC nogc;
     if (re->quickCheckRejects(input->latin1Chars(nogc), input->length(),
                               start)) {
-      return RegExpRunStatus::Success_NotFound;
+      return RegExpRunStatus::NotFound();
     }
   }
+
+#ifdef NIGHTLY_BUILD
+  auto& cache = cx->regExpGlobalCacheData.ref();
+  MOZ_RELEASE_ASSERT(!useGlobalModeCache || cache.inUse);
+  bool cacheRequested = useGlobalModeCache && re->global();
+  bool useCache =
+      cacheRequested && re->pairCount() * 2 <= size_t(GlobalModeCachePairCount);
+  MOZ_ASSERT_IF(cacheRequested, !re->unicode() && !re->unicodeSets());
+#endif
 
   /*
    * Ensure sufficient memory for output vector.
@@ -782,10 +812,40 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
    */
   if (!matches->allocOrExpandArray(re->pairCount())) {
     ReportOutOfMemory(cx);
-    return RegExpRunStatus::Error;
+    return RegExpRunStatus::Error();
   }
 
+#ifdef NIGHTLY_BUILD
+  if (cacheRequested) {
+    if (cache.currentMatch < cache.successfulMatches) {
+      if (size_t(cache.pairsPerMatch) == re->pairCount()) {
+        PodCopy(matches->pairs_, &cache.matches[cache.currentMatch],
+                cache.pairsPerMatch);
+        cache.currentMatch += cache.pairsPerMatch;
+        return RegExpRunStatus::Success();
+      }
+      // A mismatch between cache.pairsPerMatch and re->pairCount() can
+      // occur if we bailout from the JIT to the VM. The JIT stores one
+      // pair per match, but the VM needs all capture pairs for
+      // RegExpStatics. In this case we discard the unread batch and
+      // rerun the search from the caller's start index.
+      cache.currentMatch = cache.successfulMatches;
+      cache.reachedEnd = 0;
+    } else if (cache.reachedEnd) {
+      return RegExpRunStatus::NotFound();
+    }
+  }
+#endif
+
   if (re->kind() == RegExpShared::Kind::Atom) {
+#ifdef NIGHTLY_BUILD
+    if (useCache) {
+      MatchPairs cacheMatches(cache.matches, GlobalModeCachePairCount);
+      RegExpRunStatus result =
+          RegExpShared::executeAtom(re, input, start, &cacheMatches);
+      return UpdateGlobalModeCache(cache, re->pairCount(), result, matches);
+    }
+#endif
     return RegExpShared::executeAtom(re, input, start, matches);
   }
 
@@ -794,8 +854,17 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
 
   uint32_t interruptRetries = 0;
   const uint32_t maxInterruptRetries = 4;
+  MatchPairs* matchesArg = matches;
+#ifdef NIGHTLY_BUILD
+  MatchPairs cacheMatches(cache.matches, GlobalModeCachePairCount);
+  if (useCache) {
+    MOZ_ASSERT(re->pairCount() <= GlobalModeCachePairCount);
+    matchesArg = &cacheMatches;
+  }
+#endif
   do {
-    RegExpRunStatus result = irregexp::Execute(cx, re, input, start, matches);
+    RegExpRunStatus result =
+        irregexp::Execute(cx, re, input, start, matchesArg);
 #ifdef DEBUG
     // Check if we must simulate the interruption
     if (js::irregexp::IsolateShouldSimulateInterrupt(cx->isolate)) {
@@ -803,9 +872,9 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
       cx->requestInterrupt(InterruptReason::CallbackUrgent);
     }
 #endif
-    if (result == RegExpRunStatus::Error) {
+    if (result.isError()) {
       if (!cx->maybeReportDelayedOverRecursed()) {
-        return RegExpRunStatus::Error;
+        return RegExpRunStatus::Error();
       }
       if (cx->hasAnyPendingInterrupt()) {
         if (!cx->isExceptionPending() &&
@@ -819,11 +888,11 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
           // easier to handle it here than to prevent the fuzzer from writing
           // silly interrupt handlers.
           MOZ_ASSERT(cx->hadUncatchableException());
-          return RegExpRunStatus::Error;
+          return RegExpRunStatus::Error();
         }
 
         if (!CheckForInterrupt(cx)) {
-          return RegExpRunStatus::Error;
+          return RegExpRunStatus::Error();
         }
 
         // We should not have to restart more than once if native compilation
@@ -833,7 +902,7 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
           // Ensure we're compiled, then try again.
           if (!compileIfNecessary(cx, re, input,
                                   RegExpShared::CodeKind::Jitcode)) {
-            return RegExpRunStatus::Error;
+            return RegExpRunStatus::Error();
           }
           continue;
         }
@@ -851,12 +920,16 @@ RegExpRunStatus RegExpShared::execute(JSContext* cx,
       // 3. The multiple-interrupt case above.
       // In all cases, we can simply propagate the current error here.
       MOZ_ASSERT(cx->isExceptionPending() || cx->hadUncatchableException());
-      return RegExpRunStatus::Error;
+      return RegExpRunStatus::Error();
     }
 
-    MOZ_ASSERT(result == RegExpRunStatus::Success ||
-               result == RegExpRunStatus::Success_NotFound);
+    MOZ_ASSERT(result.isSuccess() || result.isNotFound());
 
+#ifdef NIGHTLY_BUILD
+    if (useCache) {
+      return UpdateGlobalModeCache(cache, re->pairCount(), result, matches);
+    }
+#endif
     return result;
   } while (true);
 
@@ -969,44 +1042,55 @@ static RegExpRunStatus ExecuteAtomImpl(RegExpShared* re,
     start = StepBackToLeadSurrogate(input, start);
   }
 
-  if (re->sticky()) {
-    // First part checks size_t overflow.
-    if (searchLength + start < searchLength || searchLength + start > length) {
-      return RegExpRunStatus::Success_NotFound;
-    }
-    if (!HasSubstringAt(input, re->patternAtom(), start)) {
-      return RegExpRunStatus::Success_NotFound;
+  bool sticky = re->sticky();
+  size_t capacity = matches->pairCount();
+  size_t numMatches = 0;
+  size_t pos = start;
+  while (numMatches < capacity) {
+    size_t matchStart;
+    if (sticky) {
+      // First part checks size_t overflow.
+      if (searchLength + pos < searchLength || searchLength + pos > length) {
+        break;
+      }
+      if (!HasSubstringAt(input, re->patternAtom(), pos)) {
+        break;
+      }
+      matchStart = pos;
+    } else {
+      int res = StringFindPattern(input, re->patternAtom(), pos);
+      if (res == -1) {
+        break;
+      }
+      matchStart = size_t(res);
     }
 
-    (*matches)[0].start = start;
-    (*matches)[0].limit = start + searchLength;
-    matches->checkAgainst(input->length());
-    return RegExpRunStatus::Success;
+    (*matches)[numMatches].start = matchStart;
+    (*matches)[numMatches].limit = matchStart + searchLength;
+    numMatches++;
+
+    pos = matchStart + searchLength;
   }
 
-  int res = StringFindPattern(input, re->patternAtom(), start);
-  if (res == -1) {
-    return RegExpRunStatus::Success_NotFound;
+  if (numMatches == 0) {
+    return RegExpRunStatus::NotFound();
   }
-
-  (*matches)[0].start = res;
-  (*matches)[0].limit = res + searchLength;
-  matches->checkAgainst(input->length());
-  return RegExpRunStatus::Success;
+  if (capacity == 1) {
+    matches->checkAgainst(length);
+  }
+  return RegExpRunStatus::Success(static_cast<int32_t>(numMatches));
 }
 
-RegExpRunStatus js::ExecuteRegExpAtomRaw(RegExpShared* re,
-                                         const JSLinearString* input,
-                                         size_t start, MatchPairs* matchPairs) {
+int32_t js::ExecuteRegExpAtomRaw(RegExpShared* re, const JSLinearString* input,
+                                 size_t start, MatchPairs* matchPairs) {
   AutoUnsafeCallWithABI unsafe;
-  return ExecuteAtomImpl(re, input, start, matchPairs);
+  return int32_t(ExecuteAtomImpl(re, input, start, matchPairs));
 }
 
 /* static */
 RegExpRunStatus RegExpShared::executeAtom(MutableHandleRegExpShared re,
                                           Handle<JSLinearString*> input,
-                                          size_t start,
-                                          VectorMatchPairs* matches) {
+                                          size_t start, MatchPairs* matches) {
   return ExecuteAtomImpl(re, input, start, matches);
 }
 

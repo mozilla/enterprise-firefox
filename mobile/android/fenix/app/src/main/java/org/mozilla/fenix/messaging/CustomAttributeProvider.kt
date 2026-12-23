@@ -6,6 +6,7 @@ package org.mozilla.fenix.messaging
 
 import android.content.Context
 import android.os.Build
+import android.os.StrictMode
 import androidx.core.app.NotificationManagerCompat
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -20,6 +21,7 @@ import org.mozilla.fenix.components.metrics.UtmParams.Companion.UTM_CONTENT
 import org.mozilla.fenix.components.metrics.UtmParams.Companion.UTM_MEDIUM
 import org.mozilla.fenix.components.metrics.UtmParams.Companion.UTM_SOURCE
 import org.mozilla.fenix.components.metrics.UtmParams.Companion.UTM_TERM
+import org.mozilla.fenix.ext.application
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.onboarding.MARKETING_CHANNEL_ID
 import org.mozilla.fenix.utils.isLargeScreenSize
@@ -72,32 +74,39 @@ object CustomAttributeProvider : JexlAttributeProvider {
      *
      * IMPORTANT: Attributes added here are used as triggers in an experiment.
      */
-    override fun getCustomAttributes(context: Context): JSONObject {
-        val now = Calendar.getInstance()
-        val settings = context.components.settings
-        return JSONObject(
-            mapOf(
-                "is_default_browser" to Browsers.isDefaultBrowser(context),
-                "date_string" to formatter.format(now.time),
-                "number_of_app_launches" to settings.numberOfAppLaunches,
-                "adjust_campaign" to settings.adjustCampaignId,
-                "adjust_network" to settings.adjustNetwork,
-                "adjust_ad_group" to settings.adjustAdGroup,
-                "adjust_creative" to settings.adjustCreative,
-                UTM_SOURCE to settings.utmSource,
-                UTM_MEDIUM to settings.utmMedium,
-                UTM_CAMPAIGN to settings.utmCampaign,
-                UTM_TERM to settings.utmTerm,
-                UTM_CONTENT to settings.utmContent,
-                "are_notifications_enabled" to NotificationManagerCompat.from(context).areNotificationsEnabledSafe(),
-                "are_marketing_notifications_enabled" to
-                    NotificationManagerCompat.from(context).isNotificationChannelEnabled(MARKETING_CHANNEL_ID),
-                "search_widget_is_installed" to settings.searchWidgetInstalled,
-                "android_version" to Build.VERSION.SDK_INT,
-                "is_fxa_signed_in" to settings.signedInFxaAccount,
-                "fxa_connected_devices" to
-                    (context.components.backgroundServices.syncStore.state.constellationState?.otherDevices?.size ?: 0),
+    override fun getCustomAttributes(context: Context): JSONObject =
+        context.components.strictMode.allowViolation(StrictMode::allowThreadDiskReads) {
+            val now = Calendar.getInstance()
+            val settings = context.components.settings
+            val isDefaultBrowser = Browsers.isDefaultBrowser(context)
+            JSONObject(
+                mapOf(
+                    "is_default_browser" to isDefaultBrowser,
+                    "has_firefox_default_browser" to
+                        (isDefaultBrowser || Browsers.all(context).isFirefoxDefaultBrowser),
+                    "date_string" to formatter.format(now.time),
+                    "number_of_app_launches" to settings.numberOfAppLaunches,
+                    "adjust_campaign" to settings.adjustCampaignId,
+                    "adjust_network" to settings.adjustNetwork,
+                    "adjust_ad_group" to settings.adjustAdGroup,
+                    "adjust_creative" to settings.adjustCreative,
+                    UTM_SOURCE to settings.utmSource,
+                    UTM_MEDIUM to settings.utmMedium,
+                    UTM_CAMPAIGN to settings.utmCampaign,
+                    UTM_TERM to settings.utmTerm,
+                    UTM_CONTENT to settings.utmContent,
+                    "are_notifications_enabled" to
+                        NotificationManagerCompat.from(context).areNotificationsEnabledSafe(),
+                    "are_marketing_notifications_enabled" to
+                        NotificationManagerCompat.from(context).isNotificationChannelEnabled(MARKETING_CHANNEL_ID),
+                    "search_widget_is_installed" to settings.searchWidgetInstalled,
+                    "is_pin_search_widget_supported" to context.application.isPinWidgetSupported,
+                    "android_version" to Build.VERSION.SDK_INT,
+                    "is_fxa_signed_in" to settings.signedInFxaAccount,
+                    "fxa_connected_devices" to
+                        (context.components.backgroundServices.syncStore.state.constellationState?.otherDevices?.size
+                            ?: 0),
+                )
             )
-        )
-    }
+        }
 }

@@ -256,11 +256,14 @@ class TabManagementFragment : Fragment() {
         tabManagerInteractor = DefaultTabManagerInteractor(controller = tabManagerController)
 
         val settings = requireComponents.settings
-        val showPrivacyReport = settings.showPrivacyReportInTabManager
 
         return content {
             val state by tabsTrayStore.stateFlow.collectAsState()
             val appState by requireComponents.appStore.stateFlow.collectAsState()
+            val showPrivacyReport by
+                settings.showPrivacyReportInTabManagerFlow.collectAsState(
+                    initial = settings.showPrivacyReportInTabManager
+                )
             snackbarHostState = remember { SnackbarHostState() }
             SideEffect(Unit) {
                 requireComponents.appStore.state.wasLastTabClosedPrivate?.let { isPrivate ->
@@ -270,7 +273,7 @@ class TabManagementFragment : Fragment() {
             }
             val trackersBlockedCount =
                 when (showPrivacyReport) {
-                    true -> appState.blockedTrackersState.trackersBlockedCount
+                    true -> appState.blockedTrackersState.trackersBlockedLast30DaysCount
                     false -> null
                 }
 
@@ -623,6 +626,7 @@ class TabManagementFragment : Fragment() {
             },
             trackersBlockedCount = trackersBlockedCount,
             onPrivacyReportTapped = tabManagerController::onPrivacyReportTapped,
+            onPrivacyReportRemoved = tabManagerController::onPrivacyReportRemoved,
         )
     }
 

@@ -956,7 +956,7 @@
   <!-- Preference category for deleting or removing downloads -->
   <string name="preferences_category_delete_or_remove_downloads">پاک کردن یا وورداشتن دانلودا</string>
   <string name="preferences_downloads_delete_from_device">پاک کردن ز دسگا</string>
-  <string name="preferences_downloads_delete_from_device_description">فایل ز دسگا ایسا پاک وابیڌه وو ز ویرگار دانلودا هم وورداشته وابیڌه</string>
+  <string name="preferences_downloads_delete_from_device_description">فایل ز دسگا ایسا پاک ابۊ وو ز ویرگار دانلود هم وورداشته ابۊ</string>
   <string name="preferences_downloads_remove_from_download_history">وورداشتن ز ویرگار دانلود</string>
   <string name="preferences_downloads_remove_from_download_history_description">فایل ز ویرگار دانلود ایسا پاک ابۊ، ٱما هنی من دسگا ایسا زفت ابۊ</string>
   <string name="preferences_downloads_ask_when_to_delete_files">مجال پاک کردن فایلا ز مو پۊرسیڌه بۊ</string>
@@ -1209,6 +1209,8 @@
   <string name="preferences_sync_category">پسند چیایی ک اخۊین هوم گوم بۊن</string>
   <!-- Preference category for sync controls -->
   <string name="preferences_category_sync">داده یل هوم گوم وابیڌه</string>
+  <!-- Link in the sync update banner that opens a support page about how Sync choices work across devices. -->
+  <string name="per_device_sync_notice_learn_more">قلوه دووسته بۊین</string>
   <!-- Preference title for the toggle that allows user to turn sync on or off for the device they are on -->
   <string name="preferences_enable_sync_title">هوم گوم کردن ای دسگا</string>
   <!-- Preference summary for the toggle that turns sync on or off for the device, shown when sync is on. -->

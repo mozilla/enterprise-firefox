@@ -64,6 +64,7 @@ import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.feature.ipprotection.store.IPProtectionAction
 import mozilla.components.feature.ipprotection.store.state.IPProtectionStatus
 import mozilla.components.feature.ipprotection.store.state.isEligible
+import mozilla.components.feature.protection.dashboard.TrackerCategory
 import mozilla.components.lib.state.ext.consumeFlow
 import mozilla.components.lib.state.ext.observeAsComposableState
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.fragmentStore
@@ -75,6 +76,9 @@ import org.mozilla.fenix.BuildConfig
 import org.mozilla.fenix.GleanMetrics.Vpn
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.Components
+import org.mozilla.fenix.components.appstate.AppAction.BlockedTrackersAction.ClearTrackerCategoryHosts
+import org.mozilla.fenix.components.appstate.AppAction.BlockedTrackersAction.UpdateTrackerCategoryHosts
+import org.mozilla.fenix.components.appstate.blockedtrackers.TrackerCategoryHosts
 import org.mozilla.fenix.components.components
 import org.mozilla.fenix.components.menu.IPProtectionMenuBinding
 import org.mozilla.fenix.components.menu.compose.MenuDialogBottomSheet
@@ -264,14 +268,12 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                     store.stateFlow.map { state -> state.numberOfTrackersBlocked }
                 }
                     .collectAsState(initial = store.state.numberOfTrackersBlocked)
-                val numberOfTrackersBlockedThisWeek by remember {
+                val numberOfTrackersBlockedLast30Days by remember {
                     appStore.stateFlow.map { state ->
-                        state.blockedTrackersState.trackersBlockedThisWeek.sumOf { it.count }
+                        state.blockedTrackersState.trackersBlockedLast30DaysCount
                     }
                 }
-                    .collectAsState(
-                        initial = appStore.state.blockedTrackersState.trackersBlockedThisWeek.sumOf { it.count }
-                    )
+                    .collectAsState(initial = appStore.state.blockedTrackersState.trackersBlockedLast30DaysCount)
                 val bucketedTrackers by remember {
                     store.stateFlow.map { state -> state.bucketedTrackers }
                 }
@@ -417,7 +419,7 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                                 title = args.title,
                                 url = args.url,
                                 numberOfTrackersBlocked = numberOfTrackersBlocked,
-                                numberOfTrackersBlockedThisWeek = numberOfTrackersBlockedThisWeek,
+                                numberOfTrackersBlockedLast30Days = numberOfTrackersBlockedLast30Days,
                                 bucketedTrackers = bucketedTrackers,
                                 onTrackerCategoryClick = { detailedTrackerCategory ->
                                     store.dispatch(
@@ -425,7 +427,7 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                                     )
                                     routeState = Route.TrackerCategoryDetailsPanel
                                 },
-                                onTrackersBlockedThisWeekClicked = {
+                                onTrackersBlockedLast30DaysClicked = {
                                     store.dispatch(TrustPanelAction.Navigate.TrackersProtectionDashboard)
                                     routeState = Route.TrackersProtectionDashboard
                                 },
@@ -454,9 +456,14 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                             }
 
                             ProtectionsDashboardContent(
-                                totalTrackersBlocked = blockedTrackersState.trackersBlockedCount,
-                                trackersBlockedThisWeek = blockedTrackersState.trackersBlockedThisWeek,
-                                earliestTrackingDate = blockedTrackersState.earliestTrackingDate,
+                                totalTrackersBlockedAllTime = blockedTrackersState.trackersBlockedCount,
+                                trackersBlockedLast30Days = blockedTrackersState.trackersBlockedLast30Days,
+                                trackerCategoryHosts = blockedTrackersState.trackerCategoryHosts,
+                                onShowTrackerCategoryDetails = ::showTrackerCategoryDetails,
+                                onHideTrackerCategoryDetails = ::hideTrackerCategoryDetails,
+                                onClearCookiesAndSiteDataClick = {
+                                    store.dispatch(TrustPanelAction.Navigate.ClearCookiesAndSiteData)
+                                },
                                 onDismiss = {
                                     routeState = Route.TrackersPanel
                                 },
@@ -489,6 +496,18 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                 }
             }
         }
+    }
+
+    private fun showTrackerCategoryDetails(category: TrackerCategory) {
+        trackersBlockedFeature.get()?.showTrackerCategoryDetails(category)
+            ?: requireComponents.appStore.dispatch(
+                UpdateTrackerCategoryHosts(TrackerCategoryHosts(category, emptyList()))
+            )
+    }
+
+    private fun hideTrackerCategoryDetails() {
+        trackersBlockedFeature.get()?.hideTrackerCategoryDetails()
+            ?: requireComponents.appStore.dispatch(ClearTrackerCategoryHosts)
     }
 
     private fun handleIPProtectionToggleAndRecordTelemetry(

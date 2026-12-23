@@ -4,7 +4,6 @@
 
 #include "MediaManager.h"
 
-#include "AudioCaptureTrack.h"
 #include "AudioDeviceInfo.h"
 #include "AudioStreamTrack.h"
 #include "CubebDeviceEnumerator.h"
@@ -940,49 +939,6 @@ class LocalTrackSource : public MediaStreamTrackSource {
   WeakPtr<DeviceListener> mListener;
 };
 
-class AudioCaptureTrackSource : public LocalTrackSource {
- public:
-  AudioCaptureTrackSource(nsIPrincipal* aPrincipal, nsPIDOMWindowInner* aWindow,
-                          const nsString& aLabel,
-                          AudioCaptureTrack* aAudioCaptureTrack,
-                          RefPtr<PeerIdentity> aPeerIdentity)
-      : LocalTrackSource(aPrincipal, aLabel, nullptr,
-                         MediaSourceEnum::AudioCapture, aAudioCaptureTrack,
-                         std::move(aPeerIdentity)),
-        mWindow(aWindow),
-        mAudioCaptureTrack(aAudioCaptureTrack) {
-    mAudioCaptureTrack->Start();
-    mAudioCaptureTrack->Graph()->RegisterCaptureTrackForWindow(
-        mWindow->WindowID(), mAudioCaptureTrack);
-    mWindow->SetAudioCapture(true);
-  }
-
-  void Stop() override {
-    MOZ_ASSERT(NS_IsMainThread());
-    if (!mAudioCaptureTrack->IsDestroyed()) {
-      MOZ_ASSERT(mWindow);
-      mWindow->SetAudioCapture(false);
-      mAudioCaptureTrack->Graph()->UnregisterCaptureTrackForWindow(
-          mWindow->WindowID());
-      mWindow = nullptr;
-    }
-    // LocalTrackSource destroys the track.
-    LocalTrackSource::Stop();
-    MOZ_ASSERT(mAudioCaptureTrack->IsDestroyed());
-  }
-
-  ProcessedMediaTrack* InputTrack() const { return mAudioCaptureTrack.get(); }
-
- protected:
-  ~AudioCaptureTrackSource() {
-    MOZ_ASSERT(NS_IsMainThread());
-    MOZ_ASSERT(mAudioCaptureTrack->IsDestroyed());
-  }
-
-  RefPtr<nsPIDOMWindowInner> mWindow;
-  const RefPtr<AudioCaptureTrack> mAudioCaptureTrack;
-};
-
 /**
  * nsIMediaDevice implementation.
  */
@@ -1791,44 +1747,26 @@ void GetUserMediaStreamTask::PrepareDOMStream() {
   }
   RefPtr<GenericNonExclusivePromise> firstFramePromise;
   if (mAudioDevice) {
-    if (mAudioDevice->GetMediaSource() == MediaSourceEnum::AudioCapture) {
-      // AudioCapture is a special case, here, in the sense that we're not
-      // really using the audio source and the SourceMediaTrack, which acts
-      // as placeholders. We re-route a number of tracks internally in the
-      // MTG and mix them down instead.
-      NS_WARNING(
-          "MediaCaptureWindowState doesn't handle "
-          "MediaSourceEnum::AudioCapture. This must be fixed with UX "
-          "before shipping.");
-      auto audioCaptureSource = MakeRefPtr<AudioCaptureTrackSource>(
-          principal, window, u"Window audio capture"_ns,
-          mtg->CreateAudioCaptureTrack(), peerIdentity);
-      audioTrackSource = audioCaptureSource;
-      RefPtr<MediaStreamTrack> track = new dom::AudioStreamTrack(
-          window, audioCaptureSource->InputTrack(), audioCaptureSource);
-      domStream->AddTrackInternal(track);
-    } else {
-      const nsString& audioDeviceName = mAudioDevice->mName;
-      RefPtr<MediaTrack> track;
+    const nsString& audioDeviceName = mAudioDevice->mName;
+    RefPtr<MediaTrack> track;
 #ifdef MOZ_WEBRTC
-      if (mAudioDevice->IsFake()) {
-        track = mtg->CreateSourceTrack(MediaSegment::AUDIO);
-      } else {
-        track = AudioProcessingTrack::Create(mtg);
-        track->Suspend();  // Microphone source resumes in SetTrack
-      }
-#else
+    if (mAudioDevice->IsFake()) {
       track = mtg->CreateSourceTrack(MediaSegment::AUDIO);
-#endif
-      audioTrackSource = new LocalTrackSource(
-          principal, audioDeviceName, mAudioDeviceListener,
-          mAudioDevice->GetMediaSource(), track, peerIdentity);
-      MOZ_ASSERT(MediaManager::IsOn(mConstraints.mAudio));
-      RefPtr<MediaStreamTrack> domTrack = new dom::AudioStreamTrack(
-          window, track, audioTrackSource, dom::MediaStreamTrackState::Live,
-          false, GetInvariant(mConstraints.mAudio));
-      domStream->AddTrackInternal(domTrack);
+    } else {
+      track = AudioProcessingTrack::Create(mtg);
+      track->Suspend();  // Microphone source resumes in SetTrack
     }
+#else
+    track = mtg->CreateSourceTrack(MediaSegment::AUDIO);
+#endif
+    audioTrackSource = new LocalTrackSource(
+        principal, audioDeviceName, mAudioDeviceListener,
+        mAudioDevice->GetMediaSource(), track, peerIdentity);
+    MOZ_ASSERT(MediaManager::IsOn(mConstraints.mAudio));
+    RefPtr<MediaStreamTrack> domTrack = new dom::AudioStreamTrack(
+        window, track, audioTrackSource, dom::MediaStreamTrackState::Live,
+        false, GetInvariant(mConstraints.mAudio));
+    domStream->AddTrackInternal(domTrack);
   }
   if (mVideoDevice) {
     nsString videoLabel = mVideoDevice->mName;
@@ -2961,14 +2899,33 @@ static void ReduceConstraint(
 }
 
 /**
- * The entry point for this file. A call from MediaDevices::GetUserMedia
- * will end up here. MediaManager is a singleton that is responsible
- * for handling all incoming getUserMedia calls from every window.
+ * The entry points for this file. Calls from MediaDevices::GetUserMedia and
+ * MediaDevices::GetDisplayMedia end up here. MediaManager is a singleton that
+ * is responsible for handling all incoming getUserMedia and getDisplayMedia
+ * calls from every window.
  */
 RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
-    nsPIDOMWindowInner* aWindow,
-    const MediaStreamConstraints& aConstraintsPassedIn,
+    nsPIDOMWindowInner* aWindow, const MediaStreamConstraints& aConstraints,
     CallerType aCallerType) {
+  return GetUserMediaImpl(aWindow, aConstraints, aCallerType,
+                          IsDisplayMedia::No);
+}
+
+RefPtr<MediaManager::StreamPromise> MediaManager::GetDisplayMedia(
+    nsPIDOMWindowInner* aWindow,
+    const DisplayMediaStreamConstraints& aConstraints, CallerType aCallerType) {
+  // MediaDevices::GetDisplayMedia rejects requests without video.
+  MOZ_ASSERT(IsOn(aConstraints.mVideo));
+  MediaStreamConstraints constraints;
+  constraints.mVideo = aConstraints.mVideo;
+  return GetUserMediaImpl(aWindow, constraints, aCallerType,
+                          IsDisplayMedia::Yes);
+}
+
+RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMediaImpl(
+    nsPIDOMWindowInner* aWindow,
+    const MediaStreamConstraints& aConstraintsPassedIn, CallerType aCallerType,
+    IsDisplayMedia aIsDisplayMedia) {
   MOZ_ASSERT(NS_IsMainThread());
   MOZ_ASSERT(aWindow);
   uint64_t windowID = aWindow->WindowID();
@@ -3045,14 +3002,30 @@ RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
   MediaSourceEnum videoType = MediaSourceEnum::Other;  // none
   MediaSourceEnum audioType = MediaSourceEnum::Other;  // none
 
-  if (c.mVideo.IsMediaTrackConstraints()) {
-    auto& vc = c.mVideo.GetAsMediaTrackConstraints();
-    if (!vc.mMediaSource.WasPassed()) {
-      vc.mMediaSource.Construct().AssignASCII(
-          dom::GetEnumString(MediaSourceEnum::Camera));
+  if (aIsDisplayMedia == IsDisplayMedia::Yes) {
+    // Video is only off here if media.navigator.video.enabled is false.
+    if (IsOn(c.mVideo)) {
+      glean::webrtc::get_user_media_type.AccumulateSingleSample(
+          (uint32_t)MediaSourceEnum::Screen);
+      if (!Preferences::GetBool("media.getusermedia.screensharing.enabled",
+                                false) ||
+          (!privileged && !aWindow->IsSecureContext())) {
+        return StreamPromise::CreateAndReject(
+            MakeRefPtr<MediaMgrError>(MediaMgrError::Name::NotAllowedError),
+            __func__);
+      }
+      // Privileged callers get the entire screen, which is useful in tests.
+      // Others get "Window": see the comment on overloading it below.
+      videoType =
+          privileged ? MediaSourceEnum::Screen : MediaSourceEnum::Window;
     }
-    videoType = dom::StringToEnum<MediaSourceEnum>(vc.mMediaSource.Value())
-                    .valueOr(MediaSourceEnum::Other);
+  } else if (c.mVideo.IsMediaTrackConstraints()) {
+    const auto& vc = c.mVideo.GetAsMediaTrackConstraints();
+    videoType =
+        vc.mMediaSource.WasPassed()
+            ? dom::StringToEnum<MediaSourceEnum>(vc.mMediaSource.Value())
+                  .valueOr(MediaSourceEnum::Other)
+            : MediaSourceEnum::Camera;
     glean::webrtc::get_user_media_type.AccumulateSingleSample(
         (uint32_t)videoType);
     switch (videoType) {
@@ -3060,13 +3033,6 @@ RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
         break;
 
       case MediaSourceEnum::Browser:
-        // If no window id is passed in then default to the caller's window.
-        // Functional defaults are helpful in tests, but also a natural outcome
-        // of the constraints API's limited semantics for requiring input.
-        if (!vc.mBrowserWindow.WasPassed()) {
-          nsPIDOMWindowOuter* outer = aWindow->GetOuterWindow();
-          vc.mBrowserWindow.Construct(outer->WindowID());
-        }
         // Allow tab capture requests from chrome context if device id is
         // specified, since no prompt is needed.
         if (isChrome && videoType == MediaSourceEnum::Browser &&
@@ -3124,18 +3090,6 @@ RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
       if (videoType == MediaSourceEnum::Screen ||
           videoType == MediaSourceEnum::Browser) {
         videoType = MediaSourceEnum::Window;
-        vc.mMediaSource.Value().AssignASCII(dom::GetEnumString(videoType));
-      }
-      // only allow privileged content to set the window id
-      if (vc.mBrowserWindow.WasPassed()) {
-        vc.mBrowserWindow.Value() = -1;
-      }
-      if (vc.mAdvanced.WasPassed()) {
-        for (MediaTrackConstraintSet& cs : vc.mAdvanced.Value()) {
-          if (cs.mBrowserWindow.WasPassed()) {
-            cs.mBrowserWindow.Value() = -1;
-          }
-        }
       }
     }
   } else if (IsOn(c.mVideo)) {
@@ -3144,29 +3098,21 @@ RefPtr<MediaManager::StreamPromise> MediaManager::GetUserMedia(
         (uint32_t)videoType);
   }
 
-  if (c.mAudio.IsMediaTrackConstraints()) {
-    auto& ac = c.mAudio.GetAsMediaTrackConstraints();
-    if (!ac.mMediaSource.WasPassed()) {
-      ac.mMediaSource.Construct(NS_ConvertASCIItoUTF16(
-          dom::GetEnumString(MediaSourceEnum::Microphone)));
-    }
-    audioType = dom::StringToEnum<MediaSourceEnum>(ac.mMediaSource.Value())
-                    .valueOr(MediaSourceEnum::Other);
+  if (aIsDisplayMedia == IsDisplayMedia::Yes) {
+    // getDisplayMedia doesn't return audio yet (bug 2102404).
+    MOZ_ASSERT(!IsOn(c.mAudio));
+  } else if (c.mAudio.IsMediaTrackConstraints()) {
+    const auto& ac = c.mAudio.GetAsMediaTrackConstraints();
+    audioType =
+        ac.mMediaSource.WasPassed()
+            ? dom::StringToEnum<MediaSourceEnum>(ac.mMediaSource.Value())
+                  .valueOr(MediaSourceEnum::Other)
+            : MediaSourceEnum::Microphone;
     glean::webrtc::get_user_media_type.AccumulateSingleSample(
         (uint32_t)audioType);
 
     switch (audioType) {
       case MediaSourceEnum::Microphone:
-        break;
-
-      case MediaSourceEnum::AudioCapture:
-        // Only enable AudioCapture if the pref is enabled. If it's not, we can
-        // deny right away.
-        if (!Preferences::GetBool("media.getusermedia.audio.capture.enabled")) {
-          return StreamPromise::CreateAndReject(
-              MakeRefPtr<MediaMgrError>(MediaMgrError::Name::NotAllowedError),
-              __func__);
-        }
         break;
 
       case MediaSourceEnum::Other:

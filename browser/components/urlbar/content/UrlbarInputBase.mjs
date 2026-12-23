@@ -297,6 +297,12 @@ ${
    */
   #popoverAllowed = false;
 
+  /**
+   * Bumped on every open and close of the popover, so a collapse that settles
+   * late can tell it has been superseded and leave the popover alone.
+   */
+  #popoverRun = 0;
+
   #gBrowserListenersAdded = false;
   #isAddressbar = false;
   /**
@@ -903,6 +909,30 @@ ${
    */
   get variantB() {
     return this.hasAttribute("variant-b");
+  }
+
+  /**
+   * Hook called right before the main load of a picked result in pickResult()
+   * and right before the direct typed-URL load in handleNavigation(). It is not
+   * called for every load: the canonized pick in pickResult() (e.g. Ctrl+Enter
+   * on "example"), the fixup load after resolveFallbackNavigation() in
+   * handleNavigation(), and result menu commands all skip it. Overrides must
+   * not assume they see every load. Default no-op.
+   *
+   * @param {Event} _event
+   * @param {?UrlbarResult} _result
+   *   The picked result, or null when the typed URL is loaded directly.
+   */
+  sapBeforeLoad(_event, _result) {}
+
+  /**
+   * Whether picking and deleting autofilled values record and clear adaptive
+   * history autofill entries.
+   *
+   * @type {boolean}
+   */
+  get adaptiveHistoryAutofillEnabled() {
+    return UrlbarPrefs.get("autoFill.adaptiveHistory.enabled");
   }
 
   /**
@@ -1950,12 +1980,15 @@ ${
     // leaves the target to the parent (its own tab).
     let browserId = this.#selectedBrowserId;
 
-    if (this.#isAddressbar && URL.canParse(url)) {
+    // Search bars force keyword lookup in the heuristic, so a value URIFixup
+    // would turn into a search must not be loaded directly.
+    if (this.#navigationEnabled && !this.isSearchbarSAP && URL.canParse(url)) {
       // Annotate if the untrimmed value contained a scheme, to later potentially
       // be upgraded by schemeless HTTPS-First.
       openParams.schemelessInput = this.#getSchemelessInput(
         this.untrimmedValue
       );
+      this.sapBeforeLoad(event, null);
       this.loadURL({
         loadRequest: { urlLoad: { url, postData: null } },
         event,
@@ -2140,7 +2173,7 @@ ${
     }
 
     if (
-      UrlbarPrefs.get("autoFill.adaptiveHistory.enabled") &&
+      this.adaptiveHistoryAutofillEnabled &&
       result.autofill &&
       result.payload?.url &&
       !this.isPrivate
@@ -2346,7 +2379,10 @@ ${
         // and button is provided to switch to tab.
         if (
           this.hasAttribute("action-override") ||
-          (UrlbarPrefs.get("secondaryActions.switchToTab") &&
+          ((UrlbarPrefs.get("secondaryActions.switchToTab") ||
+            // TODO (Bug 2085909): Remove this smartbar-only split view check.
+            (this.#sapName == "smartbar" &&
+              this.browserWindow.gBrowser.selectedTab.splitview)) &&
             element?.dataset.action !== "tabswitch")
         ) {
           where = "current";
@@ -2598,7 +2634,7 @@ ${
       ) {
         input = result.autofill.adaptiveHistoryInput;
       } else if (
-        UrlbarPrefs.get("autoFill.adaptiveHistory.enabled") &&
+        this.adaptiveHistoryAutofillEnabled &&
         result.autofill?.type == "origin" &&
         // Bug: 2026227: Investigate if we want to use a higher threshold
         this._lastSearchString?.length > 0
@@ -2620,7 +2656,7 @@ ${
       // autofill from manually typing the URL for a blocked origin, clear the
       // block.
       if (
-        UrlbarPrefs.get("autoFill.adaptiveHistory.enabled") &&
+        this.adaptiveHistoryAutofillEnabled &&
         (!result.autofill || result.autofill.type == "url") &&
         result.type == UrlbarShared.RESULT_TYPE.URL
       ) {
@@ -2637,6 +2673,7 @@ ${
       windowMode: this.windowMode,
     });
 
+    this.sapBeforeLoad(event, result);
     this.loadURL({
       loadRequest,
       event,
@@ -3558,34 +3595,93 @@ ${
   }
 
   #openPopover() {
-    if (this.panel.matches(":popover-open")) {
-      return;
-    }
+    // A collapse already in flight only has to be called off: the clip
+    // transitions back out from wherever it got to, so there is no run to
+    // restart and no starting value to pin.
+    this.#popoverRun++;
+    this.removeAttribute("popover-closing");
 
-    this.panel.showPopover();
+    if (!this.panel.matches(":popover-open")) {
+      this.panel.showPopover();
+    }
   }
 
-  #closePopover() {
+  /**
+   * Collapses the view, then takes it out of the top layer once it has
+   * finished. Hiding the popover removes it from the top layer synchronously,
+   * so hiding first would leave the exit transition nothing to paint.
+   */
+  async #closePopover() {
     if (!this.panel.matches(":popover-open")) {
+      this.removeAttribute("popover-open");
       return;
     }
+
+    if (this.hasAttribute("popover-closing")) {
+      // Already collapsing.
+      return;
+    }
+
+    this.toggleAttribute("popover-closing");
+    let run = ++this.#popoverRun;
+
+    // Find the closing clip-path transition.
+    let transitions = this.panel
+      .getAnimations()
+      .filter(
+        animation =>
+          /** @type {CSSTransition} */ (animation).transitionProperty ==
+          "clip-path"
+      );
+    if (!transitions.length) {
+      this.#finishClosingPopover();
+      return;
+    }
+
+    // Settle rather than throw: the transition is also cancelled when the view
+    // stops being rendered part-way through, and the popover still has to be
+    // hidden then.
+    await Promise.allSettled(
+      transitions.map(transition => transition.finished)
+    );
+    if (run == this.#popoverRun) {
+      this.#finishClosingPopover();
+    }
+  }
+
+  #finishClosingPopover() {
+    if (!this.hasAttribute("popover-closing")) {
+      // Reopened while this collapse was running, so the view is staying and
+      // the transition has already turned back around.
+      return;
+    }
+
+    this.removeAttribute("popover-closing");
+    this.removeAttribute("popover-open");
 
     this.panel.hidePopover();
   }
 
   /**
    * Keeps the view's popover in the top layer, and the `popover-open`
-   * attribute set, for as long as the view is open. `popover-open` says the
-   * sheet the background paints is bigger than the input.
+   * attribute set, for as long as the view is open and for as long as it
+   * takes to collapse afterwards.
+   *
+   * `:popover-open` is the platform's state on the view: it's true while the
+   * view is in the top layer, and we read it to know whether the view is a
+   * popover right now. `popover-open` is our attribute on the input, meaning
+   * the background is painting the joint sheet that's bigger than the input.
+   * It exists because the rules that need it style the view's siblings, which
+   * a selector on the view can't reach, and because it has to stay set for the
+   * whole collapse while the input keeps its open geometry.
    */
   updatePopover() {
-    let popoverOpen = this.#popoverAllowed && this.view.isOpen;
-    if (popoverOpen) {
+    if (this.#popoverAllowed && this.view.isOpen) {
       this.#openPopover();
+      this.toggleAttribute("popover-open", true);
     } else {
       this.#closePopover();
     }
-    this.toggleAttribute("popover-open", popoverOpen);
   }
 
   /**
@@ -4006,7 +4102,6 @@ ${
     // trim the http protocol from the input value, as https-first may upgrade
     // it to https, breaking user expectations.
     let stripHttp =
-      this.#isAddressbar &&
       result.heuristic &&
       result.payload.url.startsWith("http://") &&
       this.overrideValue &&
@@ -4638,7 +4733,10 @@ ${
 
     if (where == "current") {
       params.indicateErrorPageLoad = true;
-      params.allowPinnedTabHostChange = this.#isAddressbar;
+      // TODO (Bug 2101920): Check whether a smartbar load can replace a pinned
+      // tab's host, and make this address bar only if not.
+      params.allowPinnedTabHostChange =
+        this.#isAddressbar || this.#sapName == "smartbar";
       params.allowPopups =
         loadRequest.urlLoad?.url.startsWith("javascript:") ?? false;
     }
@@ -5016,7 +5114,7 @@ ${
   #autofillDismissContextMenuVisibility() {
     let hidden = { showDismiss: false, showForget: false };
 
-    if (!UrlbarPrefs.get("autoFill.adaptiveHistory.enabled")) {
+    if (!this.adaptiveHistoryAutofillEnabled) {
       return hidden;
     }
 
@@ -5904,7 +6002,7 @@ ${
     }
 
     if (
-      UrlbarPrefs.get("autoFill.adaptiveHistory.enabled") &&
+      this.adaptiveHistoryAutofillEnabled &&
       event.inputType?.startsWith("deleteContent") &&
       !this.isPrivate &&
       this._autofillPlaceholder &&

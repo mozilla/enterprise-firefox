@@ -96,6 +96,37 @@ class SettingsDeleteBrowsingDataPage(composeRule: AndroidComposeTestRule<HomeAct
         }
     }
 
+    /**
+     * Assert "Cookies and site data" is the only ticked box. Cookies is awaited first: the boxes inflate unchecked, so
+     * an early "unchecked" on the others would prove nothing.
+     */
+    fun verifyOnlyCookiesCheckBoxIsChecked(): SettingsDeleteBrowsingDataPage {
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.COOKIES_CHECKBOX, checked = true)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.OPEN_TABS_CHECKBOX, checked = false)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.BROWSING_HISTORY_CHECKBOX, checked = false)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.CACHED_FILES_CHECKBOX, checked = false)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.SITE_PERMISSIONS_CHECKBOX, checked = false)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.DOWNLOADS_CHECKBOX, checked = false)
+        return this
+    }
+
+    /** Tick "Open tabs", asserting the toggle took. */
+    fun checkOpenTabsCheckBox(): SettingsDeleteBrowsingDataPage {
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.OPEN_TABS_CHECKBOX, checked = true)
+        return this
+    }
+
+    /** Untick "Cookies and site data", asserting the toggle took. */
+    fun uncheckCookiesCheckBox(): SettingsDeleteBrowsingDataPage {
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.COOKIES_CHECKBOX, checked = false)
+        return this
+    }
+
+    fun verifyDeleteBrowsingDataButtonIsEnabled(): SettingsDeleteBrowsingDataPage {
+        mozVerifyElementIsEnabled(SettingsDeleteBrowsingDataSelectors.DELETE_BROWSING_DATA_BUTTON)
+        return this
+    }
+
     fun verifyOpenTabsCheckBox(checked: Boolean) =
         verifyCheckBox(SettingsDeleteBrowsingDataSelectors.OPEN_TABS_CHECKBOX, checked)
 
@@ -104,6 +135,9 @@ class SettingsDeleteBrowsingDataPage(composeRule: AndroidComposeTestRule<HomeAct
 
     fun verifyDownloadsCheckBox(checked: Boolean) =
         verifyCheckBox(SettingsDeleteBrowsingDataSelectors.DOWNLOADS_CHECKBOX, checked)
+
+    fun verifySitePermissionsCheckBox(checked: Boolean) =
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.SITE_PERMISSIONS_CHECKBOX, checked)
 
     /** Legacy verifyBrowsingHistoryDetails(Boolean): asserts the check box state. */
     fun verifyBrowsingHistoryCheckBox(checked: Boolean) =
@@ -161,6 +195,17 @@ class SettingsDeleteBrowsingDataPage(composeRule: AndroidComposeTestRule<HomeAct
         toggleCheckBox(SettingsDeleteBrowsingDataSelectors.CACHED_FILES_CHECKBOX, checked = false)
         toggleCheckBox(SettingsDeleteBrowsingDataSelectors.SITE_PERMISSIONS_CHECKBOX, checked = false)
         verifyCheckBox(SettingsDeleteBrowsingDataSelectors.DOWNLOADS_CHECKBOX, checked = true)
+        return this
+    }
+
+    /** Uncheck everything except "Site permissions", asserting each toggle took. */
+    fun selectOnlySitePermissionsCheckBox(): SettingsDeleteBrowsingDataPage {
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.OPEN_TABS_CHECKBOX, checked = false)
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.BROWSING_HISTORY_CHECKBOX, checked = false)
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.COOKIES_CHECKBOX, checked = false)
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.CACHED_FILES_CHECKBOX, checked = false)
+        toggleCheckBox(SettingsDeleteBrowsingDataSelectors.DOWNLOADS_CHECKBOX, checked = false)
+        verifyCheckBox(SettingsDeleteBrowsingDataSelectors.SITE_PERMISSIONS_CHECKBOX, checked = true)
         return this
     }
 

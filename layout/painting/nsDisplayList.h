@@ -293,6 +293,8 @@ enum class nsDisplayListBuilderMode : uint8_t {
   Painting,
   PaintForPrinting,
   EventDelivery,
+  // Only used when DEBUG_FRAME_VISIBILITY_DISPLAY_LIST is defined in
+  // PresShell.cpp. Kept on purpose, see the comment there.
   FrameVisibility,
   GenerateGlyph,
 };
@@ -420,7 +422,9 @@ class nsDisplayListBuilder {
 
   /**
    * @return true if the display list is being built for determining frame
-   * visibility.
+   * visibility. This only happens when DEBUG_FRAME_VISIBILITY_DISPLAY_LIST is
+   * defined in PresShell.cpp, which is used to check the frame tree walker that
+   * normally determines frame visibility.
    */
   bool IsForFrameVisibility() const {
     return mMode == nsDisplayListBuilderMode::FrameVisibility;
@@ -1624,6 +1628,14 @@ class nsDisplayListBuilder {
   uint8_t GetBuildingPageNum() const { return mBuildingPageNum; }
 
   bool HitTestIsForVisibility() const { return mVisibleThreshold.isSome(); }
+
+  /**
+   * Whether this is a hit-test for event targeting, where filters shouldn't
+   * affect the geometry of filtered frames.
+   */
+  bool HitTestIgnoresFilters() const {
+    return IsForEventDelivery() && !HitTestIsForVisibility();
+  }
 
   float VisibilityThreshold() const {
     MOZ_DIAGNOSTIC_ASSERT(HitTestIsForVisibility());

@@ -21,6 +21,7 @@
 #     -s <srcdir>  : Use <srcdir> as the top source directory to
 #                    generate relative filenames.
 
+import contextlib
 import ctypes
 import errno
 import functools
@@ -134,6 +135,70 @@ class VCSFileInfo:
 #   svn+ssh://user:pass@foo.com/bar
 #
 rootRegex = re.compile(r"^\S+?:/+(?:[^\s/]*@)?(\S+)$")
+
+
+# Static initializers, as created by clang and gcc have symbols that start
+# with "_GLOBAL_sub". MSVC creates `dynamic initializer for '...'` symbols.
+STATIC_INITIALIZER_MARKERS = ("_GLOBAL__sub_", "`dynamic initializer for '")
+
+
+def find_all(text, sub, end):
+    """Yields the offsets of all the occurrences of sub in text[:end]."""
+    i = text.find(sub, 0, end)
+    while i != -1:
+        yield i
+        i = text.find(sub, i + 1, end)
+
+
+def count_static_initializers(text, end):
+    """Counts the FUNC records of text[:end] which are static initializers."""
+    lines = {
+        text.rfind("\n", 0, i) + 1
+        for marker in STATIC_INITIALIZER_MARKERS
+        for i in find_all(text, marker, end)
+    }
+    return sum(text.startswith("FUNC ", start) for start in lines)
+
+
+PROCESSED_RECORDS = ("FILE ", "INFO CODE_ID ")
+
+
+class SymbolsCopier:
+    """Copies the dump_syms output from src to dst. The INFO and FILE records
+    all come first in the Breakpad format: those starting with one of
+    PROCESSED_RECORDS are yielded for the caller to write. The rest is copied
+    in big chunks, counting the static initializers in ctors when count_ctors
+    is set."""
+
+    READ_SIZE = 64 * 1024
+
+    def __init__(self, src, dst, count_ctors):
+        self.src = src
+        self.dst = dst
+        self.count_ctors = count_ctors
+        self.ctors = 0
+
+    def __iter__(self):
+        for line in self.src:
+            if line.startswith(PROCESSED_RECORDS):
+                yield line
+            elif line.startswith("INFO "):
+                self.dst.write(line)
+            else:
+                self.copy_rest(line)
+                return
+
+    def copy_rest(self, text):
+        while True:
+            chunk = self.src.read(self.READ_SIZE)
+            text += chunk
+            end = text.rfind("\n") + 1 if chunk else len(text)
+            if self.count_ctors:
+                self.ctors += count_static_initializers(text, end)
+            self.dst.write(text[:end])
+            if not chunk:
+                return
+            text = text[end:]
 
 
 def read_output(*args):
@@ -671,7 +736,8 @@ class Dumper:
                 f = open(full_path, "w")
                 f.write(module_line)
                 # now process the rest of the output
-                for line in proc.stdout:
+                symbols = SymbolsCopier(proc.stdout, f, count_ctors)
+                for line in symbols:
                     if line.startswith("FILE"):
                         # FILE index filename
                         (x, index, filename) = line.rstrip().split(None, 2)
@@ -733,19 +799,7 @@ class Dumper:
                         if len(bits) == 4:
                             code_id, code_file = bits[2:]
                         f.write(line)
-                    else:
-                        if count_ctors and line.startswith("FUNC "):
-                            # Static initializers, as created by clang and gcc
-                            # have symbols that start with "_GLOBAL_sub"
-                            if "_GLOBAL__sub_" in line:
-                                ctors += 1
-                            # MSVC creates `dynamic initializer for '...'`
-                            # symbols.
-                            elif "`dynamic initializer for '" in line:
-                                ctors += 1
-
-                        # pass through all other lines unchanged
-                        f.write(line)
+                ctors = symbols.ctors
                 f.close()
                 retcode = proc.wait()
                 if retcode != 0:
@@ -931,6 +985,48 @@ class Dumper_Linux(Dumper):
             return executables.get_type(file) == executables.ELF
         return False
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.keep_debug = {}
+
+    def ProcessFileWork(self, file, arch_num, *args, **kwargs):
+        """Overrides Dumper.ProcessFileWork to extract the debug info while
+        dumping the symbols, for CopyExeAndDebugInfo."""
+        # objcopy --only-keep-debug only reads the file, like dump_syms, so they
+        # run at the same time. Its output is renamed when it's done, so that
+        # dump_syms can't find a partial <file>.dbg.
+        # Like CopyExeAndDebugInfo, this is only done for the first
+        # architecture: the debug info of a fat binary is copied once.
+        if self.copy_debug and arch_num == 0:
+            self.keep_debug[file] = subprocess.Popen([
+                self.objcopy,
+                "--only-keep-debug",
+                file,
+                file + ".dbg.tmp",
+            ])
+        try:
+            Dumper.ProcessFileWork(self, file, arch_num, *args, **kwargs)
+        finally:
+            # If dump_syms failed, the debug info isn't needed.
+            self.FinishDebugInfo(file, keep=False)
+
+    def FinishDebugInfo(self, file, keep):
+        """Waits for objcopy --only-keep-debug on file, or stops it unless keep
+        is set. Its output is renamed to <file>.dbg if kept and complete, and
+        removed otherwise. Returns whether <file>.dbg was created."""
+        keep_debug = self.keep_debug.pop(file, None)
+        if not keep_debug:
+            return False
+        if not keep:
+            keep_debug.kill()
+        if keep_debug.wait() == 0 and keep:
+            os.replace(file + ".dbg.tmp", file + ".dbg")
+            return True
+        # Not raising, not to hide the dump_syms error.
+        with contextlib.suppress(OSError):
+            os.unlink(file + ".dbg.tmp")
+        return False
+
     def CopyExeAndDebugInfo(self, file, debug_file, guid, code_file, code_id):
         # We want to strip out the debug info, and add a
         # .gnu_debuglink section to the object, so the debugger can
@@ -940,7 +1036,7 @@ class Dumper_Linux(Dumper):
         # such cases, so we make it remove it any existing one first.
         file_dbg = file + ".dbg"
         if (
-            subprocess.call([self.objcopy, "--only-keep-debug", file, file_dbg]) == 0
+            self.FinishDebugInfo(file, keep=True)
             and subprocess.call([
                 self.objcopy,
                 "--remove-section",

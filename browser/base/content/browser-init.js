@@ -777,7 +777,9 @@ var gBrowserInit = {
           managedBookmarksButton.setAttribute("removable", "false");
           managedBookmarksButton.setAttribute("type", "menu");
 
-          let managedBookmarksPopup = document.createXULElement("menupopup");
+          let managedBookmarksPopup = document.createXULElement("menupopup", {
+            is: "places-popup-arrow",
+          });
           managedBookmarksPopup.setAttribute("id", "managed-bookmarks-popup");
           managedBookmarksPopup.addEventListener("command", event =>
             PlacesToolbarHelper.openManagedBookmark(event)
@@ -793,9 +795,12 @@ var gBrowserInit = {
             PlacesToolbarHelper.populateManagedBookmarks(event.currentTarget)
           );
           managedBookmarksPopup.setAttribute("placespopup", "true");
+          managedBookmarksPopup.setAttribute("position", "after_start");
           managedBookmarksPopup.toggleAttribute("nonnative", true);
-          managedBookmarksPopup.setAttribute("is", "places-popup");
-          managedBookmarksPopup.classList.add("toolbar-menupopup");
+          managedBookmarksPopup.classList.add(
+            "toolbar-menupopup",
+            "animatable-menupopup"
+          );
           managedBookmarksButton.appendChild(managedBookmarksPopup);
 
           gNavToolbox.palette.appendChild(managedBookmarksButton);

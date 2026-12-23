@@ -6,9 +6,9 @@ package mozilla.components.feature.protection.dashboard
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.PluralsRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,18 +29,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.NumberFormat
 import mozilla.components.compose.base.theme.AcornTheme
 import mozilla.components.feature.protection.dashboard.facts.emitTrackerCategoryTappedFact
 
@@ -55,34 +57,32 @@ import mozilla.components.feature.protection.dashboard.facts.emitTrackerCategory
  * Composable for the Tracker Protection Dashboard.
  *
  * @param modifier Modifier to be applied to the dashboard.
- * @param appName Application name used in the dashboard header to promote the trackers blocking feature.
- * @param totalTrackersBlocked Total number of trackers blocked this week.
+ * @param totalTrackersBlocked Total number of trackers blocked in the last 30 days.
  * @param sitesCount Number of sites the trackers were blocked on.
  * @param dataSavedMB Approximate data saved in megabytes, or null if not available.
- * @param trackersBlocked Breakdown of trackers blocked by their category.
- * @param totalTrackersBlockedAllTime Total number of trackers blocked since [trackingSinceDate]. The footer is hidden
- *   when this is 0 or [trackingSinceDate] is null.
- * @param trackingSinceDate Pre-formatted date from which the all-time blocking has been tracked.
- * @param contentPadding Inner padding for the weekly stats card content. Allows pushing the content down while leaving
- *   room for an overlay (e.g. a bottom sheet handle) above the title.
+ * @param trackersBlocked Breakdown of trackers blocked by their category, rendered in the order provided.
+ * @param totalTrackersBlockedAllTime All-time total number of trackers blocked, shown below the header title when
+ *   greater than 0.
+ * @param onTrackerCategoryClick Optional callback invoked when a tracker category row is clicked.
+ * @param contentPadding Inner padding for the stats card content. Allows pushing the content down while leaving room
+ *   for an overlay (e.g. a bottom sheet handle) above the title.
  */
 @Composable
 fun TrackerProtectionDashboard(
     modifier: Modifier = Modifier,
-    appName: String,
     totalTrackersBlocked: Int,
     sitesCount: Int,
     dataSavedMB: Int? = null,
     trackersBlocked: List<TrackersBlockedCategory> = emptyList(),
     totalTrackersBlockedAllTime: Int = 0,
-    trackingSinceDate: String? = null,
+    onTrackerCategoryClick: ((TrackerCategory) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val colors = rememberProtectionsDashboardColors()
     Column(modifier = modifier) {
-        WeeklyStatsCard(
-            appName = appName,
+        StatsCard(
             totalTrackersBlocked = totalTrackersBlocked,
+            totalTrackersBlockedAllTime = totalTrackersBlockedAllTime,
             sitesCount = sitesCount,
             dataSavedMB = dataSavedMB,
             colors = colors,
@@ -91,23 +91,16 @@ fun TrackerProtectionDashboard(
         if (trackersBlocked.isNotEmpty()) {
             TrackerBreakdownSection(
                 trackersBlocked = trackersBlocked,
-                maxCount = trackersBlocked.maxOfOrNull { it.count } ?: 1,
-                colors = colors,
-            )
-        }
-        if (totalTrackersBlockedAllTime > 0 && trackingSinceDate != null) {
-            TotalTrackersFooter(
-                totalTrackersBlockedAllTime = totalTrackersBlockedAllTime,
-                trackingSinceDate = trackingSinceDate,
+                onTrackerCategoryClick = onTrackerCategoryClick,
             )
         }
     }
 }
 
 @Composable
-private fun WeeklyStatsCard(
-    appName: String,
+private fun StatsCard(
     totalTrackersBlocked: Int,
+    totalTrackersBlockedAllTime: Int,
     sitesCount: Int,
     dataSavedMB: Int?,
     colors: ProtectionsDashboardColors,
@@ -134,10 +127,11 @@ private fun WeeklyStatsCard(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (totalTrackersBlocked == 0) {
-                WeeklyStatsEmptyContent(appName)
+                StatsEmptyContent(totalTrackersBlockedAllTime = totalTrackersBlockedAllTime)
             } else {
-                WeeklyStatsContent(
+                StatsContent(
                     totalTrackersBlocked = totalTrackersBlocked,
+                    totalTrackersBlockedAllTime = totalTrackersBlockedAllTime,
                     sitesCount = sitesCount,
                     dataSavedMB = dataSavedMB,
                     colors = colors,
@@ -148,7 +142,7 @@ private fun WeeklyStatsCard(
 }
 
 @Composable
-private fun WeeklyStatsEmptyContent(appName: String) {
+private fun StatsEmptyContent(totalTrackersBlockedAllTime: Int) {
     Image(
         painter = painterResource(R.drawable.firefox_pictorgram_shield_check_rgb_2),
         contentDescription = null,
@@ -158,24 +152,20 @@ private fun WeeklyStatsEmptyContent(appName: String) {
     Spacer(modifier = Modifier.height(AcornTheme.layout.space.static100))
 
     Text(
-        text = stringResource(R.string.mozac_protections_dashboard_empty_title, appName),
+        text = stringResource(R.string.mozac_protections_dashboard_empty_30_day_title),
         modifier = Modifier.semantics { heading() },
         style = AcornTheme.typography.subtitle1,
         color = MaterialTheme.colorScheme.onSurface,
         textAlign = TextAlign.Center,
     )
 
-    Text(
-        text = stringResource(R.string.mozac_protections_dashboard_empty_subtitle),
-        style = AcornTheme.typography.subtitle1,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-    )
+    TotalTrackersBlockedText(totalTrackersBlockedAllTime)
 }
 
 @Composable
-private fun WeeklyStatsContent(
+private fun StatsContent(
     totalTrackersBlocked: Int,
+    totalTrackersBlockedAllTime: Int,
     sitesCount: Int,
     dataSavedMB: Int?,
     colors: ProtectionsDashboardColors,
@@ -193,7 +183,7 @@ private fun WeeklyStatsContent(
         Spacer(modifier = Modifier.height(AcornTheme.layout.space.static100))
 
         Text(
-            text = totalTrackersBlocked.toString(),
+            text = rememberFormattedCount(totalTrackersBlocked),
             fontSize = 48.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -201,11 +191,13 @@ private fun WeeklyStatsContent(
         )
 
         Text(
-            text = stringResource(R.string.mozac_protections_dashboard_trackers_blocked_this_week_title),
-            style = AcornTheme.typography.subtitle1,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = stringResource(R.string.mozac_protections_dashboard_trackers_blocked_last_30_days_title),
+            style = AcornTheme.typography.headline7,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
+
+        TotalTrackersBlockedText(totalTrackersBlockedAllTime)
 
         if (sitesCount > 0) {
             Text(
@@ -233,6 +225,31 @@ private fun WeeklyStatsContent(
                 colors = colors,
             )
         }
+}
+
+/** Shows the all-time total below the header title, or nothing while it is 0. */
+@Composable
+private fun TotalTrackersBlockedText(totalTrackersBlockedAllTime: Int) {
+    if (totalTrackersBlockedAllTime <= 0) return
+
+    Spacer(modifier = Modifier.height(AcornTheme.layout.space.static50))
+    Text(
+        text =
+            pluralStringResource(
+                R.plurals.mozac_protections_dashboard_trackers_blocked_in_total,
+                totalTrackersBlockedAllTime,
+                rememberFormattedCount(totalTrackersBlockedAllTime),
+            ),
+        style = AcornTheme.typography.subtitle1,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+}
+
+@Composable
+private fun rememberFormattedCount(count: Int): String {
+    val locale = LocalConfiguration.current.locales[0]
+    return remember(count, locale) { NumberFormat.getIntegerInstance(locale).format(count) }
 }
 
 @Composable
@@ -268,14 +285,13 @@ private fun DataSavedChip(
 @Composable
 private fun TrackerBreakdownSection(
     trackersBlocked: List<TrackersBlockedCategory>,
-    maxCount: Int,
-    colors: ProtectionsDashboardColors,
     modifier: Modifier = Modifier,
+    onTrackerCategoryClick: ((TrackerCategory) -> Unit)? = null,
 ) {
     Column(
         modifier =
             modifier
-                .padding(top = AcornTheme.layout.space.static200)
+                .padding(vertical = AcornTheme.layout.space.static200)
                 .padding(horizontal = AcornTheme.layout.space.dynamic200)
                 .clip(MaterialTheme.shapes.extraLarge),
         verticalArrangement = Arrangement.spacedBy(AcornTheme.layout.space.static25),
@@ -283,63 +299,42 @@ private fun TrackerBreakdownSection(
         trackersBlocked.forEach { category ->
             TrackerCategoryRow(
                 trackersBlocked = category,
-                maxCount = maxCount,
-                colors = colors,
+                onTrackerCategoryClick = onTrackerCategoryClick,
             )
         }
     }
 }
 
 @Composable
-private fun TotalTrackersFooter(
-    totalTrackersBlockedAllTime: Int,
-    trackingSinceDate: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text =
-            pluralStringResource(
-                R.plurals.mozac_protections_dashboard_total_blocked_since_2,
-                totalTrackersBlockedAllTime,
-                totalTrackersBlockedAllTime,
-                trackingSinceDate,
-            ),
-        modifier =
-            modifier
-                .padding(top = AcornTheme.layout.space.static300)
-                .padding(bottom = AcornTheme.layout.space.static200)
-                .padding(horizontal = AcornTheme.layout.space.static400),
-        style = AcornTheme.typography.body2,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-}
-
-@Composable
 private fun TrackerCategoryRow(
     trackersBlocked: TrackersBlockedCategory,
-    maxCount: Int,
-    colors: ProtectionsDashboardColors,
     modifier: Modifier = Modifier,
+    onTrackerCategoryClick: ((TrackerCategory) -> Unit)? = null,
 ) {
-    val isEmpty = trackersBlocked.count == 0
-    val contentColor =
-        if (isEmpty) {
-            MaterialTheme.colorScheme.onSurfaceVariant
+    val interactionModifier =
+        if (onTrackerCategoryClick != null) {
+            Modifier.clickable(role = Role.Button) {
+                emitTrackerCategoryTappedFact(trackersBlocked.category)
+                onTrackerCategoryClick(trackersBlocked.category)
+            }
         } else {
-            MaterialTheme.colorScheme.onSurface
+            Modifier.pointerInput(trackersBlocked.category) {
+                detectTapGestures(onTap = { emitTrackerCategoryTappedFact(trackersBlocked.category) })
+            }
         }
 
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
                 .clip(MaterialTheme.shapes.extraSmall)
-                .pointerInput(trackersBlocked.category) {
-                    detectTapGestures(onTap = { emitTrackerCategoryTappedFact(trackersBlocked.category) })
-                }
                 .background(MaterialTheme.colorScheme.surfaceBright)
-                .padding(vertical = AcornTheme.layout.space.static100)
-                .padding(horizontal = AcornTheme.layout.space.static200)
+                .then(interactionModifier)
+                .padding(
+                    horizontal = AcornTheme.layout.space.dynamic200,
+                    vertical = AcornTheme.layout.space.static100,
+                )
                 .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -347,39 +342,20 @@ private fun TrackerCategoryRow(
             painter = painterResource(trackersBlocked.icon),
             contentDescription = null,
             modifier = Modifier.size(AcornTheme.layout.space.static300),
-            tint = contentColor,
+            tint = MaterialTheme.colorScheme.onSurface,
         )
 
         Spacer(modifier = Modifier.width(AcornTheme.layout.space.static200))
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = pluralStringResource(trackersBlocked.name, trackersBlocked.count, trackersBlocked.count),
-                style = AcornTheme.typography.body1,
-                color = contentColor,
-                textAlign = TextAlign.Start,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            if (!isEmpty) {
-                Spacer(modifier = Modifier.height(AcornTheme.layout.space.static100))
-
-                val fraction = if (maxCount > 0) trackersBlocked.count.toFloat() / maxCount else 0f
-                val trackHeight = AcornTheme.layout.space.static100
-                Canvas(modifier = Modifier.fillMaxWidth().height(trackHeight)) {
-                    val strokeWidth = trackHeight.toPx()
-                    val y = size.height / 2
-
-                    drawRoundRect(
-                        color = colors.progressBar,
-                        size = Size(size.width * fraction, strokeWidth),
-                        topLeft = Offset(0f, y - strokeWidth / 2),
-                        cornerRadius = CornerRadius(strokeWidth / 2),
-                    )
-                }
-            }
-        }
+        Text(
+            text = pluralStringResource(trackersBlocked.name, trackersBlocked.count, trackersBlocked.count),
+            modifier = Modifier.weight(1f),
+            style = AcornTheme.typography.body1,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Start,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -391,18 +367,14 @@ private fun EmptyTrackerProtectionDashboardPreview() {
         Column(
             modifier = Modifier.background(MaterialTheme.colorScheme.surface).padding(AcornTheme.layout.space.static200)
         ) {
-            WeeklyStatsCard(
-                appName = "Firefox",
+            StatsCard(
                 totalTrackersBlocked = 0,
+                totalTrackersBlockedAllTime = 0,
                 sitesCount = 0,
                 dataSavedMB = 0,
                 colors = previewDashboardColors(),
             )
-            TrackerBreakdownSection(
-                trackersBlocked = emptyList(),
-                maxCount = 1,
-                colors = previewDashboardColors(),
-            )
+            TrackerBreakdownSection(trackersBlocked = emptyList())
         }
     }
 }
@@ -431,33 +403,19 @@ private fun TrackerProtectionDashboardPreview() {
                 count = 1,
                 category = TrackerCategory.FINGERPRINTERS,
             ),
-            TrackersBlockedCategory(
-                icon = mozilla.components.ui.icons.R.drawable.mozac_ic_image_24,
-                name = R.plurals.protections_dashboard_category_tracking_content,
-                count = 0,
-                category = TrackerCategory.TRACKING_CONTENT,
-            ),
         )
     AcornTheme {
         Column(
             modifier = Modifier.background(MaterialTheme.colorScheme.surface).padding(AcornTheme.layout.space.static200)
         ) {
-            WeeklyStatsCard(
-                appName = "Firefox",
-                totalTrackersBlocked = 754,
+            StatsCard(
+                totalTrackersBlocked = 544,
+                totalTrackersBlockedAllTime = 5305,
                 sitesCount = 0,
                 dataSavedMB = 0,
                 colors = previewDashboardColors(),
             )
-            TrackerBreakdownSection(
-                trackersBlocked = trackersBlocked,
-                maxCount = trackersBlocked.maxOfOrNull { it.count } ?: 1,
-                colors = previewDashboardColors(),
-            )
-            TotalTrackersFooter(
-                totalTrackersBlockedAllTime = 5305,
-                trackingSinceDate = "February 23, 2026",
-            )
+            TrackerBreakdownSection(trackersBlocked = trackersBlocked)
         }
     }
 }
@@ -471,7 +429,6 @@ private fun previewDashboardColors() =
             ProtectionsDashboardColors(
                 chipBackground = Color(0xFF1C1B22).copy(alpha = 0.4f),
                 chipText = Color(0xFFD9BFFF),
-                progressBar = Color(0xFF764EDD),
                 gradientStart = Color(0xFF180E30).copy(alpha = 0.5f),
                 gradientEnd = Color(0xFF711D08).copy(alpha = 0.5f),
             )
@@ -480,7 +437,6 @@ private fun previewDashboardColors() =
             ProtectionsDashboardColors(
                 chipBackground = Color.White.copy(alpha = 0.4f),
                 chipText = Color(0xFF312A64),
-                progressBar = Color(0xFF764EDD),
                 gradientStart = Color(0xFFE5D6FF).copy(alpha = 0.5f),
                 gradientEnd = Color(0xFFFFD4B7).copy(alpha = 0.5f),
             )
@@ -492,6 +448,7 @@ enum class TrackerCategory {
     SOCIAL_MEDIA_TRACKERS,
     FINGERPRINTERS,
     TRACKING_CONTENT,
+    CRYPTOMINERS,
 }
 
 /**

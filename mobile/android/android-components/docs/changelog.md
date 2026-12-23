@@ -7,6 +7,11 @@ permalink: /changelog/
 # 164.0 (In Development)
 * **support-ktx**
   * ⚠️ **Breaking change**: Removed `Activity.reportFullyDrawnSafe`. Since AndroidX Activity 1.13.1, `ComponentActivity.reportFullyDrawn()` catches the `SecurityException` it worked around; call `reportFullyDrawn()` on a `ComponentActivity` instead. [Bug 2107569](https://bugzilla.mozilla.org/show_bug.cgi?id=2107569)
+  * ⚠️ **Breaking change**: Removed the unused `Base64`, `MotionEvent.use`, `Vibrator.vibrateOneShot`, `TextView.adjustMaxTextSize`, `Bitmap.toDataUri`, `Bitmap.withRoundedCorners`, `Bitmap.arePixelsAllTheSame`, `DisplayUnitConverter`, `AndroidDisplayUnitConverter`, `View.isLTR`, `Context.getDrawableWithTint`, `JSONObject.tryGetInt`, `tryGetLong`, `putIfNotNull`, `sortKeys`, `mergeWith` and `getOrPutJSONObject`, `Map<String, String>.toJSON`, `JSONArray.mapNotNull`, `ByteArray.pkcs7unpad`, `toSha1Digest` and `toSha256Digest`, `String.decode` and `String.getDataUrlImageExtension`. support-ktx no longer depends on `androidx.appcompat:appcompat-resources`. [Bug 2107998](https://bugzilla.mozilla.org/show_bug.cgi?id=2107998)
+  * ⚠️ **Breaking change**: Removed `View.findViewInHierarchy` and both `ByteArray.toHexString` overloads. Use AndroidX's `View.allViews` and the Kotlin standard library's `ByteArray.toHexString()` instead (with `padStart` for the padded form). [Bug 2108174](https://bugzilla.mozilla.org/show_bug.cgi?id=2108174)
+  * ⚠️ **Breaking change**: Removed `ChannelData` and `ensureNotificationChannelExists`. Create the `NotificationChannel` directly with `NotificationManager.createNotificationChannel`. [Bug 2108174](https://bugzilla.mozilla.org/show_bug.cgi?id=2108174)
+* **feature-privatemode**
+  * ⚠️ **Breaking change**: Removed `AbstractPrivateNotificationService.NOTIFICATION_CHANNEL`. [Bug 2108174](https://bugzilla.mozilla.org/show_bug.cgi?id=2108174)
 * **ui-icons**
   * ⚠️ **Breaking change**: Removed the error page illustrations `mozac_error_asleep`, `mozac_error_confused`, `mozac_error_eye_roll`, `mozac_error_hourglass`, `mozac_error_inspect`, `mozac_error_lock`, `mozac_error_no_internet`, `mozac_error_no_internet_connection`, `mozac_error_question_file`, `mozac_error_shred_file`, `mozac_error_surprised` and `mozac_error_unplugged`, both their string resources and their SVG assets. A custom `ErrorStringsProvider` using them should switch to the new illustrations. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
   * 🆕 Added the Kit error page illustrations `mozac_error_kit_head_tilt`, `mozac_error_kit_peek` and `mozac_error_kit_plug`, as string resources naming their SVG assets. [Bug 2067810](https://bugzilla.mozilla.org/show_bug.cgi?id=2067810)
@@ -46,6 +51,9 @@ permalink: /changelog/
   * ⚠️ **Breaking change**: Renamed `HttpURLConnectionClient` to `HttpUrlConnectionClient`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
 * **support-utils**
   * ⚠️ **Breaking change**: Renamed `URLStringUtils`, `WebURLFinder` and `CreditCardIIN` to `UrlStringUtils`, `WebUrlFinder` and `CreditCardIin`, following the Kotlin naming convention for acronyms. [Bug 2099034](https://bugzilla.mozilla.org/show_bug.cgi?id=2099034)
+  * ⚠️ **Breaking change**: Removed `String.isAmexCardNumber()`, `requiredSecurityCodeLength(cardNumber)`, `AMEX_SECURITY_CODE_LENGTH` and `DEFAULT_SECURITY_CODE_LENGTH`. Use `String.creditCardNetworkType()` with `CreditCardNetworkType.securityCodeLength`, `CreditCardNetworkType.isValidSecurityCode()` and `CreditCardNetworkType.MAX_SECURITY_CODE_LENGTH` instead. To check for an American Express card, compare `creditCardNetworkType()` with `CreditCardNetworkType.AMEX`. [Bug 2094922](https://bugzilla.mozilla.org/show_bug.cgi?id=2094922)
+  * 🆕 Added `String.creditCardNetworkType()`, which returns the `CreditCardNetworkType` of a credit card number, or `GENERIC` if it does not match a recognized network. Added `CreditCardNetworkType.securityCodeLength`, `CreditCardNetworkType.isValidSecurityCode()` and `CreditCardNetworkType.MAX_SECURITY_CODE_LENGTH` to check a security code against the rules of its network. [Bug 2094922](https://bugzilla.mozilla.org/show_bug.cgi?id=2094922)
+  * 🆕 Added `RunWhenReadyQueue.awaitReady`, which suspends until the queue is marked as ready. [Bug 2101551](https://bugzilla.mozilla.org/show_bug.cgi?id=2101551)
 * **service-firefox-accounts**
   * ⚠️ **Breaking change**: Moved `FxaService` and `FxaScope` to `concept-firefox-accounts`. Add the `org.mozilla.components:concept-firefox-accounts` dependency and import both types from `mozilla.components.concept.fxa`. [Bug 2085000](https://bugzilla.mozilla.org/show_bug.cgi?id=2085000)
 * **concept-sync**
@@ -59,6 +67,19 @@ permalink: /changelog/
   * 🆕 Added `detectDrag`, and updated draggable grids to keep their drag when the finger is held still on Compose 1.13. [Bug 2101144](https://bugzilla.mozilla.org/show_bug.cgi?id=2101144)
 * **feature-keyboardshortcut**
   * 🆕 Added `KeyboardShortcutFeature` to allow handling keyboard shortcuts in the browser. [Bug 1921161](https://bugzilla.mozilla.org/show_bug.cgi?id=1921161)
+* **feature-media**
+  * ⚠️ **Behavior change**: The notification of `RecordingDevicesMiddleware` now opens its launcher intent with `SwitchTabIntent.ACTION_SWITCH_TAB` and the ID of a recording tab in `SwitchTabIntent.EXTRA_TAB_ID`, the selected one if it is recording. Apps need to handle that intent, as they do for the media notification, to bring the user to that tab. Apps that don't keep opening on their current screen. [Bug 2106799](https://bugzilla.mozilla.org/show_bug.cgi?id=2106799)
+* **concept-engine**
+  * 🆕 Added `Settings.trackerHostsRetentionDays`, `BlockedTrackerHost` and `Engine.getBlockedTrackerHostsByDateRange` to retain and query blocked tracker domains over a date range. [Bug 2100544](https://bugzilla.mozilla.org/show_bug.cgi?id=2100544)
+* **feature-session**
+  * 🆕 Added `TrackingProtectionUseCases.FetchBlockedTrackerHostsUseCase` (`fetchBlockedTrackerHosts`) to fetch blocked tracker hosts over a date range. [Bug 2100544](https://bugzilla.mozilla.org/show_bug.cgi?id=2100544)
+* **feature-protection-dashboard**
+  * ⚠️ **Breaking change**: Removed `appName` from `TrackerProtectionDashboard` and replaced `mozac_protections_dashboard_empty_title` and `mozac_protections_dashboard_empty_subtitle` with `mozac_protections_dashboard_empty_30_day_title` ("Browse to see your 30-day tracker count"). [Bug 2100543](https://bugzilla.mozilla.org/show_bug.cgi?id=2100543)
+  * ⚠️ **Breaking change**: Replaced `mozac_protections_dashboard_trackers_blocked_this_week_title` with `mozac_protections_dashboard_trackers_blocked_last_30_days_title` ("Trackers blocked in the last 30 days"). [Bug 2100547](https://bugzilla.mozilla.org/show_bug.cgi?id=2100547)
+  * ⚠️ **Breaking change**: Removed `trackingSinceDate` from `TrackerProtectionDashboard` and replaced `mozac_protections_dashboard_total_blocked_since_2` with `mozac_protections_dashboard_trackers_blocked_in_total`, shown in the header under the 30-day title. [Bug 2100546](https://bugzilla.mozilla.org/show_bug.cgi?id=2100546)
+  * ⚠️ **Breaking change**: Removed the progress bar from `TrackerProtectionDashboard` category rows and the `mozacProtectionsDashboardProgressBar` theme attribute. [Bug 2100545](https://bugzilla.mozilla.org/show_bug.cgi?id=2100545)
+  * 🆕 Added an optional `onTrackerCategoryClick` callback to `TrackerProtectionDashboard` for handling taps on category rows. [Bug 2100544](https://bugzilla.mozilla.org/show_bug.cgi?id=2100544)
+  * ⚠️ **Breaking change**: Added `TrackerCategory.CRYPTOMINERS`; exhaustive `when` expressions on `TrackerCategory` need a branch for it. [Bug 2108344](https://bugzilla.mozilla.org/show_bug.cgi?id=2108344)
 
 # 163.0
 * **compose-base**

@@ -3,6 +3,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import io
 import os
 import shutil
 import struct
@@ -110,6 +111,11 @@ class HelperMixin:
             writer(f)
 
 
+def mock_stdout(lines):
+    """Returns a file-like object, like the stdout of dump_syms, with these lines."""
+    return io.StringIO("".join(l if l.endswith("\n") else l + "\n" for l in lines))
+
+
 def mock_dump_syms(module_id, filename, extra=[]):
     return (
         ["MODULE os x86 %s %s" % (module_id, filename)]
@@ -129,12 +135,14 @@ class TestCopyDebug(HelperMixin, unittest.TestCase):
 
         def next_popen(*args, **kwargs):
             m = mock.MagicMock()
+            if args[0][0] == symbolstore.Dumper_Linux.objcopy:
+                m.wait.return_value = 0
+                return m
             # Get the iterators over whatever output was provided.
             stdout_ = next(stdout_iter)
             # Eager evaluation for communicate(), below.
             stdout_ = list(stdout_)
-            # stdout is really an iterator, so back to iterators we go.
-            m.stdout = iter(stdout_)
+            m.stdout = mock_stdout(stdout_)
             m.wait.return_value = 0
             # communicate returns the full text of stdout and stderr.
             m.communicate.return_value = ("\n".join(stdout_), "")
@@ -218,6 +226,83 @@ class TestCopyDebug(HelperMixin, unittest.TestCase):
         self.assertTrue(
             os.path.isfile(os.path.join(self.symbol_dir, code_file, code_id, code_file))
         )
+
+
+class TestCopyDebugLinux(HelperMixin, unittest.TestCase):
+    def setUp(self):
+        HelperMixin.setUp(self)
+        self.symbol_dir = os.path.join(self.test_dir, "symbols")
+        self.test_file = os.path.join(self.test_dir, "libfoo.so")
+        self.make_file(self.test_file)
+
+    def process_file(self):
+        symbolstore.Dumper_Linux(
+            dump_syms="dump_syms", symbol_path=self.symbol_dir, copy_debug=True
+        ).ProcessFile(self.test_file)
+
+    @patch("subprocess.call")
+    @patch("subprocess.Popen")
+    def test_copy_debug_while_dumping(self, mock_Popen, mock_call):
+        """
+        Test that the debug info is extracted while dumping the symbols.
+        """
+        symbol_dir = self.symbol_dir
+        test_file = self.test_file
+        commands = []
+
+        def popen(cmd, **kwargs):
+            commands.append([os.path.basename(cmd[0]), cmd[1]])
+            m = mock.MagicMock()
+            m.wait.return_value = 0
+            if cmd[1] == "--only-keep-debug":
+                self.assertEqual(cmd[3], test_file + ".dbg.tmp")
+                self.make_file(cmd[3])
+            else:
+                m.stdout = mock_stdout(mock_dump_syms("X" * 33, "libfoo.so"))
+            return m
+
+        mock_Popen.side_effect = popen
+        mock_call.return_value = 0
+        self.process_file()
+
+        objcopy = os.path.basename(symbolstore.Dumper_Linux.objcopy)
+        self.assertEqual(
+            commands,
+            [[objcopy, "--only-keep-debug"], ["dump_syms", "--inlines"]],
+        )
+        # Only the .gnu_debuglink section is added after dumping the symbols.
+        self.assertEqual(mock_call.call_count, 1)
+        self.assertEqual(mock_call.call_args[0][0][1], "--remove-section")
+        self.assertTrue(
+            os.path.isfile(
+                os.path.join(symbol_dir, "libfoo.so", "X" * 33, "libfoo.so.dbg")
+            )
+        )
+        self.assertFalse(os.path.exists(test_file + ".dbg.tmp"))
+
+    @patch("subprocess.call")
+    @patch("subprocess.Popen")
+    def test_discard_debug_info_when_dump_syms_fails(self, mock_Popen, mock_call):
+        test_file = self.test_file
+        objcopy = mock.MagicMock()
+
+        def popen(cmd, **kwargs):
+            if cmd[1] == "--only-keep-debug":
+                self.make_file(cmd[3])
+                return objcopy
+            m = mock.MagicMock()
+            m.stdout = mock_stdout(["not a MODULE line"])
+            m.wait.return_value = 1
+            return m
+
+        mock_Popen.side_effect = popen
+        with self.assertRaisesRegex(RuntimeError, "dump_syms failed"):
+            self.process_file()
+
+        objcopy.kill.assert_called_once()
+        self.assertFalse(os.path.exists(test_file + ".dbg.tmp"))
+        self.assertFalse(os.path.exists(test_file + ".dbg"))
+        mock_call.assert_not_called()
 
 
 class TestGetVCSFilename(HelperMixin, unittest.TestCase):
@@ -392,7 +477,7 @@ if target_platform() == "WINNT":
             self.add_test_files(test_files)
             # mock calls to `dump_syms`, `hg parent` and
             # `hg showconfig paths.default`
-            mock_Popen.return_value.stdout = iter([
+            mock_Popen.return_value.stdout = mock_stdout([
                 "MODULE os x86 %s %s" % ("X" * 33, test_files[0]),
                 "FILE 0 %s" % sourcefile,
                 "PUBLIC xyz 123",
@@ -450,7 +535,7 @@ if target_platform() == "WINNT":
             sourcefile = os.path.join(srcdir, "foo.c")
             test_files = add_extension([os.path.join("target", "release", "foo")])
             self.add_test_files(test_files)
-            mock_Popen.return_value.stdout = iter([
+            mock_Popen.return_value.stdout = mock_stdout([
                 f"MODULE os x86 {'X' * 33} foo.pdb",
                 f"FILE 0 {sourcefile}",
                 "PUBLIC xyz 123",
@@ -593,7 +678,7 @@ class TestFileMapping(HelperMixin, unittest.TestCase):
                 + ["PUBLIC xyz 123\n"]
             )
 
-        mock_Popen.return_value.stdout = mk_output(dumped_files)
+        mock_Popen.return_value.stdout = mock_stdout(mk_output(dumped_files))
         mock_Popen.return_value.wait.return_value = 0
 
         d = symbolstore.Dumper("dump_syms", self.symboldir, file_mapping=file_mapping)
@@ -605,6 +690,80 @@ class TestFileMapping(HelperMixin, unittest.TestCase):
             self.symboldir, file_id[1], file_id[0], file_id[1] + ".sym"
         )
         self.assertEqual(open(symbol_file).read(), expected_output)
+
+
+def copy_symbols(src, dst, count_ctors, process_line):
+    symbols = symbolstore.SymbolsCopier(src, dst, count_ctors)
+    for line in symbols:
+        dst.write(process_line(line))
+    return symbols.ctors
+
+
+class TestCopySymbols(unittest.TestCase):
+    def test_copy_symbols(self):
+        func = "FUNC 1000 10 0 {}\n"
+        lines = (
+            # Markers outside of FUNC records aren't counted.
+            ["INLINE_ORIGIN 0 _GLOBAL__sub_I_foo.cpp\n"]
+            + [func.format("_GLOBAL__sub_I_foo.cpp")]
+            + [func.format("`dynamic initializer for 'foo''")]
+            # A FUNC with both markers is counted once.
+            + [func.format("_GLOBAL__sub_I `dynamic initializer for 'bar''")]
+            # Enough lines to be copied in several chunks.
+            + ["1000 4 12 0\n"] * 200000
+            + [func.format("_GLOBAL__sub_I_last.cpp")]
+            + ["STACK CFI INIT 1000 10 .cfa: $rsp 8 +\n"]
+        )
+        src = io.StringIO("".join(lines))
+        dst = io.StringIO()
+
+        ctors = copy_symbols(src, dst, True, lambda line: line)
+
+        self.assertEqual(ctors, 4)
+        self.assertEqual(dst.getvalue(), "".join(lines))
+
+    def test_copy_symbols_without_counting(self):
+        src = io.StringIO("FUNC 1000 10 0 _GLOBAL__sub_I_foo.cpp\nPUBLIC 10 0 bar")
+        dst = io.StringIO()
+
+        ctors = copy_symbols(src, dst, False, lambda line: line)
+
+        self.assertEqual(ctors, 0)
+        self.assertEqual(
+            dst.getvalue(), "FUNC 1000 10 0 _GLOBAL__sub_I_foo.cpp\nPUBLIC 10 0 bar"
+        )
+
+    def test_copy_symbols_processes_header_records(self):
+        header = [
+            "INFO CODE_ID 1234 libfoo.so\n",
+            "INFO GENERATOR x\n",
+            "FILE 0 a.c\n",
+            "FILE 1 b.c\n",
+        ]
+        rest = (
+            ["INLINE_ORIGIN 0 foo\n", "FUNC 1000 10 0 FILE \n"]
+            + ["1000 4 12 0\n"] * 200000
+            # Records after the header are copied unchanged.
+            + ["FILE 2 c.c\n", "INFO CODE_ID 5678 bar"]
+        )
+        src = io.StringIO("".join(header + rest))
+        dst = io.StringIO()
+        processed = []
+
+        def process_line(line):
+            processed.append(line)
+            return line.upper()
+
+        copy_symbols(src, dst, False, process_line)
+
+        self.assertEqual(
+            processed, ["INFO CODE_ID 1234 libfoo.so\n", "FILE 0 a.c\n", "FILE 1 b.c\n"]
+        )
+        expected = [
+            line.upper() if line.startswith(("FILE ", "INFO CODE_ID ")) else line
+            for line in header
+        ] + rest
+        self.assertEqual(dst.getvalue(), "".join(expected))
 
 
 class TestFunctional(HelperMixin, unittest.TestCase):

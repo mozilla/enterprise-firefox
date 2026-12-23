@@ -1537,6 +1537,19 @@
   value: true
   mirror: always
 
+# Number of days for which TrackingDBService keeps the domains of blocked
+# trackers, so that embedders can list the trackers blocked over a date range.
+# Only list-based types (trackers, tracking cookies, social trackers,
+# fingerprinters and cryptominers) have recorded domains. This excludes
+# bounce trackers and suspicious fingerprinters.
+# 0 disables recording them and removes any recorded ones. Does not affect the
+# daily tracker counts. Has no effect unless
+# browser.contentblocking.database.enabled is also true.
+- name: browser.contentblocking.database.trackerHosts.retentionDays
+  type: int32_t
+  value: 0
+  mirror: never
+
 # How many recent block/unblock actions per origins we remember in the
 # Content Blocking log for each top-level window.
 - name: browser.contentblocking.originlog.length
@@ -7740,7 +7753,7 @@
 # The ratio of cache misses at which to fail a profile frame
 - name: gfx.canvas.accelerated.profile-cache-miss-ratio
   type: AtomicFloat
-  value: 0.66
+  value: 0.76
   mirror: always
 
 # The maximum size of the GPU path cache in MB.
@@ -10348,6 +10361,13 @@
 
   # Experimental support for the JSON.parse options argument in JavaScript.
 - name: javascript.options.experimental.json_parse_options
+  type: bool
+  value: false
+  mirror: always
+  set_spidermonkey_pref: startup
+
+  # Experimental support for regular expression global mode cache in JavaScript.
+- name: javascript.options.experimental.regexp_global_mode_cache
   type: bool
   value: false
   mirror: always
@@ -13988,11 +14008,6 @@
 
 #ifdef MOZ_WEBSPEECH
 - name: media.webspeech.synth.force_global_queue
-  type: bool
-  value: false
-  mirror: always
-
-- name: media.webspeech.test.enable
   type: bool
   value: false
   mirror: always

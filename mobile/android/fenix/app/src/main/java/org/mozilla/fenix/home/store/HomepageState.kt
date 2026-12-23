@@ -5,6 +5,7 @@
 package org.mozilla.fenix.home.store
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.browser.browsingmode.BrowsingModeManager
 import org.mozilla.fenix.components.appstate.AppState
@@ -67,7 +68,7 @@ internal sealed class HomepageState {
      *   hidden.
      * @property collectionsState State of the collections section to display.
      * @property showPrivacyReport Whether to show the privacy report section.
-     * @property trackersBlockedCount The number of trackers blocked for the privacy report.
+     * @property trackersBlockedCount The number of trackers blocked in the last 30 days.
      * @property headerState State related to the header of the homepage.
      * @property middleSearchState State of the middle search bar on the homepage.
      * @property firstFrameDrawn Flag indicating whether the first frame of the homescreen has been drawn.
@@ -194,8 +195,11 @@ internal sealed class HomepageState {
                             showCollections = settings.collections,
                             shouldShowCollectionsMigrationCard = collectionsMigrationCardState.visible,
                         ),
-                    showPrivacyReport = settings.showPrivacyReportFeature,
-                    trackersBlockedCount = blockedTrackersState.trackersBlockedCount,
+                    showPrivacyReport =
+                        settings.showPrivacyReportFeatureFlow
+                            .collectAsState(initial = settings.showPrivacyReportFeature)
+                            .value,
+                    trackersBlockedCount = blockedTrackersState.trackersBlockedLast30DaysCount,
                     headerState = buildHeaderState(settings = settings),
                     middleSearchState = buildMiddleSearchState(appState = appState, settings = settings),
                     firstFrameDrawn = firstFrameDrawn,

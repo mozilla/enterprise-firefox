@@ -4,9 +4,11 @@
 
 package org.mozilla.fenix.ui.efficiency.selectors
 
+import java.text.NumberFormat
 import mozilla.components.feature.protection.dashboard.R as protectionDashboardR
 import org.mozilla.fenix.R
 import org.mozilla.fenix.helpers.DataGenerationHelper.getStringResource
+import org.mozilla.fenix.helpers.TestHelper.appContext
 import org.mozilla.fenix.ui.efficiency.helpers.PageReadinessProfiles
 import org.mozilla.fenix.ui.efficiency.helpers.Selector
 import org.mozilla.fenix.ui.efficiency.helpers.SelectorContainer
@@ -39,19 +41,40 @@ object ProtectionsDashboardSelectors : SelectorContainer {
             readiness = PageReadinessProfiles.IDENTITY_ANCHOR,
         )
 
-    // Header title; merged with the shield icon and weekly count into one semantics node, so match by substring.
-    val TRACKERS_BLOCKED_THIS_WEEK_TITLE =
+    // The 30-day count, matched on the header node it is merged into.
+    fun TRACKERS_BLOCKED_LAST_30_DAYS_COUNT(count: Int) =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_AND_TEXT_SUBSTRING,
+            value = NumberFormat.getIntegerInstance(appContext.resources.configuration.locales[0]).format(count),
+            secondaryValue =
+                getStringResource(
+                    protectionDashboardR.string.mozac_protections_dashboard_trackers_blocked_last_30_days_title
+                ),
+            description = "Protections dashboard header showing $count trackers blocked in the last 30 days",
+            groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
+        )
+
+    // Header title; merged with the shield icon and 30-day count into one semantics node, so match by substring.
+    val TRACKERS_BLOCKED_LAST_30_DAYS_TITLE =
         Selector(
             strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
             value =
                 getStringResource(
-                    protectionDashboardR.string.mozac_protections_dashboard_trackers_blocked_this_week_title
+                    protectionDashboardR.string.mozac_protections_dashboard_trackers_blocked_last_30_days_title
                 ),
-            description = "Protections dashboard 'Trackers blocked this week' header",
+            description = "Protections dashboard 'Trackers blocked in the last 30 days' header",
             groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
         )
 
-    // All four category rows always render, each labelled with a count-prefixed plural; match the count-free substring.
+    val EMPTY_30_DAY_TITLE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(protectionDashboardR.string.mozac_protections_dashboard_empty_30_day_title),
+            description = "Protections dashboard zero-state headline",
+            groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
+        )
+
+    // Non-zero category rows are labelled with a count-prefixed plural; match the count-free substring.
     val CROSS_SITE_COOKIES_CATEGORY =
         Selector(
             strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
@@ -84,12 +107,30 @@ object ProtectionsDashboardSelectors : SelectorContainer {
             groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
         )
 
-    // Footer "<N> trackers blocked since <date>"; count and date vary, so match the invariant substring.
-    val TOTAL_TRACKERS_BLOCKED_SINCE_FOOTER =
+    val CRYPTOMINERS_CATEGORY =
         Selector(
             strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
-            value = "blocked since",
-            description = "Protections dashboard 'trackers blocked since <date>' footer",
+            value = "cryptominer",
+            description = "Protections dashboard cryptominers category row",
+            groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
+        )
+
+    // Row below the categories; opens Delete browsing data with only cookies and site data ticked. Shown in the zero
+    // state too.
+    val CLEAR_COOKIES_AND_SITE_DATA_BUTTON =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT,
+            value = getStringResource(R.string.tracker_protections_dashboard_clear_cookies_and_site_data),
+            description = "Protections dashboard clear cookies and site data row",
+            groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
+        )
+
+    // Header subtitle "<N> trackers blocked in total"; count varies, so match the invariant substring.
+    val TOTAL_TRACKERS_BLOCKED_SUBTITLE =
+        Selector(
+            strategy = SelectorStrategy.COMPOSE_BY_TEXT_SUBSTRING,
+            value = "blocked in total",
+            description = "Protections dashboard 'trackers blocked in total' subtitle",
             groups = setOf(Group.PROTECTIONS_DASHBOARD_VIEW),
         )
 }

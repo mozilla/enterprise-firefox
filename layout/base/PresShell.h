@@ -1215,6 +1215,9 @@ class PresShell final : public nsStubDocumentObserver,
   /**
    * Clears the current list of approximately visible frames on this pres shell
    * and replaces it with frames that are in the display list @aList.
+   *
+   * Only used for checking RebuildApproximateFrameVisibility, see
+   * DEBUG_FRAME_VISIBILITY_DISPLAY_LIST in PresShell.cpp.
    */
   void RebuildApproximateFrameVisibilityDisplayList(const nsDisplayList& aList);
   void RebuildApproximateFrameVisibility(nsRect* aRect = nullptr,
@@ -3080,9 +3083,11 @@ class PresShell final : public nsStubDocumentObserver,
      *
      * @param aEvent            The handled event.
      * @param aStatus           The status of aEvent.  Must not be nullptr.
+     *                          Set to nsEventStatus_eConsumeNoDefault when an
+     *                          Escape keydown is handled by a close watcher.
      */
     MOZ_CAN_RUN_SCRIPT void FinalizeHandlingEvent(WidgetEvent* aEvent,
-                                                  const nsEventStatus* aStatus);
+                                                  nsEventStatus* aStatus);
 
     /**
      * AutoCurrentEventInfoSetter() pushes and pops current event info of
@@ -3169,6 +3174,7 @@ class PresShell final : public nsStubDocumentObserver,
   void ClearApproximatelyVisibleFramesList(
       const Maybe<OnNonvisible>& aNonvisibleAction = Nothing());
   void ClearApproximateFrameVisibilityVisited();
+  // Only used when DEBUG_FRAME_VISIBILITY_DISPLAY_LIST is defined.
   static void MarkFramesInListApproximatelyVisible(const nsDisplayList& aList);
   void MarkFramesInSubtreeApproximatelyVisible(nsIFrame* aFrame,
                                                const nsRect& aRect,

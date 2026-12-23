@@ -15,7 +15,7 @@ const { AppConstants } = ChromeUtils.importESModule(
 );
 
 let metaSchema;
-let policiesSchema;
+let schema;
 
 function readSupportJSON(name) {
   return IOUtils.readJSON(PathUtils.join(do_get_cwd().path, name));
@@ -23,12 +23,12 @@ function readSupportJSON(name) {
 
 add_setup(async function () {
   metaSchema = await readSupportJSON("policies-schema.meta.json");
-  policiesSchema = await readSupportJSON("policies-schema.json");
+  schema = await readSupportJSON("policies-schema.json");
 });
 
 add_task(async function test_policies_schema_has_required_metadata() {
   let validator = new JsonSchema.Validator(metaSchema, { shortCircuit: false });
-  let result = validator.validate(policiesSchema);
+  let result = validator.validate(schema);
 
   let message = "policies-schema.json should satisfy policies-schema.meta.json";
   if (!result.valid) {
@@ -200,9 +200,7 @@ add_task(
       "resource:///modules/policies/Policies.sys.mjs"
     );
 
-    for (let [policyName, policySchema] of Object.entries(
-      policiesSchema.properties
-    )) {
+    for (let [policyName, policySchema] of Object.entries(schema.properties)) {
       if (policySchema["x-restart-required"] !== false) {
         continue;
       }
@@ -217,3 +215,53 @@ add_task(
     }
   }
 );
+
+// Policies that Firefox Enterprise explicitly supports applying, updating and
+// removing at runtime, without a restart.
+// Check with the enterprise team before adding a policy here!
+const LIVE_POLICIES = new Set([
+  "AccessConnector",
+  "BlockAboutConfig",
+  "BlockAboutSupport",
+  "ContentAnalysis",
+  "ContentAnalysisTelemetry",
+  "Cookies",
+  "CrashReportsSubmit",
+  "DataLossPrevention",
+  "DisableDeveloperTools",
+  "ExtensionSettings",
+  "HttpsOnlyMode",
+  "Proxy",
+  "SecurityLogging",
+  "SignOut",
+  "SitePolicies",
+  "Sync",
+  "Watermark",
+  "WebsiteFilter",
+]);
+
+add_task(async function test_only_allowlisted_policies_are_live() {
+  for (let [policyName, policySchema] of Object.entries(schema.properties)) {
+    let restartRequired = policySchema["x-restart-required"];
+    if (LIVE_POLICIES.has(policyName)) {
+      Assert.strictEqual(
+        restartRequired,
+        false,
+        `${policyName} is listed in LIVE_POLICIES so it must set x-restart-required to false. Remove it from LIVE_POLICIES if it is no longer live.`
+      );
+    } else {
+      Assert.strictEqual(
+        restartRequired,
+        true,
+        `${policyName} is not explicitly live in enterprise builds: set x-restart-required to true. If it really supports live updates and removal (onRemove), add it to LIVE_POLICIES.`
+      );
+    }
+  }
+
+  for (let policyName of LIVE_POLICIES) {
+    Assert.ok(
+      schema.properties[policyName],
+      `${policyName} in LIVE_POLICIES must exist in policies-schema.json.`
+    );
+  }
+});

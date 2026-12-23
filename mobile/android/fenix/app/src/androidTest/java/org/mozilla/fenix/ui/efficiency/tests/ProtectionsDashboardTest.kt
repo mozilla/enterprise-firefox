@@ -11,20 +11,19 @@ import org.mozilla.fenix.helpers.AppAndSystemHelper.bringAppToForeground
 import org.mozilla.fenix.helpers.AppAndSystemHelper.putAppToBackground
 import org.mozilla.fenix.helpers.TestAssetHelper.enhancedTrackingProtectionAsset
 import org.mozilla.fenix.helpers.TestAssetHelper.getGenericAsset
+import org.mozilla.fenix.helpers.TestAssetHelper.pinnedTrackersAsset
+import org.mozilla.fenix.helpers.TestAssetHelper.waitingTime
 import org.mozilla.fenix.helpers.TestHelper.appContext
 import org.mozilla.fenix.helpers.TestHelper.closeApp
 import org.mozilla.fenix.helpers.TestHelper.restartApp
 import org.mozilla.fenix.ui.efficiency.helpers.BaseTest
-import org.mozilla.fenix.ui.efficiency.pageObjects.ProtectionsDashboardPage
+import org.mozilla.fenix.ui.efficiency.helpers.clearTrackingProtectionData
+import org.mozilla.fenix.ui.efficiency.helpers.withTrackersBlockedByHost
 import org.mozilla.fenix.ui.efficiency.selectors.ProtectionsDashboardSelectors
 import org.mozilla.fenix.ui.efficiency.selectors.SearchBarSelectors
 import org.mozilla.fenix.ui.efficiency.selectors.TabDrawerSelectors
 
 class ProtectionsDashboardTest : BaseTest() {
-
-    // Transient overlay kept out of PageContext (like ReaderViewPage), so instantiate it locally.
-    private val protectionsDashboard
-        get() = ProtectionsDashboardPage(composeRule)
 
     // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/4227311
     @Critical
@@ -42,6 +41,7 @@ class ProtectionsDashboardTest : BaseTest() {
         on.browserPage.verifyPageContentWithReload(trackingProtectionUrl, "ads blocked")
         on.browserPage.verifyPageContentWithReload(trackingProtectionUrl, "analytics blocked")
         on.browserPage.verifyPageContentWithReload(trackingProtectionUrl, "Fingerprinting blocked")
+        on.browserPage.verifyPageContentWithReload(trackingProtectionUrl, "Cryptomining blocked")
 
         // Second tab, same tracker URL: the dashboard aggregates blocked counts across all tabs, not just the current
         // one.
@@ -54,26 +54,95 @@ class ProtectionsDashboardTest : BaseTest() {
 
         // Open the tray and the dashboard; verify its elements.
         on.tabDrawer.navigateToPage().openTrackersBlockedDashboard()
-        protectionsDashboard.verifyDashboardElements()
+        on.protectionsDashboard.verifyDashboardElements(
+            ProtectionsDashboardSelectors.SOCIAL_MEDIA_TRACKERS_CATEGORY,
+            ProtectionsDashboardSelectors.FINGERPRINTERS_CATEGORY,
+            ProtectionsDashboardSelectors.TRACKING_CONTENT_CATEGORY,
+            ProtectionsDashboardSelectors.CRYPTOMINERS_CATEGORY,
+        )
 
         // Still shown after backgrounding.
         putAppToBackground()
         bringAppToForeground()
-        protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
+        on.protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
 
         // Dismissed by swiping down.
-        protectionsDashboard.swipeToDismiss()
+        on.protectionsDashboard.swipeToDismiss()
 
         // Dismissed by tapping outside.
         on.tabDrawer.openTrackersBlockedDashboard()
-        protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
-        protectionsDashboard.tapOutsideToDismiss()
+        on.protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
+        on.protectionsDashboard.tapOutsideToDismiss()
 
         // Not shown after a restart.
         on.tabDrawer.openTrackersBlockedDashboard()
-        protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
+        on.protectionsDashboard.mozVerify(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
         closeApp(composeRule.activityRule)
         restartApp(composeRule.activityRule)
-        protectionsDashboard.mozWaitUntilAbsent(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
+        on.protectionsDashboard.mozWaitUntilAbsent(ProtectionsDashboardSelectors.DASHBOARD_CLOSE_HANDLE)
+    }
+
+    @Test
+    fun verifyBlockedTrackersDashboardHidesCategoriesWithNoBlockedTrackersTest() {
+        appContext.components.settings.setStrictETP()
+        clearTrackingProtectionData()
+        val trackersPage = mockWebServer.pinnedTrackersAsset("tracker-1.dummytracker.org", "tracker-2.dummytracker.org")
+
+        // Only tracking content is blocked, so the other four categories have no blocked trackers.
+        withTrackersBlockedByHost("tracker-1.dummytracker.org", "tracker-2.dummytracker.org") {
+            on.browserPage.navigateToPage(trackersPage.url.toString())
+            on.browserPage.verifyPageContent(trackersPage.content)
+
+            on.tabDrawer.navigateToPage().openTrackersBlockedDashboard()
+            on.protectionsDashboard
+                .verifyDashboardElements(ProtectionsDashboardSelectors.TRACKING_CONTENT_CATEGORY)
+                .verifyCategoriesNotShown(
+                    ProtectionsDashboardSelectors.CROSS_SITE_COOKIES_CATEGORY,
+                    ProtectionsDashboardSelectors.SOCIAL_MEDIA_TRACKERS_CATEGORY,
+                    ProtectionsDashboardSelectors.FINGERPRINTERS_CATEGORY,
+                    ProtectionsDashboardSelectors.CRYPTOMINERS_CATEGORY,
+                )
+        }
+    }
+
+    @Test
+    fun verifyBlockedTrackersDashboardZeroStateTest() {
+        clearTrackingProtectionData()
+
+        on.tabDrawer.navigateToPage()
+        on.tabDrawer.mozVerify(TabDrawerSelectors.TRACKERS_BLOCKED_DASHBOARD_EMPTY_PILL, timeout = waitingTime)
+        on.tabDrawer.openTrackersBlockedDashboard()
+
+        on.protectionsDashboard.verifyZeroStateElements()
+    }
+
+    @Test
+    fun verifyClearCookiesAndSiteDataOpensDeleteBrowsingDataWithOnlyCookiesTickedAndChangesThereAreNotSavedTest() {
+        givenSavedDeleteBrowsingDataChoices(cookies = true, openTabs = false)
+        clearTrackingProtectionData()
+
+        on.tabDrawer.navigateToPage()
+        on.tabDrawer.mozVerify(TabDrawerSelectors.TRACKERS_BLOCKED_DASHBOARD_EMPTY_PILL, timeout = waitingTime)
+        on.tabDrawer.openTrackersBlockedDashboard()
+        on.protectionsDashboard.verifyClearCookiesAndSiteDataButton().openDeleteBrowsingData()
+
+        // Only cookies are ticked although History is saved as ticked, and changes made here are not saved.
+        on.settingsDeleteBrowsingData
+            .verifyOnlyCookiesCheckBoxIsChecked()
+            .verifyDeleteBrowsingDataButtonIsEnabled()
+            .checkOpenTabsCheckBox()
+            .uncheckCookiesCheckBox()
+
+        recreateActivityAndWait()
+
+        on.settingsDeleteBrowsingData.verifyOpenTabsCheckBox(checked = true).verifyCookiesCheckBox(checked = false)
+        on.settingsDeleteBrowsingData.mozPressBack()
+
+        on.settingsDeleteBrowsingData
+            .navigateToPage()
+            .verifyCookiesCheckBox(checked = true)
+            .verifyOpenTabsCheckBox(checked = false)
+            .verifyBrowsingHistoryCheckBox(checked = true)
+            .verifyDownloadsCheckBox(checked = true)
     }
 }
