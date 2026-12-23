@@ -220,15 +220,23 @@ add_task(
 // removing at runtime, without a restart.
 // Check with the enterprise team before adding a policy here!
 const LIVE_POLICIES = new Set([
+  "AccessConnector",
   "BlockAboutConfig",
   "BlockAboutSupport",
   "ContentAnalysis",
+  "ContentAnalysisTelemetry",
   "Cookies",
+  "CrashReportsSubmit",
+  "DataLossPrevention",
   "DisableDeveloperTools",
   "ExtensionSettings",
   "HttpsOnlyMode",
   "Proxy",
+  "SecurityLogging",
+  "SignOut",
   "SitePolicies",
+  "Sync",
+  "Watermark",
   "WebsiteFilter",
 ]);
 
