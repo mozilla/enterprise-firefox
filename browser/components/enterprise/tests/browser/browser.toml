@@ -1,5 +1,7 @@
 [DEFAULT]
 
+["browser_blocked_by_policy_legacy_neterror.js"]
+
 ["browser_fxa_ui_hidden.js"]
 
 ["browser_profile_management_disabled.js"]
