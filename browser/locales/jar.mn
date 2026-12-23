@@ -28,5 +28,3 @@
     locale/browser/browser.properties              (%chrome/browser/browser.properties)
     locale/browser/search.properties               (%chrome/browser/search.properties)
 % locale browser-region @AB_CD@ %locale/browser-region/
-# the following files are browser-specific overrides
-    locale/browser/enterprise.properties       (%chrome/overrides/enterprise.properties)
