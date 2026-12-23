@@ -21,6 +21,7 @@ const DAU_GROUPID_PREF_NAME = "datareporting.dau.cachedUsageProfileGroupID";
 
 ChromeUtils.defineESModuleGetters(lazy, {
   AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
+  clearTimeout: "resource://gre/modules/Timer.sys.mjs",
   ClientID: "resource://gre/modules/ClientID.sys.mjs",
   LightweightThemeManager:
     "resource://gre/modules/LightweightThemeManager.sys.mjs",
@@ -180,6 +181,8 @@ class SelectableProfileServiceClass extends EventEmitter {
     "star",
   ];
   #initPromise = null;
+  #setupDataStorePromise = null;
+  #dockIconRedrawTimer = null;
   #observedPrefs = null;
   #badge = null;
   #windowActivated = null;
@@ -575,11 +578,17 @@ class SelectableProfileServiceClass extends EventEmitter {
     if (this.#initPromise) {
       await this.#initPromise.catch(() => {});
     }
+    if (this.#setupDataStorePromise) {
+      await this.#setupDataStorePromise.catch(() => {});
+    }
 
     if (this.#shutdownBlocker) {
       ProfilesDatastoreService.shutdown.removeBlocker(this.#shutdownBlocker);
       this.#shutdownBlocker = null;
     }
+
+    lazy.clearTimeout(this.#dockIconRedrawTimer);
+    this.#dockIconRedrawTimer = null;
 
     if (!this.#initialized) {
       return;
@@ -1454,10 +1463,21 @@ class SelectableProfileServiceClass extends EventEmitter {
    * initing the service for profiles.
    */
   async maybeSetupDataStore() {
-    if (this.#connection) {
-      return;
+    // The connection is opened partway through the setup, so a caller arriving
+    // after that point needs to wait for the in-flight setup to add the
+    // current profile.
+    if (!this.#setupDataStorePromise) {
+      if (this.#connection) {
+        return;
+      }
+      this.#setupDataStorePromise = this.#setupDataStore().finally(() => {
+        this.#setupDataStorePromise = null;
+      });
     }
+    await this.#setupDataStorePromise;
+  }
 
+  async #setupDataStore() {
     await this.initProfilesData();
     await this.#init(true);
 
@@ -1488,7 +1508,8 @@ class SelectableProfileServiceClass extends EventEmitter {
       // We haven't figured out the lower-level bug that's causing this, but
       // hope to someday find that better solution (bug 1952338).
       if (Services.appinfo.OS === "Darwin") {
-        lazy.setTimeout(() => {
+        this.#dockIconRedrawTimer = lazy.setTimeout(() => {
+          this.#dockIconRedrawTimer = null;
           // To avoid displeasing the linter, assign to a temporary variable.
           let avatar = SelectableProfileService.currentProfile.avatar;
           SelectableProfileService.currentProfile.setAvatar(avatar);
@@ -1656,7 +1677,8 @@ class SelectableProfileServiceClass extends EventEmitter {
       profileObj
     );
 
-    if (aSelectableProfile.id == this.#currentProfile.id) {
+    // The service may have been uninitialized while the update was running.
+    if (aSelectableProfile.id == this.#currentProfile?.id) {
       // Force a rebuild of the taskbar icon.
       this.#badge = null;
       this.#currentProfile = aSelectableProfile;

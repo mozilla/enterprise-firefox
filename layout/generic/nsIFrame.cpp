@@ -517,7 +517,7 @@ static bool IsFontSizeInflationContainer(nsIFrame* aFrame,
    * (possibly with inline elements) flowing within a block to count the
    * block (or higher) as its container.
    *
-   * We also want form controls, including the text in the anonymous
+   * We also want in-flow form controls, including the text in the anonymous
    * content inside of them, to match each other and the text next to
    * them, so they and their anonymous content should also not be a
    * container.
@@ -534,32 +534,41 @@ static bool IsFontSizeInflationContainer(nsIFrame* aFrame,
    */
 
   // The root frame should always be an inflation container.
-  if (!aFrame->GetParent()) {
+  auto* parent = aFrame->GetParent();
+  if (!parent) {
     return true;
   }
 
   nsIContent* content = aFrame->GetContent();
+  // Given multiple frames for the same node, only the outer one should be
+  // considered a container. (Important, e.g., for scrolled frames.)
+  if (parent->GetContent() == content) {
+    return false;
+  }
+
+  // Absposes should always be their own containers.
+  // NOTE: NS_FRAME_OUT_OF_FLOW isn't set yet, so check the style.
+  if (aStyleDisplay->IsAbsolutelyPositioned(aFrame)) {
+    return true;
+  }
+
   if (content && content->IsInNativeAnonymousSubtree()) {
-    // Native anonymous content shouldn't be a font inflation root,
-    // except for the custom content container.
-    return content ==
-           aFrame->PresContext()->Document()->GetCustomContentContainer();
+    // Native anonymous content shouldn't be a font inflation root.
+    return false;
   }
 
   LayoutFrameType frameType = aFrame->Type();
-  bool isInline =
+  // In-flow form controls shouldn't become inflation containers either.
+  const bool isInline =
       aFrame->GetDisplay().IsInlineFlow() || RubyUtils::IsRubyBox(frameType) ||
-      (aStyleDisplay->IsFloatingStyle() &&
-       frameType == LayoutFrameType::Letter) ||
-      // Given multiple frames for the same node, only the
-      // outer one should be considered a container.
-      // (Important, e.g., for scrolled frames.)
-      (aFrame->GetParent()->GetContent() == content) ||
+      aFrame->IsFloatingFirstLetterFrame() ||
+      // Form controls shouldn't become inflation containers, since we want
+      // their text to match their surroundings.
+      // FIXME(emilio): This is a somewhat random check...
       (content &&
-       // Form controls shouldn't become inflation containers.
-       (content->IsAnyOfHTMLElements(nsGkAtoms::option, nsGkAtoms::optgroup,
-                                     nsGkAtoms::select, nsGkAtoms::input,
-                                     nsGkAtoms::button, nsGkAtoms::textarea)));
+       content->IsAnyOfHTMLElements(nsGkAtoms::option, nsGkAtoms::optgroup,
+                                    nsGkAtoms::select, nsGkAtoms::input,
+                                    nsGkAtoms::button, nsGkAtoms::textarea));
   NS_ASSERTION(!aFrame->IsLineParticipant() || isInline ||
                    // br frames and mathml frames report being line
                    // participants even when their position or display is
@@ -3400,10 +3409,13 @@ void nsIFrame::BuildDisplayListForStackingContext(
   const nsRect visibleRectOutsideSVGEffects = visibleRect;
   nsDisplayList hoistedScrollInfoItemsStorage;
   if (usingSVGEffects) {
-    dirtyRect =
-        SVGIntegrationUtils::GetRequiredSourceForInvalidArea(this, dirtyRect);
-    visibleRect =
-        SVGIntegrationUtils::GetRequiredSourceForInvalidArea(this, visibleRect);
+    // If we're hit-testing, we need to keep the full bounds.
+    if (!aBuilder->HitTestIgnoresFilters()) {
+      dirtyRect =
+          SVGIntegrationUtils::GetRequiredSourceForInvalidArea(this, dirtyRect);
+      visibleRect = SVGIntegrationUtils::GetRequiredSourceForInvalidArea(
+          this, visibleRect);
+    }
     aBuilder->EnterSVGEffectsContents(this, &hoistedScrollInfoItemsStorage);
   }
 
@@ -8738,7 +8750,9 @@ static nsRect ComputeEffectsRect(nsIFrame* aFrame, const nsRect& aOverflowRect,
     if (aFrame->StyleEffects()->HasFilters()) {
       aFrame->SetOrUpdateDeletableProperty(nsIFrame::PreEffectsBBoxProperty(),
                                            r);
-      r = SVGUtils::GetPostFilterInkOverflowRect(aFrame, aOverflowRect);
+      // Make sure not to drop the pre-filter area, since filters don't affect
+      // hit-testing, and we need the pre-filter rect for hit-testing.
+      r.UnionRect(r, SVGUtils::GetPostFilterInkOverflowRect(aFrame, r));
     }
     return r;
   }
@@ -8784,7 +8798,9 @@ static nsRect ComputeEffectsRect(nsIFrame* aFrame, const nsRect& aOverflowRect,
 
   if (SVGIntegrationUtils::UsingOverflowAffectingEffects(aFrame)) {
     aFrame->SetOrUpdateDeletableProperty(nsIFrame::PreEffectsBBoxProperty(), r);
-    r = SVGIntegrationUtils::ComputePostEffectsInkOverflowRect(aFrame, r);
+    // See the SVG path for why unioning rather than overriding.
+    r.UnionRect(
+        r, SVGIntegrationUtils::ComputePostEffectsInkOverflowRect(aFrame, r));
   }
 
   return r;

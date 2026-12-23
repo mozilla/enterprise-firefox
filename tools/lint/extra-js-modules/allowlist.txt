@@ -307,7 +307,6 @@ toolkit/components/extensions/storage/ExtensionStorageComponents.sys.mjs
 toolkit/components/extensions/webrequest/SecurityInfo.sys.mjs
 toolkit/components/extensions/webrequest/WebRequest.sys.mjs
 toolkit/components/extensions/webrequest/WebRequestUpload.sys.mjs
-toolkit/components/mozintl/mozIntl.sys.mjs
 toolkit/components/passwordmgr/BreachAlertStore.sys.mjs
 toolkit/components/passwordmgr/CSV.sys.mjs
 toolkit/components/passwordmgr/InsecurePasswordUtils.sys.mjs
@@ -355,8 +354,6 @@ toolkit/components/places/PlacesTransactions.sys.mjs
 toolkit/components/places/PlacesUtils.sys.mjs
 toolkit/components/places/SyncedBookmarksMirror.sys.mjs
 toolkit/components/places/TaggingService.sys.mjs
-toolkit/components/processsingleton/CustomElementsListener.sys.mjs
-toolkit/components/processsingleton/MainProcessSingleton.sys.mjs
 toolkit/components/promiseworker/PromiseWorker.sys.mjs
 toolkit/components/prompts/src/CommonDialog.sys.mjs
 toolkit/components/prompts/src/PromptUtils.sys.mjs
@@ -381,7 +378,6 @@ toolkit/components/satchel/megalist/aggregator/Aggregator.sys.mjs
 toolkit/components/satchel/megalist/aggregator/DefaultAggregator.sys.mjs
 toolkit/components/satchel/megalist/aggregator/datasources/DataSourceBase.sys.mjs
 toolkit/components/satchel/megalist/aggregator/datasources/LoginDataSource.sys.mjs
-toolkit/components/search/SearchSuggestions.sys.mjs
 toolkit/components/taskscheduler/TaskScheduler.sys.mjs
 toolkit/components/taskscheduler/TaskSchedulerMacOSImpl.sys.mjs
 toolkit/components/taskscheduler/TaskSchedulerWinImpl.sys.mjs

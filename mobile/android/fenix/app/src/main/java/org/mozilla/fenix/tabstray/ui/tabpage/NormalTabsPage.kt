@@ -57,7 +57,7 @@ private val EmptyPageWidth = 170.dp
  * @param dragProcessingState The lifecycle state of tab-group drag handling
  * @param itemInteractionHandler Handles tab interactions, such as moves and drag and drop.
  * @param enteringGroupId The id of a group entering composition, if any. Can be null.
- * @param trackersBlockedCount The number of trackers blocked to display in the footer card.
+ * @param trackersBlockedCount The number of trackers blocked in the last 30 days to display in the footer card.
  * @param focusEnabled Whether the focus indicator is enabled.
  * @param onTabClose Invoked when the user closes a tab, with the [TabCloseType] of the interaction.
  * @param onItemClick Invoked when the user clicks on a tab.
@@ -84,6 +84,7 @@ private val EmptyPageWidth = 170.dp
  * @param onTabGroupOnboardingDismiss Invoked when the user dismisses the tab group onboarding card.
  * @param onTabGroupOnboardingShown Invoked when the tab group onboarding card is shown to the user.
  * @param onPrivacyReportTapped Invoked when the trackers blocked pill is tapped.
+ * @param onPrivacyReportRemoved Invoked when the user removes the trackers blocked pill.
  * @param onEnteringGroupAnimationPlayed Invoked when the group entrance animation is played.
  */
 @Composable
@@ -122,6 +123,7 @@ internal fun NormalTabsPage(
     onTabGroupOnboardingDismiss: () -> Unit,
     onTabGroupOnboardingShown: () -> Unit,
     onPrivacyReportTapped: (() -> Unit)? = null,
+    onPrivacyReportRemoved: (() -> Unit)? = null,
     onEnteringGroupAnimationPlayed: () -> Unit,
 ) {
     if (normalTabsState.items.isNotEmpty() || inactiveTabsState.tabs.isNotEmpty()) {
@@ -187,6 +189,7 @@ internal fun NormalTabsPage(
             itemInteractionHandler = itemInteractionHandler,
             focusEnabled = focusEnabled,
             onPrivacyReportTapped = onPrivacyReportTapped,
+            onPrivacyReportRemoved = onPrivacyReportRemoved,
             enteringGroupId = enteringGroupId,
             onGroupEntranceAnimationPlayed = onEnteringGroupAnimationPlayed,
             dragProcessingState = dragProcessingState,
@@ -195,6 +198,7 @@ internal fun NormalTabsPage(
         EmptyNormalTabsPage(
             trackersBlockedCount = trackersBlockedCount,
             onPrivacyReportTapped = onPrivacyReportTapped,
+            onPrivacyReportRemoved = onPrivacyReportRemoved,
         )
     }
 }
@@ -203,14 +207,16 @@ internal fun NormalTabsPage(
  * UI for displaying the empty state of the Normal Tabs Page in the Tab Manager.
  *
  * @param modifier The [Modifier] to be applied to the layout.
- * @param trackersBlockedCount The number of trackers blocked to display in the footer card.
+ * @param trackersBlockedCount The number of trackers blocked in the last 30 days to display in the footer card.
  * @param onPrivacyReportTapped Invoked when the trackers blocked pill is tapped.
+ * @param onPrivacyReportRemoved Invoked when the user removes the trackers blocked pill.
  */
 @Composable
 private fun EmptyNormalTabsPage(
     modifier: Modifier = Modifier,
     trackersBlockedCount: Int? = null,
     onPrivacyReportTapped: (() -> Unit)? = null,
+    onPrivacyReportRemoved: (() -> Unit)? = null,
 ) {
     val bottomBarHeight = dimensionResource(id = R.dimen.browser_toolbar_height)
 
@@ -243,6 +249,7 @@ private fun EmptyNormalTabsPage(
             TrackersBlockedCard(
                 trackersBlockedCount = trackersBlockedCount,
                 onPrivacyReportTapped = onPrivacyReportTapped,
+                onRemove = onPrivacyReportRemoved,
             )
             Spacer(modifier = Modifier.height(bottomBarHeight + FirefoxTheme.layout.space.static400))
         }

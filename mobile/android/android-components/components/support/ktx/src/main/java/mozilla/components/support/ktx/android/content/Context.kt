@@ -40,10 +40,8 @@ import android.view.accessibility.AccessibilityManager
 import androidx.annotation.AttrRes
 import androidx.annotation.ColorInt
 import androidx.annotation.DimenRes
-import androidx.annotation.DrawableRes
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.content.ContextCompat
 import androidx.core.content.ContextCompat.checkSelfPermission
 import androidx.core.content.FileProvider
@@ -286,7 +284,7 @@ fun Context.copyImage(
     val contentUri = getContentUriForFile(filePath)
 
     val clipData = ClipData.newUri(contentResolver, "Copied media URI", contentUri)
-    getClipboardManager().setPrimaryClip(clipData)
+    requireNotNull(getSystemService<ClipboardManager>()).setPrimaryClip(clipData)
 
     onCopyConfirmation.invoke()
 }
@@ -297,8 +295,6 @@ private fun Context.getContentUriForFile(filePath: String) =
         "${applicationContext.packageName}.feature.downloads.fileprovider", // (packageName + FILE_PROVIDER_EXTENSION)
         File(filePath),
     )
-
-private fun Context.getClipboardManager() = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
 /**
  * Emails content via [ACTION_SENDTO] intent.
@@ -446,21 +442,6 @@ fun Context.getStatusBarColor() =
         @Suppress("DEPRECATION") ContextCompat.getColor(this, theme.resolveAttribute(android.R.attr.statusBarColor))
     } else {
         null
-    }
-
-/**
- * Returns a tinted drawable for the given resource ID.
- *
- * @param resId ID of the drawable to load.
- * @param tint Tint color int to apply to the drawable.
- */
-fun Context.getDrawableWithTint(
-    @DrawableRes resId: Int,
-    @ColorInt tint: Int,
-) =
-    AppCompatResources.getDrawable(this, resId)?.apply {
-        mutate()
-        setTint(tint)
     }
 
 /**

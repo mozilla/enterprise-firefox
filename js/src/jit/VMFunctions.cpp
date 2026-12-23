@@ -1619,7 +1619,9 @@ void JitShapePreWriteBarrier(JSRuntime* rt, Shape** shapep) {
 void JitWasmAnyRefPreWriteBarrier(JSRuntime* rt, wasm::AnyRef* refp) {
   AutoUnsafeCallWithABI unsafe;
   MOZ_ASSERT(refp->isGCThing());
+#ifndef JS_GC_CONCURRENT_MARKING
   MOZ_ASSERT(!(*refp).toGCThing()->isMarkedBlack());
+#endif
   gc::WasmAnyRefPreWriteBarrier(*refp);
 }
 
@@ -3543,7 +3545,7 @@ void AssumeUnreachable(const char* output) {
 #ifdef JS_GC_ZEAL
 void MaybeSleepForConcurrentMarkingMutatorDelays(JSContext* cx) {
   AutoUnsafeCallWithABI unsafe;
-  gc::MaybeSleepForConcurrentMarkingMutatorDelays(cx);
+  gc::MaybeSleepForConcurrentMarkingMutatorDelays(cx->runtime());
 }
 #endif
 

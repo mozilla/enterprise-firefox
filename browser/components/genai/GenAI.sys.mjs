@@ -429,14 +429,21 @@ export const GenAI = {
    * @returns {bool} can show
    */
   get canShowChatEntrypoint() {
-    return this.canOfferChatbot && lazy.chatProvider != "";
+    return this.canOfferChatbot && this.hasEngagedWithAI;
+  },
+
+  /**
+   * @returns {bool} whether the user has chosen a chatbot provider
+   */
+  get hasEngagedWithAI() {
+    return lazy.chatProvider != "";
   },
 
   /**
    * @returns {bool} can show
    */
   get canShowAIAction() {
-    return this.canOfferChatbot && lazy.chatShortcuts;
+    return this.canShowChatEntrypoint && lazy.chatShortcuts;
   },
 
   /**
@@ -522,6 +529,23 @@ export const GenAI = {
 
   markSelectionCalloutSeen,
 
+  turnOffSelectionMenuWithoutActions() {
+    if (
+      lazy.highlightToSearchFeatureGate &&
+      lazy.highlightToSearchEnabled &&
+      !this.canShowAIAction &&
+      !lazy.highlightToSearchSearchEnabled &&
+      !lazy.highlightToSearchCopyEnabled
+    ) {
+      Services.prefs.setBoolPref("browser.highlightToSearch.enabled", false);
+      Glean.selectionMenu.optionToggled.record({
+        action: "master",
+        enabled: false,
+        source: "uncheck_all",
+      });
+    }
+  },
+
   /**
    * Handle startup tasks like telemetry, adding listeners.
    */
@@ -584,6 +608,8 @@ export const GenAI = {
         Services.prefs.setBoolPref("sidebar.notification.badge.aichat", true);
       }
     });
+
+    this.turnOffSelectionMenuWithoutActions();
 
     // Record glean metrics after applying nimbus prefs
     Glean.genaiChatbot.badges.set(
@@ -1050,6 +1076,14 @@ export const GenAI = {
         panel.hide();
       }
     });
+    document.defaultView.gBrowser.tabContainer.addEventListener(
+      "TabSelect",
+      () => {
+        if (lazy.highlightToSearchFeatureGate && panel.state != "closed") {
+          panel.hide();
+        }
+      }
+    );
     panel.startDisplay = smartWindow => {
       panel.display = {
         start: ChromeUtils.now(),
@@ -1120,11 +1154,13 @@ export const GenAI = {
     aiToggle.iconSrc = "chrome://global/skin/icons/highlights.svg";
 
     const allOffNotice = document.getElementById("more-actions-all-off-notice");
+    const turnOffButton = document.getElementById("more-actions-turn-off");
     let turnOffWhenClosed = false;
 
     const renderMoreActions = () => {
-      // The chatbot row is absent, not unchecked, while the chatbot is blocked.
-      aiToggle.hidden = !this.canOfferChatbot;
+      // The chatbot row is absent, not unchecked, while the chatbot is blocked
+      // or no provider is chosen.
+      aiToggle.hidden = !this.canShowChatEntrypoint;
       const providerName = this.chatProviders.get(lazy.chatProvider)?.name;
       document.l10n.setAttributes(
         aiToggle,
@@ -1137,6 +1173,7 @@ export const GenAI = {
       searchToggle.pressed = lazy.highlightToSearchSearchEnabled;
       copyToggle.pressed = lazy.highlightToSearchCopyEnabled;
       allOffNotice.hidden = true;
+      turnOffButton.disabled = !hasEnabledAction();
       turnOffWhenClosed = false;
     };
 
@@ -1166,6 +1203,12 @@ export const GenAI = {
         });
         turnOffWhenClosed = !hasEnabledAction();
         allOffNotice.hidden = !turnOffWhenClosed;
+        if (turnOffWhenClosed && document.activeElement == turnOffButton) {
+          moreActionToggles
+            .find(({ toggle: other }) => !other.hidden)
+            .toggle.buttonEl.focus();
+        }
+        turnOffButton.disabled = turnOffWhenClosed;
         // Re-render the bar in place rather than waiting for the next
         // selection.
         panel.updateActions(
@@ -1183,6 +1226,16 @@ export const GenAI = {
       Glean.selectionMenu.menuClick.record({ item: "settings" });
       document.defaultView.openPreferences("general-highlight-to-search");
       panel.hide();
+    });
+
+    turnOffButton.iconSrc = "chrome://global/skin/icons/power.svg";
+    turnOffButton.addEventListener("click", () => {
+      Glean.selectionMenu.menuClick.record({ item: "turn_off" });
+      for (const { toggle } of moreActionToggles) {
+        if (toggle.pressed && !toggle.hidden) {
+          toggle.buttonEl.click();
+        }
+      }
     });
 
     moreActionsButton.setAttribute("type", buttonDefaultState);
@@ -2588,6 +2641,8 @@ function onChatProviderChange(value) {
   lazy.EveryWindow.readyWindows.forEach(window => {
     window.SidebarController.addOrUpdateExtension("viewGenaiChatSidebar", {});
   });
+
+  GenAI.turnOffSelectionMenuWithoutActions();
 }
 
 /**

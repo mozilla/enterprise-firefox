@@ -1132,16 +1132,12 @@ dependencies = [
  "chrono",
  "error-support",
  "lazy_static",
- "mockito",
  "parking_lot",
  "serde",
  "serde_json",
  "thiserror 2.0.12",
  "uniffi",
- "url",
  "uuid",
- "viaduct",
- "viaduct-dev",
 ]
 
 [[package]]
@@ -5468,6 +5464,7 @@ dependencies = [
  "log",
  "mozprofile",
  "plist",
+ "tempfile",
  "thiserror 1.999.999",
  "winreg",
 ]
@@ -9602,6 +9599,7 @@ dependencies = [
  "wgpu-hal",
  "wgpu-types",
  "windows",
+ "xpcom",
 ]
 
 [[package]]

@@ -44,11 +44,13 @@ const checkRedirected = (url, redirectURI) => {
 
 const openOAuthWindow = (details, redirectURI) => {
   let args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
+  let urls = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
   let supportsStringPrefURL = Cc[
     "@mozilla.org/supports-string;1"
   ].createInstance(Ci.nsISupportsString);
   supportsStringPrefURL.data = details.url;
-  args.appendElement(supportsStringPrefURL);
+  urls.appendElement(supportsStringPrefURL);
+  args.appendElement(urls);
 
   let window = Services.ww.openWindow(
     null,
@@ -75,6 +77,7 @@ const openOAuthWindow = (details, redirectURI) => {
       // Early exit if channel isn't related to the oauth dialog.
       let wrapper = ChannelWrapper.get(channel);
       if (
+        wrapper.type !== "main_frame" ||
         !wrapper.browserElement ||
         wrapper.browserElement !== window.gBrowser.selectedBrowser
       ) {

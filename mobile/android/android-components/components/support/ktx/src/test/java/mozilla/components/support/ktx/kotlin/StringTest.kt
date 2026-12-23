@@ -215,6 +215,10 @@ class StringTest {
         assertFalse("https://foo.bar".isSameOriginAs("http://foo.bar:443"))
         // Port OK (explicit) but scheme different.
         assertFalse("https://foo.bar:443".isSameOriginAs("ftp://foo.bar:443"))
+        // Neither is a URL.
+        assertFalse("foo".isSameOriginAs("foo"))
+        assertFalse("https://foo.bar".isSameOriginAs("foo"))
+        assertFalse("foo".isSameOriginAs("https://foo.bar"))
 
         assertTrue("https://foo.bar".isSameOriginAs("https://foo.bar"))
         assertTrue("https://foo.bar/bobo".isSameOriginAs("https://foo.bar/obob"))
@@ -320,66 +324,6 @@ class StringTest {
         assertEquals("1…0", "1234567890".truncateMiddle(3))
         assertEquals("1", "1234567890".truncateMiddle(1))
         assertEquals("123...890", "1234567890".truncateMiddle(9, "..."))
-    }
-
-    @Test
-    fun `WHEN a string contains utf 8 encoded characters or illegal filename characters decode decodes it`() {
-        // List of pairs of encoded strings or illegal filename characters and their expected decoded results
-        val testCases =
-            listOf(
-                "hello%20world" to "hello world",
-                "wow%21amazing" to "wow!amazing",
-                "quote%22here%22" to "quote\"here\"",
-                "hash%23tag" to "hash#tag",
-                "save%24money" to "save\$money",
-                "100%25complete" to "100%complete",
-                "you%26me" to "you&me",
-                "it%27s%20easy" to "it's easy",
-                "open%28now%29" to "open(now)",
-                "star%2Ashine" to "star*shine",
-                "add%2Bmore" to "add+more",
-                "comma%2Cseparated" to "comma,separated",
-                "dash%2Dbetween" to "dash-between",
-                "end%2Eperiod" to "end.period",
-                "path%2Fto%2Ffile" to "path/to/file",
-                "time%3A12%3A00" to "time:12:00",
-                "wait%3Bplease" to "wait;please",
-                "less%3Cthan" to "less<than",
-                "equals%3Dsign" to "equals=sign",
-                "greater%3Ethan" to "greater>than",
-                "what%3Fwhere" to "what?where",
-                "email%40domain.com" to "email@domain.com",
-                "bracket%5Bopen%5D" to "bracket[open]",
-                "escape%5Cbackslash" to "escape\\backslash",
-                "bracket%5Dclose%5D" to "bracket]close]",
-                "high%5Efive" to "high^five",
-                "accent%60grave" to "accent`grave",
-                "brace%7Bopenclose%7D" to "brace{openclose}",
-                "pipe%7Csymbol" to "pipe|symbol",
-                "tilde%7Ewave" to "tilde~wave",
-            )
-
-        testCases.forEach { (encoded, decoded) ->
-            assertEquals(decoded, encoded.decode())
-        }
-    }
-
-    @Test
-    fun `getDataUrlImageExtension returns a default extension if one cannot be extracted from the data url`() {
-        val base64Image = "data:;base64,testImage"
-
-        val result = base64Image.getDataUrlImageExtension()
-
-        assertEquals("jpg", result)
-    }
-
-    @Test
-    fun `getDataUrlImageExtension returns an extension based on the media type included in the the data url`() {
-        val base64Image = "data:image/gif;base64,testImage"
-
-        val result = base64Image.getDataUrlImageExtension()
-
-        assertEquals("gif", result)
     }
 
     @Test
@@ -767,11 +711,11 @@ class StringTest {
         val validBase64PngString = "data:image/jpeg;base64,R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs="
         val invalidBase64String = "R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs="
         val invalidBase64String2 = "data:image/jpeg;base64;R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs="
-        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64JpegString.extractBase6RawString())
-        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64JpgString.extractBase6RawString())
-        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64PngString.extractBase6RawString())
-        assertNull(invalidBase64String.extractBase6RawString())
-        assertNull(invalidBase64String2.extractBase6RawString())
+        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64JpegString.extractBase64RawString())
+        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64JpgString.extractBase64RawString())
+        assertEquals("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", validBase64PngString.extractBase64RawString())
+        assertNull(invalidBase64String.extractBase64RawString())
+        assertNull(invalidBase64String2.extractBase64RawString())
     }
 
     @Test

@@ -106,7 +106,7 @@ mockk = "1.14.13"
 robolectric = "4.18.1"
 
 # Third party libraries
-adjust = "5.8.1"
+adjust = "5.9.0"
 androidsvg = "1.4"
 disklrucache = "2.0.2"
 jetbrains-markdown = "0.7.18"
@@ -116,8 +116,8 @@ jsoup = "1.24.1"
 lottie = "6.7.1"
 okhttp = "5.5.1"
 okio = "3.18.2"
-sentry = "8.67.0"
-zxing = "3.5.4"
+sentry = "8.69.1"
+zxing = "3.6.0"
 
 [libraries]
 # AGP

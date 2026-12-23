@@ -17677,6 +17677,8 @@ interface nsITrackingDBService extends nsISupports {
   clearSince(since: i64): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getEventsByDateRange) --> */
   getEventsByDateRange(dateFrom: i64, dateTo: i64): Promise<any>;
+  /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getTrackerHostsByDateRange) --> */
+  getTrackerHostsByDateRange(dateFrom: i64, dateTo: i64): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_sumAllEvents) --> */
   sumAllEvents(): Promise<any>;
   /** <!-- binding_to(idl, method, XPIDL_nsITrackingDBService_getEarliestRecordedDate) --> */
@@ -21223,6 +21225,8 @@ interface nsIAppStartup extends nsISupports, Enums<typeof nsIAppStartup_IDLShutd
   readonly eForceQuit?: 3;
   /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eRestart) --> */
   readonly eRestart?: 16;
+  /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eSkipQuitRequest) --> */
+  readonly eSkipQuitRequest?: 32;
   /** <!-- binding_to(idl, const, XPIDL_nsIAppStartup_eSilently) --> */
   readonly eSilently?: 256;
 

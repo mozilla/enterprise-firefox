@@ -521,6 +521,26 @@ identity-description-tls-key-logging-heading = Your connection may not be privat
 identity-description-tls-key-logging-message = An app or service may see your encrypted traffic from this site.
 identity-more-info-link-text =
     .label = More information
+# Variables:
+#   $issuer (String) - The name of the certificate authority that verified the site’s certificate.
+identity-verified-by = Verified by: { $issuer }
+# Variables:
+#   $owner (String) - The name of the organization the site’s certificate was issued to.
+identity-ev-content-owner = Certificate issued to: { $owner }
+# Variables:
+#   $state (String) - The state or province of the organization the site’s certificate was issued to.
+#   $country (String) - The country of the organization the site’s certificate was issued to.
+identity-state-and-country = { $state }, { $country }
+identity-not-secure-tooltip = Connection is not secure
+# Variables:
+#   $extensionName (String) - The name of the extension that loaded the page.
+identity-extension-label = Extension ({ $extensionName })
+# Variables:
+#   $extensionName (String) - The name of the extension that loaded the page.
+identity-extension-tooltip = Loaded by extension: { $extensionName }
+# Displayed in the address bar next to the identity icon on secure internal
+# pages (like about:preferences).
+identity-icon-label-brand = { -brand-shorter-name }
 
 ## Window controls
 
@@ -1641,13 +1661,6 @@ data-reporting-notification-message = { -brand-short-name } automatically sends 
 data-reporting-notification-button =
     .label = Choose What I Share
     .accesskey = C
-
-# Label for the indicator shown in the private browsing window titlebar.
-private-browsing-indicator-label = Private browsing
-
-# Tooltip for the indicator shown in the private browsing window titlebar.
-private-browsing-indicator-tooltip =
-    .tooltiptext = Private browsing
 
 # Tooltip for the private browsing indicator button that opens the info panel.
 private-browsing-indicator-button =

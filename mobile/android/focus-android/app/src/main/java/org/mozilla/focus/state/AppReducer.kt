@@ -133,7 +133,10 @@ internal fun showHomeScreen(state: AppState, accessPoint: String): AppState {
 @VisibleForTesting
 internal fun lock(state: AppState, action: AppAction.Lock): AppState {
     if (state.screen is Screen.Locked) {
-        return state
+        if (action.bundle == null || action.bundle === state.screen.bundle) {
+            return state
+        }
+        return state.copy(screen = state.screen.copy(bundle = action.bundle))
     }
     val homeAccessPoint =
         if (state.screen is Screen.Home) {
@@ -303,7 +306,6 @@ private val settingsParentMap =
         Screen.Settings.Page.Licenses to Screen.Settings.Page.Mozilla,
         Screen.Settings.Page.CrashList to Screen.Settings.Page.Mozilla,
         Screen.Settings.Page.Locale to Screen.Settings.Page.General,
-        Screen.Settings.Page.PrivacyExceptionsRemove to Screen.Settings.Page.PrivacyExceptions,
         Screen.Settings.Page.SearchRemove to Screen.Settings.Page.SearchList,
         Screen.Settings.Page.SearchAdd to Screen.Settings.Page.SearchList,
         Screen.Settings.Page.SearchAutocompleteList to Screen.Settings.Page.SearchAutocomplete,

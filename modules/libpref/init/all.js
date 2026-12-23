@@ -355,8 +355,6 @@ pref("media.videocontrols.keyboard-tab-to-all-controls", true);
   pref("media.getusermedia.screensharing.enabled", true);
 #endif
 
-pref("media.getusermedia.audio.capture.enabled", false);
-
 // WebVTT debug logging.
 pref("media.webvtt.debug.logging", false);
 
@@ -3704,6 +3702,13 @@ pref("browser.pageextractor.googledocs.enabled", true);
 // How long, in milliseconds, to wait for a Google Docs plain HTML view before
 // keeping the generic page extraction.
 pref("browser.pageextractor.googledocs.timeoutMs", 5000);
+
+// How long, in milliseconds, to wait for an idle callback before reading a page.
+pref("browser.pageextractor.idleCallbackTimeoutMs", 2000);
+
+// How long, in milliseconds, after a hidden document is considered settled
+// after loading.
+pref("browser.pageextractor.hiddenSettledMs", 2000);
 
 // When a user cancels this number of authentication dialogs coming from
 // a single web page in a row, all following authentication dialogs will

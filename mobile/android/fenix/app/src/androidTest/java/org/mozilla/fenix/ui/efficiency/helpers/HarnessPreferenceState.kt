@@ -20,9 +20,11 @@ object HarnessPreferenceState {
     fun descriptors(): List<OwnedPreference> = buildList {
         add("homepage.bookmarks", R.string.pref_key_customization_bookmarks)
         add("homepage.recentTabs", R.string.pref_key_recent_tabs)
+        add("homepage.privacyReport", R.string.pref_key_privacy_report)
         add("homepage.openAfterFourHours", R.string.pref_key_start_on_home_after_four_hours)
         add("homepage.openAlways", R.string.pref_key_start_on_home_always)
         add("homepage.openLastTab", R.string.pref_key_start_on_home_never)
+        add("tabsTray.privacyReport", R.string.pref_key_privacy_report_tab_manager)
         add("toolbar.bottom", R.string.pref_key_toolbar_bottom)
         add("toolbar.expanded", R.string.pref_key_toolbar_expanded)
         add("privateBrowsing.allowScreenshots", R.string.pref_key_allow_screenshots_in_private_mode)
@@ -30,6 +32,12 @@ object HarnessPreferenceState {
         DeleteBrowsingDataOnQuitType.entries.forEach { type ->
             add(OwnedPreference("deleteOnQuit.${type.name.lowercase()}", type.getPreferenceKey(appContext)))
         }
+        add("deleteBrowsingData.cookies", R.string.pref_key_delete_cookies_now)
+        add("deleteBrowsingData.openTabs", R.string.pref_key_delete_open_tabs_now)
+        add("deleteBrowsingData.history", R.string.pref_key_delete_browsing_history_now)
+        add("deleteBrowsingData.caches", R.string.pref_key_delete_caches_now)
+        add("deleteBrowsingData.permissions", R.string.pref_key_delete_permissions_now)
+        add("deleteBrowsingData.downloads", R.string.pref_key_delete_downloads_now)
         add("httpsOnly.enabled", R.string.pref_key_https_only)
         add("httpsOnly.allTabs", R.string.pref_key_https_only_in_all_tabs)
         add("httpsOnly.privateTabs", R.string.pref_key_https_only_in_private_tabs)

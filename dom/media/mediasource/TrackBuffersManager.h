@@ -153,6 +153,10 @@ class TrackBuffersManager final
   media::TimeIntervals SafeBuffered(TrackInfo::TrackType) const;
   bool HaveAllData() const { return mHaveAllData; }
   uint32_t Evictable(TrackInfo::TrackType aTrack) const;
+  // Estimated size of the buffered ranges of the evicted track after
+  // aPlaybackTime that DoEvictData can evict, from their share of the buffered
+  // duration. The range KeptRangeIndex keeps is left out.
+  int64_t EstimateEvictableAfter(const media::TimeUnit& aPlaybackTime) const;
   media::TimeUnit Seek(TrackInfo::TrackType aTrack,
                        const media::TimeUnit& aTime,
                        const media::TimeUnit& aFuzz);
@@ -482,6 +486,28 @@ class TrackBuffersManager final
   uint32_t RemoveFrames(const media::TimeIntervals& aIntervals,
                         TrackData& aTrackData, uint32_t aStartIndex,
                         RemovalMode aMode);
+  // Evict data from the start of the buffer up to the keyframe before the
+  // first frame that ends at or after aLimit, until the SourceBuffer size is at
+  // most aFinalSize.
+  void EvictBefore(TrackData& aTrack, const media::TimeUnit& aLimit,
+                   int64_t aFinalSize) MOZ_REQUIRES(mTaskQueueCapability);
+  // Evict data from the buffered ranges further than kEvictionMargin from
+  // aPlaybackTime, furthest first, until the SourceBuffer size is at most
+  // aFinalSize. The range holding aPlaybackTime, or the first one after it if
+  // none does, is kept.
+  void EvictFarRanges(TrackData& aTrack, const media::TimeUnit& aPlaybackTime,
+                      int64_t aFinalSize) MOZ_REQUIRES(mTaskQueueCapability);
+  // The index of the range eviction keeps: the one holding aPlaybackTime, or
+  // the first one after it if none does, or NoIndex. aRanges must be fuzzed as
+  // in EvictFarRanges.
+  static media::TimeIntervals::IndexType KeptRangeIndex(
+      const media::TimeIntervals& aRanges,
+      const media::TimeUnit& aPlaybackTime);
+  // Data this close to the playback position is evicted last: played data
+  // within it may be needed by a backward seek, and ranges ahead within it
+  // play soon. Data further behind is evicted before ranges further ahead.
+  static constexpr media::TimeUnit kEvictionMargin =
+      media::TimeUnit::FromMicroseconds(30 * USECS_PER_S);
   // Recalculate track's evictable amount.
   void ResetEvictionIndex(TrackData& aTrackData);
   void UpdateEvictionIndex(TrackData& aTrackData, uint32_t aCurrentIndex);
@@ -492,7 +518,7 @@ class TrackBuffersManager final
                                 const media::TimeUnit& aExpectedDts,
                                 const media::TimeUnit& aExpectedPts,
                                 const media::TimeUnit& aFuzz);
-  void UpdateBufferedRanges();
+  void UpdateBufferedRanges() MOZ_REQUIRES(mTaskQueueCapability);
   void RejectProcessing(const MediaResult& aRejectValue, const char* aName);
   void ResolveProcessing(bool aResolveValue, const char* aName);
   MozPromiseRequestHolder<CodedFrameProcessingPromise> mProcessingRequest;
