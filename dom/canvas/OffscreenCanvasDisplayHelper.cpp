@@ -42,13 +42,18 @@ OffscreenCanvasDisplayHelper::~OffscreenCanvasDisplayHelper() {
 void OffscreenCanvasDisplayHelper::DestroyElement() {
   MOZ_ASSERT(NS_IsMainThread());
 
-  MutexAutoLock lock(mMutex);
-  if (mImageContainer) {
-    mImageContainer->ClearImagesInHost(layers::ClearImagesType::All);
-    mImageContainer = nullptr;
+  RefPtr<layers::ImageContainer> imageContainer;
+  {
+    MutexAutoLock lock(mMutex);
+    imageContainer = std::move(mImageContainer);
+    mFrontBufferSurface = nullptr;
+    mCanvasElement = nullptr;
   }
-  mFrontBufferSurface = nullptr;
-  mCanvasElement = nullptr;
+
+  // This waits for the ImageBridgeChild thread, so don't hold mMutex.
+  if (imageContainer) {
+    imageContainer->ClearImagesInHost(layers::ClearImagesType::All);
+  }
 }
 
 void OffscreenCanvasDisplayHelper::DestroyCanvas() {
@@ -56,14 +61,19 @@ void OffscreenCanvasDisplayHelper::DestroyCanvas() {
     cm->EndCanvasTransaction();
   }
 
-  MutexAutoLock lock(mMutex);
-  if (mImageContainer) {
-    mImageContainer->ClearImagesInHost(layers::ClearImagesType::All);
-    mImageContainer = nullptr;
+  RefPtr<layers::ImageContainer> imageContainer;
+  {
+    MutexAutoLock lock(mMutex);
+    imageContainer = std::move(mImageContainer);
+    mFrontBufferSurface = nullptr;
+    mOffscreenCanvas = nullptr;
+    mWorkerRef = nullptr;
   }
-  mFrontBufferSurface = nullptr;
-  mOffscreenCanvas = nullptr;
-  mWorkerRef = nullptr;
+
+  // This waits for the ImageBridgeChild thread, so don't hold mMutex.
+  if (imageContainer) {
+    imageContainer->ClearImagesInHost(layers::ClearImagesType::All);
+  }
 }
 
 void OffscreenCanvasDisplayHelper::SetWriteOnly(nsIPrincipal* aExpandedReader) {
@@ -150,14 +160,20 @@ bool OffscreenCanvasDisplayHelper::MayUpdateContext(WorkerPrivate* aWorker,
 void OffscreenCanvasDisplayHelper::UpdateContext(
     OffscreenCanvas* aOffscreenCanvas, RefPtr<ThreadSafeWorkerRef>&& aWorkerRef,
     CanvasContextType aType, const Maybe<mozilla::ipc::ActorId>& aChildId) {
-  MutexAutoLock lock(mMutex);
-
   // Only create ImageContainer if we don't already have one (Bug 2004797).
-  // Recreating it would discard any existing frames, causing flicker.
-  if (!mImageContainer) {
-    mImageContainer = MakeRefPtr<layers::ImageContainer>(
+  // Recreating it would discard any existing frames, causing flicker. Creating
+  // it waits for the ImageBridgeChild thread, so don't hold mMutex.
+  RefPtr<layers::ImageContainer> imageContainer = GetImageContainer();
+  if (!imageContainer) {
+    imageContainer = MakeRefPtr<layers::ImageContainer>(
         layers::ImageUsageType::OffscreenCanvas,
         layers::ImageContainer::ASYNCHRONOUS);
+  }
+
+  MutexAutoLock lock(mMutex);
+
+  if (!mImageContainer) {
+    mImageContainer = std::move(imageContainer);
   }
 
   mOffscreenCanvas = aOffscreenCanvas;
@@ -179,7 +195,7 @@ void OffscreenCanvasDisplayHelper::UpdateContext(
     mContextManagerId.reset();
   }
 
-  MaybeQueueInvalidateElement();
+  MaybeQueueInvalidateElement(InvalidateType::Element);
 }
 
 already_AddRefed<OffscreenCanvas>
@@ -283,9 +299,13 @@ bool OffscreenCanvasDisplayHelper::CommitFrameToCompositor(
     return false;
   }
 
+  const bool needsInvalidateObservers =
+      std::exchange(mNeedsInvalidateObservers, false);
   if (aData) {
     mData = aData.ref();
-    MaybeQueueInvalidateElement();
+    MaybeQueueInvalidateElement(InvalidateType::Element);
+  } else if (needsInvalidateObservers) {
+    MaybeQueueInvalidateElement(InvalidateType::Observers);
   }
 
   if (!mImageContainer) {
@@ -417,15 +437,20 @@ bool OffscreenCanvasDisplayHelper::CommitFrameToCompositor(
         image, TimeStamp(), mLastFrameID++, mImageProducerID));
     mImageContainer->SetCurrentImages(imageList);
   } else {
-    mImageContainer->ClearImagesInHost(layers::ClearImagesType::All);
+    // This waits for the ImageBridgeChild thread, so don't hold mMutex.
+    RefPtr<layers::ImageContainer> imageContainer = mImageContainer;
+    MutexAutoUnlock unlock(mMutex);
+    imageContainer->ClearImagesInHost(layers::ClearImagesType::All);
   }
 
   return true;
 }
 
-void OffscreenCanvasDisplayHelper::MaybeQueueInvalidateElement() {
-  if (!mPendingInvalidate) {
-    mPendingInvalidate = true;
+void OffscreenCanvasDisplayHelper::MaybeQueueInvalidateElement(
+    InvalidateType aType) {
+  const InvalidateType pending = mPendingInvalidate;
+  mPendingInvalidate = std::max(pending, aType);
+  if (pending == InvalidateType::None) {
     NS_DispatchToMainThread(NS_NewRunnableFunction(
         "OffscreenCanvasDisplayHelper::InvalidateElement",
         [self = RefPtr{this}] { self->InvalidateElement(); }));
@@ -437,19 +462,25 @@ void OffscreenCanvasDisplayHelper::InvalidateElement() {
 
   RefPtr<HTMLCanvasElement> canvasElement;
   CSSIntSize size;
+  InvalidateType type;
 
   {
     MutexAutoLock lock(mMutex);
-    MOZ_ASSERT(mPendingInvalidate);
-    mPendingInvalidate = false;
+    MOZ_ASSERT(mPendingInvalidate != InvalidateType::None);
+    type = std::exchange(mPendingInvalidate, InvalidateType::None);
     canvasElement = mCanvasElement;
     size = CSSIntSize(mData.mSize.width, mData.mSize.height);
   }
 
-  if (canvasElement) {
+  if (!canvasElement) {
+    return;
+  }
+
+  SVGObserverUtils::InvalidateDirectRenderingObservers(canvasElement);
+
+  if (type == InvalidateType::Element) {
     const bool hasSizeChanged = size != mPlaceholderSize;
     mPlaceholderSize = size;
-    SVGObserverUtils::InvalidateDirectRenderingObservers(canvasElement);
     canvasElement->InvalidateCanvasPlaceholder(hasSizeChanged);
     canvasElement->InvalidateCanvasContent(nullptr);
   }
@@ -616,6 +647,8 @@ OffscreenCanvasDisplayHelper::GetSurfaceSnapshot() {
     }
 #endif
 
+    mNeedsInvalidateObservers = !!mCanvasElement;
+
     data = mData;
     canvasElement = mCanvasElement;
     if (mWorkerRef) {
@@ -679,9 +712,9 @@ void OffscreenCanvasDisplayHelper::MaybeRandomizePixels(
                                      aSize.width * aSize.height * 4);
 
   if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
-    nsRFPService::RandomizePixels(
-        cookieJarSettings, principal, aData, aSize.width, aSize.height,
-        aSize.width * aSize.height * 4, gfx::SurfaceFormat::A8R8G8B8_UINT32);
+    nsRFPService::RandomizePixels(cookieJarSettings, aData, aSize.width,
+                                  aSize.height, aSize.width * aSize.height * 4,
+                                  gfx::SurfaceFormat::A8R8G8B8_UINT32);
   }
 }
 

@@ -112,7 +112,7 @@ void Table::tracePrivate(JSTracer* trc) {
       for (uint32_t i = 0; i < length_; i++) {
         Instance* instance = functions_[i].instance;
         if (!instance) {
-          MOZ_ASSERT(!functions_[i].code);
+          MOZ_ASSERT(!functions_[i].jumpTableEntry);
           continue;
         }
         if (instance != lastTraced) {
@@ -159,15 +159,16 @@ bool Table::getFuncRef(JSContext* cx, uint32_t address,
   MOZ_ASSERT(isFunction());
 
   const FunctionTableElem& elem = getFuncRef(address);
-  if (!elem.code) {
+  if (!elem.jumpTableEntry) {
     fun.set(nullptr);
     return true;
   }
 
   Instance& instance = *elem.instance;
-  const CodeRange& codeRange = *instance.code().lookupFuncRange(elem.code);
+  uint32_t funcIndex =
+      instance.code().funcIndexFromCheckedEntry(elem.jumpTableEntry);
   AutoRealmUnchecked ar(cx, instance.realm());
-  return instance.getExportedFunction(cx, codeRange.funcIndex(), fun);
+  return instance.getExportedFunction(cx, funcIndex, fun);
 }
 
 void Table::setFuncRef(uint32_t address, JSFunction* fun) {
@@ -176,21 +177,23 @@ void Table::setFuncRef(uint32_t address, JSFunction* fun) {
 
   // Tables can store references to wasm functions from other instances. To
   // preserve the === function identity required by the JS embedding spec, we
-  // must set the element to the function's underlying
-  // CodeRange.funcCheckedCallEntry and Instance so that Table.get()s always
-  // produce the same function object as was imported.
-  setFuncRef(address, fun->wasmCheckedCallEntry(), &fun->wasmInstance());
+  // must set the element to the function's underlying function index and
+  // Instance so that Table.get()s always produce the same function object as
+  // was imported.
+  setFuncRef(address, fun->wasmFuncIndex(), &fun->wasmInstance());
 }
 
-void Table::setFuncRef(uint32_t address, void* code, Instance* instance) {
+void Table::setFuncRef(uint32_t address, uint32_t funcIndex,
+                       Instance* instance) {
   MOZ_ASSERT(isFunction());
+  MOZ_RELEASE_ASSERT(instance->codeMeta().funcs[funcIndex].canRefFunc());
 
   FunctionTableElem& elem = functions_[address];
   if (elem.instance) {
     gc::PreWriteBarrier(elem.instance->objectUnbarriered());
   }
 
-  elem.code = code;
+  elem.jumpTableEntry = instance->code().getAddressOfCheckedEntry(funcIndex);
   elem.instance = instance;
   MOZ_ASSERT(elem.instance->objectUnbarriered()->isTenured(),
              "no postWriteBarrier (Table::set)");
@@ -208,10 +211,10 @@ void Table::fillFuncRef(uint32_t address, uint32_t fillCount, FuncRef ref,
   }
 
   RootedFunction fun(cx, ref.asJSFunction());
-  void* code = fun->wasmCheckedCallEntry();
+  uint32_t funcIndex = fun->wasmFuncIndex();
   Instance& instance = fun->wasmInstance();
   for (uint32_t i = address, end = address + fillCount; i != end; i++) {
-    setFuncRef(i, code, &instance);
+    setFuncRef(i, funcIndex, &instance);
   }
 }
 
@@ -275,7 +278,7 @@ void Table::setNull(uint32_t address) {
         gc::PreWriteBarrier(elem.instance->objectUnbarriered());
       }
 
-      elem.code = nullptr;
+      elem.jumpTableEntry = nullptr;
       elem.instance = nullptr;
       break;
     }
@@ -299,15 +302,15 @@ void Table::copy(const Table& srcTable, uint32_t dstIndex, uint32_t srcIndex) {
       }
 
       const FunctionTableElem& src = srcTable.functions_[srcIndex];
-      dst.code = src.code;
+      dst.jumpTableEntry = src.jumpTableEntry;
       dst.instance = src.instance;
 
       if (dst.instance) {
-        MOZ_ASSERT(dst.code);
+        MOZ_ASSERT(dst.jumpTableEntry);
         MOZ_ASSERT(dst.instance->objectUnbarriered()->isTenured(),
                    "no postWriteBarrier (Table::copy)");
       } else {
-        MOZ_ASSERT(!dst.code);
+        MOZ_ASSERT(!dst.jumpTableEntry);
       }
       break;
     }
@@ -411,7 +414,7 @@ void Table::assertRangeNull(uint32_t address, uint32_t length) const {
     case TableRepr::Func:
       for (uint32_t i = address; i < address + length; i++) {
         MOZ_ASSERT(getFuncRef(i).instance == nullptr);
-        MOZ_ASSERT(getFuncRef(i).code == nullptr);
+        MOZ_ASSERT(getFuncRef(i).jumpTableEntry == nullptr);
       }
       break;
     case TableRepr::Ref:
@@ -427,7 +430,7 @@ void Table::assertRangeNotNull(uint32_t address, uint32_t length) const {
     case TableRepr::Func:
       for (uint32_t i = address; i < address + length; i++) {
         MOZ_ASSERT(getFuncRef(i).instance != nullptr);
-        MOZ_ASSERT(getFuncRef(i).code != nullptr);
+        MOZ_ASSERT(getFuncRef(i).jumpTableEntry != nullptr);
       }
       break;
     case TableRepr::Ref:

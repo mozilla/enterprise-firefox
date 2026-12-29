@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DividerDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -20,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -35,6 +40,8 @@ import mozilla.components.compose.browser.toolbar.ActionContainer
 import mozilla.components.compose.browser.toolbar.R
 import mozilla.components.compose.browser.toolbar.browserChromebarHorizontalPadding
 import mozilla.components.compose.browser.toolbar.concept.Action
+import mozilla.components.compose.browser.toolbar.concept.Action.AnimatedPillAction
+import mozilla.components.compose.browser.toolbar.concept.Action.ShieldCheckRevealAction
 import mozilla.components.compose.browser.toolbar.concept.BrowserToolbarTestTags.ADDRESSBAR_HORIZONTAL_DIVIDER
 import mozilla.components.compose.browser.toolbar.concept.BrowserToolbarTestTags.ADDRESSBAR_PROGRESSBAR
 import mozilla.components.compose.browser.toolbar.concept.BrowserToolbarTestTags.ADDRESSBAR_URL_BOX
@@ -46,9 +53,6 @@ import mozilla.components.compose.browser.toolbar.store.ToolbarGravity.Bottom
 import mozilla.components.compose.browser.toolbar.store.ToolbarGravity.Top
 import mozilla.components.compose.browser.toolbar.utils.DisplayToolbarDataProvider
 import mozilla.components.compose.browser.toolbar.utils.DisplayToolbarPreviewModel
-
-private const val NO_TOOLBAR_PADDING_DP = 0
-private const val TOOLBAR_PADDING_DP = 8
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod", "CognitiveComplexMethod")
 @Composable
@@ -73,6 +77,7 @@ internal fun FullDisplayToolbar(
     browserActionsEndModifier: Modifier = Modifier,
 ) {
     val horizontalPadding = currentWindowAdaptiveInfoV2().windowSizeClass.browserChromebarHorizontalPadding()
+    val toolbarPadding = AcornTheme.layout.space.static100
 
     Surface(color = backgroundColor) {
         Box(modifier = modifier.semantics { testTagsAsResourceId = true }) {
@@ -95,24 +100,22 @@ internal fun FullDisplayToolbar(
                         Modifier.padding(
                                 start =
                                     when (browserActionsStart.isEmpty()) {
-                                        true -> TOOLBAR_PADDING_DP.dp
-                                        false -> NO_TOOLBAR_PADDING_DP.dp
+                                        true -> toolbarPadding
+                                        false -> 0.dp
                                     },
-                                top = TOOLBAR_PADDING_DP.dp,
+                                top = toolbarPadding,
                                 end =
                                     when (browserActionsEnd.isEmpty()) {
-                                        true -> TOOLBAR_PADDING_DP.dp
-                                        false -> NO_TOOLBAR_PADDING_DP.dp
+                                        true -> toolbarPadding
+                                        false -> 0.dp
                                     },
                                 bottom =
                                     when (gravity) {
-                                        Top -> TOOLBAR_PADDING_DP
-                                        Bottom ->
-                                            if (browserActionsEnd.isEmpty()) NO_TOOLBAR_PADDING_DP
-                                            else TOOLBAR_PADDING_DP
-                                    }.dp,
+                                        Top -> toolbarPadding
+                                        Bottom -> if (browserActionsEnd.isEmpty()) 0.dp else toolbarPadding
+                                    },
                             )
-                            .height(48.dp)
+                            .height(AcornTheme.layout.size.static600)
                             .background(
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 shape = CircleShape,
@@ -120,16 +123,16 @@ internal fun FullDisplayToolbar(
                             .padding(
                                 start =
                                     when (pageActionsStart.isEmpty()) {
-                                        true -> TOOLBAR_PADDING_DP.dp
-                                        false -> NO_TOOLBAR_PADDING_DP.dp
+                                        true -> toolbarPadding
+                                        false -> 0.dp
                                     },
-                                top = NO_TOOLBAR_PADDING_DP.dp,
+                                top = 0.dp,
                                 end =
                                     when (pageActionsEnd.isEmpty()) {
-                                        true -> TOOLBAR_PADDING_DP.dp
-                                        false -> NO_TOOLBAR_PADDING_DP.dp
+                                        true -> toolbarPadding
+                                        false -> 0.dp
                                     },
-                                bottom = NO_TOOLBAR_PADDING_DP.dp,
+                                bottom = 0.dp,
                             )
                             .weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
@@ -205,6 +208,25 @@ internal fun FullDisplayToolbar(
                             ),
                 )
             }
+
+            // Always composed, as screen readers only announce changes of a live region which is already there.
+            val announcement =
+                pageActionsStart
+                    .firstNotNullOfOrNull { action ->
+                        when (action) {
+                            is AnimatedPillAction -> action.text
+                            is ShieldCheckRevealAction -> action.contentDescription
+                            else -> null
+                        }
+                    }
+                    .orEmpty()
+            Box(
+                modifier =
+                    Modifier.size(1.dp).clearAndSetSemantics {
+                        liveRegion = LiveRegionMode.Polite
+                        if (announcement.isNotEmpty()) contentDescription = announcement
+                    }
+            )
         }
     }
 }

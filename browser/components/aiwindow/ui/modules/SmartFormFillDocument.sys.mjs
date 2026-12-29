@@ -30,6 +30,9 @@ const lazy = XPCOMUtils.declareLazy({
 
 const INPUTS_SELECTOR = "input, textarea";
 
+// Lets a page finish a burst of changes before its forms are read again.
+const FORM_UPDATE_DELAY_MS = 300;
+
 const PASSWORD_AUTOCOMPLETE_FIELD_NAMES = [
   "current-password",
   "new-password",
@@ -62,6 +65,7 @@ const MUTATION_OBSERVER_OPTIONS = {
 
 /** @typedef {import("moz-src:///browser/components/aiwindow/models/SmartFormFillModel.sys.mjs").FieldData} FieldData */
 /** @typedef {import("moz-src:///browser/components/aiwindow/ui/modules/SmartFormFillUtils.sys.mjs").SmartFormFillUtils} SmartFormFillUtils */
+/** @typedef {import("moz-src:///browser/components/aiwindow/ui/modules/SmartFormFillUtils.sys.mjs").FieldLabels} FieldLabels */
 
 /**
  * @typedef {HTMLInputElement | HTMLTextAreaElement} SmartFormFillField
@@ -274,6 +278,7 @@ export class SmartFormFillDocument {
    * @type {number | null}
    */
   #formUpdateTimeout;
+  #pendingFormUpdate = null;
 
   /**
    * Creates a manager for a document.
@@ -396,6 +401,8 @@ export class SmartFormFillDocument {
 
     this.#formUpdateTimeout = null;
     this.#formUpdateAffectedGroupsMap = null;
+    this.#pendingFormUpdate?.resolve();
+    this.#pendingFormUpdate = null;
   }
 
   /**
@@ -406,9 +413,14 @@ export class SmartFormFillDocument {
    */
   getFormData() {
     const forms = this.#getForms();
+    const labelsByField = this.#getLabelsByField(
+      forms.flatMap(({ formFields }) => formFields)
+    );
 
     return forms.map(({ formId: id, formFields }) => {
-      const fields = formFields.map(formField => this.#getFieldData(formField));
+      const fields = formFields.map(formField =>
+        this.#getFieldData(formField, labelsByField.get(formField.field))
+      );
 
       return { id, fields };
     });
@@ -417,12 +429,29 @@ export class SmartFormFillDocument {
   /**
    * Gets the focused form and its empty field IDs. Null when the focused
    * field belongs to no tracked form, or to one that no longer has enough
-   * fields the user can edit for Smart Form Fill to handle it.
+   * fields the user can edit for Smart Form Fill to handle it. Queued
+   * document changes are applied first, unless the page keeps making more.
    *
-   * @returns {FocusedForm | null}
+   * @returns {Promise<FocusedForm | null>}
    */
-  getFocusedForm() {
-    const field = this.#getFocusedField();
+  async getFocusedForm() {
+    // Focus can move to another form during the wait, or the page can replace
+    // the field.
+    let field = this.#getFocusedField();
+    if (this.#pendingFormUpdate) {
+      await Promise.race([
+        this.#pendingFormUpdate.promise,
+        new Promise(resolve =>
+          this.#doc.defaultView.setTimeout(resolve, FORM_UPDATE_DELAY_MS)
+        ),
+      ]);
+    }
+    if (this.#destroyed) {
+      return null;
+    }
+    if (!field?.isConnected) {
+      field = this.#getFocusedField();
+    }
     if (!field) {
       return null;
     }
@@ -448,9 +477,12 @@ export class SmartFormFillDocument {
         .map(({ fieldId }) => fieldId)
     );
 
+    const labelsByField = this.#getLabelsByField(formFields);
     return {
       id: group.formId,
-      fields: formFields.map(formField => this.#getFieldData(formField)),
+      fields: formFields.map(formField =>
+        this.#getFieldData(formField, labelsByField.get(formField.field))
+      ),
       emptyFieldIds,
       focusedFieldId: this.#getFieldId(field),
     };
@@ -781,15 +813,16 @@ export class SmartFormFillDocument {
    * Serializes a form field for model requests.
    *
    * @param {SffFormField} formField
+   * @param {FieldLabels} labels
    *
    * @returns {FieldData}
    *
    * @private
    */
-  #getFieldData({ fieldId: id, field, details }) {
+  #getFieldData({ fieldId: id, field, details }, labels) {
     return {
       id,
-      label: this.#getFieldLabel(field),
+      label: this.#getFieldLabel(field, labels),
       name: field.name,
       formHistoryName: field.name || field.id,
       inputType: field.type,
@@ -821,16 +854,16 @@ export class SmartFormFillDocument {
   }
 
   /**
-   * Gets a label for the field, either by associated label,
-   * aria-labelledby, or aria-label
+   * Gets an associated label for the field, falling back to a nearby label.
    *
    * @param {SmartFormFillField} field
+   * @param {FieldLabels} labels
    *
    * @returns {string}
    */
-  #getFieldLabel(field) {
-    let label = Array.from(field.labels ?? [])
-      .map(labelEl => this.#normalize(labelEl.textContent))
+  #getFieldLabel(field, { associated, inferred }) {
+    let label = associated
+      .map(labelEl => this.#getLabelText(labelEl))
       .filter(Boolean)
       .join(" ");
 
@@ -846,7 +879,45 @@ export class SmartFormFillDocument {
       .filter(Boolean)
       .join(" ");
 
-    return label || this.#normalize(field.getAttribute("aria-label"));
+    label ||= this.#normalize(field.getAttribute("aria-label"));
+    // Some pages display a nearby <label> without associating it with the field.
+    return label || this.#getLabelText(inferred);
+  }
+
+  /**
+   * Reads label text, excluding content marked aria-hidden.
+   *
+   * @param {HTMLLabelElement | null} label
+   * @returns {string} The normalized label text, or an empty string.
+   */
+  #getLabelText(label) {
+    if (!label || label.closest('[aria-hidden="true"]')) {
+      return "";
+    }
+
+    if (!label.firstElementChild) {
+      return this.#normalize(label.textContent);
+    }
+
+    const pending = [label.firstChild];
+    let text = "";
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.nextSibling) {
+        pending.push(node.nextSibling);
+      }
+
+      if (node.nodeType === Node.TEXT_NODE) {
+        text += node.nodeValue;
+      } else if (
+        node.nodeType === Node.ELEMENT_NODE &&
+        node.getAttribute("aria-hidden") !== "true" &&
+        node.firstChild
+      ) {
+        pending.push(node.firstChild);
+      }
+    }
+    return this.#normalize(text);
   }
 
   /**
@@ -868,14 +939,12 @@ export class SmartFormFillDocument {
   }
 
   /**
-   * Gets the Smart Form Fill supported fields for
-   * each form and any available field details.
+   * Gets supported fields for each form, along with their details.
    *
-   * @returns {Array<SffForm>}
+   * @returns {SffForm[]}
    */
   #getForms() {
     const forms = [];
-
     for (const [formId, formGroup] of this.#forms.entries()) {
       const formFields = this.#getFormFields(formGroup);
 
@@ -883,8 +952,27 @@ export class SmartFormFillDocument {
         forms.push({ formId, formFields });
       }
     }
-
     return forms;
+  }
+
+  /**
+   * @param {SffFormField[]} formFields
+   * @returns {Map<SmartFormFillField, FieldLabels>}
+   */
+  #getLabelsByField(formFields) {
+    const labelsByField = new Map();
+    const rootsNeedingLabels = new Set();
+
+    for (const { field } of formFields) {
+      const associated = Array.from(field.labels ?? []);
+      labelsByField.set(field, { associated, inferred: null });
+      if (!associated.length) {
+        rootsNeedingLabels.add(field.getRootNode());
+      }
+    }
+
+    this.#utils.inferLabels(rootsNeedingLabels, labelsByField);
+    return labelsByField;
   }
 
   /**
@@ -1407,14 +1495,20 @@ export class SmartFormFillDocument {
       ...affectedGroups,
     ]);
 
+    this.#pendingFormUpdate ??= Promise.withResolvers();
     this.#formUpdateTimeout = this.#doc.defaultView.setTimeout(() => {
       const groups = this.#formUpdateAffectedGroupsMap;
+      const pendingUpdate = this.#pendingFormUpdate;
       this.#formUpdateAffectedGroupsMap = null;
-
       this.#formUpdateTimeout = null;
+      this.#pendingFormUpdate = null;
 
-      this.#triggerFormUpdate(groups);
-    }, 300);
+      try {
+        this.#triggerFormUpdate(groups);
+      } finally {
+        pendingUpdate.resolve();
+      }
+    }, FORM_UPDATE_DELAY_MS);
   }
 
   /**

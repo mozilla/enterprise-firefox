@@ -408,7 +408,6 @@ nsWindow::nsWindow()
       mHandleTouchEvent(false),
       mIsDragPopup(false),
       mCompositedScreen(gdk_screen_is_composited(gdk_screen_get_default())),
-      mIsAccelerated(false),
       mIsAlert(false),
       mWindowShouldStartDragging(false),
       mHasMappedToplevel(false),
@@ -575,13 +574,7 @@ void nsWindow::Destroy() {
     }
   }
 
-  nsIRollupListener* rollupListener = nsIWidget::GetActiveRollupListener();
-  if (rollupListener) {
-    nsCOMPtr<nsIWidget> rollupWidget = rollupListener->GetRollupWidget();
-    if (static_cast<nsIWidget*>(this) == rollupWidget) {
-      rollupListener->Rollup({});
-    }
-  }
+  RollupOurPopups();
 
   NativeShow(false);
 
@@ -646,6 +639,18 @@ void nsWindow::Destroy() {
   OnDestroy();
 }
 
+void nsWindow::RollupOurPopups() {
+  nsIRollupListener* rollupListener = GetActiveRollupListener();
+  if (!rollupListener) {
+    return;
+  }
+  nsCOMPtr<nsIWidget> rollupWidget = rollupListener->GetRollupWidget();
+  if (rollupWidget &&
+      (rollupWidget == this || rollupWidget->GetTopLevelWidget() == this)) {
+    rollupListener->Rollup({});
+  }
+}
+
 double nsWindow::GetDefaultScaleInternal() { return FractionalScaleFactor(); }
 
 DesktopToLayoutDeviceScale nsWindow::GetDesktopToDeviceScale() const {
@@ -675,7 +680,9 @@ bool nsWindow::WidgetTypeSupportsNativeCompositing() {
   if (IsDragPopup()) {
     return false;
   }
-  return mIsAccelerated;
+  // Don't cache this. It changes after a fallback to software, and windows must
+  // agree on it for tabs to move between them.
+  return WidgetTypeSupportsAcceleration() && ComputeShouldAccelerate();
 }
 
 static bool IsPenEvent(GdkEvent* aEvent, bool* isEraser) {
@@ -936,8 +943,12 @@ void nsWindow::Show(bool aState) {
     return;
   }
 
-  // If someone is hiding this widget, clear any needing show flag.
-  if (!aState) mNeedsShow = false;
+  if (!aState) {
+    // If someone is hiding this widget, clear any needing show flag.
+    mNeedsShow = false;
+    // Roll up our popups while they can still fire their events.
+    RollupOurPopups();
+  }
 
 #ifdef ACCESSIBILITY
   if (aState && a11y::ShouldA11yBeEnabled()) {
@@ -4163,11 +4174,11 @@ nsresult nsWindow::Create(nsIWidget* aParent, const LayoutDeviceIntRect& aRect,
   }
 
   bool isGLVisualSet = false;
-  mIsAccelerated =
+  const bool isAccelerated =
       WidgetTypeSupportsAcceleration() && ComputeShouldAccelerate();
-  LOG("  accelerated [%d]", mIsAccelerated);
+  LOG("  accelerated [%d]", isAccelerated);
 #ifdef MOZ_X11
-  isGLVisualSet = mIsAccelerated && AsX11() && AsX11()->ConfigureX11GLVisual();
+  isGLVisualSet = isAccelerated && AsX11() && AsX11()->ConfigureX11GLVisual();
 #endif
   if (!isGLVisualSet && (popupNeedsAlphaVisual || toplevelNeedsAlphaVisual)) {
     // We're running on composited screen so we can use alpha visual
@@ -4347,7 +4358,7 @@ nsresult nsWindow::Create(nsIWidget* aParent, const LayoutDeviceIntRect& aRect,
   }
 #endif
 #ifdef MOZ_WAYLAND
-  if (GdkIsWaylandDisplay() && mIsAccelerated) {
+  if (GdkIsWaylandDisplay() && isAccelerated) {
     mEGLWindow = mSurface->GetEGLWindow(mClientArea.Size());
   }
 #endif

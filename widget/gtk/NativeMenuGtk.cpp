@@ -86,7 +86,12 @@ struct Actions {
 
 static MOZ_CAN_RUN_SCRIPT void ActivateItem(dom::Element& aElement) {
   if (Maybe<bool> checked = GetChecked(aElement)) {
-    if (!aElement.AttrValueIs(kNameSpaceID_None, nsGkAtoms::autocheck,
+    // A checked radio item stays checked, as in XULButtonElement::ExecuteMenu.
+    const bool isCheckedRadio =
+        *checked && aElement.AttrValueIs(kNameSpaceID_None, nsGkAtoms::type,
+                                         nsGkAtoms::radio, eCaseMatters);
+    if (!isCheckedRadio &&
+        !aElement.AttrValueIs(kNameSpaceID_None, nsGkAtoms::autocheck,
                               nsGkAtoms::_false, eCaseMatters)) {
       bool newValue = !*checked;
       if (newValue) {
@@ -300,8 +305,9 @@ void MenuModel::AttributeChanged(dom::Element* aElement, int32_t,
                                  const nsAttrValue*) {
   if (NodeIsRelevant(*aElement) &&
       (aAttribute == nsGkAtoms::label || aAttribute == nsGkAtoms::aria_label ||
-       aAttribute == nsGkAtoms::accesskey ||
-       aAttribute == nsGkAtoms::disabled || aAttribute == nsGkAtoms::hidden)) {
+       aAttribute == nsGkAtoms::accesskey || aAttribute == nsGkAtoms::type ||
+       aAttribute == nsGkAtoms::checked || aAttribute == nsGkAtoms::disabled ||
+       aAttribute == nsGkAtoms::hidden)) {
     DirtyModel();
   } else if ((aAttribute == nsGkAtoms::src ||
               aAttribute == nsGkAtoms::srcset) &&
@@ -495,6 +501,11 @@ void NativeMenuGtk::ShowMenuAtPosition(nsIFrame* aClickedFrame,
              geckoWin->WidgetToScreenOffset();
   auto gdkPos = geckoWin->DevicePixelsToGdkPointRoundDown(
       LayoutDeviceIntPoint::Round(pos));
+
+  // Close the menu together with the window it was opened on.
+  g_signal_connect_object(geckoWin->GetGtkWidget(), "unrealize",
+                          G_CALLBACK(gtk_menu_popdown), mNativeMenu.get(),
+                          G_CONNECT_SWAPPED);
 
   mMenuModel->WillShow();
   const GdkRectangle rect = {gdkPos.x, gdkPos.y, 1, 1};
@@ -731,7 +742,13 @@ class DBusMenuItemIcon final : public IconLoader::Listener {
   }
 
   void Update(dom::Element& aElement) {
-    NativeMenuIcon icon = NativeMenu::GetIcon(aElement);
+    // Checkbox and radio items are exported without icons, as in
+    // nsMenuItemX::SetupIcon(): a theme can use the icon for the item's check
+    // mark, which would be shown next to the check mark of the desktop.
+    NativeMenuIcon icon;
+    if (GetChecked(aElement).isNothing()) {
+      icon = NativeMenu::GetIcon(aElement);
+    }
     if (mURI == icon.mURI) {
       return;
     }

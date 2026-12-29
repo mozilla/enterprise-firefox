@@ -23,9 +23,7 @@ cfg_if::cfg_if! {
         ));
     }
 }
-const FALLBACK_BRANDING_FILE: &str = include_str!(mozbuild::srcdir_path!(
-    "/browser/branding/official/locales/en-US/brand.ftl"
-));
+const FALLBACK_BRANDING_FILE: &str = include_str!(env!("MOZ_FALLBACK_BRANDING_FILE"));
 
 /// Localization language information.
 #[derive(Debug, Clone)]

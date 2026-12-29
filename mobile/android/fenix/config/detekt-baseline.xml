@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ForbiddenSuppress:AccountSettingsFragment.kt$AccountSettingsFragment$@Suppress("LongMethod", "CyclomaticComplexMethod")</ID>
     <ID>ForbiddenSuppress:AddonPermissionsScreen.kt$@Suppress("LongParameterList", "LongMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:AddonPopupBaseFragment.kt$AddonPopupBaseFragment$@Suppress("DEPRECATION", "LongMethod")</ID>
     <ID>ForbiddenSuppress:AddonsManagementFragment.kt$AddonsManagementFragment$@Suppress("CognitiveComplexMethod")</ID>
@@ -61,8 +60,6 @@
     <ID>ForbiddenSuppress:HomeFragment.kt$HomeFragment$@Suppress("LongMethod")</ID>
     <ID>ForbiddenSuppress:HomeFragment.kt$HomeFragment$@Suppress("LongMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:Homepage.kt$@Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod")</ID>
-    <ID>ForbiddenSuppress:ListItem.kt$@Suppress("CognitiveComplexMethod")</ID>
-    <ID>ForbiddenSuppress:ListItem.kt$@Suppress("LongMethod")</ID>
     <ID>ForbiddenSuppress:LoginsMiddleware.kt$LoginsMiddleware$@Suppress("LongMethod", "CyclomaticComplexMethod")</ID>
     <ID>ForbiddenSuppress:MarketingDataOnboardingPage.kt$@Suppress("LongMethod")</ID>
     <ID>ForbiddenSuppress:MenuItemProvidersFactory.kt$MenuItemProvidersFactory$@Suppress("LongMethod", "CyclomaticComplexMethod")</ID>
@@ -70,8 +67,6 @@
     <ID>ForbiddenSuppress:MetricController.kt$ReleaseMetricController$@Suppress("LongMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:MetricsStorage.kt$DefaultMetricsStorage$@Suppress("CyclomaticComplexMethod")</ID>
     <ID>ForbiddenSuppress:NotificationManager.kt$NotificationManager$@SuppressWarnings("MagicNumber")</ID>
-    <ID>ForbiddenSuppress:OnboardingFragment.kt$OnboardingFragment$@Suppress("LongMethod")</ID>
-    <ID>ForbiddenSuppress:OnboardingScreen.kt$@Suppress("LongParameterList", "LongMethod")</ID>
     <ID>ForbiddenSuppress:PagedHistoryProvider.kt$DefaultPagedHistoryProvider$@Suppress("MagicNumber")</ID>
     <ID>ForbiddenSuppress:PrivateBrowsingFragment.kt$PrivateBrowsingFragment$@Suppress("CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:ProtectionPanel.kt$@Suppress("CognitiveComplexMethod")</ID>
@@ -96,8 +91,6 @@
     <ID>ForbiddenSuppress:TabLayout.kt$@Suppress("LongParameterList", "LongMethod")</ID>
     <ID>ForbiddenSuppress:TabLayout.kt$@Suppress("LongParameterList", "LongMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:TabManagementFragment.kt$TabManagementFragment$@Suppress("LongMethod", "CognitiveComplexMethod")</ID>
-    <ID>ForbiddenSuppress:TabPreview.kt$TabPreview$@Suppress("CognitiveComplexMethod")</ID>
-    <ID>ForbiddenSuppress:TabPreview.kt$TabPreview$@Suppress("LongMethod")</ID>
     <ID>ForbiddenSuppress:TabPreview.kt$TabPreview$@Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:TabStrip.kt$@Suppress("LongMethod", "CognitiveComplexMethod")</ID>
     <ID>ForbiddenSuppress:TabTools.kt$@Suppress("LongMethod")</ID>
@@ -137,7 +130,6 @@
     <ID>HardcodedPaddingUsage:NeverTranslateSitesPreference.kt$(start = 56.dp)</ID>
     <ID>HardcodedPaddingUsage:PrivateSuggestionsCard.kt$( top = 20.dp, start = 20.dp, end = 20.dp, bottom = 10.dp, )</ID>
     <ID>HardcodedPaddingUsage:ProtectionPanelHeader.kt$(horizontal = FirefoxTheme.layout.space.static200, vertical = 6.dp)</ID>
-    <ID>HardcodedPaddingUsage:SelectFolderScreen.kt$(start = if (!showPadding) folder.startPadding else 0.dp)</ID>
     <ID>HardcodedPaddingUsage:SettingsSearchScreen.kt$( start = FirefoxTheme.layout.space.static200, top = FirefoxTheme.layout.space.static150, bottom = 6.dp, )</ID>
     <ID>HardcodedPaddingUsage:TermsOfUseBottomSheet.kt$(start = 36.dp, end = 36.dp, bottom = FirefoxTheme.layout.space.static400)</ID>
     <ID>HardcodedPaddingUsage:TranslationSettings.kt$( start = 72.dp, end = FirefoxTheme.layout.space.static200, bottom = FirefoxTheme.layout.space.static200, top = FirefoxTheme.layout.space.static200, )</ID>
@@ -146,6 +138,102 @@
     <ID>HardcodedPaddingUsage:UnlockScreen.kt$(end = 14.dp)</ID>
     <ID>HardcodedPaddingUsage:WebCompatReporter.kt$(vertical = 6.dp)</ID>
     <ID>HardcodedPaddingUsage:WebCompatReporterPreviewSheet.kt$(top = 72.dp)</ID>
+    <ID>HardcodedSizeUsage:AIControlsScreen.kt$height(63.dp)</ID>
+    <ID>HardcodedSizeUsage:AIControlsScreen.kt$width(62.dp)</ID>
+    <ID>HardcodedSizeUsage:AutomaticTranslationOptionsPreference.kt$defaultMinSize(minHeight = 76.dp)</ID>
+    <ID>HardcodedSizeUsage:AutomaticTranslationPreference.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:AutomaticTranslationPreference.kt$defaultMinSize(minHeight = 76.dp)</ID>
+    <ID>HardcodedSizeUsage:AwesomeBarComposable.kt$widthIn(max = AWESOMEBAR_MAX_WIDTH.dp)</ID>
+    <ID>HardcodedSizeUsage:Bookmarks.kt$width(134.dp)</ID>
+    <ID>HardcodedSizeUsage:BookmarksScreen.kt$height(182.dp)</ID>
+    <ID>HardcodedSizeUsage:BookmarksScreen.kt$height(40.dp)</ID>
+    <ID>HardcodedSizeUsage:BookmarksScreen.kt$heightIn(40.dp)</ID>
+    <ID>HardcodedSizeUsage:BookmarksScreen.kt$size(77.dp)</ID>
+    <ID>HardcodedSizeUsage:BookmarksScreen.kt$width(204.dp)</ID>
+    <ID>HardcodedSizeUsage:BrokenSiteReasonListItem.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:ChecklistView.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:ContinuousOnboardingScreen.kt$height(150.dp)</ID>
+    <ID>HardcodedSizeUsage:CustomReviewPrompt.kt$height(100.dp)</ID>
+    <ID>HardcodedSizeUsage:CustomReviewPrompt.kt$width(176.dp)</ID>
+    <ID>HardcodedSizeUsage:DismissibleItemBackground.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadAppDialog.kt$size(40.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadIndicator.kt$size(30.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadLanguageFileDialog.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadLanguagesPreference.kt$defaultMinSize(minHeight = 36.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadLanguagesPreference.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadLanguagesPreference.kt$size(30.dp)</ID>
+    <ID>HardcodedSizeUsage:DownloadSearchField.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:Filters.kt$height(36.dp)</ID>
+    <ID>HardcodedSizeUsage:FirefoxLabsScreen.kt$height(103.dp)</ID>
+    <ID>HardcodedSizeUsage:FirefoxLabsScreen.kt$width(180.dp)</ID>
+    <ID>HardcodedSizeUsage:Homepage.kt$size(40.dp)</ID>
+    <ID>HardcodedSizeUsage:HorizontalFadingEdgeBox.kt$width(250.dp)</ID>
+    <ID>HardcodedSizeUsage:IPProtectionScreen.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:Image.kt$height(100.dp)</ID>
+    <ID>HardcodedSizeUsage:Image.kt$width(200.dp)</ID>
+    <ID>HardcodedSizeUsage:ImagesPlaceholder.kt$size(200.dp, 100.dp)</ID>
+    <ID>HardcodedSizeUsage:ListItemTabSurface.kt$size(IMAGE_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:ListItemTabSurface.kt$width(ITEM_WIDTH.dp)</ID>
+    <ID>HardcodedSizeUsage:ModifierTest.kt$ModifierTest$height(50.dp)</ID>
+    <ID>HardcodedSizeUsage:NeverTranslateSitesPreference.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:NeverTranslateSitesPreference.kt$defaultMinSize(minHeight = 76.dp)</ID>
+    <ID>HardcodedSizeUsage:NormalTabsPage.kt$size(72.dp)</ID>
+    <ID>HardcodedSizeUsage:PopularSites.kt$size(BADGE_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:PopularSites.kt$size(TOP_SITES_FAVICON_CARD_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:PopularSites.kt$size(TOP_SITES_FAVICON_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:PopularSites.kt$width(TOP_SITES_ITEM_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:PrintItem.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:QRCodeDialogFragment.kt$size(280.dp, 280.dp)</ID>
+    <ID>HardcodedSizeUsage:RecentSyncedTab.kt$size(108.dp, 80.dp)</ID>
+    <ID>HardcodedSizeUsage:RecentSyncedTab.kt$size(18.dp)</ID>
+    <ID>HardcodedSizeUsage:RecentTabs.kt$size(108.dp, 80.dp)</ID>
+    <ID>HardcodedSizeUsage:RecentTabs.kt$size(18.dp)</ID>
+    <ID>HardcodedSizeUsage:ReorderableGridGestureTest.kt$ReorderableGridGestureTest$height(48.dp)</ID>
+    <ID>HardcodedSizeUsage:ReorderableGridGestureTest.kt$ReorderableGridGestureTest$size(200.dp)</ID>
+    <ID>HardcodedSizeUsage:ReorderableListGestureTest.kt$ReorderableListGestureTest$height(48.dp)</ID>
+    <ID>HardcodedSizeUsage:ReorderableListGestureTest.kt$ReorderableListGestureTest$size(200.dp)</ID>
+    <ID>HardcodedSizeUsage:ReorderableListGestureTest.kt$ReorderableListGestureTest$width(48.dp)</ID>
+    <ID>HardcodedSizeUsage:ResearchSurfaceSurvey.kt$width(108.dp)</ID>
+    <ID>HardcodedSizeUsage:SaveToPDFItem.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:SearchEngineShortcuts.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:SendToDevicesScreen.kt$height(40.dp)</ID>
+    <ID>HardcodedSizeUsage:SendToDevicesScreen.kt$width(176.dp)</ID>
+    <ID>HardcodedSizeUsage:SendToDevicesScreen.kt$width(210.dp)</ID>
+    <ID>HardcodedSizeUsage:SendToDevicesScreen.kt$width(284.dp)</ID>
+    <ID>HardcodedSizeUsage:SettingsSearchScreen.kt$heightIn(min = 50.dp)</ID>
+    <ID>HardcodedSizeUsage:SettingsSearchScreen.kt$size(77.dp)</ID>
+    <ID>HardcodedSizeUsage:SignatureDialog.kt$height(136.dp)</ID>
+    <ID>HardcodedSizeUsage:SignatureDialog.kt$widthIn(max = 640.dp)</ID>
+    <ID>HardcodedSizeUsage:StartupCrashScreen.kt$height(175.dp)</ID>
+    <ID>HardcodedSizeUsage:StartupCrashScreen.kt$size(18.dp)</ID>
+    <ID>HardcodedSizeUsage:StartupCrashScreen.kt$width(200.dp)</ID>
+    <ID>HardcodedSizeUsage:SubmenuHeader.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:TabGroupCard.kt$size(100.dp)</ID>
+    <ID>HardcodedSizeUsage:TabGroupThemeDot.kt$size(18.dp)</ID>
+    <ID>HardcodedSizeUsage:TabGroupsPage.kt$size(72.dp)</ID>
+    <ID>HardcodedSizeUsage:TabManagerFloatingToolbar.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:TabSearchScreen.kt$size(77.dp)</ID>
+    <ID>HardcodedSizeUsage:TabStripCard.kt$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:TabStripCard.kt$width(200.dp)</ID>
+    <ID>HardcodedSizeUsage:TabThumbnail.kt$size(108.dp, 80.dp)</ID>
+    <ID>HardcodedSizeUsage:TabsTrayBanner.kt$size(400.dp)</ID>
+    <ID>HardcodedSizeUsage:TermsOfUseBottomSheet.kt$size(36.dp)</ID>
+    <ID>HardcodedSizeUsage:ThumbnailCard.kt$size(FALLBACK_ICON_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:ThumbnailCard.kt$size(THUMBNAIL_SIZE.dp)</ID>
+    <ID>HardcodedSizeUsage:ThumbnailImage.kt$size(50.dp)</ID>
+    <ID>HardcodedSizeUsage:TopDividerColumnTest.kt$TopDividerColumnTest$height(40.dp)</ID>
+    <ID>HardcodedSizeUsage:TopDividerColumnTest.kt$TopDividerColumnTest$height(56.dp)</ID>
+    <ID>HardcodedSizeUsage:TopDividerColumnTest.kt$TopDividerColumnTest$size(width = 300.dp, height = 300.dp)</ID>
+    <ID>HardcodedSizeUsage:TranslationOptionsDialog.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:TranslationSettings.kt$defaultMinSize(minHeight = 56.dp)</ID>
+    <ID>HardcodedSizeUsage:TranslationToolbar.kt$height(40.dp)</ID>
+    <ID>HardcodedSizeUsage:UnlockPrivateTabsScreen.kt$height(28.dp)</ID>
+    <ID>HardcodedSizeUsage:UnlockPrivateTabsScreen.kt$height(62.dp)</ID>
+    <ID>HardcodedSizeUsage:UnlockScreen.kt$height(28.dp)</ID>
+    <ID>HardcodedSizeUsage:UnlockScreen.kt$height(62.dp)</ID>
+    <ID>HardcodedSizeUsage:UnsubmittedCrashDialog.kt$width(280.dp)</ID>
+    <ID>HardcodedSizeUsage:UnsubmittedCrashDialog.kt$widthIn(max = 248.dp)</ID>
+    <ID>HardcodedSizeUsage:WebCompatReporter.kt$height(225.dp)</ID>
     <ID>HardcodedSpacingUsage:AddShortcutItem.kt$height(6.dp)</ID>
     <ID>HardcodedSpacingUsage:BrowserSimpleToolbar.kt$height(64.dp)</ID>
     <ID>HardcodedSpacingUsage:ChecklistView.kt$size(56.dp)</ID>
@@ -334,7 +422,6 @@
     <ID>UndocumentedPublicClass:RadioSearchEngineListPreference.kt$RadioSearchEngineListPreference : PreferenceOnCheckedChangeListener</ID>
     <ID>UndocumentedPublicClass:ReaderModeController.kt$DefaultReaderModeController : ReaderModeController</ID>
     <ID>UndocumentedPublicClass:RecentTabsListFeature.kt$RecentTab</ID>
-    <ID>UndocumentedPublicClass:RecentlyClosedController.kt$DefaultRecentlyClosedController : RecentlyClosedController</ID>
     <ID>UndocumentedPublicClass:RecentlyClosedController.kt$RecentlyClosedController</ID>
     <ID>UndocumentedPublicClass:RecentlyClosedFragmentStore.kt$RecentlyClosedFragmentAction$Change : RecentlyClosedFragmentAction</ID>
     <ID>UndocumentedPublicClass:RecentlyClosedFragmentStore.kt$RecentlyClosedFragmentAction$Deselect : RecentlyClosedFragmentAction</ID>
@@ -366,7 +453,6 @@
     <ID>UndocumentedPublicClass:SupportUtils.kt$SupportUtils</ID>
     <ID>UndocumentedPublicClass:SupportUtils.kt$SupportUtils$MozillaPage</ID>
     <ID>UndocumentedPublicClass:SupportUtils.kt$SupportUtils$SumoTopic</ID>
-    <ID>UndocumentedPublicClass:Tab.kt$Tab</ID>
     <ID>UndocumentedPublicClass:TabCollectionStorage.kt$TabCollectionStorage : Observable</ID>
     <ID>UndocumentedPublicClass:TabHistoryController.kt$DefaultTabHistoryController : TabHistoryController</ID>
     <ID>UndocumentedPublicClass:TabHistoryController.kt$TabHistoryController</ID>

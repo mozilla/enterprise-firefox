@@ -5,7 +5,7 @@
 import React, { useRef } from "react";
 import { useSelector } from "react-redux";
 import { actionCreators as ac } from "common/Actions.mjs";
-import { getLinkMenuOptions } from "content-src/lib/link-menu-options";
+import { getLinkMenuOptions } from "content-src/lib/link-menu-options.mjs";
 import { PanelListItems } from "content-src/components/LinkMenu/PanelListItems";
 import { usePanelListIsOpen } from "content-src/lib/panel-list-utils";
 
@@ -31,8 +31,6 @@ export function AdBannerContextMenu({
   type,
   showAdReporting,
   toggleActive = () => {},
-  // @nova-cleanup(remove-conditional): Remove novaEnabled, use size="small" and type="icon ghost" as default
-  novaEnabled,
 }) {
   const ADBANNER_CONTEXT_MENU_OPTIONS = [
     "BlockAdUrl",
@@ -96,8 +94,8 @@ export function AdBannerContextMenu({
     <div className="ads-context-menu-wrapper">
       <div className={contextMenuClassNames}>
         <moz-button
-          type={novaEnabled ? "icon ghost" : "icon"}
-          size={novaEnabled ? "small" : "default"}
+          type="icon ghost"
+          size="small"
           data-l10n-id="newtab-menu-content-tooltip"
           data-l10n-args={JSON.stringify({
             title: spoc.title || spoc.sponsor || spoc.alt_text,

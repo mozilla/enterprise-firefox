@@ -249,11 +249,14 @@ let JSWINDOWACTORS = {
         "AIChatContent:DispatchNewChat": { wantUntrusted: true },
         "AIChatContent:AccountSignIn": { wantUntrusted: true },
         "AIChatContent:ToolUIUpdate": { wantUntrusted: true },
+        "aitab-tool-ui:state-changed": { wantUntrusted: true },
         "AIChatContent:RequestAssets": { wantUntrusted: true },
         "AIChatContent:HistoryGridRender": { wantUntrusted: true },
         "AIChatContent:HistoryGridItemClick": { wantUntrusted: true },
         "AIChatContent:FirstCharacterDisplayed": { wantUntrusted: true },
         "AIChatContent:FirstActionLogDisplayed": { wantUntrusted: true },
+        "AIChatContent:AssistantMessageRendered": { wantUntrusted: true },
+        "AIChatContent:ConversationRestored": { wantUntrusted: true },
         "AIChatContent:ClientError": { wantUntrusted: true },
       },
     },
@@ -342,6 +345,7 @@ let JSWINDOWACTORS = {
         "SmartWindowTasks:RequestOpenUrl": { wantUntrusted: true },
         "SmartWindowTasks:RequestListResearch": { wantUntrusted: true },
         "SmartWindowTasks:RequestOpenResearchReport": { wantUntrusted: true },
+        "SmartWindowTasks:RequestDeleteResearchReport": { wantUntrusted: true },
       },
     },
     allFrames: true,
@@ -937,6 +941,21 @@ let JSWINDOWACTORS = {
     },
     matches: ["about:studies*"],
     remoteTypes: ["privilegedabout"],
+  },
+
+  // Watches the pages the suggestions toolbar finds actions for.
+  SmartActionsPage: {
+    parent: {
+      esModuleURI:
+        "moz-src:///browser/components/aiwindow/ui/actors/SmartActionsPageParent.sys.mjs",
+    },
+    child: {
+      esModuleURI:
+        "moz-src:///browser/components/aiwindow/ui/actors/SmartActionsPageChild.sys.mjs",
+    },
+    safeForUntrustedWebProcess: true,
+    matches: ["http://*/*", "https://*/*"],
+    messageManagerGroups: ["browsers"],
   },
 
   SmartFormFill: {

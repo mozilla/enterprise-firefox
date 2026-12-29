@@ -166,17 +166,23 @@ async function waitForEvents(name, count) {
  */
 async function closeFormReview(win, browser) {
   const tabDialogBox = win.gBrowser.getTabDialogBox(browser);
-  tabDialogBox.abortAllDialogs();
-  await TestUtils.waitForCondition(
-    () => !tabDialogBox.getTabDialogManager()._dialogs.length,
-    "Waiting for the form review dialog to close"
+  const manager = tabDialogBox.getTabDialogManager();
+  const closed = manager.dialogs.map(dialog =>
+    BrowserTestUtils.waitForEvent(
+      manager._dialogStack,
+      "dialogclose",
+      false,
+      event => event.detail.dialog === dialog
+    )
   );
+  tabDialogBox.abortAllDialogs();
+  await Promise.all(closed);
 }
 
 /**
- * Gives each test in the enclosing `describe` a Smart Window on the test form
- * with the model calls stubbed. Nothing is requested until a form is asked
- * about, so a test that asserts on requests starts a round itself, after
+ * Gives each test in the enclosing `describe` the test form in a shared Smart
+ * Window, with the model calls stubbed. Nothing is requested until a form is
+ * asked about, so a test that asserts on requests starts a round itself, after
  * swapping in its own fakes with `fake()` if it needs them.
  *
  * The model is stubbed so the assertions describe the telemetry rather than
@@ -214,7 +220,7 @@ function useFormPage({ contextTabs = [] } = {}) {
     stubs = null;
   });
 
-  const page = useAIWindowPerTest({ engine: true });
+  const page = useSharedAIWindow({ engine: true, blankTab: true });
   page.actor = null;
   page.fake = fake;
   useTelemetry();
@@ -383,13 +389,11 @@ async function getFormReview(win, browser) {
   const dialogManager = win.gBrowser
     .getTabDialogBox(browser)
     .getTabDialogManager();
-  await TestUtils.waitForCondition(
-    () => dialogManager._dialogs.length,
-    "Waiting for the form review dialog"
+  const dialog = await waitForFormFillDialog(
+    dialogManager,
+    "#form-review-browser",
+    { includeOpen: true }
   );
-
-  const dialog = dialogManager._dialogs.at(-1);
-  await dialog._dialogReady;
 
   const reviewBrowser = dialog._frame.contentWindow.document.querySelector(
     "#form-review-browser"

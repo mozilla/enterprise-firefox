@@ -168,4 +168,43 @@ sealed class Action {
         val testTag: String? = null,
         val onAnimationFinished: BrowserToolbarEvent? = null,
     ) : Action()
+
+    /**
+     * A pill with a runtime label that grows from its icon and collapses back.
+     *
+     * @property iconResId The resource ID of the icon.
+     * @property text The label and content description of the button.
+     * @property delayMillis How long the pill stays expanded before collapsing, in milliseconds.
+     * @property highlighted Whether to highlight this button.
+     * @property onClick [BrowserToolbarInteraction] dispatched when the button is tapped.
+     * @property testTag Optional test tag for this button.
+     * @property onAnimationFinished [BrowserToolbarEvent] dispatched once the pill has collapsed.
+     */
+    data class AnimatedPillAction(
+        @param:DrawableRes val iconResId: Int,
+        val text: String,
+        val delayMillis: Long,
+        val highlighted: Boolean = false,
+        val onClick: BrowserToolbarInteraction,
+        val testTag: String? = null,
+        val onAnimationFinished: BrowserToolbarEvent,
+    ) : Action()
+
+    /**
+     * A one-shot animation of the secure shield: it scales up, turns into the accent color, gets its check mark drawn
+     * and returns to the static icon.
+     *
+     * @property contentDescription The content description for this button.
+     * @property highlighted Whether to highlight this button.
+     * @property onClick [BrowserToolbarEvent] dispatched when the button is tapped.
+     * @property testTag Optional test tag for this button.
+     * @property onAnimationFinished [BrowserToolbarEvent] dispatched once the animation ends.
+     */
+    data class ShieldCheckRevealAction(
+        val contentDescription: String,
+        val highlighted: Boolean = false,
+        val onClick: BrowserToolbarEvent,
+        val testTag: String? = null,
+        val onAnimationFinished: BrowserToolbarEvent,
+    ) : Action()
 }

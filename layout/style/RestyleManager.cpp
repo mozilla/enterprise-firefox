@@ -722,6 +722,9 @@ static bool RepaintForAppearance(nsIFrame& aFrame, const Element& aElement,
   return pc->Theme()->ThemeSupportsWidget(pc, &aFrame, appearance);
 }
 
+static constexpr ElementState kVisitedAndUnvisited =
+    ElementState::VISITED | ElementState::UNVISITED;
+
 /**
  * Calculates the change hint and the restyle hint for a given content state
  * change.
@@ -746,10 +749,7 @@ static nsChangeHint ChangeForContentStateChange(const Element& aElement,
     primaryFrame->ElementStateChanged(aStateMask);
   }
 
-  if (aStateMask.HasState(ElementState::VISITED)) {
-    // Exposing information to the page about whether the link is
-    // visited or not isn't really something we can worry about here.
-    // FIXME: We could probably do this a bit better.
+  if (aStateMask.HasAtLeastOneOfStates(kVisitedAndUnvisited)) {
     changeHint |= nsChangeHint_RepaintFrame;
   }
 
@@ -3495,16 +3495,12 @@ void RestyleManager::ElementStateChanged(Element* aElement,
   }
 #endif  // NIGHTLY_BUILD
 
-  const ElementState kVisitedAndUnvisited =
-      ElementState::VISITED | ElementState::UNVISITED;
-
-  // We'll restyle when the relevant visited query finishes, regardless of the
-  // style (see Link::VisitedQueryFinished). So there's no need to do anything
-  // as a result of this state change just yet.
+  // Changes between visited and unvisited don't affect selector-matching, and
+  // Link::UpdateLinkState restyles unconditionally. Avoid doing any extra work
+  // here, since it'd only happen if the visited state actually changed.
   //
-  // Note that this check checks for _both_ bits: This is only true when visited
-  // changes to unvisited or vice-versa, but not when we start or stop being a
-  // link itself.
+  // Note that this checks for _both_ bits: we still need to handle starting or
+  // stopping being a link.
   if (aChangedBits.HasAllStates(kVisitedAndUnvisited)) {
     aChangedBits &= ~kVisitedAndUnvisited;
     if (aChangedBits.IsEmpty()) {
@@ -3539,6 +3535,11 @@ void RestyleManager::ElementStateChanged(Element* aElement,
 
   ServoElementSnapshot& snapshot = SnapshotFor(*aElement);
   ElementState previousState = aElement->StyleState() ^ aChangedBits;
+  if (previousState.HasAtLeastOneOfStates(kVisitedAndUnvisited)) {
+    // Record both bits for all links, so that the amount of invalidation work
+    // doesn't depend on whether the link is or was visited.
+    previousState |= kVisitedAndUnvisited;
+  }
   snapshot.AddState(previousState);
 
   ServoStyleSet& styleSet = *StyleSet();
@@ -3585,6 +3586,9 @@ void RestyleManager::MaybeRestyleForNthOfCustomState(ServoStyleSet& aStyleSet,
   MOZ_ASSERT(parentNode);
   const auto parentFlags = parentNode->GetStyleFlags();
   if (!(parentFlags & NodeStyleFlags::HasSlowSelectorNthOf)) {
+    return;
+  }
+  if (!aChild.HasServoData()) {
     return;
   }
 

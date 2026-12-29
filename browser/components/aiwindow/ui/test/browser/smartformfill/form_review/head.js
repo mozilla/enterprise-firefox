@@ -13,6 +13,8 @@ const { FORM_REVIEW_ERRORS, FORM_REVIEW_STATES } = ChromeUtils.importESModule(
   "chrome://browser/content/aiwindow/modules/SmartFormFillConstants.mjs"
 );
 
+useSidebarStarters();
+
 /**
  * @typedef {AIWindowTestPage} FormReviewTestContext The page a review test
  *   runs in, whose `engine` is its mock engine.
@@ -108,36 +110,6 @@ function respondToFormReviewMetadataRequest(schemaName, requestData, respond) {
 }
 
 /**
- * Resolves pending per-form metadata requests.
- *
- * @param {MockEngineManager} engine - Manager containing pending
- *   model requests.
- * @returns {void}
- */
-function respondToPendingFormReviewMetadataRequests(engine) {
-  const purposeEngine = engine.engines.get(SMART_FORM_FILL_MODEL_PURPOSE);
-  if (!purposeEngine) {
-    return;
-  }
-
-  for (const [requestId, { request }] of [...purposeEngine.runRequests]) {
-    const schemaName = getModelRequestSchema(request);
-    if (
-      schemaName !== FIELD_CLASSIFICATION_SCHEMA &&
-      schemaName !== RELEVANT_TABS_SCHEMA
-    ) {
-      continue;
-    }
-
-    respondToFormReviewMetadataRequest(
-      schemaName,
-      getModelRequestData(request),
-      response => purposeEngine.respond(requestId, response)
-    );
-  }
-}
-
-/**
  * Captures the next request for a schema, resolving intervening metadata
  * requests required by the production flow.
  *
@@ -176,50 +148,6 @@ async function captureFormReviewRequest(engine, expectedSchema) {
 }
 
 /**
- * Focuses a form field and returns its Smart Form Fill autocomplete result.
- *
- * @param {Window} win - AI Window containing the form tab.
- * @param {string} selector - Selector for the form field to focus.
- * @param {MockEngineManager} engine - Manager containing metadata
- *   requests started by focusing the field.
- * @returns {Promise<{browser: MozBrowser, item: Element}>} Form browser and
- *   Smart Form Fill autocomplete item.
- */
-async function getFormReviewAutocomplete(win, selector, engine) {
-  const browser = win.gBrowser.selectedBrowser;
-  const popup = browser.autoCompletePopup;
-
-  await waitForSmartFormFillProvider(browser, selector, { focus: true });
-
-  await BrowserTestUtils.synthesizeKey("VK_DOWN", {}, browser);
-  await TestUtils.waitForCondition(
-    () => popup.popupOpen,
-    "Waiting for the autocomplete popup to open"
-  );
-
-  let item = popup.querySelector('[originaltype="smartFormFill"]');
-  if (!item) {
-    item = await waitForChange(
-      popup.richlistbox,
-      () => popup.querySelector('[originaltype="smartFormFill"]'),
-      "The Smart Form Fill autocomplete row"
-    );
-  }
-
-  let row;
-  await TestUtils.waitForCondition(() => {
-    respondToPendingFormReviewMetadataRequests(engine);
-    item = popup.querySelector('[originaltype="smartFormFill"]');
-    row = item?.querySelector("autocomplete-row-item");
-    return row && !row.loading;
-  }, "Waiting for Smart Form Fill metadata and autocomplete refresh");
-
-  await row.updateComplete;
-
-  return { browser, item };
-}
-
-/**
  * Opens a foreground tab and waits for the open tab list to have caught up
  * with it.
  *
@@ -241,13 +169,14 @@ async function openTabAndWaitForTabList(win, url) {
 }
 
 /**
- * Gives each test in the enclosing `describe` an AI Window, source tab, and
- * form tab ready for a review test, and a mocked engine. Restores mocks,
- * closes the AI Window, and restores the original region after the test.
+ * Gives each test in the enclosing `describe` a source tab and form tab ready
+ * for a review test in a shared AI Window, and a mocked engine. Restores mocks
+ * and the original region after the test.
  *
+ * @param {string} [formUrl] - Test form to open.
  * @returns {FormReviewTestContext} The running test's context.
  */
-function useFormReviewTest() {
+function useFormReviewTest(formUrl = FORM_URL) {
   useHomeRegion("US");
 
   beforeEach(() => {
@@ -265,18 +194,16 @@ function useFormReviewTest() {
     });
   });
 
-  const page = useAIWindowPerTest({
-    engine: true,
-    prefs: [
-      [SMART_FORM_FILL_PREF, true],
-      // The test forms are smaller than the minimum the feature ships with.
-      [MIN_FORM_FIELDS_PREF, 1],
-    ],
-  });
+  useFilePrefs([
+    [SMART_FORM_FILL_PREF, true],
+    // The test forms are smaller than the minimum the feature ships with.
+    [MIN_FORM_FIELDS_PREF, 1],
+  ]);
+  const page = useSharedAIWindow({ engine: true, blankTab: true });
 
   beforeEach(async () => {
     await openTabAndWaitForTabList(page.win, SOURCE_URL);
-    await openTabAndWaitForTabList(page.win, FORM_URL);
+    await openTabAndWaitForTabList(page.win, formUrl);
 
     const sidebarBrowser = await waitForChange(
       page.win.document.documentElement,
@@ -284,45 +211,10 @@ function useFormReviewTest() {
       "The Smart Window sidebar"
     );
 
-    await Promise.all([
-      getAichatBrowser(sidebarBrowser),
-      page.engine.respondTo({
-        purpose: "convo-starters-sidebar",
-        response: "Test conversation starter",
-      }),
-    ]);
+    await getAichatBrowser(sidebarBrowser);
   });
 
   return page;
-}
-
-/**
- * Waits until the isolated review component renders the requested state.
- *
- * @param {MozBrowser} reviewBrowser - Browser hosting the review component.
- * @param {string} expectedState - Review state to wait for.
- * @returns {Promise<void>}
- */
-async function waitForFormReviewState(reviewBrowser, expectedState) {
-  await SpecialPowers.spawn(reviewBrowser, [expectedState], async state => {
-    const review = Cu.waiveXrays(
-      content.document.querySelector("ai-sff-form-review")
-    );
-
-    await ContentTaskUtils.waitForMutationCondition(
-      Cu.unwaiveXrays(review.renderRoot),
-      { attributes: true, childList: true, subtree: true },
-      () => review.state === state
-    );
-
-    await review.updateComplete;
-    await ContentTaskUtils.waitForCondition(
-      () =>
-        review.renderRoot.activeElement ===
-        review.renderRoot.querySelector(".form-review-dialog"),
-      `Waiting for the ${state} state to receive focus`
-    );
-  });
 }
 
 /**
@@ -338,10 +230,15 @@ async function waitForFormReviewFocus(reviewBrowser, selector) {
       content.document.querySelector("ai-sff-form-review")
     );
 
-    await ContentTaskUtils.waitForCondition(
-      () => review.renderRoot.activeElement?.matches(expected),
-      `Waiting for "${expected}" to receive focus`
-    );
+    const hasFocus = () => review.renderRoot.activeElement?.matches(expected);
+    if (!hasFocus()) {
+      await ContentTaskUtils.waitForEvent(
+        Cu.unwaiveXrays(review.renderRoot),
+        "focusin",
+        false,
+        hasFocus
+      );
+    }
   });
 }
 
@@ -465,15 +362,18 @@ async function scrollFormReviewFieldsToBottom(reviewBrowser) {
       throw new Error("Could not find form review fields");
     }
 
-    // The list sets scroll-behavior: smooth, so the position animates and only
-    // lands a few frames later.
-    fields.scrollTop = fields.scrollHeight;
-    await ContentTaskUtils.waitForCondition(
-      () => fields.scrollHeight - fields.scrollTop - fields.clientHeight <= 1,
-      "Waiting for the review fields to reach their maximum scroll position"
-    );
-
-    fields.dispatchEvent(new content.Event("scroll"));
+    const atBottom = () =>
+      fields.scrollHeight - fields.scrollTop - fields.clientHeight <= 1;
+    if (!atBottom()) {
+      const scrolled = ContentTaskUtils.waitForEvent(
+        Cu.unwaiveXrays(fields),
+        "scroll",
+        false,
+        atBottom
+      );
+      fields.scrollTop = fields.scrollHeight;
+      await scrolled;
+    }
     await review.updateComplete;
   });
 }
@@ -576,36 +476,32 @@ async function typeInFormField(browser, selector, value) {
  * Opens the review dialog through the Smart Form Fill autocomplete action.
  *
  * @param {FormReviewTestContext} context - Initialized test context.
+ * @param {string} [selector] - Field that opens the review.
  * @returns {Promise<{dialog: SubDialog, reviewBrowser: MozBrowser}>} Open
  *   dialog and its isolated review browser.
  */
-async function openFormReview(context) {
-  const { browser, item } = await getFormReviewAutocomplete(
+async function openFormReview(context, selector = "#email") {
+  const { browser, row } = await openAutocomplete(
     context.win,
-    "#email",
-    context.engine
+    selector,
+    context.engine,
+    { selectedSourceUrl: SOURCE_URL }
   );
   const dialogManager = context.win.gBrowser
     .getTabDialogBox(browser)
     .getTabDialogManager();
-  const previousDialogCount = dialogManager._dialogs.length;
-  const row = item.querySelector("autocomplete-row-item");
-
-  EventUtils.synthesizeMouseAtCenter(row, { type: "mousemove" }, context.win);
-  await waitForAttribute(
-    item,
-    "selected",
-    () => item.hasAttribute("selected"),
-    "Waiting for the Smart Form Fill row to be pointer-selected"
+  const dialogOpened = waitForFormFillDialog(
+    dialogManager,
+    "#form-review-browser"
   );
-  EventUtils.synthesizeMouseAtCenter(row, {}, context.win);
 
-  await TestUtils.waitForCondition(
-    () => dialogManager._dialogs.length > previousDialogCount,
-    "Waiting for the form review dialog"
+  const selectedRow = await pointerSelectSmartFormFillRow(
+    context.win,
+    row.closest("panel")
   );
-  const dialog = dialogManager._dialogs.at(-1);
-  await dialog._dialogReady;
+  EventUtils.synthesizeMouseAtCenter(selectedRow, {}, context.win);
+
+  const dialog = await dialogOpened;
 
   const dialogWindow = dialog._frame.contentWindow;
   const reviewBrowser = dialogWindow.document.querySelector(

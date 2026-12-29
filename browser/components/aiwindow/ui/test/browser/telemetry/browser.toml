@@ -25,6 +25,8 @@ skip-if = [
   "enterprise", # Smart Window is disabled in enterprise builds
 ]
 
+["browser_telemetry_chat_tokens.js"]
+
 ["browser_telemetry_memories.js"]
 
 ["browser_telemetry_starters.js"]

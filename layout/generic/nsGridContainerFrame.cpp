@@ -1116,7 +1116,8 @@ struct nsGridContainerFrame::GridItemInfo {
   nsGridContainerFrame* SubgridFrame() const {
     MOZ_ASSERT(IsSubgrid());
     nsGridContainerFrame* gridFrame = GetGridContainerFrame(mFrame);
-    MOZ_ASSERT(gridFrame && gridFrame->IsSubgrid());
+    MOZ_ASSERT(gridFrame);
+    MOZ_ASSERT(gridFrame->IsSubgrid());
     return gridFrame;
   }
 
@@ -6572,7 +6573,6 @@ void nsGridContainerFrame::Tracks::InitializeItemBaselines(
     }
 
     nsIFrame* child = gridItem.mFrame;
-    uint32_t baselineTrack = kAutoLine;
     auto state = ItemState(0);
     const auto childWM = child->GetWritingMode();
 
@@ -6631,13 +6631,10 @@ void nsGridContainerFrame::Tracks::InitializeItemBaselines(
           }
         }
         if (validCombo) {
-          const GridArea& area = gridItem.mArea;
           if (alignContent == StyleAlignFlags::BASELINE) {
             state |= ItemState::eFirstBaseline | ItemState::eContentBaseline;
-            baselineTrack = area.mRows.mStart;
           } else if (alignContent == StyleAlignFlags::LAST_BASELINE) {
             state |= ItemState::eLastBaseline | ItemState::eContentBaseline;
-            baselineTrack = area.mRows.mEnd - 1;
           }
         }
       }
@@ -6659,6 +6656,7 @@ void nsGridContainerFrame::Tracks::InitializeItemBaselines(
       auto sameSideInBaselineWM =
           containerWM.ParallelAxisStartsOnSameSide(mAxis, baselineWM);
       auto baselineSharingGroup = BaselineSharingGroup::First;
+      uint32_t baselineTrack;
       if (sameSideInBaselineWM != isFirstBaseline) {
         baselineSharingGroup = BaselineSharingGroup::Last;
         state |= ItemState::eLastBaselineSharingGroup;
@@ -10163,6 +10161,26 @@ void nsGridContainerFrame::Reflow(nsPresContext* aPresContext,
   FinishAndStoreOverflow(&aDesiredSize);
 }
 
+// A subgrid's Subgrid::mGridItems is rebuilt by the first-in-flow of its root
+// grid (see Grid::SubgridPlaceGridItems), not by the subgrid itself. A change
+// to a subgrid's children, or to whether a grid item is a subgrid, may only
+// dirty a continuation of the root, so we need to dirty its first-in-flow too.
+static void MarkRootGridFirstInFlowDirty(nsGridContainerFrame* aGridItem) {
+  nsGridContainerFrame* root = aGridItem;
+  do {
+    nsIFrame* parent = root->GetParent();
+    while (parent && parent->GetContent() == root->GetContent()) {
+      parent = parent->GetParent();
+    }
+    root = do_QueryFrame(parent);
+    if (!root) {
+      return;
+    }
+  } while (root->IsSubgrid());
+  aGridItem->PresShell()->FrameNeedsReflow(
+      root->FirstInFlow(), IntrinsicDirty::None, NS_FRAME_IS_DIRTY);
+}
+
 void nsGridContainerFrame::UpdateSubgridFrameState() {
   nsFrameState oldBits = GetStateBits() & kIsSubgridBits;
   nsFrameState newBits = ComputeSelfSubgridMasonryBits() & kIsSubgridBits;
@@ -10173,6 +10191,7 @@ void nsGridContainerFrame::UpdateSubgridFrameState() {
     } else {
       AddStateBits(newBits);
     }
+    MarkRootGridFirstInFlowDirty(this);
   }
 }
 
@@ -10474,26 +10493,12 @@ bool nsGridContainerFrame::DrainSelfOverflowList() {
   return DrainAndMergeSelfOverflowList();
 }
 
-// A subgrid's Subgrid::mGridItems is rebuilt by the first-in-flow of its root
-// grid (see Grid::SubgridPlaceGridItems), not by the subgrid itself. A child
-// list change may only dirty a continuation of the root, so we need to dirty
-// its first-in-flow too.
-static void MarkRootGridFirstInFlowDirty(nsGridContainerFrame* aSubgrid) {
-  if (!aSubgrid->IsSubgrid()) {
-    return;
-  }
-  nsGridContainerFrame* root = aSubgrid;
-  do {
-    root = root->ParentGridContainerForSubgrid();
-  } while (root->IsSubgrid());
-  aSubgrid->PresShell()->FrameNeedsReflow(
-      root->FirstInFlow(), IntrinsicDirty::None, NS_FRAME_IS_DIRTY);
-}
-
 void nsGridContainerFrame::AppendFrames(ChildListID aListID,
                                         nsFrameList&& aFrameList) {
   NoteNewChildren(aListID, aFrameList);
-  MarkRootGridFirstInFlowDirty(this);
+  if (IsSubgrid()) {
+    MarkRootGridFirstInFlowDirty(this);
+  }
   nsContainerFrame::AppendFrames(aListID, std::move(aFrameList));
 }
 
@@ -10501,7 +10506,9 @@ void nsGridContainerFrame::InsertFrames(
     ChildListID aListID, nsIFrame* aPrevFrame,
     const nsLineList::iterator* aPrevFrameLine, nsFrameList&& aFrameList) {
   NoteNewChildren(aListID, aFrameList);
-  MarkRootGridFirstInFlowDirty(this);
+  if (IsSubgrid()) {
+    MarkRootGridFirstInFlowDirty(this);
+  }
   nsContainerFrame::InsertFrames(aListID, aPrevFrame, aPrevFrameLine,
                                  std::move(aFrameList));
 }
@@ -10515,7 +10522,9 @@ void nsGridContainerFrame::RemoveFrame(DestroyContext& aContext,
   SetDidPushItemsBitIfNeeded(aListID, aOldFrame);
 #endif
 
-  MarkRootGridFirstInFlowDirty(this);
+  if (IsSubgrid()) {
+    MarkRootGridFirstInFlowDirty(this);
+  }
   nsContainerFrame::RemoveFrame(aContext, aListID, aOldFrame);
 }
 

@@ -235,7 +235,13 @@ class TranslationsTest {
         }
     }
 
-    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/2443276
+    // TestRail link: https://mozilla.testrail.io/index.php?/cases/view/3105335
+    @Converted(
+        replacedBy =
+            ["org.mozilla.fenix.ui.efficiency.tests.TranslationsTest#verifyTheTranslationIsDisplayedAutomaticallyTest"],
+        bug = 2111723,
+        since = "2026-12",
+    )
     @SmokeTest
     @Test
     fun verifyTheTranslationIsDisplayedAutomaticallyTest() {

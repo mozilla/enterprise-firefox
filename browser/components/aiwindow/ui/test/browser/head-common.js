@@ -4,6 +4,10 @@
 "use strict";
 
 ChromeUtils.defineESModuleGetters(this, {
+  AIWINDOW_EVENT:
+    "moz-src:///browser/components/aiwindow/ui/modules/AIWindowConstants.sys.mjs",
+  AIWINDOW_TOPIC:
+    "moz-src:///browser/components/aiwindow/ui/modules/AIWindowConstants.sys.mjs",
   AITabStore:
     "moz-src:///browser/components/aiwindow/ui/modules/AITabStore.sys.mjs",
   AIWindow:
@@ -115,6 +119,10 @@ function openAIWindow(options) {
 
 function getAichatBrowser(browser) {
   return AIWindowTestUtils.getAichatBrowser(browser);
+}
+
+function openPanelList(panelList, press) {
+  return AIWindowTestUtils.openPanelList(panelList, press);
 }
 
 function selectExplicitSmartbarAction(browser, action) {
@@ -336,6 +344,8 @@ const MOCK_RS_RECORDS = [
 // first closes the shared windows before the test search engine is removed:
 // a window left open would query the restored default engine.
 const gSharedWindows = new Set();
+// The one that `useSharedAIWindow()` gives every `describe` of the file.
+let gSharedWindow = null;
 
 const gTestCleanups = [];
 let gInTest = false;
@@ -401,11 +411,16 @@ add_setup(async function () {
       await BrowserTestUtils.closeWindow(win);
     }
     gSharedWindows.clear();
+    gSharedWindow = null;
     // Typing in the Smartbar records this as it would for a user.
     Services.prefs.clearUserPref(
       "browser.urlbar.quickactions.timesShownOnboardingLabel"
     );
   });
+
+  // Creating the database takes seconds on a worker with a slow disk, which the
+  // first chat turn's waits would otherwise have to cover.
+  await ChatStore.ensureDatabase();
 
   await SpecialPowers.pushPrefEnv({
     set: [
@@ -415,6 +430,8 @@ add_setup(async function () {
       // A new Smart Window tab can otherwise take a preloaded new tab page and
       // never finish loading.
       ["browser.newtab.preload", false],
+      // Read a loaded background tab right away instead of letting it settle.
+      ["browser.pageextractor.hiddenSettledMs", 0],
       // Animations take a large share of the tests' runtime, most of all in
       // test-verify's chaos mode. Tests of an animation turn motion back on.
       ["ui.prefersReducedMotion", 1],
@@ -469,45 +486,130 @@ add_setup(async function () {
 });
 
 /**
- * Waits for the sidebar ai-window element to connect.
+ * Waits for the sidebar's Smartbar and initial conversation.
  *
  * @param {Window} win - Window reference
  * @returns {Promise<MozBrowser>} - The sidebar browser element
  */
 async function waitForSidebarReady(win) {
   const sidebarBrowser = win.document.getElementById("ai-window-browser");
-  await TestUtils.waitForCondition(
-    () => sidebarBrowser.contentDocument?.querySelector("ai-window:defined"),
-    "Sidebar ai-window should be loaded"
-  );
+  await AIWindowUI.waitForAiWindowReady(sidebarBrowser);
   return sidebarBrowser;
 }
 
 /**
- * Waits for the sidebar slide animation to settle into its closed state. The
- * close animation keeps the box uncollapsed until the slide finishes, so
- * `box.collapsed` (set by AIWindowUI._commitSidebarCollapsed) is the only
- * reliable signal that the sidebar is fully closed.
+ * Waits for the sidebar to restore a tab's conversation transcript.
+ *
+ * @param {ChromeWindow} win
+ * @param {MozTabbrowserTab} tab - The tab whose conversation is restored.
+ * @param {string} conversationId - The conversation ID in the sidebar.
+ * @returns {Promise<Event>} The matching conversation restore event.
+ */
+function promiseSidebarConversationRestored(win, tab, conversationId) {
+  return BrowserTestUtils.waitForEvent(
+    win,
+    AIWINDOW_EVENT.CONVERSATION_RESTORED,
+    false,
+    ({ detail }) =>
+      detail.mode === "sidebar" &&
+      detail.tab === tab &&
+      detail.conversationId === conversationId
+  );
+}
+
+/**
+ * Waits for the sidebar to apply a tab's saved draft and context chips.
+ *
+ * @param {ChromeWindow} win
+ * @param {MozTabbrowserTab} tab - The tab whose draft and chips are applied.
+ * @returns {Promise<Event>} The sidebar state update for the requested tab.
+ */
+function promiseSidebarTabStateApplied(win, tab) {
+  return BrowserTestUtils.waitForEvent(
+    win,
+    AIWINDOW_EVENT.SIDEBAR_TAB_STATE_APPLIED,
+    false,
+    ({ detail }) => detail.tab === tab
+  );
+}
+
+/**
+ * Waits for the next starter load that matches the caller's condition.
+ *
+ * @param {ChromeWindow} win
+ * @param {Function} check - Tests the event detail for the expected load.
+ * @returns {Promise<object>} The load's identity and outcome.
+ */
+async function promiseStartersSettled(win, check) {
+  const { detail } = await BrowserTestUtils.waitForEvent(
+    win,
+    AIWINDOW_EVENT.STARTERS_SETTLED,
+    false,
+    event => check(event.detail)
+  );
+  return detail;
+}
+
+/**
+ * Waits for the next sidebar starter load that matches the caller's condition.
+ *
+ * @param {ChromeWindow} win
+ * @param {Function} check - Tests the sidebar starter load's details.
+ * @returns {Promise<object>} The matching sidebar starter load's outcome.
+ */
+function promiseSidebarStarters(win, check) {
+  return promiseStartersSettled(
+    win,
+    detail => detail.mode === "sidebar" && check(detail)
+  );
+}
+
+/**
+ * Waits until the sidebar's current chat shows starters that pass `check`,
+ * which it may already do.
+ *
+ * @param {ChromeWindow} win
+ * @param {Function} [check] - Tests the starters. Defaults to having any.
+ * @returns {Promise<object[]>} The starters, once rendered.
+ */
+async function waitForSidebarStarters(
+  win,
+  check = starters => starters.length
+) {
+  const aiWindow = await AIWindowUI.waitForAiWindow(
+    win.document.getElementById(AIWindowUI.BROWSER_ID)
+  );
+  let starters = aiWindow.conversation.transientStarters;
+  if (!starters || !check(starters)) {
+    ({ starters } = await promiseSidebarStarters(
+      win,
+      detail => detail.outcome === "published" && check(detail.starters)
+    ));
+  }
+  await aiWindow.updateComplete;
+  await aiWindow.shadowRoot.querySelector("smartwindow-prompts")
+    ?.updateComplete;
+  return starters;
+}
+
+/**
+ * Waits for the sidebar to finish closing.
  *
  * @param {Window} win - Window reference
  * @returns {Promise<Element>} - The sidebar box element
  */
 async function waitForSidebarClosed(win) {
   const box = win.document.getElementById("ai-window-box");
-  await TestUtils.waitForCondition(
-    () => box.collapsed,
-    "Wait for AI sidebar slide-close to finish"
-  );
+  if (!box.collapsed) {
+    await BrowserTestUtils.waitForEvent(win, AIWINDOW_EVENT.SIDEBAR_HIDDEN);
+  }
   return box;
 }
 
 /**
- * Waits for the sidebar slide animation to settle into its open state. During an
- * open slide the box is uncollapsed up-front while the splitter stays hidden, so
- * the splitter becoming visible (in AIWindowUI._commitSidebarCollapsed) is the
- * signal that the slide has fully committed. A loaded sidebar that isn't laid
- * out yet resizes once it is, which closes a panel opening meanwhile, so this
- * also waits for that first resize.
+ * Waits for the sidebar to finish opening. A loaded sidebar that isn't laid out
+ * yet resizes once it is, which closes a panel opening meanwhile, so this also
+ * waits for that first resize.
  *
  * @param {Window} win - Window reference
  * @returns {Promise<Element>} - The sidebar box element
@@ -515,11 +617,9 @@ async function waitForSidebarClosed(win) {
 async function waitForSidebarOpen(win) {
   const box = win.document.getElementById("ai-window-box");
   const splitter = win.document.getElementById("ai-window-splitter");
-  await TestUtils.waitForCondition(
-    () =>
-      !box.collapsed && !splitter.collapsed && AIWindowUI.isSidebarOpen(win),
-    "Wait for AI sidebar slide-open to finish"
-  );
+  if (box.collapsed || splitter.collapsed || !AIWindowUI.isSidebarOpen(win)) {
+    await BrowserTestUtils.waitForEvent(win, AIWINDOW_EVENT.SIDEBAR_SHOWN);
+  }
   const sidebarWin =
     win.document.getElementById("ai-window-browser")?.contentWindow;
   if (
@@ -559,6 +659,7 @@ async function openAIWindowSidebar(win, url = "about:blank") {
     info("Opening sidebar");
     AIWindowUI.toggleSidebar(win);
   }
+  await waitForSidebarOpen(win);
   const sidebarBrowser = await waitForSidebarReady(win);
   return { win, sidebarBrowser };
 }
@@ -608,12 +709,16 @@ async function withMockedEngines(task) {
  *
  * @param {MockEngineManager} engine
  * @param {string[]} responseContent
- * @returns {{requestCount: number, released: ?Promise}}
+ * @returns {{requestCount: number, released: ?Promise, nextRequest: Promise}}
  */
 function answerStarterRequests(engine, responseContent) {
+  let nextRequest = Promise.withResolvers();
   const starters = {
     requestCount: 0,
     released: null,
+    get nextRequest() {
+      return nextRequest.promise;
+    },
   };
   (async () => {
     for (;;) {
@@ -621,6 +726,8 @@ function answerStarterRequests(engine, responseContent) {
         purpose: "convo-starters-sidebar",
       });
       starters.requestCount++;
+      nextRequest.resolve();
+      nextRequest = Promise.withResolvers();
       await starters.released;
       respond(responseContent[0]);
     }
@@ -629,55 +736,73 @@ function answerStarterRequests(engine, responseContent) {
 }
 
 /**
- * Replaces every tab in the window with a fresh Smart Window full page, so a
- * test starts on a new page and the window only holds the tabs it opens. The
- * replaced tabs skip session history, which the smartbar also offers.
+ * Replaces every tab in the window with one new tab, so the window only holds
+ * the tabs a test opens. The replaced tabs skip session history, which the
+ * smartbar also offers.
+ *
+ * @param {ChromeWindow} win
+ * @param {string} url
+ * @returns {Promise<MozTabbrowserTab>}
+ */
+async function openOnlyTab(win, url) {
+  const tab = await BrowserTestUtils.openNewForegroundTab(win.gBrowser, url);
+  for (const other of win.gBrowser.tabs.filter(t => t != tab)) {
+    BrowserTestUtils.removeTab(other, { skipSessionStore: true });
+  }
+  return tab;
+}
+
+/**
+ * Replaces every tab in the window with a fresh Smart Window full page.
  *
  * @param {ChromeWindow} win
  * @returns {Promise<Element>} The page's ai-window element.
  */
 async function openOnlyAIWindowTab(win) {
-  const tab = await BrowserTestUtils.openNewForegroundTab(
-    win.gBrowser,
-    AIWINDOW_URL
-  );
-  for (const other of win.gBrowser.tabs.filter(t => t != tab)) {
-    BrowserTestUtils.removeTab(other, { skipSessionStore: true });
+  const tab = await openOnlyTab(win, AIWINDOW_URL);
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(tab.linkedBrowser);
+  if (!aiWindow) {
+    throw new Error("The new Smart Window tab closed during startup");
   }
-  return TestUtils.waitForCondition(
-    () => tab.linkedBrowser.contentDocument?.querySelector("ai-window"),
-    "Wait for ai-window element"
-  );
+  return aiWindow;
 }
 
 /**
  * Shares one Smart Window among the tests of the enclosing `describe`, opened
- * before the file's tests with its model requests mocked. Each test starts on
- * a fresh Smart Window tab in the focused window, and the menus and panels it
- * leaves open close after it, even when it fails.
+ * before the file's tests with its model requests mocked. Other `describe`s in
+ * the file that call this get the same window. Each test starts on a fresh
+ * Smart Window tab in the focused window, and the menus and panels it leaves
+ * open close after it, even when it fails.
  *
  * The window opens in an `add_setup`, so a file's own `add_setup` that must
  * run first, such as one pushing prefs the window reads, has to come before
- * the `describe`. Prefs the window only reads when it opens need
- * `useAIWindowPerTest({ prefs })` instead of `usePrefs`.
+ * the first `describe` that calls this. Prefs the window only reads when it
+ * opens need `useAIWindowPerTest({ prefs })` instead of `usePrefs`.
  *
  * @param {object} [options]
  * @param {boolean|object} [options.engine] - Gives each test a mock engine,
  *   as `page.engine`; an object is passed to `useMockEngine()`.
+ * @param {boolean} [options.blankTab] - Starts each test on about:blank, which
+ *   is faster, for tests that load a page of their own.
  * @returns {AIWindowTestPage}
  */
-function useSharedAIWindow({ engine } = {}) {
+function useSharedAIWindow({ engine, blankTab = false } = {}) {
   const context = new AIWindowTestPage(
     engine ? useMockEngine(engine === true ? {} : engine) : null
   );
 
   add_setup(async () => {
-    context.win = await withMockedEngines(openSharedAIWindow);
+    gSharedWindow ??= await withMockedEngines(openSharedAIWindow);
+    context.win = gSharedWindow;
   });
 
   beforeEach(async () => {
     await SimpleTest.promiseFocus(context.win);
-    await openOnlyAIWindowTab(context.win);
+    if (blankTab) {
+      await openOnlyTab(context.win, "about:blank");
+    } else {
+      await openOnlyAIWindowTab(context.win);
+    }
     context.browser = context.win.gBrowser.selectedBrowser;
   });
 
@@ -911,6 +1036,27 @@ function waitForAttribute(element, name, condition, msg) {
 }
 
 /**
+ * Waits for the rendered width used to target a mouse action.
+ *
+ * @param {Element} target
+ * @returns {Promise<void>}
+ */
+async function waitForRenderedWidth(target) {
+  if (target.getBoundingClientRect().width) {
+    return;
+  }
+  await new Promise(resolve => {
+    const observer = new target.documentGlobal.ResizeObserver(entries => {
+      if (entries[0].contentRect.width) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(target);
+  });
+}
+
+/**
  * Gives the tests of the enclosing `describe` one sinon sandbox, restored after
  * each test.
  *
@@ -978,20 +1124,26 @@ function getChatConversation(browser) {
  */
 async function waitForAssistantReply(browser) {
   const aichatBrowser = await getAichatBrowser(browser);
-  return SpecialPowers.spawn(aichatBrowser, [], () =>
-    ContentTaskUtils.waitForCondition(() => {
-      const reply = Array.from(
-        content.document
-          .querySelector("ai-chat-content")
-          ?.shadowRoot?.querySelectorAll("ai-chat-message") ?? []
-      ).find(
-        el =>
-          el.wrappedJSObject.role === "assistant" &&
-          el.shadowRoot?.querySelector(".message-assistant, .message-user")
-      );
-      return reply && { message: reply.wrappedJSObject.message };
-    }, "Wait for the assistant's reply to render")
-  );
+  return SpecialPowers.spawn(aichatBrowser, [], async () => {
+    const chat = content.document.querySelector("ai-chat-content");
+    await chat.wrappedJSObject.updateComplete;
+    let reply;
+    await ContentTaskUtils.waitForMutationCondition(
+      chat.shadowRoot,
+      { childList: true, subtree: true },
+      () =>
+        (reply = Array.from(
+          chat.shadowRoot.querySelectorAll("ai-chat-message")
+        ).find(element => element.wrappedJSObject.role === "assistant"))
+    );
+    await reply.wrappedJSObject.updateComplete;
+    await ContentTaskUtils.waitForMutationCondition(
+      reply.shadowRoot,
+      { childList: true, subtree: true },
+      () => reply.shadowRoot.querySelector(".message-assistant")
+    );
+    return { message: reply.wrappedJSObject.message };
+  });
 }
 
 /**
@@ -1009,16 +1161,117 @@ function promiseNavigateAndLoad(browser, url) {
   return loaded;
 }
 
-async function getPromptButtons(browser) {
-  const aiWindow = await TestUtils.waitForCondition(
-    () => browser.contentDocument?.querySelector("ai-window"),
-    "Wait for ai-window element"
+/**
+ * Opens a fresh fullpage chat and waits for its default starters.
+ *
+ * @param {ChromeWindow} win
+ * @returns {Promise<{browser: MozBrowser, aiWindow: Element, buttons: Element[]}>}
+ */
+async function openStartersPage(win) {
+  const previousTab = win.gBrowser.selectedTab;
+  const settled = promiseStartersSettled(
+    win,
+    ({ mode, tab, outcome }) =>
+      mode === "fullpage" &&
+      tab !== previousTab &&
+      tab === win.gBrowser.selectedTab &&
+      outcome !== "canceled"
   );
-  const promptsEl = await TestUtils.waitForCondition(
-    () => aiWindow.shadowRoot.querySelector("smartwindow-prompts"),
-    "Wait for smartwindow-prompts element"
+  const aiWindow = await openOnlyAIWindowTab(win);
+  const { tab, conversationId, outcome, starters } = await settled;
+  if (
+    tab !== win.gBrowser.selectedTab ||
+    conversationId !== aiWindow.conversationId ||
+    outcome !== "published" ||
+    !starters.length
+  ) {
+    throw new Error(`Expected starters for the new tab, got ${outcome}`);
+  }
+  await aiWindow.updateComplete;
+  const prompts = aiWindow.shadowRoot.querySelector("smartwindow-prompts");
+  if (!prompts) {
+    throw new Error("The published starter set has no prompt component");
+  }
+  await prompts.updateComplete;
+  return {
+    browser: tab.linkedBrowser,
+    aiWindow,
+    buttons: [...prompts.shadowRoot.querySelectorAll(".sw-prompt-button")],
+  };
+}
+
+/**
+ * Waits for a new reply in the current conversation to render. Call it before
+ * the action, since it skips the reply that exists when it is called.
+ *
+ * @param {MozBrowser} browser - The browser hosting the Smart Window.
+ * @returns {Promise<CustomEvent>} The event carrying the rendered message ID.
+ */
+function promiseAssistantMessageRendered(browser) {
+  const aiWindow = AIWindowUI.findAiWindow(browser);
+  const { conversationId, conversation } = aiWindow;
+  const previousReplyId = conversation.getCurrentReplyMessage()?.id;
+  return BrowserTestUtils.waitForEvent(
+    aiWindow,
+    AIWINDOW_EVENT.ASSISTANT_MESSAGE_RENDERED,
+    false,
+    ({ detail }) =>
+      detail.conversationId === conversationId &&
+      detail.messageId !== previousReplyId
   );
-  return promptsEl.shadowRoot.querySelectorAll(".sw-prompt-button");
+}
+
+/**
+ * Waits for a chat turn in the conversation to finish.
+ *
+ * @param {Element} aiWindow - The Smart Window hosting the turn.
+ * @param {string} [conversationId] - The conversation whose turn must finish.
+ * @returns {Promise<CustomEvent>} The turn outcome.
+ */
+function promiseChatTurnFinished(
+  aiWindow,
+  conversationId = aiWindow.conversationId
+) {
+  return BrowserTestUtils.waitForEvent(
+    aiWindow,
+    AIWINDOW_EVENT.TURN_FINISHED,
+    false,
+    ({ detail }) => detail.conversationId === conversationId
+  );
+}
+
+/**
+ * Waits for the relevant saved state of this chat, which may already exist.
+ *
+ * @param {string} conversationId
+ * @param {Function} matches - Tests the stored conversation.
+ * @returns {Promise<Conversation>}
+ */
+function waitForSavedChat(conversationId, matches) {
+  const topic = AIWINDOW_TOPIC.CONVERSATION_SAVED;
+  const saved = Promise.withResolvers();
+  const observe = (_subject, _topic, id) => {
+    if (id === conversationId) {
+      ChatStore.findConversationById(id)
+        .then(conversation => {
+          if (conversation && matches(conversation)) {
+            saved.resolve(conversation);
+          }
+        })
+        .catch(saved.reject);
+    }
+  };
+  Services.obs.addObserver(observe, topic);
+  let observing = true;
+  const remove = () => {
+    if (observing) {
+      Services.obs.removeObserver(observe, topic);
+      observing = false;
+    }
+  };
+  onTestFinished(remove);
+  observe(null, topic, conversationId);
+  return saved.promise.finally(remove);
 }
 
 /**
@@ -1028,14 +1281,14 @@ async function getPromptButtons(browser) {
  * @returns {Promise<Element>} The ai-window element
  */
 async function waitForResumeCards(browser) {
-  const aiWindow = await TestUtils.waitForCondition(
-    () => browser.contentDocument?.querySelector("ai-window"),
-    "Wait for ai-window element"
-  );
-  await TestUtils.waitForCondition(
-    () => aiWindow.resumeCards.length,
-    "Wait for resume cards to load"
-  );
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(browser);
+  const outcome = await aiWindow.resumeCardsSettled;
+  if (outcome !== "published") {
+    throw new Error(`Expected resume cards, got ${outcome}`);
+  }
+  await aiWindow.updateComplete;
+  await aiWindow.shadowRoot.querySelector("smartwindow-resume-section")
+    .updateComplete;
   return aiWindow;
 }
 
@@ -1062,10 +1315,7 @@ function clickResumeCard(card) {
 }
 
 async function getConversationId(browser) {
-  const aiWindow = await TestUtils.waitForCondition(
-    () => browser.contentDocument?.querySelector("ai-window"),
-    "Wait for ai-window element"
-  );
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(browser);
   return aiWindow.conversationId.toString();
 }
 
@@ -1090,10 +1340,11 @@ function memoryIdSuffix() {
  * @param {Array<{url: string, title: string}>} options.urls - Inserted into
  *   Places and removed again on cleanup
  * @param {?string} [options.token]
+ * @param {boolean} [options.stubToken]
  */
 async function _stubResumeActivityGenerationCore(
   sb,
-  { memories, journeys, urls, token = null }
+  { memories, journeys, urls, token = null, stubToken = true }
 ) {
   for (const [index, page] of urls.entries()) {
     await PlacesUtils.history.insert({
@@ -1117,7 +1368,9 @@ async function _stubResumeActivityGenerationCore(
   JourneyManager._setLoadPromptForTesting(async () => ({
     prompt: "Test prompt",
   }));
-  sb.stub(AuthProvider, "getToken").resolves(token);
+  if (stubToken) {
+    sb.stub(AuthProvider, "getToken").resolves(token);
+  }
 
   const originalAvailableLocales = Services.locale.availableLocales;
   const originalRequestedLocales = Services.locale.requestedLocales;
@@ -1153,8 +1406,9 @@ async function _stubResumeActivityGenerationCore(
  * @param {object} sb - Sinon sandbox, owned and restored by the caller
  * @param {object} [options]
  * @param {?string} [options.token]
+ * @param {boolean} [options.stubToken]
  */
-async function stubResumeActivityGeneration(sb, { token } = {}) {
+async function stubResumeActivityGeneration(sb, { token, stubToken } = {}) {
   const suffix = memoryIdSuffix();
   const urls = [1, 2, 3, 4, 5].map(id => ({
     url: `https://example.com/${id}`,
@@ -1196,6 +1450,7 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
     journeys,
     urls,
     token,
+    stubToken,
   });
 }
 
@@ -1207,10 +1462,12 @@ async function stubResumeActivityGeneration(sb, { token } = {}) {
  *
  * @param {() => ChromeWindow} getWindow - Returns the window to open the tab
  *   in, such as the file's shared window.
+ * @param {object} [options]
+ * @param {boolean} [options.stubToken] - Leave false when a mock engine owns the token stub.
  * @returns {AIWindowTestPage} The running test's page, with its first resume
  *   card as `resumeCard`.
  */
-function useResumeActivityCard(getWindow) {
+function useResumeActivityCard(getWindow, { stubToken = true } = {}) {
   const context = Object.assign(new AIWindowTestPage(null), {
     resumeCard: null,
   });
@@ -1222,15 +1479,13 @@ function useResumeActivityCard(getWindow) {
   ]);
 
   beforeEach(async () => {
-    stubs = await stubResumeActivityGeneration(sandbox);
+    stubs = await stubResumeActivityGeneration(sandbox, { stubToken });
     context.win = getWindow();
     await openOnlyAIWindowTab(context.win);
     context.browser = context.win.gBrowser.selectedBrowser;
-    await waitForResumeCards(context.browser);
-    context.resumeCard = await TestUtils.waitForCondition(
-      () => getResumeCardElements(context.aiWindow)[0],
-      "Wait for a resume card to render"
-    );
+    const aiWindow = await waitForResumeCards(context.browser);
+    [context.resumeCard] = getResumeCardElements(aiWindow);
+    Assert.ok(context.resumeCard, "The fixture rendered a resume card");
   });
 
   afterEach(async () => {
@@ -1281,6 +1536,14 @@ function useFilePrefs(prefs) {
   add_setup(async () => {
     await SpecialPowers.pushPrefEnv(prefEnv(prefs));
   });
+}
+
+/**
+ * Turns the suggestions toolbar off for the whole file, since the sidebar asks
+ * for its own starters only without the toolbar's suggestions.
+ */
+function useSidebarStarters() {
+  useFilePrefs([["browser.smartwindow.actionsToolbar.enabled", false]]);
 }
 
 /**
@@ -1381,43 +1644,22 @@ function createMockConversation(id = "test-conv-id") {
  *   (e.g. the tab's title)
  */
 async function openTabContextMenuAndClickTabByLabel(sidebarBrowser, label) {
-  await SpecialPowers.spawn(sidebarBrowser, [label], async tabLabel => {
-    const aiWindowElement = await ContentTaskUtils.waitForCondition(
-      () => content.document.querySelector("ai-window"),
-      "Wait for ai-window"
-    );
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindowElement.smartbar,
-      "Wait for Smartbar"
-    );
-    const contextButton = smartbar.querySelector("context-icon-button");
-    const button = contextButton.shadowRoot.querySelector("moz-button");
-    button.click();
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(sidebarBrowser);
+  const contextButton = smartbar.querySelector("context-icon-button");
+  const button = contextButton.shadowRoot.querySelector("moz-button");
+  button.click();
 
-    const panelList = smartbar.querySelector("smartwindow-panel-list");
-    const panel = panelList.shadowRoot.querySelector("panel-list");
-    await ContentTaskUtils.waitForMutationCondition(
-      panel,
-      { childList: true, subtree: true },
-      () => panel.querySelector("panel-item:not(.panel-section-header)")
-    );
-
-    const items = panel.querySelectorAll(
-      "panel-item:not(.panel-section-header)"
-    );
-    let targetItem;
-    for (const item of items) {
-      if (item.textContent.trim() === tabLabel) {
-        targetItem = item;
-        break;
-      }
-    }
-    Assert.ok(
-      targetItem,
-      `Should find a tab labeled '${tabLabel}' in the context menu`
-    );
-    targetItem.click();
-  });
+  const panelList = smartbar.querySelector("smartwindow-panel-list");
+  const panel = panelList.shadowRoot.querySelector("panel-list");
+  const targetItem = await waitForChange(
+    panel,
+    () =>
+      Array.from(
+        panel.querySelectorAll("panel-item:not(.panel-section-header)")
+      ).find(item => item.textContent.trim() === label),
+    `Find the tab labeled '${label}' in the context menu`
+  );
+  targetItem.click();
 }
 
 /**
@@ -1428,12 +1670,7 @@ async function openTabContextMenuAndClickTabByLabel(sidebarBrowser, label) {
  * @param {string} message - The assertion message
  */
 async function assertSmartbarValue(browser, expectedValue, message) {
-  const aiWindow = await AIWindowUI.waitForAiWindow(browser);
-  const smartbar = await waitForChange(
-    aiWindow.shadowRoot,
-    () => aiWindow.smartbar,
-    "Wait for the Smartbar"
-  );
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
   Assert.equal(smartbar.value, expectedValue, message);
 }
 
@@ -1441,20 +1678,13 @@ async function assertSmartbarValue(browser, expectedValue, message) {
  * Waits for the Smartbar to stop generating.
  *
  * @param {MozBrowser} browser - A Smart Window tab's browser, or its sidebar's.
- * @param {string} [msg]
  */
-async function waitForSmartbarIdle(
-  browser,
-  msg = "The Smartbar finishes generating"
-) {
-  const inputCta =
-    AIWindowUI.findAiWindow(browser).smartbar.querySelector("input-cta");
-  await waitForAttribute(
-    inputCta,
-    "action",
-    () => inputCta.getAttribute("action") !== "stop",
-    msg
-  );
+async function waitForSmartbarIdle(browser) {
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(browser);
+  while (aiWindow.isGenerating) {
+    await BrowserTestUtils.waitForEvent(aiWindow, AIWINDOW_EVENT.TURN_FINISHED);
+  }
+  await aiWindow.updateComplete;
 }
 
 /**
@@ -1472,18 +1702,10 @@ async function submitSmartbar(
   browser,
   { useButton = false, action = "chat" } = {}
 ) {
-  const aiWindow = await AIWindowUI.waitForAiWindow(browser);
-  const smartbar = await waitForChange(
-    aiWindow.shadowRoot,
-    () => aiWindow.smartbar,
-    "Wait for the Smartbar"
-  );
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
   const inputCta = smartbar.querySelector("input-cta");
   if (!useButton) {
-    await waitForSmartbarIdle(
-      browser,
-      "Wait for generation to complete before submitting via Enter"
-    );
+    await waitForSmartbarIdle(browser);
   }
   const shownAction = inputCta.getAttribute("action");
   if (action && shownAction && shownAction != "stop") {
@@ -1512,31 +1734,38 @@ async function triggerGetOpenTabsToolCall({
   conversation,
   callId,
 }) {
-  await mockEngineManager.respondTo({
-    purpose: "chat",
-    response: {
-      text: "",
-      tokens: null,
-      isPrompt: false,
-      toolCalls: [
-        {
-          id: callId,
-          function: { name: GetOpenTabsTool.name, arguments: "{}" },
-        },
-      ],
-    },
-  });
-
-  return TestUtils.waitForCondition(
-    () =>
-      conversation.messages.find(
-        m =>
-          m.role === MESSAGE_ROLE.TOOL &&
-          m.content.name === GetOpenTabsTool.name &&
-          !m.content.body?.pending
-      ),
-    "A result for get_open_tabs should be returned in the conversation."
-  );
+  const topic = "chat-conversation:message-update";
+  const { promise, resolve } = Promise.withResolvers();
+  const onUpdate = (_, message) => {
+    if (
+      message.role === MESSAGE_ROLE.TOOL &&
+      message.content.tool_call_id === callId &&
+      message.content.name === GetOpenTabsTool.name &&
+      !message.content.body?.pending
+    ) {
+      resolve(message);
+    }
+  };
+  conversation.on(topic, onUpdate);
+  try {
+    await mockEngineManager.respondTo({
+      purpose: "chat",
+      response: {
+        text: "",
+        tokens: null,
+        isPrompt: false,
+        toolCalls: [
+          {
+            id: callId,
+            function: { name: GetOpenTabsTool.name, arguments: "{}" },
+          },
+        ],
+      },
+    });
+    return await promise;
+  } finally {
+    conversation.off(topic, onUpdate);
+  }
 }
 
 /**
@@ -1548,14 +1777,9 @@ async function triggerGetOpenTabsToolCall({
  * @param {boolean} [options.captureURL=false] - If true, capture the URL
  */
 async function stubLoadURL(browser, { captureURL = false } = {}) {
+  await AIWindowUI.waitForAiWindowReady(browser);
   await SpecialPowers.spawn(browser, [captureURL], async capture => {
-    const aiWindow = content.document.querySelector("ai-window");
-    await ContentTaskUtils.waitForMutationCondition(
-      aiWindow.shadowRoot,
-      { childList: true, subtree: true },
-      () => aiWindow.smartbar
-    );
-    const smartbar = aiWindow.smartbar;
+    const { smartbar } = content.document.querySelector("ai-window");
     if (capture) {
       content._stubLoadURLCalled = false;
       content._stubLoadedURL = null;
@@ -1592,11 +1816,9 @@ async function getStubLoadURLResult(browser) {
  * @param {MozBrowser} browser - The browser element
  */
 async function stubOpenSERP(browser) {
-  await SpecialPowers.spawn(browser, [], async () => {
-    const aiWindow = content.document.querySelector("ai-window");
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindow.smartbar
-    );
+  await AIWindowUI.waitForAiWindowReady(browser);
+  await SpecialPowers.spawn(browser, [], () => {
+    const { smartbar } = content.document.querySelector("ai-window");
     content._stubOpenSERPCalled = false;
     content._stubOpenSERPTerms = null;
     content._stubOpenSERPEngine = null;
@@ -1615,32 +1837,38 @@ async function stubOpenSERP(browser) {
  * @param {string} text - Text to type
  */
 async function typeInSmartbar(browser, text) {
-  await SpecialPowers.spawn(browser, [text], async searchText => {
-    const aiWindowElement = content.document.querySelector("ai-window");
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindowElement.smartbar,
-      "Wait for Smartbar to be rendered"
-    );
-    info("typeInSmartbar: smartbar found, calling focus()");
-    smartbar.inputField.focus();
-    await ContentTaskUtils.waitForCondition(
-      () => smartbar.matches(":focus-within"),
-      "Wait for smartbar to receive focus"
-    );
-    info("typeInSmartbar: focus received, sending string");
-    // The editor applies typed text from a mutation observer after sendString
-    // returns, so wait for its input event before reading
-    // lastQueryContextPromise.
-    const textApplied = ContentTaskUtils.waitForEvent(
-      smartbar.inputField,
-      "input"
-    );
-    EventUtils.sendString(searchText, content);
-    await textApplied;
-    info("typeInSmartbar: string sent, awaiting lastQueryContextPromise");
-    await smartbar.lastQueryContextPromise;
-    info("typeInSmartbar: query complete");
-  });
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
+  const { inputField } = smartbar;
+  if (!inputField.ownerDocument.hasFocus()) {
+    await SimpleTest.promiseFocus(browser);
+  }
+  const focused = inputField.matches(":focus-within")
+    ? null
+    : BrowserTestUtils.waitForEvent(inputField, "focusin");
+  inputField.focus();
+  await focused;
+  // The editor applies typed text from a mutation observer after sendString
+  // returns, so wait for its input event before reading lastQueryContextPromise.
+  const textApplied = BrowserTestUtils.waitForEvent(inputField, "input");
+  EventUtils.sendString(text, browser.contentWindow);
+  await textApplied;
+  await smartbar.lastQueryContextPromise;
+}
+
+/**
+ * Waits for the Smartbar to clear its draft after a submit.
+ *
+ * @param {MozBrowser} browser - The page whose Smartbar is submitting a draft.
+ * @returns {Promise<Event>} The committed empty draft for the current chat.
+ */
+function promiseSmartbarDraftCleared(browser) {
+  const { smartbar } = AIWindowUI.findAiWindow(browser);
+  return BrowserTestUtils.waitForEvent(
+    smartbar,
+    "smartbar-context-chips-changed",
+    false,
+    () => smartbar.value === ""
+  );
 }
 
 /**
@@ -1656,21 +1884,13 @@ async function promiseSmartbarSuggestionsOpen(browser, openFn) {
     );
   }
 
-  const opened = SpecialPowers.spawn(browser, [], async () => {
-    const aiWindowElement = content.document.querySelector("ai-window");
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindowElement.smartbar,
-      "Wait for Smartbar to be rendered"
-    );
-    if (smartbar.view.isOpen) {
-      return;
-    }
-    await ContentTaskUtils.waitForMutationCondition(
-      smartbar,
-      { attributes: true },
-      () => smartbar.hasAttribute("open")
-    );
-  });
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
+  const opened = waitForAttribute(
+    smartbar,
+    "open",
+    () => smartbar.view.isOpen,
+    "Smartbar suggestions open"
+  );
   await openFn();
   await opened;
 }
@@ -1681,21 +1901,13 @@ async function promiseSmartbarSuggestionsOpen(browser, openFn) {
  * @param {MozBrowser} browser - The browser element
  */
 async function promiseSmartbarSuggestionsClose(browser) {
-  await SpecialPowers.spawn(browser, [], async () => {
-    const aiWindowElement = content.document.querySelector("ai-window");
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindowElement.smartbar,
-      "Wait for Smartbar to be rendered"
-    );
-    if (!smartbar.view.isOpen) {
-      return;
-    }
-    await ContentTaskUtils.waitForMutationCondition(
-      smartbar,
-      { attributes: true },
-      () => !smartbar.hasAttribute("open")
-    );
-  });
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
+  await waitForAttribute(
+    smartbar,
+    "open",
+    () => !smartbar.view.isOpen,
+    "Smartbar suggestions close"
+  );
 }
 
 /**
@@ -1747,23 +1959,10 @@ async function setLocalizedWatchKeywords(locale, keywords) {
  * @returns {Promise<boolean>} True if panel is visible
  */
 async function waitForPanelOpen(browser) {
-  return SpecialPowers.spawn(browser, [], async () => {
-    const aiWindowElement = content.document.querySelector("ai-window");
-    const smartbar = await ContentTaskUtils.waitForCondition(
-      () => aiWindowElement.smartbar,
-      "Wait for Smartbar to be rendered"
-    );
-    const panelList = smartbar.querySelector("smartwindow-panel-list");
-    const panel = panelList.shadowRoot.querySelector("panel-list");
-
-    await ContentTaskUtils.waitForMutationCondition(
-      panel,
-      { attributes: true, attributeFilter: ["open"] },
-      () => panel.hasAttribute("open")
-    );
-
-    return panel.hasAttribute("open");
-  });
+  const { smartbar } = await AIWindowUI.waitForAiWindowReady(browser);
+  const panelList = smartbar.querySelector("smartwindow-panel-list");
+  const panel = panelList.shadowRoot.querySelector("panel-list");
+  return waitForAttribute(panel, "open", () => panel.hasAttribute("open"));
 }
 
 /**
@@ -1867,35 +2066,38 @@ async function addTabsInNewGroup(win, urls, group) {
  * @param {string} modelChoiceId - Model choice id to switch to
  */
 async function switchSmartbarModel(browser, modelChoiceId) {
-  return SpecialPowers.spawn(browser, [modelChoiceId], async choiceId => {
-    const aiWindowElement = content.document.querySelector("ai-window");
-    const smartbar = aiWindowElement.smartbar;
-    const modelSelect = smartbar.querySelector("input-model-select");
-    const triggerButton = modelSelect.shadowRoot.querySelector("moz-button");
-    const panelList = modelSelect.shadowRoot.querySelector("panel-list");
-    const shown = ContentTaskUtils.waitForEvent(panelList, "shown");
-    triggerButton.click();
-    await shown;
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(browser);
+  const modelSelect = aiWindow.smartbar.querySelector("input-model-select");
+  await modelSelect.updateComplete;
+  const panelList = await openPanelList(
+    modelSelect.shadowRoot.querySelector("panel-list"),
+    () => modelSelect.shadowRoot.querySelector("moz-button").click()
+  );
 
-    const { getModelDisplayOrder } = ChromeUtils.importESModule(
-      "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
-    );
-    const modelKeys = ["0", ...getModelDisplayOrder()].filter(
-      id => id in modelSelect.availableModels
-    );
-    const index = modelKeys.indexOf(choiceId);
-    if (index === -1) {
-      throw new Error(`Model choice "${choiceId}" not available`);
-    }
-    const targetModelId = modelSelect.availableModels[choiceId].model;
-    panelList.querySelectorAll("button.model-item")[index].click();
-
-    await ContentTaskUtils.waitForMutationCondition(
-      aiWindowElement,
-      { attributes: true },
-      () => aiWindowElement.selectedModelId === targetModelId
-    );
-  });
+  const { getModelDisplayOrder } = ChromeUtils.importESModule(
+    "moz-src:///browser/components/aiwindow/models/Utils.sys.mjs"
+  );
+  const modelKeys = ["0", ...getModelDisplayOrder()].filter(
+    id => id in modelSelect.availableModels
+  );
+  const index = modelKeys.indexOf(modelChoiceId);
+  if (index === -1) {
+    throw new Error(`Model choice "${modelChoiceId}" not available`);
+  }
+  const targetModelId = modelSelect.availableModels[modelChoiceId].model;
+  const changed =
+    aiWindow.selectedModelId === targetModelId
+      ? null
+      : BrowserTestUtils.waitForEvent(
+          browser.documentGlobal,
+          AIWINDOW_EVENT.MODEL_CHANGED,
+          false,
+          ({ detail }) =>
+            detail.conversation === aiWindow.conversation &&
+            aiWindow.selectedModelId === targetModelId
+        );
+  panelList.querySelectorAll("button.model-item")[index].click();
+  await changed;
 }
 
 /**
@@ -1905,19 +2107,9 @@ async function switchSmartbarModel(browser, modelChoiceId) {
  * @returns {Promise<Array<{role: string, message: string}>>}
  */
 async function getSidebarChatMessages(sidebarBrowser) {
-  const aiWindow = await TestUtils.waitForCondition(
-    () => sidebarBrowser.contentDocument?.querySelector("ai-window"),
-    "Wait for ai-window element"
-  );
-  const aichatBrowser = await TestUtils.waitForCondition(
-    () => aiWindow.shadowRoot?.querySelector("#aichat-browser"),
-    "Wait for #aichat-browser element"
-  );
+  const aichatBrowser = await getAichatBrowser(sidebarBrowser);
   return SpecialPowers.spawn(aichatBrowser, [], async () => {
-    const contentEl = await ContentTaskUtils.waitForCondition(
-      () => content.document.querySelector("ai-chat-content"),
-      "Wait for ai-chat-content element"
-    );
+    const contentEl = content.document.querySelector("ai-chat-content");
     await contentEl.updateComplete;
     const messageEls = contentEl.shadowRoot.querySelectorAll("ai-chat-message");
     return Array.from(messageEls, el => {
@@ -1946,13 +2138,10 @@ async function getSidebarChatMessages(sidebarBrowser) {
  */
 async function setupConversationWithToolUI(aichatBrowser, toolUIData) {
   await SpecialPowers.spawn(aichatBrowser, [toolUIData], async data => {
-    const chatContent = await ContentTaskUtils.waitForCondition(
-      () => content.document.querySelector("ai-chat-content"),
-      "Wait for ai-chat-content element"
-    );
+    const chatContent = content.document.querySelector("ai-chat-content");
 
     const chatContentJS = chatContent.wrappedJSObject || chatContent;
-    await chatContent.updateComplete;
+    await chatContentJS.updateComplete;
 
     // Simulate receiving tool UI data from the LLM
     // This represents the state after the LLM has responded with tool information
@@ -1976,7 +2165,7 @@ async function setupConversationWithToolUI(aichatBrowser, toolUIData) {
     ];
 
     chatContentJS.conversationState = Cu.cloneInto(messages, content);
-    await chatContent.updateComplete;
+    await chatContentJS.updateComplete;
   });
 }
 

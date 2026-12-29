@@ -1379,7 +1379,6 @@ class nsDocShell final : public nsDocLoader,
   bool mAllowAuth : 1;
   bool mAllowKeywordFixup : 1;
   bool mDisableMetaRefreshWhenInactive : 1;
-  bool mIsAppTab : 1;
   bool mWindowDraggingAllowed : 1;
   bool mInFrameSwap : 1;
 
@@ -1397,7 +1396,6 @@ class nsDocShell final : public nsDocLoader,
   // content viewer) we want to make sure we don't call a on load
   // event more than once for a given content viewer.
   bool mEODForCurrentDocument : 1;
-  bool mURIResultedInDocument : 1;
 
   bool mIsBeingDestroyed : 1;
 

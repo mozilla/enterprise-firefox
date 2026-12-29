@@ -813,10 +813,6 @@ class nsHttpChannel final : public HttpBaseChannel,
   // Needed for accurate DNS timing
   RefPtr<nsDNSPrefetch> mDNSPrefetch;
 
-  // True if the channel's principal was found on a phishing, malware, or
-  // tracking (if tracking protection is enabled) blocklist
-  bool mLocalBlocklist{false};
-
   [[nodiscard]] nsresult WaitForRedirectCallback();
   void PushRedirectAsyncFunc(nsContinueRedirectionFunc func);
   void PopRedirectAsyncFunc(nsContinueRedirectionFunc func);
@@ -931,7 +927,6 @@ class nsHttpChannel final : public HttpBaseChannel,
   // CancelSuspendOrResumeAfterExamineResponse() can now be reached both from
   // the classification callback and from CancelInternal.
   Atomic<bool> mSuspendedForExamineResponse{false};
-  bool mWritingToCache = false;
   bool mWaitingForProxy = false;
   bool mStaleRevalidation = false;
   // Set if this is dictionary-compressed

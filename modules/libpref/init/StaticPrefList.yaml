@@ -6397,13 +6397,6 @@
   value: false
   mirror: always
 
-# Is the constructed flag error check disabled during adoptedStyleSheets setter?
-# https://github.com/w3c/csswg-drafts/issues/10013
-- name: dom.webcomponents.lift-adoptedstylesheets-restriction.enabled
-  type: RelaxedAtomicBool
-  value: false
-  mirror: always
-
 # Whether ML-KEM key encapsulation in WebCrypto is enabled.
 - name: dom.webcrypto.encapsulation.enabled
   type: RelaxedAtomicBool
@@ -11652,7 +11645,7 @@
 # https://drafts.csswg.org/css-values-5/#funcdef-inherit
 - name: layout.css.inherit-function.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 
@@ -11841,7 +11834,7 @@
 # https://drafts.csswg.org/css-values-5/#random-item
 - name: layout.css.random-item.enabled
   type: RelaxedAtomicBool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
   rust: true
 
@@ -22041,19 +22034,6 @@
   type: bool
   value: true
   mirror: once
-
-# The time we should spend on a DBUS call to the FileManager1 interface before
-# giving up and trying an alternative method.
-#
-# -1 for the default system timeout, INT_MAX for "infinite time".
-#
-# This happens right now on the main thread so 1 second should be enough, we
-# should consider moving it to a background task and just use the default
-# timeout.
-- name: widget.gtk.file-manager-show-items-timeout-ms
-  type: int32_t
-  value: 1000
-  mirror: always
 
 # The timeout we should spend on a DBUS call to the Settings proxy before
 # giving up.

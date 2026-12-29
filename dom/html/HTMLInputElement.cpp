@@ -1340,7 +1340,7 @@ nsresult HTMLInputElement::Clone(dom::NodeInfo* aNodeInfo,
     it->mShouldInitChecked = false;
   }
 
-  it->mIndeterminate = mIndeterminate;
+  it->SetIndeterminateInternal(mIndeterminate, false);
 
   it->DoneCreatingElement();
 
@@ -4447,6 +4447,7 @@ void HTMLInputElement::PostHandleEventForRangeThumb(
   MOZ_ASSERT(mType == FormControlType::InputRange);
 
   if (nsEventStatus_eConsumeNoDefault == aVisitor.mEventStatus ||
+      !aVisitor.mEvent->IsTrusted() ||
       !(aVisitor.mEvent->mClass == eMouseEventClass ||
         aVisitor.mEvent->mClass == eTouchEventClass ||
         aVisitor.mEvent->mClass == eKeyboardEventClass)) {

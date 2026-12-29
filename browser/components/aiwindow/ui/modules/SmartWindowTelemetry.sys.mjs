@@ -16,8 +16,8 @@ import {
 const ONE_HOUR_MS = 60 * 60 * 1000;
 // Counts identical client_error emissions against a per-session cap, which
 // keeps a hot render loop from flooding Glean with thousands of copies of the
-// same bug. The cap is per (source, name, message) tuple because file/line
-// drifts across builds while the bug class stays the same.
+// same bug. The cap is per (source, component, name, message) tuple because
+// file/line drifts across builds while the bug class stays the same.
 const clientErrorEmitCounts = new Map();
 const PREF_MODEL_CHOICE = "browser.smartwindow.firstrun.modelChoice";
 const PREF_MEMORIES_FROM_CONVERSATION =
@@ -132,6 +132,107 @@ export const SmartWindowTelemetry = {
     }
   },
 
+  /**
+   * Records the response for each request, but completion only for a
+   * successful original turn, including all of its tool calls.
+   *
+   * @param {CustomEvent} event - The finished chat turn.
+   */
+  onTurnFinished({ detail }) {
+    const { outcome, turnContext, turnResult, duration, replyTextGap } = detail;
+    if (detail.response) {
+      this.recordModelResponse(detail);
+    }
+    if (outcome !== "completed" || !turnContext || !turnResult) {
+      return;
+    }
+    const turnExtras = {
+      location: turnContext.location,
+      chat_id: turnContext.conversationId,
+      message_seq: turnContext.messageSeq,
+      request_id: turnContext.requestId,
+      model: turnContext.model,
+      turn_index: turnContext.turnIndex,
+      context_message_count: turnContext.contextMessageCount,
+      context_length: turnContext.contextLength,
+      model_request_count: turnResult.modelRequestCount,
+      tool_call_count: turnResult.toolCallCount,
+      ...(turnResult.loopOutputTokens !== null && {
+        output_tokens: turnResult.loopOutputTokens,
+      }),
+    };
+    Glean.smartWindow.timeToTurnComplete.record({ ...turnExtras, duration });
+    if (turnResult.accumulatedTimeToFirstChunk !== null) {
+      Glean.smartWindow.accumulatedTimeToFirstChunk.record({
+        ...turnExtras,
+        duration: Math.round(turnResult.accumulatedTimeToFirstChunk),
+      });
+    }
+    replyTextGap?.then(maxTextUpdateGap => {
+      if (maxTextUpdateGap !== null) {
+        Glean.smartWindow.largestReplyTextUpdateGap.record({
+          ...turnExtras,
+          duration: Math.round(maxTextUpdateGap),
+        });
+      }
+    });
+  },
+
+  /**
+   * @param {object} detail - A finished turn or a failed attempt to start a retry.
+   */
+  recordModelResponse(detail) {
+    const { mode, conversationId, duration, response } = detail;
+    Glean.smartWindow.modelResponse.record({
+      auth_provider: lazy.AuthProvider.currentProviderName ?? undefined,
+      chat_id: conversationId,
+      duration,
+      error: response.error?.name ?? "",
+      error_code: response.error?.code,
+      http_status: response.error?.httpStatus ?? 0,
+      intent: "chat",
+      is_retry: detail.isRetry,
+      latency: detail.latency,
+      location: mode === "fullpage" ? "home" : mode,
+      memories: response.memories,
+      message_seq: response.messageSeq,
+      model: detail.modelName,
+      request_id: response.requestId,
+      tokens: response.tokens,
+    });
+  },
+
+  /**
+   * @param {CustomEvent} event - A reply acknowledged by the chat content.
+   */
+  onAssistantMessageRendered({ currentTarget, detail }) {
+    if (detail.followupCount) {
+      this.recordQuickPromptDisplayed(currentTarget, detail.followupCount);
+    }
+    if (detail.memoriesApplied) {
+      Glean.smartWindow.memoryApplied.record({
+        location: currentTarget.mode,
+        chat_id: detail.conversationId,
+        message_seq: currentTarget.conversationMessageCount,
+      });
+    }
+  },
+
+  /**
+   * @param {AIWindow} aiWindow - The page displaying the prompts.
+   * @param {number} prompts - Number of visible starters or follow-ups.
+   * @param {number} [resumePrompts] - Number of visible resume pills.
+   */
+  recordQuickPromptDisplayed(aiWindow, prompts, resumePrompts = 0) {
+    Glean.smartWindow.quickPromptDisplayed.record({
+      location: aiWindow.mode,
+      chat_id: aiWindow.conversationId,
+      message_seq: aiWindow.conversationMessageCount,
+      prompts,
+      resume_prompts: resumePrompts,
+    });
+  },
+
   updateMemoriesFromConversationMetric() {
     const memoriesFromConversation = lazy.memoriesFromConversation;
     Glean.smartWindow.memoriesOptin.generate_from_conversation.set(
@@ -205,16 +306,21 @@ export const SmartWindowTelemetry = {
    *
    * @param {object} detail
    *   As built by ClientErrorTelemetry.serializeClientErrorDetail():
-   *   {source, messageKey, name, message, filename, lineno}.
+   *   {component, filename, lineno, message, messageKey, name, source}.
    * @param {object} [context]
    *   Correlation extras, as for recordClientError().
    */
   recordClientErrorDetail(detail, context = {}) {
     // A relayed detail comes from another process, so treat its fields as
     // input rather than assuming the shape survived intact.
-    const name = asString(detail?.name);
+    // Only what can be an element's name, since a content process can send it.
+    const component =
+      asString(detail?.component)
+        .match(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/)?.[0]
+        .slice(0, 60) ?? "";
     const filename = asString(detail?.filename);
     const lineno = Number.isFinite(detail?.lineno) ? detail.lineno : 0;
+    const name = asString(detail?.name);
 
     let source = detail?.source;
     if (!CLIENT_ERROR_SOURCES.has(source)) {
@@ -230,7 +336,7 @@ export const SmartWindowTelemetry = {
       message: detail?.message,
     });
 
-    const dedupKey = `${source}|${name}|${message}`;
+    const dedupKey = `${source}|${component}|${name}|${message}`;
     const count = (clientErrorEmitCounts.get(dedupKey) ?? 0) + 1;
     clientErrorEmitCounts.set(dedupKey, count);
     if (count > lazy.clientErrorCap) {
@@ -238,15 +344,16 @@ export const SmartWindowTelemetry = {
     }
 
     Glean.smartWindow.clientError.record({
-      location: context.location ?? "",
       chat_id: context.chat_id ?? "",
-      message_seq: context.message_seq ?? 0,
-      model: context.model ?? "",
-      source,
-      name,
-      message,
+      component,
       filename,
       lineno,
+      location: context.location ?? "",
+      message,
+      message_seq: context.message_seq ?? 0,
+      model: context.model ?? "",
+      name,
+      source,
     });
   },
 

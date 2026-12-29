@@ -10,11 +10,13 @@
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 import {
   ACTION_TYPES,
+  actionLabel,
   jumpAction,
   SMART_PAGE_ACTION,
   smartPageSuggestion,
   watchSuggestion,
 } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsCatalog.sys.mjs";
+import { formatPrice } from "moz-src:///browser/components/aiwindow/ui/modules/PageFacts.sys.mjs";
 import { KINDS } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsKinds.sys.mjs";
 import {
   pageDocumentKey,
@@ -22,7 +24,7 @@ import {
 } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsPageInfo.sys.mjs";
 
 /**
- * @import { PageInfo } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsPageInfo.sys.mjs"
+ * @import { PageInfo } from "moz-src:///browser/components/aiwindow/ui/modules/PageFacts.sys.mjs"
  * @import { ToolbarAction } from "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsCatalog.sys.mjs"
  */
 
@@ -183,6 +185,14 @@ function sameKindPages(win, kind, onChange) {
 }
 
 /**
+ * @param {PageInfo} info
+ * @returns {boolean} Whether its kind's open pages can be compared or grouped.
+ */
+function comparesTabs({ kind }) {
+  return !!(KINDS[kind]?.compare || KINDS[kind]?.group);
+}
+
+/**
  * @param {MozBrowser} browser
  * @param {Map<MozBrowser, PageInfo>} pages - Open pages of its kind.
  * @returns {?MozTabbrowserTab[]} The tabs tab grouping can take that show
@@ -211,26 +221,37 @@ function groupAction(browser, info, pages, onChange) {
   if (!tabs) {
     return null;
   }
-  const shared = fact =>
-    info[fact] &&
-    tabs.every(tab => pages.get(tab.linkedBrowser)[fact] == info[fact]) &&
-    info[fact];
   // The most specific name the tabs share, like a product line, then a brand.
-  const name = shared("line") || shared("brand");
+  const shared = ["line", "brand", "by", "city"].find(
+    fact =>
+      info[fact] &&
+      tabs.every(tab => pages.get(tab.linkedBrowser)[fact] == info[fact])
+  );
+  const name = info[shared];
+  const { group } = KINDS[info.kind];
+  if (!name && !group) {
+    return null;
+  }
   const win = browser.documentGlobal;
   return {
     type: "group",
     ...(name
       ? { l10nArgs: { name }, l10nId: "smart-actions-group-named" }
-      : { l10nId: KINDS[info.kind].group }),
+      : { l10nId: group }),
     iconSrc: "chrome://browser/skin/grid-sparkle.svg",
     run: async () => {
+      if (win.closed) {
+        return null;
+      }
       // The tabs can change while the button shows.
-      const current =
-        !win.closed &&
-        relatedTabs(browser, sameKindPages(win, info.kind, onChange));
+      const currentPages = new Map(
+        [...sameKindPages(win, info.kind, onChange)].filter(
+          ([, page]) => !shared || page[shared] == name
+        )
+      );
+      const current = relatedTabs(browser, currentPages);
       if (!current) {
-        return;
+        return null;
       }
       // Unnamed until the model names it for what the tabs share.
       const created = await lazy.tabManagementService.createTabGroup({
@@ -238,21 +259,32 @@ function groupAction(browser, info, pages, onChange) {
         tabs: current,
         window: win,
       });
-      const group =
-        created.group && win.gBrowser.getTabGroupById(created.group.id);
-      const label =
-        (group &&
-          (await lazy.AutoTabGroupingSuggestions.nameGroup(group).catch(
-            () => ""
-          ))) ||
-        name ||
-        (await win.document.l10n.formatValue("smart-actions-group-name"));
-      // Unless the user named it first.
-      if (group?.isConnected && !group.label) {
-        group.label = label;
+      if (!created.success) {
+        throw created.cause ?? new Error(created.error);
       }
+      const { id, tabCount } = created.group;
+      // The model can take a while, and the click doesn't wait for its name.
+      nameNewGroup(win.gBrowser.getTabGroupById(id), name).catch(error =>
+        lazy.console.error("Failed to name a tab group:", error)
+      );
+      return { group_id: id, tab_count: tabCount };
     },
   };
+}
+
+/**
+ * @param {MozTabbrowserTabGroup} group
+ * @param {string} [name] - What its tabs share, for when the model has no name.
+ */
+async function nameNewGroup(group, name) {
+  const label =
+    (await lazy.AutoTabGroupingSuggestions.nameGroup(group).catch(() => "")) ||
+    name ||
+    (await group.ownerDocument.l10n.formatValue("smart-actions-group-name"));
+  // Unless the user named it first.
+  if (group.isConnected && !group.label) {
+    group.label = label;
+  }
 }
 
 /**
@@ -261,6 +293,21 @@ function groupAction(browser, info, pages, onChange) {
  */
 function siteName(uri) {
   return lazy.BrowserUtils.formatURIForDisplay(uri, { onlyBaseDomain: true });
+}
+
+/**
+ * @param {MozBrowser[]} browsers
+ * @returns {string[]} Each page once, at its tab's exact address.
+ */
+function pageUrls(browsers) {
+  return [
+    ...new Map(
+      browsers.map(({ currentURI }) => [
+        currentURI.specIgnoringRef,
+        currentURI.spec,
+      ])
+    ).values(),
+  ];
 }
 
 /**
@@ -273,9 +320,7 @@ function siteName(uri) {
 function compareAction(browser, info, pages, onChange) {
   const win = browser.documentGlobal;
   const browsers = [...pages.keys()];
-  const count = lazy.AITab.selectContextUrls(
-    browsers.map(({ currentURI }) => currentURI.specIgnoringRef)
-  ).length;
+  const count = lazy.AITab.selectContextUrls(pageUrls(browsers)).length;
   if (count < 2) {
     return null;
   }
@@ -292,19 +337,26 @@ function compareAction(browser, info, pages, onChange) {
   if (!name && site != siteName(browser.currentURI)) {
     name = site;
   }
+  const price = otherInfo?.price;
+  let l10n = { l10nArgs: { count }, l10nId: "smart-actions-compare" };
+  if (name) {
+    l10n = price
+      ? {
+          l10nArgs: { name, price: formatPrice(price) },
+          l10nId: "smart-actions-compare-with-price",
+        }
+      : { l10nArgs: { name }, l10nId: "smart-actions-compare-with" };
+  }
   return {
     ...SMART_PAGE_ACTION,
-    ...(name
-      ? { l10nArgs: { name }, l10nId: "smart-actions-compare-with" }
-      : { l10nArgs: { count }, l10nId: "smart-actions-compare" }),
+    ...l10n,
     // The tabs can change while the button shows the same count.
-    run: () =>
+    run: async () =>
       lazy.AIWindow.createAITab(
         win,
-        [...sameKindPages(win, info.kind, onChange).keys()].map(
-          ({ currentURI }) => currentURI.specIgnoringRef
-        ),
-        "toolbar"
+        pageUrls([...sameKindPages(win, info.kind, onChange).keys()]),
+        "toolbar",
+        { title: await actionLabel(win.document, l10n) }
       ),
   };
 }
@@ -325,35 +377,40 @@ function smartPageAction(browser, info) {
 /**
  * @param {MozBrowser} browser
  * @returns {?ToolbarAction} Goes back to the search results this tab came
- *   from, when they are further back than the Back button goes.
+ *   from, when they are more than one page back.
  */
 function backToResultsAction(browser) {
   const history = browser.browsingContext.sessionHistory;
+  const entry = index => history.getEntryAtIndex(index);
   const isResults = index =>
-    !!lazy.SearchService.parseSubmissionURL(
-      history.getEntryAtIndex(index).URI.spec
-    )?.terms;
-  // Back already goes there, or this is a search itself.
-  if (
-    isResults(history.index) ||
-    (history.index >= 1 && isResults(history.index - 1))
-  ) {
-    return null;
-  }
-  for (let index = history.index - 2; index >= 0; index--) {
-    if (isResults(index)) {
-      return {
-        iconSrc: "chrome://browser/skin/back.svg",
-        l10nId: "smart-actions-back-to-results",
-        run: () => {
-          browser.gotoIndex(index);
-          browser.focus();
-        },
-        type: "back_to_results",
-      };
+    !!lazy.SearchService.parseSubmissionURL(entry(index).URI.spec)?.terms;
+  const samePage = (a, b) =>
+    a.sharesDocumentWith(b) && a.URI.specIgnoringRef == b.URI.specIgnoringRef;
+  // The latest entry of each page back from this one, so that following the
+  // page's own #anchors doesn't count as going to other pages.
+  const pages = [];
+  for (let index = history.index; index >= 0; index--) {
+    if (!pages.length || !samePage(entry(index), entry(pages.at(-1)))) {
+      pages.push(index);
     }
   }
-  return null;
+  // One page back is the Back button's, or this is a search itself.
+  if (pages.slice(0, 2).some(isResults)) {
+    return null;
+  }
+  const index = pages.slice(2).find(isResults);
+  if (index === undefined) {
+    return null;
+  }
+  return {
+    iconSrc: "chrome://browser/skin/back.svg",
+    l10nId: "smart-actions-back-to-results",
+    run: () => {
+      browser.gotoIndex(index);
+      browser.focus();
+    },
+    type: "back_to_results",
+  };
 }
 
 /**
@@ -368,7 +425,7 @@ export function localActions(browser, onChange, disabled) {
   const win = browser.documentGlobal;
   const smartPage = ACTION_TYPES.smart_page.available(win);
   const group = lazy.SmartWindowAvailability.isAvailable("autoTabGrouping");
-  const pages = KINDS[info.kind]?.group
+  const pages = comparesTabs(info)
     ? sameKindPages(win, info.kind, onChange)
     : null;
   const others = pages?.size > 1;
@@ -398,5 +455,5 @@ export function localActions(browser, onChange, disabled) {
  *   tabs, as comparing the open pages of its kind does.
  */
 export function dependsOnOtherTabs(browser, onChange) {
-  return !!KINDS[kindInfo(browser, onChange).kind]?.group;
+  return comparesTabs(kindInfo(browser, onChange));
 }

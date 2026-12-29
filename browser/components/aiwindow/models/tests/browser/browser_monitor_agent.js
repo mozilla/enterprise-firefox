@@ -39,6 +39,7 @@ const {
   MONITOR_ERROR_CODES,
   TOTAL_NUM_MONITORS,
   TOTAL_NUM_URLS_IN_MONITOR,
+  MONITOR_BLOCKED_STATE_CHANGED_TOPIC,
   MONITOR_RUN_FAILED_TOPIC,
   trimAndFilterWatchUrls,
 } = ChromeUtils.importESModule(
@@ -65,6 +66,30 @@ function fakeAlertAction(action) {
     action,
     QueryInterface: ChromeUtils.generateQI(["nsIAlertAction"]),
   };
+}
+
+/**
+ * Invokes a notification action and waits for its real store operation.
+ *
+ * @param {object} observer - The notification's click observer.
+ * @param {string} action - The clicked action.
+ * @param {string} id - The expected target monitor.
+ * @param {string} method - The agent operation dispatched by the click.
+ */
+async function activateMonitorNotificationAction(observer, action, id, method) {
+  const operation = sinon.spy(MonitorAgent, method);
+  try {
+    observer.observe(fakeAlertAction(action), "alertclickcallback", "");
+    const call = operation.withArgs(id).firstCall;
+    if (!call) {
+      throw new Error(
+        `Action ${action} did not call ${method} on monitor ${id}`
+      );
+    }
+    await call.returnValue;
+  } finally {
+    operation.restore();
+  }
 }
 
 const MONITOR_STORE_REMOVE_DATABASE_ON_STARTUP_PREF =
@@ -219,7 +244,7 @@ add_task(async function test_run_single_url_monitor() {
       1,
       "The monitor was created"
     );
-    await MonitorAgent._waitForSnapshotForTesting(monitor.id);
+    await waitForMonitorSnapshot(monitor.id);
 
     // run the monitor now and check that the extracted page content is included in the prompt sent to the mock LLM
     const runPromise = MonitorAgent.runNow(monitor.id);
@@ -314,12 +339,7 @@ async function runMonitorAgainstLatePage(mockEngineManager, lateContentMs) {
 
     // The baseline snapshot is captured in the background at creation and
     // goes through the same wait as the run.
-    const snapshot = await TestUtils.waitForCondition(
-      async () => (await MonitorAgent.listMonitors()).at(-1).initialSnapshot,
-      "Waiting for the initial snapshot capture",
-      200,
-      100
-    );
+    const snapshot = await waitForMonitorSnapshot(monitor.id);
 
     const runPromise = MonitorAgent.runNow(monitor.id);
     const { request, respond } = await mockEngineManager.captureRequest({
@@ -352,7 +372,7 @@ add_task(async function test_run_monitor_waits_for_late_content() {
   const NEVER_MS = 60 * 60 * 1000;
   const mockEngineManager = new MockEngineManager();
   try {
-    // head.js sets the delay to 0.
+    // browser.toml sets the delay to 0.
     const early = await runMonitorAgainstLatePage(mockEngineManager, NEVER_MS);
     Assert.ok(
       early.request.includes("Getting prices"),
@@ -363,7 +383,9 @@ add_task(async function test_run_monitor_waits_for_late_content() {
       "Without the wait the model request lacks the late content"
     );
 
-    setPageSettleDelayForTesting(SETTLE_DELAY_MS);
+    await SpecialPowers.pushPrefEnv({
+      set: [["browser.smartwindow.agent.pageSettleDelayMs", SETTLE_DELAY_MS]],
+    });
     const settled = await runMonitorAgainstLatePage(
       mockEngineManager,
       SETTLE_DELAY_MS
@@ -383,7 +405,7 @@ add_task(async function test_run_monitor_waits_for_late_content() {
     );
   } finally {
     await mockEngineManager.cleanupMocks();
-    setPageSettleDelayForTesting(0);
+    await SpecialPowers.popPrefEnv();
   }
 });
 
@@ -433,7 +455,7 @@ add_task(async function test_run_multiple_urls_monitor() {
       1,
       "The monitor was created"
     );
-    const snapshot = await MonitorAgent._waitForSnapshotForTesting(monitor.id);
+    const snapshot = await waitForMonitorSnapshot(monitor.id);
     Assert.ok(
       snapshot.pageContent.includes(longLink),
       "The snapshot keeps the original link target"
@@ -545,7 +567,7 @@ add_task(
         [url],
         "Tell me when the widget price drops below 10 dollars."
       );
-      await MonitorAgent._waitForSnapshotForTesting(monitor.id);
+      await waitForMonitorSnapshot(monitor.id);
       const runPromise = MonitorAgent.runNow(monitor.id);
       const { respond } = await mockEngineManager.captureRequest({
         purpose: PURPOSES.MONITOR,
@@ -1198,7 +1220,7 @@ add_task(async function test_monitor_only_watches_http_urls() {
       source: "test",
     });
     const [monitor] = await MonitorAgent.listMonitors();
-    await MonitorAgent._waitForSnapshotForTesting(monitor.id);
+    await waitForMonitorSnapshot(monitor.id);
 
     Assert.deepEqual(
       monitor.watchUrls,
@@ -1891,22 +1913,18 @@ add_task(async function test_notification_snooze_action_defers_next_run() {
 
     await notifyMonitor(id, { conditionMet: true });
 
-    const observer = alertsMock.observers[0];
-    observer.observe(
-      fakeAlertAction(NOTIFICATION_ACTIONS.SNOOZE),
-      "alertclickcallback",
-      ""
+    await activateMonitorNotificationAction(
+      alertsMock.observers[0],
+      NOTIFICATION_ACTIONS.SNOOZE,
+      id,
+      "snoozeMonitor"
     );
-    await TestUtils.waitForCondition(async () => {
-      const monitor = (await MonitorAgent.listMonitors()).find(
-        m => m.id === id
-      );
-      return (
-        new Date(monitor.nextRunTime).getTime() - Date.now() > 12 * 3600000
-      );
-    }, "Snoozing pushes the next run roughly a day out");
-
-    const monitor = (await MonitorAgent.listMonitors()).find(m => m.id === id);
+    const monitor = await findMonitor(id);
+    Assert.greater(
+      Date.parse(monitor.nextRunTime) - Date.now(),
+      12 * 3600000,
+      "Snoozing pushes the next run roughly a day out"
+    );
     Assert.ok(monitor.enabled, "Snoozed monitor stays enabled");
 
     // Test notification close telemetry was recorded for snooze
@@ -1942,20 +1960,20 @@ add_task(async function test_notification_snooze_resumes_on_schedule() {
 
     await notifyMonitor(id, { conditionMet: true });
 
-    const observer = alertsMock.observers[0];
-    observer.observe(
-      fakeAlertAction(NOTIFICATION_ACTIONS.SNOOZE),
-      "alertclickcallback",
-      ""
+    await activateMonitorNotificationAction(
+      alertsMock.observers[0],
+      NOTIFICATION_ACTIONS.SNOOZE,
+      id,
+      "snoozeMonitor"
     );
 
-    await TestUtils.waitForCondition(async () => {
-      const m = (await MonitorAgent.listMonitors()).find(x => x.id === id);
-      return new Date(m.nextRunTime).getTime() - Date.now() > 12 * 3600000;
-    }, "Snoozing pushes the next run past the blackout window");
-
-    const m = (await MonitorAgent.listMonitors()).find(x => x.id === id);
+    const m = await findMonitor(id);
     const nextRun = new Date(m.nextRunTime);
+    Assert.greater(
+      nextRun.getTime() - Date.now(),
+      12 * 3600000,
+      "Snoozing pushes the next run past the blackout window"
+    );
     Assert.equal(
       nextRun.getHours(),
       9,
@@ -1991,20 +2009,17 @@ add_task(async function test_notification_dismiss_action_mutes_notifications() {
     await notifyMonitor(id, { conditionMet: true });
     Assert.equal(alertsMock.alerts.length, 1, "First matching run notifies");
 
-    const observer = alertsMock.observers[0];
-    observer.observe(
-      fakeAlertAction(NOTIFICATION_ACTIONS.DISMISS),
-      "alertclickcallback",
-      ""
+    await activateMonitorNotificationAction(
+      alertsMock.observers[0],
+      NOTIFICATION_ACTIONS.DISMISS,
+      id,
+      "muteMonitorNotifications"
     );
-    await TestUtils.waitForCondition(async () => {
-      const monitor = (await MonitorAgent.listMonitors()).find(
-        m => m.id === id
-      );
-      return monitor.notificationsMuted;
-    }, "Dismissing mutes the monitor's notifications");
-
-    const monitor = (await MonitorAgent.listMonitors()).find(m => m.id === id);
+    const monitor = await findMonitor(id);
+    Assert.ok(
+      monitor.notificationsMuted,
+      "Dismissing mutes the monitor's notifications"
+    );
     Assert.ok(monitor.enabled, "Dismissed monitor keeps running");
 
     // Test notification close telemetry was recorded for dismiss
@@ -2053,7 +2068,7 @@ add_task(
         [url],
         "Tell me when the price drops."
       );
-      await MonitorAgent._waitForSnapshotForTesting(id);
+      await waitForMonitorSnapshot(id);
       const [{ initialSnapshot: stored }] = await MonitorStore.listMonitors();
 
       Assert.ok(
@@ -2118,7 +2133,7 @@ add_task(async function test_initial_snapshot_refresh_on_definition_edit() {
       "Tell me when the price drops."
     );
 
-    const firstSnapshot = await MonitorAgent._waitForSnapshotForTesting(id);
+    const firstSnapshot = await waitForMonitorSnapshot(id);
     Assert.ok(
       firstSnapshot.pageContent.includes("The price is $299"),
       "The initial snapshot is the first page's content"
@@ -2140,7 +2155,7 @@ add_task(async function test_initial_snapshot_refresh_on_definition_edit() {
       title: "New title",
       monitorPrompt: "Tell me when the price drops below $200.",
     });
-    const editSnapshot = await MonitorAgent._waitForSnapshotForTesting(id);
+    const editSnapshot = await waitForMonitorSnapshot(id);
     Assert.notEqual(
       editSnapshot.capturedAt,
       firstSnapshot.capturedAt,
@@ -2153,7 +2168,7 @@ add_task(async function test_initial_snapshot_refresh_on_definition_edit() {
 
     // changing the watch URLs invalidates and re-captures the snapshot
     await MonitorAgent.updateMonitor(id, { watchUrls: [url2] });
-    const secondSnapshot = await MonitorAgent._waitForSnapshotForTesting(id);
+    const secondSnapshot = await waitForMonitorSnapshot(id);
     Assert.ok(
       !secondSnapshot.pageContent.includes("The price is $299"),
       "The re-captured snapshot no longer contains the old page's content"
@@ -2197,7 +2212,7 @@ add_task(async function test_mid_capture_url_edit_cancels_stale_snapshot() {
     // edit the watch URLs while the first capture is still hanging
     await MonitorAgent.updateMonitor(id, { watchUrls: [editedUrl] });
 
-    const snapshot = await MonitorAgent._waitForSnapshotForTesting(id);
+    const snapshot = await waitForMonitorSnapshot(id);
 
     // release the stalled request; the canceled first capture must not
     // replace the baseline that belongs to the edited URLs
@@ -2307,6 +2322,176 @@ add_task(async function test_run_backfills_missing_snapshot_into_prompt() {
     );
   } finally {
     getPageContentSpy.restore();
+    await new Promise(resolve => server.stop(resolve));
+    await mockEngineManager.cleanupMocks();
+    await resetMonitorAgentForTesting();
+  }
+});
+
+/**
+ * @param {string} availability - The size S's, as a schema.org name.
+ * @returns {string} A product page whose text doesn't say what's in stock.
+ */
+function productPage(availability) {
+  const product = {
+    "@context": "https://schema.org",
+    "@type": "ProductGroup",
+    name: "Wool sweater",
+    hasVariant: [
+      {
+        "@type": "Product",
+        size: "S",
+        offers: {
+          "@type": "Offer",
+          price: 89.99,
+          priceCurrency: "USD",
+          availability: `https://schema.org/${availability}`,
+        },
+      },
+    ],
+  };
+  return `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>Wool sweater</title>
+        <script type="application/ld+json">${JSON.stringify(product)}</script>
+      </head>
+      <body>
+        <p>Pick a size: S</p>
+      </body>
+    </html>
+  `;
+}
+
+/**
+ * Runs a stored monitor on a page whose size S is back in stock.
+ *
+ * @param {MockEngineManager} mockEngineManager
+ * @param {string} url
+ * @param {object} snapshot - What the monitor's snapshot holds, but its time.
+ * @returns {Promise<string>} The message the model is sent.
+ */
+async function checkRestockAgainst(mockEngineManager, url, snapshot) {
+  await resetMonitorAgentForTesting();
+  await MonitorStore.saveMonitor({
+    id: "restock-monitor",
+    title: "Wool sweater size S",
+    monitorPrompt: "Size S is back in stock",
+    watchUrls: [url],
+    schedule: { type: "interval", hours: 1 },
+    enabled: true,
+    createdAt: "2026-06-23T12:00:00.000Z",
+    updatedAt: "2026-06-23T12:00:00.000Z",
+    lastRunTime: "2026-06-23T12:00:00.000Z",
+    nextRunTime: "2026-06-23T13:00:00.000Z",
+    history: [],
+    initialSnapshot: {
+      ...snapshot,
+      capturedAt: "2026-06-23T12:00:00.000Z",
+    },
+  });
+  MonitorAgent._unloadForTesting();
+  await MonitorAgent.listMonitors();
+
+  const runPromise = MonitorAgent.runNow("restock-monitor");
+  const { request, respond } = await mockEngineManager.captureRequest({
+    purpose: PURPOSES.MONITOR,
+  });
+  respond(
+    JSON.stringify({ explanation: "Size S is in stock.", conditionMet: true })
+  );
+  await runPromise;
+  return request.args.at(-1).content;
+}
+
+add_task(async function test_snapshot_and_run_include_product_data() {
+  const mockEngineManager = new MockEngineManager();
+  const { url, server } = serveHTML(productPage("OutOfStock"));
+
+  try {
+    await resetMonitorAgentForTesting();
+    const { id } = await createMonitorWatching([url], "Size S is back");
+    const snapshot = await waitForMonitorSnapshot(id);
+    Assert.stringContains(
+      snapshot.pageContent,
+      "- S: 89.99 USD, OutOfStock",
+      "The snapshot says which sizes are sold out"
+    );
+
+    const message = await checkRestockAgainst(mockEngineManager, url, snapshot);
+    Assert.equal(
+      message.split("- S: 89.99 USD, OutOfStock").length - 1,
+      2,
+      "The model gets the stock from the snapshot and from the latest page"
+    );
+  } finally {
+    await new Promise(resolve => server.stop(resolve));
+    await mockEngineManager.cleanupMocks();
+    await resetMonitorAgentForTesting();
+  }
+});
+
+add_task(
+  async function test_product_data_a_page_starts_declaring_is_a_change() {
+    const mockEngineManager = new MockEngineManager();
+    const { url, server } = serveHTML(productPage("InStock"));
+
+    try {
+      const message = await checkRestockAgainst(mockEngineManager, url, {
+        hasProductData: true,
+        pageContent: "Pick a size, any size",
+      });
+
+      Assert.equal(
+        message.split("- S: 89.99 USD, InStock").length - 1,
+        1,
+        "Only the latest page has it, as when a store declares it once restocked"
+      );
+    } finally {
+      await new Promise(resolve => server.stop(resolve));
+      await mockEngineManager.cleanupMocks();
+      await resetMonitorAgentForTesting();
+    }
+  }
+);
+
+add_task(async function test_run_adds_product_data_to_an_older_snapshot() {
+  const mockEngineManager = new MockEngineManager();
+  const { url, server } = serveHTML(productPage("InStock"));
+
+  try {
+    const message = await checkRestockAgainst(mockEngineManager, url, {
+      pageContent: "Pick a size, any size",
+    });
+
+    Assert.equal(
+      message.split("- S: 89.99 USD, InStock").length - 1,
+      2,
+      "Product data the older snapshot lacked doesn't look like a change"
+    );
+    Assert.stringMatches(
+      message,
+      /Only read later, on \d{4}-\d\d-\d\dT/,
+      "It says the product data isn't from when the snapshot was taken"
+    );
+    const [{ initialSnapshot }] = await MonitorStore.listMonitors();
+    Assert.stringContains(
+      initialSnapshot.pageContent,
+      "- S: 89.99 USD, InStock",
+      "Later runs compare with the product data"
+    );
+    Assert.ok(
+      initialSnapshot.pageContent.startsWith("Pick a size, any size"),
+      "The snapshot keeps its earlier text"
+    );
+    Assert.equal(
+      initialSnapshot.capturedAt,
+      "2026-06-23T12:00:00.000Z",
+      "The snapshot keeps its time"
+    );
+  } finally {
     await new Promise(resolve => server.stop(resolve));
     await mockEngineManager.cleanupMocks();
     await resetMonitorAgentForTesting();
@@ -2593,15 +2778,14 @@ add_task(async function test_expired_monitor_is_paused_on_startup_restore() {
     );
 
     // resuming from the notification turns it back on and restarts the clock
-    alertsMock.observers[0].observe(
-      fakeAlertAction(NOTIFICATION_ACTIONS.RESUME),
-      "alertclickcallback",
-      ""
+    await activateMonitorNotificationAction(
+      alertsMock.observers[0],
+      NOTIFICATION_ACTIONS.RESUME,
+      "stale-monitor",
+      "pauseMonitor"
     );
-    monitor = await TestUtils.waitForCondition(async () => {
-      const m = await findMonitor("stale-monitor");
-      return m.enabled ? m : null;
-    }, "The resume action re-enables the monitor");
+    monitor = await findMonitor("stale-monitor");
+    Assert.ok(monitor.enabled, "The resume action re-enables the monitor");
     Assert.equal(monitor.expiry, null, "Resuming clears the expiry");
     Assert.less(
       Date.now() - Date.parse(monitor.activeSince),
@@ -2915,6 +3099,7 @@ add_task(async function test_blocking_suspends_and_unblocking_resumes() {
   });
   const disposeSpy = sinon.spy(Monitor.prototype, "dispose");
   const scheduleSpy = sinon.spy(Monitor.prototype, "scheduleNextRun");
+  const blockChanged = sinon.spy(MonitorAgent, "onBlockedStateChanged");
 
   try {
     Assert.ok(!MonitorAgent.isBlocked, "The monitor agent starts unblocked");
@@ -2925,13 +3110,14 @@ add_task(async function test_blocking_suspends_and_unblocking_resumes() {
     );
 
     disposeSpy.resetHistory();
+    const blocked = TestUtils.topicObserved(
+      MONITOR_BLOCKED_STATE_CHANGED_TOPIC,
+      () => MonitorAgent.isBlocked
+    );
     await SpecialPowers.pushPrefEnv({
       set: [["browser.ai.control.smartWindow", "blocked"]],
     });
-    await TestUtils.waitForCondition(
-      () => disposeSpy.called,
-      "Blocking disposes the running monitors"
-    );
+    await blocked;
     Assert.ok(
       disposeSpy.calledWith(MONITOR_ERROR_CODES.CANCELED),
       "Monitors are canceled when blocked"
@@ -2942,14 +3128,18 @@ add_task(async function test_blocking_suspends_and_unblocking_resumes() {
     );
 
     scheduleSpy.resetHistory();
-    await SpecialPowers.popPrefEnv();
-    await TestUtils.waitForCondition(
-      () => scheduleSpy.called,
-      "Unblocking reschedules the monitors"
+    const unblocked = TestUtils.topicObserved(
+      MONITOR_BLOCKED_STATE_CHANGED_TOPIC,
+      () => !MonitorAgent.isBlocked
     );
+    await SpecialPowers.popPrefEnv();
+    await unblocked;
+    await blockChanged.lastCall.returnValue;
+    Assert.ok(scheduleSpy.called, "Unblocking reschedules the monitors");
   } finally {
     disposeSpy.restore();
     scheduleSpy.restore();
+    blockChanged.restore();
     await SpecialPowers.popPrefEnv();
     await resetMonitorAgentForTesting();
   }

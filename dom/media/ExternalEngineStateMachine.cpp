@@ -714,16 +714,19 @@ RefPtr<ShutdownPromise> ExternalEngineStateMachine::Shutdown() {
 
   mPendingTasks.Clear();
 
+  nsTArray<RefPtr<ShutdownPromise>> promises;
   if (mEngine) {
-    mEngine->Shutdown();
+    promises.AppendElement(mEngine->Shutdown());
   }
+  promises.AppendElement(mReader->Shutdown());
 
   auto* state = mState.AsShutdownEngine();
-  state->mShutdown = mReader->Shutdown()->Then(
-      OwnerThread(), __func__, [self = RefPtr{this}, this]() {
-        LOG("Shutting down state machine task queue");
-        return OwnerThread()->BeginShutdown();
-      });
+  state->mShutdown =
+      ShutdownPromise::All(OwnerThread(), promises)
+          ->Then(OwnerThread(), __func__, [self = RefPtr{this}, this]() {
+            LOG("Shutting down state machine task queue");
+            return OwnerThread()->BeginShutdown();
+          });
   return state->mShutdown;
 }
 
@@ -1323,6 +1326,9 @@ bool ExternalEngineStateMachine::ShouldRunEngineUpdateForRequest() {
 void ExternalEngineStateMachine::NotifyErrorInternal(
     const MediaResult& aError) {
   AssertOnTaskQueue();
+  if (mState.IsShutdownEngine()) {
+    return;
+  }
   LOG("Engine error: {}", aError.Description().get());
   PROFILER_MARKER_TEXT("EESM::NotifyErrorInternal", MEDIA_PLAYBACK, {},
                        aError.Description());
@@ -1435,6 +1441,9 @@ void ExternalEngineStateMachine::RecoverFromCDMProcessCrashIfNeeded() {
 
 void ExternalEngineStateMachine::RecoverFromHardwareReset() {
   AssertOnTaskQueue();
+  if (mState.IsShutdownEngine()) {
+    return;
+  }
   if (mState.IsRecoverEngine()) {
     LOG("In the recover state already");
     return;
@@ -1459,7 +1468,7 @@ void ExternalEngineStateMachine::RecoverFromHardwareReset() {
     mAudioWaitRequest.DisconnectIfExists();
   }
   MOZ_ASSERT(mEngine);
-  mEngine->Shutdown();
+  (void)mEngine->Shutdown();
   mReader->ReleaseResources();
   InitEngine();
 }

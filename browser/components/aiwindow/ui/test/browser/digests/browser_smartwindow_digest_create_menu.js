@@ -60,17 +60,13 @@ describe("smartwindow-digest-create-menu", () => {
   }
 
   async function clickButton() {
-    await TestUtils.waitForCondition(
-      () => button().getBoundingClientRect().width,
-      "The button has rendered"
-    );
+    await waitForRenderedWidth(button());
     EventUtils.synthesizeMouseAtCenter(button(), {}, win);
   }
 
   async function openMenu() {
-    const shown = BrowserTestUtils.waitForEvent(createMenu, "shown");
-    await clickButton();
-    await shown;
+    const { shadowRoot } = createMenu.querySelector("smartwindow-panel-list");
+    await openPanelList(shadowRoot.querySelector("panel-list"), clickButton);
   }
 
   beforeEach(async () => {
@@ -150,12 +146,12 @@ describe("smartwindow-digest-create-menu", () => {
     const [, chosen] = menuItems();
     EventUtils.synthesizeMouseAtCenter(chosen, {}, win);
 
-    const modal = await TestUtils.waitForCondition(
-      () => win.document.body.querySelector("smartwindow-digest-modal"),
-      "The digest modal is added"
-    );
-    await TestUtils.waitForCondition(
-      () => modal.shadowRoot?.querySelector("dialog")?.open,
+    const { modal } = await waitForDigestForm(win.document);
+    const dialog = modal.shadowRoot.querySelector("dialog");
+    await waitForAttribute(
+      dialog,
+      "open",
+      () => dialog.open,
       "The digest modal opens"
     );
     is(modal.digest.id, suggestions[1].id, "The form is for that suggestion");
@@ -183,15 +179,7 @@ describe("smartwindow-digest-create-menu", () => {
 
     const [lastItem] = menuItems();
     EventUtils.synthesizeMouseAtCenter(lastItem, {}, win);
-    const modal = await TestUtils.waitForCondition(
-      () => win.document.body.querySelector("smartwindow-digest-modal"),
-      "The digest modal is added"
-    );
-    const form = await TestUtils.waitForCondition(
-      () => modal.shadowRoot?.querySelector("smartwindow-digest-form"),
-      "The digest form renders"
-    );
-    await form.updateComplete;
+    const { form } = await waitForDigestForm(win.document);
     form.shadowRoot.querySelector(".description-input").focus();
     EventUtils.sendString("Zero-waste recipes", win);
     await form.updateComplete;
@@ -206,7 +194,9 @@ describe("smartwindow-digest-create-menu", () => {
     EventUtils.synthesizeMouseAtCenter(submit, {}, win);
     await saved;
 
-    await TestUtils.waitForCondition(
+    await waitForAttribute(
+      createMenu,
+      "hidden",
       () => BrowserTestUtils.isHidden(createMenu),
       "The button hides"
     );

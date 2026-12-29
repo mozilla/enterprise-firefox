@@ -76,7 +76,6 @@ let gLoadPromise = null;
 let gShuttingDown = false;
 let gSuspended = false;
 const gNotifiedRunIds = new Set();
-const gSnapshotRefreshPromises = new Map();
 
 export const NOTIFICATION_ACTIONS = {
   SNOOZE: "monitor-snooze",
@@ -88,6 +87,7 @@ const CREATE_SOURCES = new Set([
   "in_line_chat",
   "toolbar_panel",
   "about_page",
+  "suggestions_bar",
   "test",
 ]);
 
@@ -532,7 +532,7 @@ export const MonitorAgent = {
    * @param {string[]} options.watchUrls - Array of URLs to watch
    * @param {string} [options.pageTitle=""] - Optional title for the monitor
    * @param {object} options.schedule - Schedule configuration (type, hours, etc.)
-   * @param {string} [options.source="unknown"] - Surface the monitor is created from, for telemetry: "in_line_chat", "toolbar_panel", "about_page" or "test"
+   * @param {string} [options.source="unknown"] - Surface the monitor is created from, for telemetry: "in_line_chat", "toolbar_panel", "about_page", "suggestions_bar" or "test"
    * @param {string} [options.chatId] - Telemetry context the front end passes for chat-originated creations: the chat's id
    * @param {number} [options.messageSeq] - Telemetry context the front end passes for chat-originated creations: the message number within that chat
    * @returns {Promise<string>} The ID of the created monitor
@@ -787,7 +787,6 @@ export const MonitorAgent = {
       monitor.dispose(MONITOR_ERROR_CODES.CANCELED);
       gMonitors.delete(id);
       await lazy.MonitorStore.deleteMonitor(id);
-      gSnapshotRefreshPromises.delete(id);
     } catch (error) {
       monitor.restore();
       gMonitors.set(id, monitor);
@@ -878,28 +877,20 @@ export const MonitorAgent = {
    * @param {Monitor} monitor
    */
   _refreshInitialSnapshot(monitor) {
-    const refreshPromise = monitor
+    monitor
       .ensureInitialSnapshot()
-      .then(async snapshot => {
+      .then(async () => {
         // the monitor may have been deleted or replaced while capturing
         if (gMonitors?.get(monitor.id) === monitor) {
           await this._saveAndNotify(monitor);
         }
-        return snapshot;
-      });
-    gSnapshotRefreshPromises.set(monitor.id, refreshPromise);
-    refreshPromise
+      })
       .catch(error => {
         lazy.log.warn(
           `Failed to capture initial snapshot for monitor ${monitor.id}: ${
             error.message ?? error
           }`
         );
-      })
-      .finally(() => {
-        if (gSnapshotRefreshPromises.get(monitor.id) === refreshPromise) {
-          gSnapshotRefreshPromises.delete(monitor.id);
-        }
       });
   },
 
@@ -1367,32 +1358,8 @@ export const MonitorAgent = {
     gLastServiceAnswer = null;
     gLoadPromise = null;
     gNotifiedRunIds.clear();
-    gSnapshotRefreshPromises.clear();
     gShuttingDown = false;
     gSuspended = false;
-  },
-
-  /**
-   * Waits for the latest background snapshot capture and its persistence.
-   *
-   * @param {string} id
-   * @returns {Promise<{ capturedAt: string, pageContent: string }>}
-   */
-  async _waitForSnapshotForTesting(id) {
-    await this._ensureLoaded();
-    const monitor = gMonitors.get(id);
-    if (!monitor) {
-      throw new Error(`Monitor with id ${id} not found`);
-    }
-
-    const refreshPromise = gSnapshotRefreshPromises.get(id);
-    if (refreshPromise) {
-      return refreshPromise;
-    }
-    if (monitor.initialSnapshot) {
-      return monitor.initialSnapshot;
-    }
-    throw new Error(`Monitor with id ${id} has no pending snapshot capture`);
   },
 
   async _resetForTesting() {

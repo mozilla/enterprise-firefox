@@ -22,7 +22,9 @@ const TIP = Cc["@mozilla.org/text-input-processor;1"].createInstance(
 const TIPListener = Cc[
   "@mozilla.org/text-input-processor-listener;1"
 ].createInstance(Ci.nsITextInputProcessorListener);
+let onFocus;
 let textChanges = [];
+let onTextChange;
 TIPListener.setCallback(() => {
   const notification = TIPListener.getNotification();
   if (notification.type == "notify-content-change") {
@@ -32,7 +34,11 @@ TIPListener.setCallback(() => {
         removedLength: notification.removedLength,
         addedLength: notification.addedLength,
       });
+      onTextChange?.(notification);
     }
+  }
+  if (notification.type == "notify-focus") {
+    onFocus?.();
   }
   return true;
 });
@@ -259,6 +265,28 @@ function randomMutation(aEditingHost) {
 SimpleTest.waitForExplicitFinish();
 SimpleTest.waitForFocus(async () => {
   TIP.beginInputTransactionForTests(window, TIPListener);
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  onFocus = () => {
+    input.value = "abc";
+  };
+  try {
+    input.focus();
+    await waitForFlush();
+    is(input.value, "abc", "Set the value while notifying IME of focus");
+    textChanges = [];
+    input.value = "";
+    await waitForFlush();
+    isDeeply(
+      textChanges,
+      [{textChangeOffset: 0, removedLength: 3, addedLength: 0}],
+      "Report deletion of the value set before mutation observation began"
+    );
+  } finally {
+    onFocus = null;
+    input.remove();
+  }
+
   const editingHost = document.querySelector("div[contenteditable]");
   const initialHTML = (() => {
     let html = "";
@@ -290,6 +318,41 @@ SimpleTest.waitForFocus(async () => {
     30,
     "All children of the paragraphs should've been wrapped"
   );
+
+  editingHost.textContent = "abc";
+  getSelection().collapse(editingHost.firstChild, 0);
+  await waitForFlush();
+  textChanges = [];
+  let nestedSelectionOffset;
+  onTextChange = notification => {
+    if (textChanges.length == 1) {
+      editingHost.firstChild.insertData(0, "y");
+      getSelection().collapse(editingHost.firstChild, 2);
+      is(textChanges.length, 1, "A nested edit should not notify recursively");
+    } else if (notification.selectionChanged) {
+      nestedSelectionOffset = notification.selectionOffset;
+    }
+  };
+  try {
+    editingHost.firstChild.appendData("x");
+    await waitForFlush();
+    await waitForFlush();
+    isDeeply(
+      textChanges,
+      [
+        {textChangeOffset: 3, removedLength: 0, addedLength: 1},
+        {textChangeOffset: 0, removedLength: 0, addedLength: 1},
+      ],
+      "Send the edit made during a text notification in the next batch"
+    );
+    is(
+      nestedSelectionOffset,
+      2,
+      "Deliver the new selection with the nested text change"
+    );
+  } finally {
+    onTextChange = null;
+  }
 
   // Modify all text nodes in the tree order in a task, including in nested
   // inline elements.
@@ -329,6 +392,47 @@ SimpleTest.waitForFocus(async () => {
       );
     }
   }
+
+  editingHost.textContent = "prefix";
+  editingHost.focus();
+  getSelection().collapse(editingHost.firstChild, 0);
+  await waitForFlush();
+  const fragment = document.createDocumentFragment();
+  const lineBreak = document.createElement("br");
+  lineBreak.append("a", document.createElement("b"), "bc");
+  lineBreak.children[0].append("d");
+  const tail = document.createTextNode("e");
+  fragment.append(document.createElement("span"), lineBreak, tail);
+  // The fragment contains <span></span><br>a<b>d</b>bc</br>e.
+  await checkTextChange(
+    () => {
+      editingHost.appendChild(fragment);
+    },
+    "Append siblings including a break with nested and multiple children",
+    {start: 6, removedEnd: 6, addedEnd: 12}
+  );
+  // Inserting X after d gives <br>a<b>dX</b>bc</br>. The change covers
+  // the entire <br>, replacing "\nadbc" with "\nadXbc" after "prefix" (6).
+  await checkTextChange(
+    () => lineBreak.children[0].firstChild.insertData(1, "X"),
+    "Include the whole break when editing a nested descendant",
+    {start: 6, removedEnd: 11, addedEnd: 12}
+  );
+  // The result is <br>az<b>dX</b>bc</br>e!. Expand the start to include
+  // the whole <br>, replacing "\nadXbce" with "\nazdXbce!" after "prefix".
+  await checkTextChange(
+    () => {
+      tail.appendData("!");
+      lineBreak.firstChild.appendData("z");
+    },
+    "Expand only the start when the other edit is outside the break",
+    {start: 6, removedEnd: 13, addedEnd: 15}
+  );
+  await checkTextChange(
+    () => lineBreak.remove(),
+    "Remove the break and all its descendants",
+    {start: 6, removedEnd: 13, addedEnd: 6}
+  );
 
   // Text inside a void element has different flat-text boundary semantics.
   for (const tagName of ["br", "meta", "img"]) {
@@ -385,6 +489,20 @@ SimpleTest.waitForFocus(async () => {
       wrapper.firstChild.appendChild(document.createTextNode("moved"));
     },
     "Moving an empty subtree before inserting text into it"
+  );
+
+  editingHost.innerHTML = "<span>abcd</span><br><b>efgh</b>";
+  editingHost.focus();
+  getSelection().collapse(editingHost.firstChild.firstChild, 0);
+  await waitForFlush();
+  await checkTextChange(
+    () => {
+      editingHost.firstChild.firstChild.insertData(2, "X");
+      editingHost.lastChild.firstChild.deleteData(1, 2);
+      // <span>abXcd</span><br><b>eh</b> replaces "cd\nefg" with "Xcd\ne".
+    },
+    "Merge partial text nodes across a line break",
+    {start: 2, removedEnd: 8, addedEnd: 7}
   );
 
   // The boundaries of the pending change must be kept in the DOM when the nodes
@@ -522,6 +640,21 @@ SimpleTest.waitForFocus(async () => {
     await waitForFlush();
     await checkTextChange(mutator, description);
   }
+
+  editingHost.textContent = "ab\n\u{1F600}cdef";
+  editingHost.focus();
+  getSelection().collapse(editingHost.firstChild, 0);
+  await waitForFlush();
+  await checkTextChange(
+    () => editingHost.firstChild.replaceData(2, 3, "xy"),
+    "Replace a newline and a surrogate pair inside a text node",
+    {start: 2, removedEnd: 5, addedEnd: 4}
+  );
+  await checkTextChange(
+    () => editingHost.firstChild.deleteData(4, 100),
+    "Clamp the removed length at the end of the text node",
+    {start: 4, removedEnd: 8, addedEnd: 4}
+  );
 
   // IMEContentObserver compares the DOM points of the mutations with the
   // boundaries of the pending change.  Check that the merged change is exact
@@ -694,6 +827,39 @@ SimpleTest.waitForFocus(async () => {
       },
       `Round ${round}, multiple mutations in a task`
     );
+  }
+
+  const textControl = document.createElement("input");
+  textControl.value = "Start";
+  document.body.appendChild(textControl);
+  try {
+    const imeFocus = Promise.withResolvers();
+    // IMEContentObserver starts observing mutations after the focus callback.
+    onFocus = () => SimpleTest.executeSoon(imeFocus.resolve);
+    textControl.focus();
+    await imeFocus.promise;
+
+    textChanges = [];
+    const textChange = Promise.withResolvers();
+    onTextChange = () => textChange.resolve();
+    textControl.style.display = "none";
+    is(textControl.getClientRects().length, 0, "The input has no frame");
+    is(document.activeElement, textControl, "The input still has focus");
+    textControl.value = "intermediate";
+    textControl.value = "xy";
+    textControl.style.display = "";
+    is(textControl.getClientRects().length, 1, "The input has a frame again");
+    await textChange.promise;
+    await waitForFlush();
+    isDeeply(
+      textChanges,
+      [{textChangeOffset: 0, removedLength: 5, addedLength: 2}],
+      "Report the change from the original to the final value while frameless"
+    );
+  } finally {
+    onFocus = null;
+    onTextChange = null;
+    textControl.remove();
   }
   SimpleTest.finish();
 });

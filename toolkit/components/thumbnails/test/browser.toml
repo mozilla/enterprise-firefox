@@ -50,8 +50,6 @@ run-if = [
 
 ["browser_thumbnails_bg_timeout.js"]
 
-["browser_thumbnails_bg_topsites.js"]
-
 ["browser_thumbnails_bug726727.js"]
 
 ["browser_thumbnails_bug727765.js"]
@@ -80,5 +78,7 @@ run-if = [
 skip-if = [
   "true", # Bug 1592079
 ]
+
+["browser_thumbnails_storage_migrate4.js"]
 
 ["browser_thumbnails_update.js"]

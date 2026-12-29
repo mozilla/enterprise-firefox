@@ -349,7 +349,7 @@ nsLocalFile::InitWithNativePath(const nsACString& aFilePath) {
         return NS_ERROR_FAILURE;
       }
 
-      mPath = homePath;
+      mPath = std::move(homePath);
       if (aFilePath.Length() > 2) {
         mPath.Append(Substring(aFilePath, 1));
       }
@@ -391,9 +391,7 @@ nsLocalFile::InitWithNativePath(const nsACString& aFilePath) {
 
 NS_IMETHODIMP
 nsLocalFile::CreateAllAncestors(uint32_t aPermissions) {
-  if (!FilePreferences::IsAllowedPath(mPath)) {
-    return NS_ERROR_FILE_ACCESS_DENIED;
-  }
+  CHECK_mPath();
 
   // <jband> I promise to play nice
   char* buffer = mPath.BeginWriting();
@@ -515,9 +513,7 @@ nsresult nsLocalFile::CreateAndKeepOpen(uint32_t aType, int aFlags,
                                         uint32_t aPermissions,
                                         bool aSkipAncestors,
                                         PRFileDesc** aResult) {
-  if (!FilePreferences::IsAllowedPath(mPath)) {
-    return NS_ERROR_FILE_ACCESS_DENIED;
-  }
+  CHECK_mPath();
 
   if (aType != NORMAL_FILE_TYPE && aType != DIRECTORY_TYPE) {
     return NS_ERROR_FILE_UNKNOWN_TYPE;
@@ -568,9 +564,7 @@ nsresult nsLocalFile::CreateAndKeepOpen(uint32_t aType, int aFlags,
 NS_IMETHODIMP
 nsLocalFile::Create(uint32_t aType, uint32_t aPermissions,
                     bool aSkipAncestors) {
-  if (!FilePreferences::IsAllowedPath(mPath)) {
-    return NS_ERROR_FILE_ACCESS_DENIED;
-  }
+  CHECK_mPath();
 
   PRFileDesc* junk = nullptr;
   nsresult rv = CreateAndKeepOpen(
@@ -742,7 +736,7 @@ nsLocalFile::HostPath(JSContext* aCx, dom::Promise** aPromise) {
                                 kDBusPath, kInterfaceName)
       ->Then(
           GetCurrentSerialEventTarget(), __func__,
-          [this, self = RefPtr(this), docId,
+          [this, self = RefPtr(this), docId = std::move(docId),
            retPromise](RefPtr<GDBusProxy>&& aProxy) {
             RefPtr<GVariant> version = dont_AddRef(
                 g_dbus_proxy_get_cached_property(aProxy, "version"));
@@ -2340,7 +2334,7 @@ nsLocalFile::GetNativeTarget(nsACString& aResult) {
       break;
     }
 
-    target = newTarget;
+    target = std::move(newTarget);
   }
 
   if (NS_FAILED(rv)) {
@@ -2913,10 +2907,9 @@ nsLocalFile::GetBundleDisplayName(nsAString& aOutBundleName) {
     return rv;
   }
 
-  int32_t length = name.Length();
-  if (Substring(name, length - 4, length).EqualsLiteral(".app")) {
-    // 4 characters in ".app"
-    aOutBundleName = Substring(name, 0, length - 4);
+  constexpr auto kAppSuffix = u".app"_ns;
+  if (StringEndsWith(name, kAppSuffix)) {
+    aOutBundleName = Substring(name, 0, name.Length() - kAppSuffix.Length());
   } else {
     aOutBundleName = name;
   }

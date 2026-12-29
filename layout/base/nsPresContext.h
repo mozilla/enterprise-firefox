@@ -901,6 +901,12 @@ class nsPresContext : public nsISupports,
 #endif
 
   void ConstructedFrame() { ++mFramesConstructed; }
+  void FrameCreated() { ++mFramesAlive; }
+  void FrameDestroyed() {
+    MOZ_ASSERT(mFramesAlive);
+    --mFramesAlive;
+  }
+  uint64_t FramesAliveCount() const { return mFramesAlive; }
   void ReflowedFrame() { ++mFramesReflowed; }
   void TriggeredAnimationRestyle() { ++mAnimationTriggeredRestyles; }
 
@@ -1280,7 +1286,6 @@ class nsPresContext : public nsISupports,
   gfxSize mLastFontInflationScreenSize;
 
   int32_t mCurAppUnitsPerDevPixel;
-  int32_t mAutoQualityMinFontSizePixelsPref;
 
   float mRubyPositioningFactor = -1.0f;  // negative indicates uninitialized
 
@@ -1331,8 +1336,9 @@ class nsPresContext : public nsISupports,
 
   // Counters for tests and tools that want to detect frame construction
   // or reflow.
-  uint64_t mElementsRestyled;
   uint64_t mFramesConstructed;
+  // Number of frames that have been created but not yet destroyed.
+  uint64_t mFramesAlive = 0;
   uint64_t mFramesReflowed;
   uint64_t mAnimationTriggeredRestyles;
 
@@ -1363,9 +1369,6 @@ class nsPresContext : public nsISupports,
   mozilla::TimeStamp mFirstMouseMoveTime;
   mozilla::TimeStamp mFirstScrollTime;
 
-  // last time we did a full style flush
-  mozilla::TimeStamp mLastStyleUpdateForAllAnimations;
-
   // incremented each time the root scroller scrolls, helpful to determine if
   // it has scrolled between the start and end of some deferred work (such as a
   // navigation intercept).
@@ -1380,12 +1383,6 @@ class nsPresContext : public nsISupports,
 
   nsTArray<RefPtr<mozilla::ManagedPostRefreshObserver>>
       mManagedPostRefreshObservers;
-
-  // If we block the use of a font-family that is explicitly requested,
-  // due to font visibility settings, we log a message to the web console;
-  // this hash-set keeps track of names we've logged for this context, so
-  // that we can avoid repeatedly reporting the same font.
-  nsTHashSet<nsCString> mBlockedFonts;
 
   // The set of container query boxes currently in the document, sorted by
   // depth.
@@ -1429,19 +1426,14 @@ class nsPresContext : public nsISupports,
   unsigned mInterruptsEnabled : 1;
   unsigned mDrawImageBackground : 1;
   unsigned mDrawColorBackground : 1;
-  unsigned mNeverAnimate : 1;
   unsigned mPaginated : 1;
   unsigned mCanPaginatedScroll : 1;
-  unsigned mDoScaledTwips : 1;
   unsigned mIsRootPaginatedDocument : 1;
   unsigned mPendingThemeChanged : 1;
   // widget::ThemeChangeKind
   unsigned mPendingThemeChangeKind : kThemeChangeKindBits;
   unsigned mPendingUIResolutionChanged : 1;
   unsigned mPendingFontInfoUpdateReflowFromStyle : 1;
-
-  // Are we currently drawing an SVG glyph?
-  unsigned mIsGlyph : 1;
 
   // Is the current mCounterStyleManager valid?
   unsigned mCounterStylesDirty : 1;

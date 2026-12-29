@@ -832,7 +832,11 @@ where
     }
 }
 
+#[inline]
 fn in_featureless_compound(dependency: &Dependency) -> MatchesFeaturelessHost {
+    if !dependency.selector.has_featureless_matching_selector() {
+        return MatchesFeaturelessHost::Never;
+    }
     compound_matches_featureless_host(
         &mut dependency.selector.iter_from(dependency.selector_offset),
         // Need to err on the side of over-invalidating.
@@ -986,30 +990,19 @@ where
         handled: &mut HandledAnchors<E>,
     ) {
         if invalidation.featureless != MatchesFeaturelessHost::Never {
-            if !matches!(
-                invalidation.kind,
-                RelativeDependencyInvalidationKind::Ancestors
-                    | RelativeDependencyInvalidationKind::Parent
-            ) {
-                return;
-            }
-            if matches!(
-                invalidation.kind,
-                RelativeDependencyInvalidationKind::Parent
-            ) && !element.parent_node_is_shadow_root()
-            {
-                return;
-            }
-
-            let Some(host) = element.containing_shadow_host() else {
-                return;
+            let can_reach_host = match invalidation.kind {
+                RelativeDependencyInvalidationKind::Ancestors => true,
+                RelativeDependencyInvalidationKind::Parent => element.parent_node_is_shadow_root(),
+                _ => false,
             };
-            self.handle_anchor(
-                host,
-                RelativeSelectorAnchorMatchesFeaturelessHost::Yes,
-                invalidation,
-                handled,
-            );
+            if can_reach_host && let Some(host) = element.containing_shadow_host() {
+                self.handle_anchor(
+                    host,
+                    RelativeSelectorAnchorMatchesFeaturelessHost::Yes,
+                    invalidation,
+                    handled,
+                );
+            }
             if invalidation.featureless == MatchesFeaturelessHost::Only {
                 return;
             }
@@ -1165,7 +1158,10 @@ where
         handled: &mut HandledAnchors<E>,
     ) -> bool {
         let outer_dependency = invalidation.dependency;
-        let host = invalidation.host;
+        let host = invalidation.host.or_else(|| {
+            (featureless == RelativeSelectorAnchorMatchesFeaturelessHost::Yes)
+                .then(|| element.opaque())
+        });
         if !handled.insert((
             element,
             std::ptr::from_ref(outer_dependency),
@@ -1195,9 +1191,7 @@ where
             NeedsSelectorFlags::No,
             MatchingForInvalidation::Yes,
         );
-        if featureless == RelativeSelectorAnchorMatchesFeaturelessHost::Yes {
-            matching_context.current_host = Some(element.opaque());
-        }
+        matching_context.current_host = host;
         let mut data = match element.mutate_data() {
             Some(data) => data,
             None => return true,

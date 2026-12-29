@@ -262,6 +262,8 @@
   <string name="browser_menu_passwords">Gerioù-tremen</string>
   <!-- Content description (not visible, for screen readers etc.) for the handle used to drag the main menu at the bottom of the screen. -->
   <string name="browser_close_main_menu_handlebar_content_description">Serriñ al lañser</string>
+  <!-- Content description (not visible, for screen readers etc.) for the handle that can be dragged or double-tapped to close the browser options panel. This options panel is displayed in simplified versions of the browser only (known as "custom tabs") and is equivalent to the main menu in the regular browser. -->
+  <string name="browser_custom_tab_menu_handlebar_content_description_2">Serriñ dibarzhioù ar merdeer</string>
   <!-- Content description (not visible, for screen readers etc.) for bottom sheet handlebar custom tab menu. -->
   <string name="browser_custom_tab_menu_handlebar_content_description">Serriñ panell al lañser ivinelloù personelaet</string>
   <!-- URL bar indicator shown on a cached version of the website, when the tab is reloading, but the content is not live yet -->
@@ -312,6 +314,10 @@
     Content description for the translate page toolbar button that opens the translations dialog when no translation has occurred.
   -->
   <string name="browser_toolbar_translate">Treiñ ar bajenn</string>
+  <!-- Accessibility description for the toolbar button displayed when the page the user is on has a video that can be opened in a picture-in-picture window -->
+  <string name="browser_toolbar_picture_in_picture">Skeudenn-ouzh-skeudenn</string>
+  <!-- Accessibility description for the toolbar button displayed while the current page's video is playing in a picture-in-picture window. Tapping the button closes that window. -->
+  <string name="browser_toolbar_picture_in_picture_close">Serriñ ar skeudenn-ouzh-skeudenn</string>
   <!--
     Translation Toolbar
 
@@ -320,6 +326,8 @@
     %2$s is the name of the language which the page was translated to. (For example: French)
   -->
   <string name="translation_toolbar_translated_from_and_to" tools:ignore="UnusedResources">Troet diwar ar %1$s e %2$s</string>
+  <!-- Content description for the translate toolbar action that closes the translations toolbar. -->
+  <string name="translation_toolbar_close_action">Argas ar gemennadenn</string>
   <!--
     Page summaries
 
@@ -328,6 +336,8 @@
   <string name="preferences_page_summaries">Diverradurioù ar pajennoù</string>
   <!-- Link text for learning more about AI controls -->
   <string name="ai_controls_learn_more">Gouzout hiroc’h</string>
+  <!-- Section header for the AI-powered features list -->
+  <string name="ai_controls_ai_powered_features">Arc’hwelioù lusket gant an IA</string>
   <!-- Title for the translations AI feature toggle -->
   <string name="ai_controls_translations_title">Troidigezhioù</string>
   <!-- Title for the voice search AI feature toggle -->
@@ -399,6 +409,8 @@
   <string name="onboarding_preferences_dialog_crash_reporting_description">Gant an danevelloù sac\'hañ e c’hallomp kempenn ar c’hudennoù er merdeer. An danevelloù a c’hall kaout roadennoù personel pe kizidik eno.</string>
   <!-- Learn more link for the crash reporting option in the privacy preferences dialog shown during onboarding. -->
   <string name="onboarding_preferences_dialog_crash_reporting_learn_more_2">Gouzout hiroc\'h</string>
+  <!-- Title for the startup crash page. %s is the name of the app (for example "Firefox") -->
+  <string name="startup_crash_title">Ret eo adloc’hañ %s</string>
   <!-- Button text to continue and not send a startup crash report -->
   <string name="startup_crash_negative">Ket, trugarez</string>
   <!-- Button text to reopen firefox after the crash is processed %s is the name of the app (for example "Firefox") -->
@@ -712,6 +724,10 @@
   <string name="addons_permissions_heading_required_permissions">Aotreoù rekis:</string>
   <!-- The title of the optional permissions section from addon's permissions screen. -->
   <string name="addons_permissions_heading_optional_permissions">Aotreoù diret:</string>
+  <!-- The title of the required data collection permissions section from addon's permissions screen. -->
+  <string name="addons_permissions_heading_required_data_collection">Dastum roadennoù rekis:</string>
+  <!-- The title of the optional data collection permissions section from addon's permissions screen. -->
+  <string name="addons_permissions_heading_optional_data_collection">Dastum roadennoù diret:</string>
   <!--
     Add-on Preferences
 
@@ -874,7 +890,7 @@
   -->
   <string name="preferences_manage_account">Ardeiñ ar gont</string>
   <!-- Summary of the preference for managing your account via accounts.firefox.com. -->
-  <string name="preferences_manage_account_summary">Cheñch ho ker-tremen, merañ dastumadeg ho roadennoù pe dilemel ho kont</string>
+  <string name="preferences_manage_account_summary">Cheñch ho ker-tremen, merañ dastum ho roadennoù pe dilemel ho kont</string>
   <!-- Preference for triggering sync -->
   <string name="preferences_sync_now">Goubredañ bremañ</string>
   <!-- Sync preferences - Body of the sync error message. Displayed after "Last sync:" (account_error_last_sync) instead of a date, when the account has never successfully synced in the past. -->
@@ -1187,12 +1203,30 @@
   <string name="studies_learn_more">Gouzout hiroc’h</string>
   <!-- Learn more link for remote improvements, links to an article for more information about rollouts. -->
   <string name="remote_improvements_learn_more">Gouzout hiroc’h</string>
+  <!--
+    Title for the list of tabs in the current private session used by a11y services
+    The %1$s will be replaced by the number of opened private tabs
+  -->
+  <string name="tabs_header_private_tabs_counter_title">Ivinelloù prevez digor: %1$s. Stokit evit mont dʼun ivinell all.</string>
+  <plurals name="tabs_header_tab_group_counter_title">
+    <!--
+      Title for the list of tab groups used by a11y services
+      The %1$d will be replaced by the number of opened tab groups
+    -->
+    <item quantity="one">%1$d strollad ivinelloù digor. Stokit evit mont dʼun ivinell all.</item>
+    <item quantity="two">%1$d strollad ivinelloù digor. Stokit evit mont dʼun ivinell all.</item>
+    <item quantity="few">%1$d strollad ivinelloù digor. Stokit evit mont dʼun ivinell all.</item>
+    <item quantity="many">%1$d strollad ivinelloù digor. Stokit evit mont dʼun ivinell all.</item>
+    <item quantity="other">%1$d strollad ivinelloù digor. Stokit evit mont dʼun ivinell all.</item>
+  </plurals>
   <!-- Content description (not visible, for screen readers etc.): Add tab button. Adds a news tab when pressed -->
   <string name="add_tab">Ouzhpennañ un ivinell</string>
   <!-- Content description (not visible, for screen readers etc.): Add tab button. Adds a news tab when pressed -->
   <string name="add_private_tab">Ouzhpennañ un ivinell prevez</string>
   <!-- Content description (not visible, for screen readers etc.): Create tab group button. Opens the create tab group sheet when pressed -->
   <string name="create_tab_group_content_description">Krouiñ ur strollad ivinelloù</string>
+  <!-- Text for the tab search bar placeholder -->
+  <string name="tab_manager_search_bar_placeholder">Klask en hoc’h ivinelloù</string>
   <!-- Text for the tab search bar placeholder when searching open private tabs -->
   <string name="tab_manager_search_bar_placeholder_private">Klask en hoc’h ivinelloù prevez</string>
   <!-- Text shown in the menu to view recently closed tabs -->
@@ -1207,6 +1241,8 @@
   <string name="tab_tray_menu_item_close">Serriñ an holl ivinelloù</string>
   <!-- Text shown as the title of the Close all tabs confirmation dialog in Tab Manager -->
   <string name="tab_manager_close_all_tabs_dialog_title">Serriñ an holl ivinelloù?</string>
+  <!-- Text shown in the body of the Close all tabs confirmation dialog in Tab Manager -->
+  <string name="tab_manager_close_all_tabs_dialog_body">An dra-se a serro an holl ivinelloù digor.</string>
   <!-- Text shown on the confirm button in the Close all tabs confirmation dialog -->
   <string name="tab_manager_close_all_tabs_dialog_confirm">Serriñ an ivinelloù</string>
   <!-- Text shown on the cancel button in the Close all tabs confirmation dialog -->
@@ -1217,6 +1253,10 @@
   <string name="tab_manager_multiselect_menu_item_close_content_description">Serriñ an ivinelloù diuzet</string>
   <!-- Text shown in the multiselect menu for sharing selected tabs. -->
   <string name="tab_manager_multiselect_menu_item_share">Rannañ</string>
+  <!-- Text shown in the multiselect menu for adding selected tabs to collections. -->
+  <string name="tab_manager_multiselect_menu_item_add_to_collection">Ouzhpennañ d’an dastumad</string>
+  <!-- Text shown in the multiselect menu for adding selected tabs to a tab group. -->
+  <string name="tab_manager_multiselect_menu_item_add_to_tab_group">Ouzhpennañ d’ar strollad</string>
   <!-- Content description for tabs tray multiselect menu -->
   <string name="tab_tray_multiselect_menu_content_description">Lañser an ivinelloù diuzet</string>
   <!-- Title text displayed for a homepage tab in the tabs tray. -->
@@ -1245,6 +1285,8 @@
   <string name="delete_from_history">Dilemel eus ar roll istor</string>
   <!-- Postfix for private WebApp titles. %1$s is the name of the app (for example "Firefox"). -->
   <string name="pwa_site_controls_title_private">%1$s (Mod prevez)</string>
+  <!-- Title for introducing tab groups via an onboarding card shown in the tab manager. -->
+  <string name="tab_group_onboarding_item_title">Krouiñ ur strollad ivinelloù</string>
   <!--
     Tab Group
 
@@ -1964,6 +2006,8 @@
     The app name is in the text, due to limitations with localizing Nimbus experiments
   -->
   <string name="nimbus_notification_default_browser_text" tools:ignore="BrandUsage,UnusedResources">Lakaat Firefox da vezañ ho merdeer dre ziouer</string>
+  <!-- Headline text of the weekly privacy report notification for when no trackers have been blocked. %1$s is the app name (e.g. Firefox) -->
+  <string name="notification_privacy_report_headline_no_trackers">%1$s a stank an heulierien e-pad m’emaoc’h o verdeiñ. Gwelout a reoc’h anezho amañ.</string>
   <!--
     Survey
 
@@ -2069,6 +2113,8 @@
   <string name="delete_history_prompt_button_everything">Pep tra</string>
   <!-- Dialog message to the user asking to delete browsing data. %s is the name of the app (for example "Firefox"). -->
   <string name="delete_browsing_data_prompt_message_3">%s a zilamo ar roadennoù merdeiñ diuzet.</string>
+  <!-- Message of the confirmation dialog shown when the user deletes the browsing data selected in the "Delete browsing data" settings. -->
+  <string name="delete_browsing_data_prompt_message_4">Dilemel ar roadennoù merdeiñ diuzet?</string>
   <!-- Text for the cancel button for the data deletion dialog -->
   <string name="delete_browsing_data_prompt_cancel">Nullañ</string>
   <!-- Text for the allow button for the data deletion dialog -->
@@ -2153,6 +2199,8 @@
   </plurals>
   <!-- Text shown on the trackers blocked card when no trackers have been blocked yet -->
   <string name="trackers_blocked_empty">Gwarezet oc’h</string>
+  <!-- Blocked trackers badge: Option displayed if the user long-presses the badge. Tapping it removes the badge (hides it from view). Screen readers also use it to describe the long press, as in “Double tap and hold to Remove”. -->
+  <string name="trackers_blocked_menu_item_remove">Dilemel</string>
   <!-- Preference for enhanced tracking protection for the standard protection settings -->
   <string name="preference_enhanced_tracking_protection_standard_default_1">Skoueriek (dre ziouer)</string>
   <!-- Preference description for enhanced tracking protection for the standard protection settings -->
@@ -2200,7 +2248,7 @@
   <!-- Preference for enhanced tracking protection for the custom protection settings -->
   <string name="preference_enhanced_tracking_protection_custom_cryptominers">Kriptogleuzerien</string>
   <!-- Preference for enhanced tracking protection for the custom protection settings -->
-  <string name="preference_enhanced_tracking_protection_custom_known_fingerprinters">Roudoù niverel anavezet</string>
+  <string name="preference_enhanced_tracking_protection_custom_known_fingerprinters">Dinoerien roudoù niverel anavezet</string>
   <!-- Header for categories that are being being blocked by current Enhanced Tracking Protection settings -->
   <string name="enhanced_tracking_protection_blocked">Stanket</string>
   <!-- Category of trackers (social media trackers) that can be blocked by Enhanced Tracking Protection -->
@@ -2244,11 +2292,11 @@
   <!-- Description of redirect tracker cookies that can be blocked by Enhanced Tracking Protection -->
   <string name="etp_redirect_trackers_description">Skarzhañ an toupinoù lakaet gant adheñchadurioù etrezek lec’hiennoù heuliañ anavezet</string>
   <!-- Preference for fingerprinting protection for the custom protection settings -->
-  <string name="etp_suspected_fingerprinters_title">Dastumerien roudoù suspedet</string>
+  <string name="etp_suspected_fingerprinters_title">Dinoerien roudoù niverel suspedet</string>
   <!-- Description of fingerprinters that can be blocked by fingerprinting protection -->
   <string name="etp_suspected_fingerprinters_description">Gweredekaat ar gwarez a-enep an dastumerien roudoù niverel.</string>
   <!-- Category of trackers (fingerprinters) that can be blocked by Enhanced Tracking Protection -->
-  <string name="etp_known_fingerprinters_title">Dastumerien roudoù niverel anavezet</string>
+  <string name="etp_known_fingerprinters_title">Dinoerien roudoù niverel anavezet</string>
   <!--
     Content description (not visible, for screen readers etc.):
     Enhanced tracking protection exception preference icon for ETP settings.
@@ -3200,6 +3248,17 @@
     <item quantity="many">%1$d heulier ar mediaoù sokial</item>
     <item quantity="other">%1$d heulier ar mediaoù sokial</item>
   </plurals>
+  <plurals name="trackers_blocked_panel_num_fingerprinters">
+    <!--
+      Text for displaying in the trackers blocked panel the total number of blocked fingerprinter scripts.
+      %1$d is a placeholder for the number of fingerprinters blocked.
+    -->
+    <item quantity="one">%1$d dinoer roudoù niverel</item>
+    <item quantity="two">%1$d zinoer roudoù niverel</item>
+    <item quantity="few">%1$d dinoer roudoù niverel</item>
+    <item quantity="many">%1$d dinoer roudoù niverel</item>
+    <item quantity="other">%1$d dinoer roudoù niverel</item>
+  </plurals>
   <plurals name="trackers_blocked_panel_num_trackers_blocked_this_week_2">
     <!--
       Text for displaying the number of trackers blocked this week in the trackers blocked panel.
@@ -3210,6 +3269,41 @@
     <item quantity="few">%1$d heulier stanket er sizhun-mañ</item>
     <item quantity="many">%1$d heulier stanket er sizhun-mañ</item>
     <item quantity="other">%1$d heulier stanket er sizhun-mañ</item>
+  </plurals>
+  <!-- Protections dashboard - Header displayed next to the back arrow button. Only shown in the detailed view for a tracker category. Indicates the user can tap the arrow to go back to the dashboard. -->
+  <string name="protections_dashboard_title">Taolenn-stur ar gwarezioù</string>
+  <plurals name="protections_dashboard_blocked_social_media_trackers">
+    <!--
+      Protections dashboard - Category details. Title displayed above the list of domains where Firefox blocked social media trackers.
+      %1$d is the number of blocked social media trackers.
+    -->
+    <item quantity="one">%1$d heulier ar mediaoù sokial stanket</item>
+    <item quantity="two">%1$d heulier ar mediaoù sokial stanket</item>
+    <item quantity="few">%1$d heulier ar mediaoù sokial stanket</item>
+    <item quantity="many">%1$d heulier ar mediaoù sokial stanket</item>
+    <item quantity="other">%1$d heulier ar mediaoù sokial stanket</item>
+  </plurals>
+  <plurals name="protections_dashboard_blocked_fingerprinters">
+    <!--
+      Protections dashboard - Category details. Title displayed above the list of domains where Firefox blocked fingerprinters.
+      %1$d is the number of blocked fingerprinters.
+    -->
+    <item quantity="one">%1$d dinoer roudoù niverel sanket</item>
+    <item quantity="two">%1$d zinoer roudoù niverel sanket</item>
+    <item quantity="few">%1$d dinoer roudoù niverel sanket</item>
+    <item quantity="many">%1$d dinoer roudoù niverel sanket</item>
+    <item quantity="other">%1$d dinoer roudoù niverel sanket</item>
+  </plurals>
+  <plurals name="protections_dashboard_blocked_cryptominers">
+    <!--
+      Protections dashboard - Category details. Title displayed above the list of domains where Firefox blocked cryptominers.
+      %1$d is the number of blocked cryptominers.
+    -->
+    <item quantity="one">%1$d c’hriptogleuzer stanket</item>
+    <item quantity="two">%1$d griptogleuzer stanket</item>
+    <item quantity="few">%1$d c’hriptogleuzer stanket</item>
+    <item quantity="many">%1$d c’hriptogleuzer stanket</item>
+    <item quantity="other">%1$d a griptogleuzerien stanket</item>
   </plurals>
   <!-- Button text on the clear site data dialog to allow users to confirm they wish to clear the site data. -->
   <string name="clear_site_data_dialog_positive_button_text">Skarzhañ</string>
@@ -3224,6 +3318,8 @@
     %s is a placeholder for the name of the certificate authority that issued the certificate.
   -->
   <string name="connection_security_panel_verified_by">Gwiriet gant %s</string>
+  <!-- Content description (not visible, for screen readers etc.) for the handle used to drag the protections dashboard to the bottom of the screen and close it. -->
+  <string name="tracker_protections_dashboard_close_handlebar_content_description">Serriñ an daolenn-stur</string>
   <!--
     Debug drawer
 
@@ -3450,6 +3546,8 @@
   <string name="setup_checklist_group_essentials">Ar pep retañ eus %1$s</string>
   <!-- The title of the 'customize' group in the setup checklist. %1$s is the name of the app (for example "Firefox"). -->
   <string name="setup_checklist_group_customize">Personelait ho %1$s</string>
+  <!-- The title of the 'helpful tools' group in the setup checklist -->
+  <string name="setup_checklist_group_helpful_tools">Ostilhoù talvoudus</string>
   <!--
     ===== Setup checklist feature: Accessibility =====
 
@@ -3460,6 +3558,8 @@
   <string name="a11y_task_icon_description">Ikon trevell</string>
   <!-- Label for the primary action button to unlock private tabs -->
   <string name="pbm_authentication_unlock">Dibrennañ</string>
+  <!-- Title text instructing the user to unlock private tabs -->
+  <string name="pbm_authentication_unlock_private_tabs">Dibrennañ an ivinelloù prevez</string>
   <!-- Negative button text for the contextual feature recommendation (CFR) dismissing the screen lock suggestion -->
   <string name="private_tab_cfr_negative">Ket, trugarez</string>
   <!-- Positive button text for the contextual feature recommendation (CFR) enabling screen lock for private tabs -->
@@ -3560,6 +3660,12 @@
   <string name="privacy_notice_updated_homepage_message_privacy_notice" tools:ignore="UnusedResources">Evezhiadennoù a-fet buhez prevez</string>
   <!-- The second active link used in privacy_notice_updated_homepage_message -->
   <string name="privacy_notice_updated_homepage_message_learn_more" tools:ignore="UnusedResources">Gouzout hiroc’h</string>
+  <!--
+    Collections migration homepage card
+
+    Title shown on the collections to tab groups migration card on the homepage.
+  -->
+  <string name="collections_migration_homepage_banner_title">An dastumadoù a zo bet troet e strolladoù</string>
   <!-- Link text shown on the collections to tab groups migration card that opens the tab groups page in the tab manager. -->
   <string name="collections_migration_homepage_card_link">Diskouez ar strolladoù ivinelloù</string>
   <!-- Content description (not visible, for screen readers etc.) for the button that dismisses the collections to tab groups migration card. -->

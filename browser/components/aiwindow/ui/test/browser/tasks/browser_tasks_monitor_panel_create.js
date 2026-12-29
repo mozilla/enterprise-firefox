@@ -67,7 +67,12 @@ describe("Monitor panel create view", () => {
       })
     );
 
-    await TestUtils.waitForCondition(() => contents.view === "list");
+    await waitForAttribute(
+      contents,
+      "view",
+      () => contents.view === "list",
+      "The submitted form returns to the list"
+    );
     Assert.ok(createMonitor.calledOnce, "Submitting creates one monitor");
     Assert.deepEqual(
       createMonitor.firstCall.args[0],
@@ -98,16 +103,15 @@ describe("Monitor panel create view", () => {
     const panel = (await shown).target;
     Assert.equal(panel.id, PANEL_ID, "showMonitorCreateForm opens the panel");
     const contents = panel.querySelector("agent-monitor-panel");
-    await TestUtils.waitForCondition(
+    await waitForAttribute(
+      contents,
+      "view",
       () => contents.view === "create",
       "Panel opens straight to the create view"
     );
     await contents.updateComplete;
     const form = contents.shadowRoot.querySelector("agent-monitor-item");
-    await TestUtils.waitForCondition(
-      () => form.pageUrls.length === 1,
-      "The create form is seeded with the current page"
-    );
+    await form.updateComplete;
     Assert.deepEqual(
       form.pageUrls,
       ["https://example.com/"],
@@ -134,6 +138,90 @@ describe("Monitor panel create view", () => {
       () => form.alertDescription === "The price drops",
       "The create form suggests the condition"
     );
+  });
+
+  it("creates the task in one click with the name and source showCreateForm is given", async () => {
+    const createMonitor = sandbox
+      .stub(MonitorAgent, "createMonitor")
+      .resolves("id-1");
+    const shown = BrowserTestUtils.waitForEvent(
+      win.document.getElementById("mainPopupSet"),
+      "popupshown"
+    );
+    MonitorPanel.showCreateForm(win, {
+      condition: "The price drops",
+      name: "Watch the price",
+      source: "suggestions_bar",
+    });
+    const contents = (await shown).target.querySelector("agent-monitor-panel");
+    const create = await TestUtils.waitForCondition(
+      () =>
+        contents.shadowRoot
+          .querySelector("agent-monitor-item")
+          ?.shadowRoot.querySelector(
+            '[data-l10n-id="smartwindow-tasks-form-create-button"]'
+          ),
+      "Waiting for the create button"
+    );
+
+    create.click();
+
+    await TestUtils.waitForCondition(
+      () => createMonitor.calledOnce,
+      "Waiting for the task to be created"
+    );
+    const { pageTitle, source } = createMonitor.firstCall.args[0];
+    Assert.equal(
+      pageTitle,
+      "Watch the price",
+      "The task has the name it was given"
+    );
+    Assert.equal(
+      source,
+      "suggestions_bar",
+      "It's recorded as created from where the form was opened"
+    );
+  });
+
+  it("keeps the source of a draft that's reopened from the list", async () => {
+    const createMonitor = sandbox
+      .stub(MonitorAgent, "createMonitor")
+      .resolves("id-1");
+    const shown = BrowserTestUtils.waitForEvent(
+      win.document.getElementById("mainPopupSet"),
+      "popupshown"
+    );
+    MonitorPanel.showCreateForm(win, { source: "suggestions_bar" });
+    const panel = (await shown).target;
+    const contents = panel.querySelector("agent-monitor-panel");
+    const form = await TestUtils.waitForCondition(
+      () => contents.shadowRoot.querySelector("agent-monitor-item"),
+      "Waiting for the create form"
+    );
+    form.dispatchEvent(
+      new win.CustomEvent("agent-monitor-item:draft-change", {
+        bubbles: true,
+        composed: true,
+        detail: {
+          draft: { condition: "The price halves", monitorName: "Half price" },
+        },
+      })
+    );
+    panel.querySelector(".subviewbutton-back").doCommand();
+    await contents.updateComplete;
+
+    const reopened = await openCreateView(contents);
+    reopened.shadowRoot
+      .querySelector('[data-l10n-id="smartwindow-tasks-form-create-button"]')
+      .click();
+
+    await TestUtils.waitForCondition(
+      () => createMonitor.calledOnce,
+      "Waiting for the task to be created"
+    );
+    const { prompt, source } = createMonitor.firstCall.args[0];
+    Assert.equal(prompt, "The price halves", "The draft fills in the form");
+    Assert.equal(source, "suggestions_bar", "It's still the toolbar's task");
   });
 
   // The callout's primary button.
@@ -197,9 +285,12 @@ describe("Monitor panel create view", () => {
 
       const form = await openCreateView(contents);
 
-      await TestUtils.waitForCondition(
-        () => pageChips(form)[0]?.label === pageTitle,
-        "The page the form was opened from is labelled with its title"
+      const [chip] = pageChips(form);
+      await chip.updateComplete;
+      await waitForChange(
+        chip.shadowRoot,
+        () => chip.label === pageTitle,
+        "The seeded page is labelled with its title"
       );
     });
   });

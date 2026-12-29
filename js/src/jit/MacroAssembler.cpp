@@ -388,8 +388,8 @@ void MacroAssembler::freeListAllocate(Register result, Register temp,
   CompileZone* zone = realm()->zone();
   int thingSize = int(gc::Arena::thingSize(allocKind));
 
-  Label fallback;
-  Label success;
+  NearLabel fallback;
+  NearLabel success;
 
   // Load the first and last offsets of |zone|'s free list for |allocKind|.
   // If there is no room remaining in the span, fall back to get the next one.
@@ -742,7 +742,7 @@ void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
 // Update the allocation site in the same way as Nursery::allocateCell.
 void MacroAssembler::updateAllocSite(Register temp, Register result,
                                      CompileZone* zone, Register site) {
-  Label done;
+  NearLabel done;
 
   add32(Imm32(1), Address(site, gc::AllocSite::offsetOfNurseryAllocCount()));
 
@@ -1440,7 +1440,7 @@ void MacroAssembler::compareStrings(JSOp op, Register left, Register right,
          result);
 
   if (IsEqualityOp(op)) {
-    Label done;
+    NearLabel done;
     jump(&done);
 
     bind(&notPointerEqual);
@@ -1510,11 +1510,10 @@ void MacroAssembler::equalStrings(JSOp op, Register input,
     branch32(Assembler::NotEqual, Address(input, JSString::offsetOfLength()),
              Imm32(str->length()), &setNotEqualResult);
 
-    Label compareChars;
+    NearLabel compareChars;
     Label* compareCharsOrFail =
         canCompareStringCharsInline(str) ? &compareChars : fail;
 
-    Label forwardedPtrEqual;
     tryFastAtomize(input, result, result, compareCharsOrFail);
     {
       // We now have two atoms. Just check pointer equality.
@@ -3042,7 +3041,7 @@ void MacroAssembler::loadMegamorphicSetPropCache(Register dest) {
 
 void MacroAssembler::tryFastAtomize(Register str, Register scratch,
                                     Register output, Label* fail) {
-  Label found, done, notAtomRef;
+  NearLabel found, done, notAtomRef;
 
   branchTest32(Assembler::Zero, Address(str, JSString::offsetOfFlags()),
                Imm32(StringFlags::ATOM_REF_BIT), &notAtomRef);
@@ -4750,7 +4749,6 @@ void MacroAssembler::truncateValueToInt32(
 
   // First try loading a string index. If that fails, try converting a string
   // into a double, then jump to the double case.
-  Label handleStringIndex;
   if (handleStrings) {
     bind(&isString);
     unboxString(value, stringReg);
@@ -6398,7 +6396,7 @@ void MacroAssembler::branchTestObjectNeedsProxyResultValidation(
     Condition cond, Register obj, Register scratch, Label* label) {
   MOZ_ASSERT(cond == Assembler::Zero || cond == Assembler::NonZero);
 
-  Label done;
+  NearLabel done;
   Label* doValidation = cond == NonZero ? label : &done;
   Label* skipValidation = cond == NonZero ? &done : label;
 
@@ -7037,8 +7035,10 @@ FaultingCodeRange MacroAssembler::wasmCallIndirect(
 #endif
   switchToWasmInstanceRealm(index, WasmTableCallScratchReg1);
 
-  loadPtr(Address(calleeScratch, offsetof(wasm::FunctionTableElem, code)),
-          calleeScratch);
+  loadPtr(
+      Address(calleeScratch, offsetof(wasm::FunctionTableElem, jumpTableEntry)),
+      calleeScratch);
+  loadPtr(Address(calleeScratch, 0), calleeScratch);
 
   *slowCallOffset = wasmMarkedSlowCall(desc, calleeScratch);
 
@@ -7059,8 +7059,10 @@ FaultingCodeRange MacroAssembler::wasmCallIndirect(
 
   bind(&fastCall);
 
-  loadPtr(Address(calleeScratch, offsetof(wasm::FunctionTableElem, code)),
-          calleeScratch);
+  loadPtr(
+      Address(calleeScratch, offsetof(wasm::FunctionTableElem, jumpTableEntry)),
+      calleeScratch);
+  loadPtr(Address(calleeScratch, 0), calleeScratch);
 
   // We use a different type of call site for the fast call since the instance
   // slots in the frame do not have valid values.
@@ -7147,8 +7149,10 @@ FaultingCodeRange MacroAssembler::wasmReturnCallIndirect(
 #endif
   switchToWasmInstanceRealm(index, WasmTableCallScratchReg1);
 
-  loadPtr(Address(calleeScratch, offsetof(wasm::FunctionTableElem, code)),
-          calleeScratch);
+  loadPtr(
+      Address(calleeScratch, offsetof(wasm::FunctionTableElem, jumpTableEntry)),
+      calleeScratch);
+  loadPtr(Address(calleeScratch, 0), calleeScratch);
 
   wasmCrossInstanceReturnCall(desc, calleeScratch, retCallInfo,
                               retCallFallback);
@@ -7157,8 +7161,10 @@ FaultingCodeRange MacroAssembler::wasmReturnCallIndirect(
 
   bind(&fastCall);
 
-  loadPtr(Address(calleeScratch, offsetof(wasm::FunctionTableElem, code)),
-          calleeScratch);
+  loadPtr(
+      Address(calleeScratch, offsetof(wasm::FunctionTableElem, jumpTableEntry)),
+      calleeScratch);
+  loadPtr(Address(calleeScratch, 0), calleeScratch);
 
   wasmCollapseFrameFast(retCallInfo);
   tailJump(calleeScratch);
@@ -10152,7 +10158,8 @@ void MacroAssembler::iteratorMore(Register obj, ValueOperand output,
 
   // If propertyCursor_ < propertiesEnd_, load the next string and advance
   // the cursor.  Otherwise return MagicValue(JS_NO_ITER_VALUE).
-  Label iterDone, restart;
+  NearLabel iterDone;
+  Label restart;
   bind(&restart);
   Address cursorAddr(outputScratch, NativeIterator::offsetOfPropertyCursor());
   Address cursorEndAddr(outputScratch, NativeIterator::offsetOfPropertyCount());
@@ -10224,7 +10231,8 @@ void MacroAssembler::iteratorClose(Register obj, Register temp1, Register temp2,
   store32(Imm32(0), Address(temp1, NativeIterator::offsetOfPropertyCursor()));
 
   // Clear deleted bits (only if we have unvisited deletions)
-  Label clearDeletedLoopStart, clearDeletedLoopEnd;
+  Label clearDeletedLoopStart;
+  NearLabel clearDeletedLoopEnd;
   branchTest32(Assembler::Zero, flagsAddr,
                Imm32(NativeIterator::Flags::HasUnvisitedPropertyDeletion),
                &clearDeletedLoopEnd);
@@ -10339,7 +10347,8 @@ void MacroAssembler::storeOOBElement(Register object, Register index,
   load32(initLength, temp);
 
   // If it is not `index`, mark this elements array as non-packed.
-  Label noHoles, loop, done;
+  NearLabel noHoles, done;
+  Label loop;
   branch32(Assembler::Equal, temp, index, &noHoles);
   or32(Imm32(ObjectElements::NON_PACKED), flags);
 

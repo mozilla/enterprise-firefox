@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<meta charset="utf-8">
+<title>-moz-element() repaints when a transferred canvas draws a new frame</title>
+<link rel="help" href="https://bugzilla.mozilla.org/show_bug.cgi?id=1877751">
+<link rel="match" href="moz-element-offscreen-canvas-invalidate-ref.html">
+<style>
+  canvas { position: absolute; left: 200px; opacity: 0; }
+  div { width: 100px; height: 100px; }
+</style>
+<canvas id="worker" width="100" height="100"></canvas>
+<canvas id="main" width="100" height="100"></canvas>
+<div style="background: -moz-element(#worker)"></div>
+<div style="background: -moz-element(#main)"></div>
+<script>
+  const COLORS = ["red", "blue", "lime"];
+
+  function draw(ctx, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 100, 100);
+  }
+
+  const source = `
+    ${draw}
+    let ctx;
+    onmessage = ({ data }) => {
+      if (data.canvas) {
+        ctx = data.canvas.getContext("2d");
+      }
+      draw(ctx, data.color);
+      requestAnimationFrame(() => postMessage(null));
+    };
+  `;
+
+  function nextFrame() {
+    return new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+  }
+
+  async function run() {
+    const worker = new Worker(URL.createObjectURL(new Blob([source])));
+    const canvas = document.getElementById("worker").transferControlToOffscreen();
+    const ctx = document
+      .getElementById("main")
+      .transferControlToOffscreen()
+      .getContext("2d");
+
+    for (const [i, color] of COLORS.entries()) {
+      const drawn = new Promise(resolve => (worker.onmessage = resolve));
+      if (i == 0) {
+        worker.postMessage({ canvas, color }, [canvas]);
+      } else {
+        worker.postMessage({ color });
+      }
+      draw(ctx, color);
+      await drawn;
+      await nextFrame();
+      await nextFrame();
+    }
+    document.documentElement.classList.remove("reftest-wait");
+  }
+
+  window.addEventListener("load", run);
+</script>
+</html>
