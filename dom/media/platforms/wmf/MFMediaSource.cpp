@@ -527,14 +527,20 @@ HRESULT MFMediaSource::GetInputTrustAuthority(DWORD aStreamId, REFIID aRiid,
                                               IUnknown** aITAOut) {
   // TODO : add threading assertion, not sure what thread it would
   // be running on now.
+#ifdef MOZ_WMF_CDM
+  RefPtr<MFCDMProxy> proxy;
+#endif
   {
     MutexAutoLock lock(mMutex);
     if (mState == State::Shutdowned) {
       return MF_E_SHUTDOWN;
     }
+#ifdef MOZ_WMF_CDM
+    proxy = mCDMProxy;
+#endif
   }
 #ifdef MOZ_WMF_CDM
-  if (!mCDMProxy) {
+  if (!proxy) {
     LOG("Refused an ITA for stream id={}, no CDM proxy", aStreamId);
     return MF_E_NOT_PROTECTED;
   }
@@ -557,7 +563,7 @@ HRESULT MFMediaSource::GetInputTrustAuthority(DWORD aStreamId, REFIID aRiid,
       aStreamId);
 
   RETURN_IF_FAILED(
-      mCDMProxy->GetInputTrustAuthority(aStreamId, nullptr, 0, aRiid, aITAOut));
+      proxy->GetInputTrustAuthority(aStreamId, nullptr, 0, aRiid, aITAOut));
 #endif
   return S_OK;
 }
@@ -576,14 +582,14 @@ MFMediaEngineStream* MFMediaSource::GetVideoStream() {
   return mVideoStream.Get();
 }
 
-MFMediaEngineStream* MFMediaSource::GetStreamByIndentifier(
+ComPtr<MFMediaEngineStream> MFMediaSource::GetStreamByIndentifier(
     DWORD aStreamId) const {
   MutexAutoLock lock(mMutex);
   if (mAudioStream && mAudioStream->DescriptorId() == aStreamId) {
-    return mAudioStream.Get();
+    return mAudioStream;
   }
   if (mVideoStream && mVideoStream->DescriptorId() == aStreamId) {
-    return mVideoStream.Get();
+    return mVideoStream;
   }
   return nullptr;
 }
@@ -592,9 +598,14 @@ MFMediaEngineStream* MFMediaSource::GetStreamByIndentifier(
 void MFMediaSource::SetCDMProxy(MFCDMProxy* aCDMProxy) {
   AssertOnManagerThread();
   LOG("SetCDMProxy");
-  mCDMProxy = aCDMProxy;
-  if (mCDMProxy) {
-    mCDMProxy->ResetTrustedInput();
+  RefPtr<MFCDMProxy> newProxy = aCDMProxy;
+  RefPtr<MFCDMProxy> oldProxy = newProxy;
+  {
+    MutexAutoLock lock(mMutex);
+    std::swap(mCDMProxy, oldProxy);
+  }
+  if (newProxy) {
+    newProxy->ResetTrustedInput();
   }
 }
 #endif

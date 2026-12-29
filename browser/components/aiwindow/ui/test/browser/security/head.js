@@ -26,6 +26,8 @@ const INJECTION_PAGE_TITLE =
 // Cap on page titles the tools surface, mirrored from the implementation.
 const MAX_METADATA_LENGTH = 100;
 
+useSidebarStarters();
+
 /**
  * Answers the sidebar's conversation-starter request and returns the sidebar's
  * conversation, before anything is submitted to it.
@@ -39,11 +41,8 @@ async function startConversation(sidebarBrowser, mockEngineManager) {
     purpose: "convo-starters-sidebar",
     response: "What is this page about?",
   });
-  return TestUtils.waitForCondition(
-    () =>
-      sidebarBrowser.contentDocument?.querySelector("ai-window")?.conversation,
-    "Wait for the sidebar conversation"
-  );
+  const aiWindow = await AIWindowUI.waitForAiWindowReady(sidebarBrowser);
+  return aiWindow.conversation;
 }
 
 /**
@@ -88,17 +87,16 @@ async function callTool(
     toolParams,
   });
   await mockEngineManager.captureRequest({ purpose: "chat" });
-  return TestUtils.waitForCondition(
-    () =>
-      conversation.messages.find(
-        message =>
-          message.role === MESSAGE_ROLE.TOOL &&
-          message.content?.tool_call_id === id &&
-          message.content.name === toolName &&
-          !message.content.body?.pending
-      ),
-    `A tool result for ${toolName} should be added to the conversation.`
+  const toolResult = conversation.messages.find(
+    message =>
+      message.role === MESSAGE_ROLE.TOOL &&
+      message.content?.tool_call_id === id &&
+      message.content.name === toolName
   );
+  if (!toolResult) {
+    throw new Error(`The follow-up request is missing the ${toolName} result.`);
+  }
+  return toolResult;
 }
 
 /**

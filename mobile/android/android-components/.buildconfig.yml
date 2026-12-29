@@ -2193,6 +2193,7 @@ projects:
     upstream_dependencies:
     - components:browser-engine-gecko
     - components:browser-state
+    - components:compose-base
     - components:concept-awesomebar
     - components:concept-base
     - components:concept-engine
@@ -2209,11 +2210,14 @@ projects:
     - components:support-test
     - components:support-utils
     - components:tooling-lint
+    - components:ui-colors
+    - components:ui-icons
   components:lib-crash-sentry:
     description: A crash reporter for Sentry.io that that uses lib-crash.
     path: components/lib/crash-sentry
     publish: true
     upstream_dependencies:
+    - components:compose-base
     - components:concept-base
     - components:concept-fetch
     - components:lib-crash
@@ -2223,6 +2227,8 @@ projects:
     - components:support-test
     - components:support-utils
     - components:tooling-lint
+    - components:ui-colors
+    - components:ui-icons
   components:lib-dataprotect:
     description: A component using AndroidKeyStore to protect user data.
     path: components/lib/dataprotect
@@ -2390,12 +2396,13 @@ projects:
     - components:support-test
     - components:support-utils
     - components:tooling-lint
-  components:lib-tts-engine-android:
+  components:lib-tts-android:
     description: An implementation of concept-tts based on the Android TextToSpeech
       engine.
-    path: components/lib/tts-engine-android
+    path: components/lib/tts-android
     publish: false
     upstream_dependencies:
+    - components:concept-audio-cache
     - components:concept-tts
     - components:tooling-lint
   components:lib-tts-media-media3:
@@ -2411,6 +2418,8 @@ projects:
     path: components/lib/tts-playback-chunked
     publish: false
     upstream_dependencies:
+    - components:concept-audio-cache
+    - components:concept-tts
     - components:concept-tts-playback
     - components:tooling-lint
   components:samples-acorn-components:
@@ -2572,6 +2581,7 @@ projects:
     path: samples/crash
     publish: false
     upstream_dependencies:
+    - components:compose-base
     - components:concept-base
     - components:concept-engine
     - components:concept-fetch
@@ -2586,6 +2596,8 @@ projects:
     - components:support-ktx
     - components:support-utils
     - components:tooling-lint
+    - components:ui-colors
+    - components:ui-icons
     - components:ui-widgets
   components:samples-dataprotect:
     description: An app demoing how to use the Dataprotect component to load and store
@@ -3084,18 +3096,16 @@ projects:
     path: components/support/license
     publish: true
     upstream_dependencies:
+    - components:compose-base
     - components:concept-base
-    - components:concept-engine
     - components:concept-fetch
-    - components:concept-storage
-    - components:concept-storage-bookmarks
-    - components:concept-toolbar
     - components:lib-publicsuffixlist
     - components:support-base
     - components:support-ktx
     - components:support-utils
     - components:tooling-lint
-    - components:ui-widgets
+    - components:ui-colors
+    - components:ui-icons
   components:support-locale:
     description: A component to allow apps to change the system defined language by
       their custom one

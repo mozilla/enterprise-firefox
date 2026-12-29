@@ -5,6 +5,13 @@ permalink: /changelog/
 ---
 
 # 164.0 (In Development)
+* **support-license**
+  * 🆕 Added `LibrariesList`, a composable that lists the libraries used by the app and shows the license of a library in a dialog when it is clicked. [Bug 2102570](https://bugzilla.mozilla.org/show_bug.cgi?id=2102570)
+  * ⚠️ **Breaking change**: Removed `LibrariesListFragment`. Host `LibrariesList` in a fragment of the app instead, and pass it the top-level `LicenseData` that replaces `LibrariesListFragment.LicenseData`. [Bug 2102570](https://bugzilla.mozilla.org/show_bug.cgi?id=2102570)
+* **lib-crash**
+  * 🆕 Added `CrashReporter.crashListItems()`, a `Flow` of the stored crashes with their reports (newest first) as `CrashListItem`s, and the `CrashList` composables that show them, with links to share a crash and to open its reports. If a stored crash is too big to be read, `crashListItems()` deletes all stored crashes and emits an empty list. `CrashList` doesn't apply a theme: it takes its colors from `MaterialTheme.colorScheme` and its text styles and spacing from `AcornTheme`. lib-crash now depends on Jetpack Compose and `compose-base`. [Bug 2001157](https://bugzilla.mozilla.org/show_bug.cgi?id=2001157)
+* **browser-domains**
+  * The domain autocomplete providers now skip saved custom URLs that can't be parsed into a domain, such as `https://` or `www.`, instead of throwing an `IllegalStateException`. [Bug 2108890](https://bugzilla.mozilla.org/show_bug.cgi?id=2108890)
 * **support-ktx**
   * ⚠️ **Breaking change**: Removed `Activity.reportFullyDrawnSafe`. Since AndroidX Activity 1.13.1, `ComponentActivity.reportFullyDrawn()` catches the `SecurityException` it worked around; call `reportFullyDrawn()` on a `ComponentActivity` instead. [Bug 2107569](https://bugzilla.mozilla.org/show_bug.cgi?id=2107569)
   * ⚠️ **Breaking change**: Removed the unused `Base64`, `MotionEvent.use`, `Vibrator.vibrateOneShot`, `TextView.adjustMaxTextSize`, `Bitmap.toDataUri`, `Bitmap.withRoundedCorners`, `Bitmap.arePixelsAllTheSame`, `DisplayUnitConverter`, `AndroidDisplayUnitConverter`, `View.isLTR`, `Context.getDrawableWithTint`, `JSONObject.tryGetInt`, `tryGetLong`, `putIfNotNull`, `sortKeys`, `mergeWith` and `getOrPutJSONObject`, `Map<String, String>.toJSON`, `JSONArray.mapNotNull`, `ByteArray.pkcs7unpad`, `toSha1Digest` and `toSha256Digest`, `String.decode` and `String.getDataUrlImageExtension`. support-ktx no longer depends on `androidx.appcompat:appcompat-resources`. [Bug 2107998](https://bugzilla.mozilla.org/show_bug.cgi?id=2107998)
@@ -22,6 +29,11 @@ permalink: /changelog/
 * **compose-settings**
   * 🆕 Added an optional `itemToScrollTo` parameter to `AccessibilitySettings` that scrolls the given `AccessibilitySettingsItem` into view when the screen is first shown. [Bug 2102968](https://bugzilla.mozilla.org/show_bug.cgi?id=2102968)
   * ⚠️ **Behavior change**: Switching off automatic font sizing in `AccessibilitySettings` no longer calls `AccessibilitySettingChanged.onFontSizeFactorChanged`. The factor is unchanged, so consumers that reload the page on both callbacks now reload once. [Bug 2102968](https://bugzilla.mozilla.org/show_bug.cgi?id=2102968)
+* **feature-awesomebar**
+  * 🆕 Added `ShortcutsSuggestion`, a suggestion holding a list of shortcuts. [Bug 2104343](https://bugzilla.mozilla.org/show_bug.cgi?id=2104343)
+  * ⚠️ **Breaking change**: `TopSitesSuggestionProvider.onInputChanged` now returns a `List<SuggestionItem>` holding one `ShortcutsSuggestion` instead of one `Suggestion` per top site. Each shortcut's id and description are its URL, and shortcuts no longer carry `Flag.HISTORY`, so apps that record history telemetry from that flag no longer do so for top sites. `DEFAULT_TOP_SITE_LIMIT` goes from 2 to 16. The `engine` constructor parameter is removed, and the provider no longer calls `Engine.speculativeConnect` for the first top site. [Bug 2104343](https://bugzilla.mozilla.org/show_bug.cgi?id=2104343)
+* **compose-awesomebar**
+  * 🆕 `AwesomeBar` shows a `ShortcutsSuggestion` as a carousel of shortcuts. [Bug 2104343](https://bugzilla.mozilla.org/show_bug.cgi?id=2104343)
 * **compose-base**
   * 🆕 Added `TopAppBar`, a top app bar with an up navigation button, a single line heading title, trailing actions, window insets that default to none and a multi-select mode that shows a selection title in the primary colors, and `TopAppBarIconButton` for its actions. [Bug 2104766](https://bugzilla.mozilla.org/show_bug.cgi?id=2104766)
   * 🆕 Added an `AcornTheme` overload that takes a `Theme` and applies its colors, color scheme and gradients. [Bug 2101359](https://bugzilla.mozilla.org/show_bug.cgi?id=2101359)

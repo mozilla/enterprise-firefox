@@ -253,7 +253,6 @@ nsPresContext::nsPresContext(dom::Document* aDocument, nsPresContextType aType)
       mPageScale(0.0),
       mPPScale(1.0f),
       mViewportScrollOverrideElement(nullptr),
-      mElementsRestyled(0),
       mFramesConstructed(0),
       mFramesReflowed(0),
       mAnimationTriggeredRestyles(0),
@@ -272,16 +271,13 @@ nsPresContext::nsPresContext(dom::Document* aDocument, nsPresContextType aType)
       mInterruptsEnabled(false),
       mDrawImageBackground(true),  // always draw the background
       mDrawColorBackground(true),
-      // mNeverAnimate is initialised below, in constructor body
       mPaginated(aType != eContext_Galley),
       mCanPaginatedScroll(false),
-      mDoScaledTwips(true),
       mIsRootPaginatedDocument(false),
       mPendingThemeChanged(false),
       mPendingThemeChangeKind(0),
       mPendingUIResolutionChanged(false),
       mPendingFontInfoUpdateReflowFromStyle(false),
-      mIsGlyph(false),
       mCounterStylesDirty(true),
       mFontFeatureValuesDirty(true),
       mFontPaletteValuesDirty(true),
@@ -307,10 +303,8 @@ nsPresContext::nsPresContext(dom::Document* aDocument, nsPresContextType aType)
 
   if (!IsDynamic()) {
     mImageAnimationMode = imgIContainer::kDontAnimMode;
-    mNeverAnimate = true;
   } else {
     mImageAnimationMode = imgIContainer::kNormalAnimMode;
-    mNeverAnimate = false;
   }
   NS_ASSERTION(mDocument, "Null document");
 
@@ -1079,8 +1073,11 @@ void nsPresContext::UpdateContainerQueryStylesAndAnchorPosLayout() {
     MOZ_ASSERT(type != StyleContainerType::NORMAL,
                "Non-container frames shouldn't be in this set");
 
-    const QueryContainerState newState{frame->GetSize(),
-                                       frame->GetWritingMode(), type};
+    // Query lengths resolve against the content box, see
+    // Gecko_GetQueryContainerSize.
+    const QueryContainerState newState{
+        frame->GetContentRectRelativeToSelf().Size(), frame->GetWritingMode(),
+        type};
     QueryContainerState* oldState = frame->GetProperty(ContainerState());
 
     const bool changed = !oldState || oldState->Changed(newState);

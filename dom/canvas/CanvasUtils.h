@@ -12,9 +12,15 @@
 #include "mozilla/CheckedInt.h"
 #include "mozilla/dom/ToJSValue.h"
 
+class nsICookieJarSettings;
+class nsIGlobalObject;
 class nsIPrincipal;
 
 namespace mozilla {
+
+namespace gfx {
+class DataSourceSurface;
+}  // namespace gfx
 
 namespace dom {
 class Document;
@@ -57,8 +63,20 @@ bool HasDrawWindowPrivilege(JSContext* aCx, JSObject* aObj);
 // Check if the context has permission to use OffscreenCanvas.
 bool IsOffscreenCanvasEnabled(JSContext* aCx, JSObject* aObj);
 
-// Check if the principal has "canvas" permission.
-uint32_t GetCanvasExtractDataPermission(nsIPrincipal* aPrincipal);
+// Returns the "canvas" permission governing extraction in aDocument. The
+// permission is delegated from the top-level document, so same-site frames
+// share the grant shown in the site identity panel. Main thread only.
+uint32_t GetCanvasExtractDataPermission(dom::Document* aDocument);
+
+// As above, for the document owning aOffscreenCanvas or the worker using it.
+// aPrincipal is only used for workers that have no owning window.
+uint32_t GetCanvasExtractDataPermission(dom::OffscreenCanvas* aOffscreenCanvas,
+                                        nsIPrincipal* aPrincipal);
+
+// Returns the principal of the calling script on the main thread, as the
+// bindings pass to the other canvas extraction APIs, and aFallback otherwise.
+// Workers have no expanded principals, so aFallback is equivalent there.
+nsIPrincipal* GetExtractionCallerPrincipal(nsIPrincipal* aFallback);
 
 // Check site-specific permission and display prompt if appropriate.
 bool IsImageExtractionAllowed(dom::Document* aDocument, JSContext* aCx,
@@ -66,8 +84,6 @@ bool IsImageExtractionAllowed(dom::Document* aDocument, JSContext* aCx,
 
 bool IsImageExtractionAllowed(dom::OffscreenCanvas* aOffscreenCanvas,
                               JSContext* aCx, nsIPrincipal* aPrincipal);
-
-uint32_t GetCanvasExtractDataPermission(nsIPrincipal* aPrincipal);
 
 enum class ImageExtraction {
   Unrestricted,
@@ -82,6 +98,22 @@ ImageExtraction ImageExtractionResult(dom::HTMLCanvasElement* aCanvasElement,
                                       JSContext* aCx, nsIPrincipal* aPrincipal);
 ImageExtraction ImageExtractionResult(dom::OffscreenCanvas* aOffscreenCanvas,
                                       JSContext* aCx, nsIPrincipal* aPrincipal);
+
+// For canvas pixels that reach script through another API of aGlobal, such as
+// an ImageBitmap of a canvas uploaded to WebGPU or wrapped in a VideoFrame.
+ImageExtraction ImageExtractionResult(nsIGlobalObject* aGlobal, JSContext* aCx,
+                                      nsIPrincipal* aPrincipal);
+
+// The cookie jar settings holding the randomization key for aGlobal.
+nsICookieJarSettings* GetCookieJarSettingsForExtraction(
+    nsIGlobalObject* aGlobal);
+
+// Applies aExtraction to the pixels of aSurface as a canvas readback does.
+// Returns aSurface itself if nothing changes, otherwise a placeholder or
+// randomized copy, or null on failure.
+already_AddRefed<gfx::DataSourceSurface> ApplyImageExtraction(
+    ImageExtraction aExtraction, gfx::DataSourceSurface* aSurface,
+    nsICookieJarSettings* aCookieJarSettings);
 
 // Make a double out of |v|, treating undefined values as 0.0 (for
 // the sake of sparse arrays).  Return true iff coercion

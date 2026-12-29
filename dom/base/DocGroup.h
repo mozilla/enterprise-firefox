@@ -132,9 +132,15 @@ class DocGroup final {
   // Methods for interacting with MediaSource URLs.
   nsresult RegisterMediaSourceURL(nsGlobalWindowInner* aWindow,
                                   MediaSource* aMediaSource, nsACString& aURL);
-  bool UnregisterMediaSourceURL(const nsACString& aURL,
-                                bool aNotifyWindow = true);
-  already_AddRefed<MediaSource> LookupMediaSourceURL(nsIURI* aURI);
+  // Revoke the URL if existing and accessible, returning true if so.
+  bool UnregisterMediaSourceURL(nsPIDOMWindowInner* aForWindow,
+                                const nsACString& aURL);
+  // For attachment to media element.
+  // Does not attempt to support a media document.
+  already_AddRefed<MediaSource> LookupMediaSourceURL(Document* aForDocument,
+                                                     nsIURI* aURI);
+  // Called when the owner Window is torn down.
+  void RemoveMediaSourceURL(const nsACString& aURL);
 
   // List of DocGroups that has non-empty signal slot list.
   static AutoTArray<RefPtr<DocGroup>, 2>* sPendingDocGroups;
@@ -177,6 +183,9 @@ class DocGroup final {
     RefPtr<nsGlobalWindowInner> mOwner;
   };
   nsTHashMap<nsCString, MediaSourceURLEntry> mMediaSourceURLs;
+  static bool CanAccessMediaSourceURL(
+      Document* aForDocument, const MediaSourceURLEntry& aEntry,
+      const nsACString& aURLSpec /* for report only */);
 
   // non-null if the JS execution for this docgroup is regulated with regards
   // to worker threads. This should only be used when we are forcing serialized

@@ -33,8 +33,9 @@ import mozilla.components.feature.contextmenu.ContextMenuCandidate
 import mozilla.components.feature.prompts.PromptFeature
 import mozilla.components.feature.prompts.creditcard.CreditCardSelectBar
 import mozilla.components.service.nimbus.messaging.Message
-import mozilla.components.service.nimbus.messaging.MessageData
-import mozilla.components.service.nimbus.messaging.StyleData
+import mozilla.components.service.nimbus.messaging.MessageContentType
+import mozilla.components.service.nimbus.messaging.MicrosurveyAnswer
+import mozilla.components.service.nimbus.messaging.MicrosurveyConfig
 import mozilla.components.ui.widgets.VerticalSwipeRefreshLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -64,9 +65,13 @@ class BaseBrowserFragmentTest {
     private val microsurveyMessage =
         Message(
             id = "microsurvey-id",
-            data = MessageData(surface = FenixMessageSurfaceId.MICROSURVEY),
-            style = StyleData(),
-            triggerIfAll = listOf(),
+            data =
+                mockk(relaxed = true) {
+                    every { surface } returns FenixMessageSurfaceId.MICROSURVEY
+                    every { content } returns MessageContentType.MICROSURVEY
+                    every { title } returns "Title"
+                    every { microsurveyConfig } returns MicrosurveyConfig(answers = listOf(MicrosurveyAnswer()))
+                },
             metadata = Message.Metadata(id = "microsurvey-id"),
         )
     lateinit var container: ViewGroup

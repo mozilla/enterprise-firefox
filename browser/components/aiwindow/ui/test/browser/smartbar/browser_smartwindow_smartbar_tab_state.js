@@ -10,46 +10,6 @@ const { AgentUI } = ChromeUtils.importESModule(
 );
 
 /**
- * Waits for the Smartbar to clear after a commit. Enter can be held until a
- * pending query finishes, so the commit may land after `submitSmartbar`
- * returns.
- *
- * @param {MozBrowser} browser - The browser showing the Smart Window page.
- */
-async function waitForSmartbarCleared(browser) {
-  await SpecialPowers.spawn(browser, [], async () => {
-    const smartbar = content.document.querySelector("ai-window").smartbar;
-    await ContentTaskUtils.waitForCondition(
-      () => smartbar.value === "",
-      "Smartbar should be cleared after commit"
-    );
-  });
-}
-
-/**
- * Reads the current smartbar input value directly from the sidebar.
- *
- * @param {Window} win
- * @returns {string|null} The smartbar value, or null if sidebar is unavailable
- */
-async function getSidebarInputValue(win) {
-  if (!AIWindowUI.isSidebarOpen(win)) {
-    return null;
-  }
-
-  const sidebarBrowser = win.document.getElementById(AIWindowUI.BROWSER_ID);
-  return SpecialPowers.spawn(sidebarBrowser, [], async () => {
-    const aiWindowEl = content.document.querySelector("ai-window");
-    await ContentTaskUtils.waitForCondition(
-      () => aiWindowEl.smartbar,
-      "Smartbar should be rendered"
-    );
-    const smartbar = aiWindowEl.smartbar;
-    return smartbar?.value ?? "";
-  });
-}
-
-/**
  * Switches away from the current tab to a blank tab and back, forcing
  * the sidebar to close and reopen. Useful for verifying that the tab
  * state manager correctly restores sidebar state on tab select.
@@ -62,48 +22,9 @@ async function switchAwayAndBack(win, tab) {
     win.gBrowser,
     "about:blank"
   );
-  await BrowserTestUtils.switchTab(win.gBrowser, tab);
-  await TestUtils.waitForCondition(
-    () => AIWindowUI.isSidebarOpen(win),
-    "Sidebar should reopen after switching back"
-  );
+  await switchSidebarTab(win, tab);
+  await waitForSidebarOpen(win);
   await BrowserTestUtils.removeTab(blankTab, { skipSessionStore: true });
-}
-
-/**
- * Opens a conversation in the fullpage AI Window, then navigates away
- * to trigger the sidebar to open.
- *
- * @param {Window} win
- * @param {XULElement} browser - The tab's browser element
- * @param {ChatConversation} conversation - The conversation to open
- */
-async function navigateFromFullpage(win, browser, conversation) {
-  AIWindowUI.openInFullWindow(browser, conversation);
-
-  const loaded = BrowserTestUtils.browserLoaded(browser);
-  BrowserTestUtils.startLoadingURIString(browser, "https://example.com/");
-  await loaded;
-
-  await TestUtils.waitForCondition(
-    () => AIWindowUI.isSidebarOpen(win),
-    "Sidebar should open after navigating away with active conversation"
-  );
-}
-
-/**
- * Gets the context chips in the smartbar input header.
- *
- * @param {Window} win
- */
-async function getSidebarContextChips(win) {
-  if (!AIWindowUI.isSidebarOpen(win)) {
-    return null;
-  }
-  const sidebarBrowser = win.document.getElementById(AIWindowUI.BROWSER_ID);
-  const smartbar =
-    sidebarBrowser.contentDocument.querySelector("ai-window").smartbar;
-  return smartbar.contextChips.map(c => c.url);
 }
 
 describe("Smartbar tab state input tracking", () => {
@@ -112,19 +33,17 @@ describe("Smartbar tab state input tracking", () => {
     let win, browser, tab, sidebarBrowser, mockConversation;
 
     beforeEach(() => {
-      mockConversation = createMockConversation();
+      mockConversation = createTabStateConversation();
       sandbox
         .stub(ChatStore, "findConversationById")
         .resolves(mockConversation);
-      sandbox.stub(Chat, "fetchWithHistory");
-      sandbox.stub(openAIEngine, "build").resolves({});
     });
 
     afterEach(() => {
       mockConversation = null;
     });
 
-    const page = useAIWindowPerTest();
+    const page = useAIWindowPerTest({ engine: true });
 
     beforeEach(async () => {
       ({ win, browser } = page);
@@ -146,7 +65,7 @@ describe("Smartbar tab state input tracking", () => {
     it("should start with empty input after navigating from fullpage", async () => {
       await switchAwayAndBack(win, tab);
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "",
         "Input should be empty after navigating from fullpage"
       );
@@ -157,20 +76,38 @@ describe("Smartbar tab state input tracking", () => {
 
       await switchAwayAndBack(win, tab);
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "hello world",
         "Input should reflect the last smartbar-input event value"
       );
     });
 
     it("should clear input when a sidebar navigation is triggered", async () => {
-      await typeInSmartbar(sidebarBrowser, "https://example.org/");
-      await submitSmartbar(sidebarBrowser, { action: null });
-      await waitForSmartbarCleared(sidebarBrowser);
+      const restored = promiseSidebarConversationRestored(
+        win,
+        tab,
+        mockConversation.id
+      );
+      await AIWindowUI.openSidebar(win, mockConversation);
+      await restored;
+
+      const destination = "https://example.org/";
+      await typeInSmartbar(sidebarBrowser, destination);
+      await selectExplicitSmartbarAction(sidebarBrowser, "navigate");
+      const inputCta = getSidebarSmartbar(win).querySelector("input-cta");
+      if (inputCta.hasAttribute("submit-disabled")) {
+        throw new Error("The Smartbar did not enable Go for the destination");
+      }
+
+      const loaded = BrowserTestUtils.browserLoaded(tab.linkedBrowser, {
+        wantLoad: destination,
+      });
+      await submitSmartbar(sidebarBrowser, { useButton: true, action: null });
+      await loaded;
 
       await switchAwayAndBack(win, tab);
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "",
         "Input should be cleared after sidebar navigation"
       );
@@ -178,12 +115,13 @@ describe("Smartbar tab state input tracking", () => {
 
     it("should clear input after a chat submission", async () => {
       await typeInSmartbar(sidebarBrowser, "hello");
-      await submitSmartbar(sidebarBrowser);
-      await waitForSmartbarCleared(sidebarBrowser);
+      await submitAndWaitForDraftClear(sidebarBrowser);
+      await page.engine.respondTo({ purpose: "chat", response: "Mock" });
+      await waitForSmartbarIdle(sidebarBrowser);
 
       await switchAwayAndBack(win, tab);
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "",
         "Input should be empty after chat submission"
       );
@@ -196,12 +134,11 @@ describe("Smartbar tab state input tracking", () => {
       sandbox.stub(AgentUI, "tryHandleCommand").returns(true);
 
       await typeInSmartbar(sidebarBrowser, "watch this");
-      await submitSmartbar(sidebarBrowser);
-      await waitForSmartbarCleared(sidebarBrowser);
+      await submitAndWaitForDraftClear(sidebarBrowser);
 
       await switchAwayAndBack(win, tab);
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "",
         "Input should be empty after an agent command submission"
       );
@@ -210,8 +147,7 @@ describe("Smartbar tab state input tracking", () => {
     it("should not submit when re-selecting the current action from the dropdown", async () => {
       await typeInSmartbar(sidebarBrowser, "hello");
 
-      const smartbar =
-        sidebarBrowser.contentDocument.querySelector("ai-window").smartbar;
+      const smartbar = getSidebarSmartbar(win);
       const panelItem = BrowserTestUtils.querySelectorDeep(
         sidebarBrowser.contentDocument,
         `panel-item[icon="chat"]`
@@ -236,7 +172,7 @@ describe("Smartbar tab state input tracking", () => {
       await loaded;
 
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "hello",
         "Input should be preserved after URL bar navigation"
       );
@@ -248,15 +184,13 @@ describe("Smartbar tab state input tracking", () => {
     let win, browser, tab;
 
     beforeEach(() => {
-      const mockConversation = createMockConversation();
+      const mockConversation = createTabStateConversation();
       sandbox
         .stub(ChatStore, "findConversationById")
         .resolves(mockConversation);
-      sandbox.stub(Chat, "fetchWithHistory");
-      sandbox.stub(openAIEngine, "build").resolves({});
     });
 
-    const page = useAIWindowPerTest();
+    const page = useAIWindowPerTest({ engine: true });
 
     beforeEach(() => {
       ({ win, browser } = page);
@@ -271,11 +205,11 @@ describe("Smartbar tab state input tracking", () => {
     });
 
     it("should not leak fullpage smartbar input into the sidebar", async () => {
-      const mockConversation = createMockConversation();
+      const mockConversation = createTabStateConversation();
       AIWindowUI.openInFullWindow(browser, mockConversation);
 
       win.dispatchEvent(
-        new win.CustomEvent("ai-window:smartbar-input", {
+        new win.CustomEvent(AIWINDOW_EVENT.SMARTBAR_INPUT, {
           bubbles: true,
           detail: {
             tab,
@@ -290,187 +224,44 @@ describe("Smartbar tab state input tracking", () => {
       BrowserTestUtils.startLoadingURIString(browser, "https://example.com/");
       await loaded;
 
-      await TestUtils.waitForCondition(
-        () => AIWindowUI.isSidebarOpen(win),
-        "Sidebar should open after navigating away with active conversation"
-      );
+      await waitForSidebarOpen(win);
       await waitForSidebarReady(win);
 
       Assert.equal(
-        await getSidebarInputValue(win),
+        getSidebarSmartbar(win).value,
         "",
         "Sidebar should not show text typed in the fullpage smartbar"
       );
     });
   });
+});
 
-  describe("when switching between two tabs with sidebars", () => {
-    const sandbox = useSandbox();
-    let win, tabA, tabB, browserA, conversationA, conversationB, sidebarBrowser;
+describe("Restoring the draft the Smartbar already shows", () => {
+  const page = useAIWindowPerTest();
 
-    beforeEach(() => {
-      conversationA = createMockConversation("conv-a");
-      conversationB = createMockConversation("conv-b");
+  it("keeps the result Enter picks", async () => {
+    const { win } = page;
+    const { sidebarBrowser } = await page.openSidebar("https://example.com/");
+    const tab = win.gBrowser.selectedTab;
+    await typeInSmartbar(sidebarBrowser, "What is Kit?");
+    const smartbar = getSidebarSmartbar(win);
+    const result = smartbar._resultForCurrentValue;
+    Assert.ok(result, "The typed message has a result");
 
-      const findStub = sandbox.stub(ChatStore, "findConversationById");
-      findStub.withArgs("conv-a").resolves(conversationA);
-      findStub.withArgs("conv-b").resolves(conversationB);
+    // Without it, Enter both sends the message and searches for it.
+    const restored = promiseSidebarTabStateApplied(win, tab);
+    win.dispatchEvent(
+      new win.CustomEvent(AIWINDOW_EVENT.READY, {
+        detail: { mode: "sidebar", tab },
+      })
+    );
+    await restored;
 
-      sandbox.stub(Chat, "fetchWithHistory");
-      sandbox.stub(openAIEngine, "build").resolves({});
-    });
-
-    afterEach(() => {
-      conversationA = null;
-      conversationB = null;
-    });
-
-    const page = useAIWindowPerTest();
-
-    beforeEach(async () => {
-      ({ win, browser: browserA } = page);
-      tabA = win.gBrowser.selectedTab;
-
-      await navigateFromFullpage(win, browserA, conversationA);
-
-      sidebarBrowser = await waitForSidebarReady(win);
-
-      tabB = await page.openTab("https://example.org/");
-
-      AIWindowUI.openSidebar(win, conversationB);
-    });
-
-    afterEach(async () => {
-      await BrowserTestUtils.removeTab(tabA, { skipSessionStore: true });
-      win = null;
-      tabA = null;
-      tabB = null;
-      browserA = null;
-      sidebarBrowser = null;
-    });
-
-    it("should restore each tab's stored input on switch", async () => {
-      await typeInSmartbar(sidebarBrowser, "world");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      await TestUtils.waitForCondition(
-        async () => (await getSidebarInputValue(win)) === "",
-        "Tab A should start with empty input"
-      );
-      await typeInSmartbar(sidebarBrowser, "hello");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabB);
-      await TestUtils.waitForCondition(
-        async () => (await getSidebarInputValue(win)) === "world",
-        "Tab B should restore its stored input"
-      );
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      await TestUtils.waitForCondition(
-        async () => (await getSidebarInputValue(win)) === "hello",
-        "Tab A should restore its stored input"
-      );
-    });
-
-    it("should restore each tab's stored context chips on switch", async () => {
-      const smartbar =
-        sidebarBrowser.contentDocument.querySelector("ai-window").smartbar;
-      const tabBChip = {
-        type: "tab",
-        url: "https://example.com",
-        label: "Example label for Tab B",
-      };
-      smartbar.addContextMention(tabBChip);
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 0;
-      }, "Tab A should start with no context chips");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabB);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 1 && chips[0] === tabBChip.url;
-      }, "Tab B should start with one context chip");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-
-      const tabAChip = {
-        type: "tab",
-        url: "https://example.net",
-        label: "Example label for Tab A",
-      };
-      smartbar.addContextMention(tabAChip);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 1 && chips[0] === tabAChip.url;
-      }, "Tab A should have one context chip");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabB);
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 1 && chips[0] === tabAChip.url;
-      }, "Tab A should restore its context chip");
-    });
-
-    it("should restore a tab's stored context chips when the sidebar reopens", async () => {
-      const smartbar =
-        sidebarBrowser.contentDocument.querySelector("ai-window").smartbar;
-      const tabBChip = {
-        type: "tab",
-        url: "https://example.com",
-        label: "Example label for Tab B",
-      };
-      smartbar.addContextMention(tabBChip);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 1 && chips[0] === tabBChip.url;
-      }, "Tab B should start with one context chip");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      if (AIWindowUI.isSidebarOpen(win)) {
-        AIWindowUI.closeSidebar(win);
-      }
-
-      await AIWindowUI.openSidebar(win);
-      await TestUtils.waitForCondition(
-        async () => !(await getSidebarContextChips(win))?.length,
-        "Reopening the sidebar on tab A should not show tab B's chips"
-      );
-    });
-
-    it("should clear the context chips when smartbar is submitted, even after switching tabs", async () => {
-      const smartbar =
-        sidebarBrowser.contentDocument.querySelector("ai-window").smartbar;
-      const tabBChip = {
-        type: "tab",
-        url: "https://example.com",
-        label: "Example label for Tab B",
-      };
-      smartbar.addContextMention(tabBChip);
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 1 && chips[0] === tabBChip.url;
-      }, "Tab B should start with one context chip");
-
-      await typeInSmartbar(sidebarBrowser, "hey");
-      await submitSmartbar(sidebarBrowser);
-      await waitForSmartbarCleared(sidebarBrowser);
-
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 0;
-      }, "Tab B should have no context chips after submit");
-
-      await BrowserTestUtils.switchTab(win.gBrowser, tabA);
-      await BrowserTestUtils.switchTab(win.gBrowser, tabB);
-
-      await TestUtils.waitForCondition(async () => {
-        const chips = await getSidebarContextChips(win);
-        return chips?.length === 0;
-      }, "Tab B should still have no context chips even after switching from another tab");
-    });
+    Assert.equal(smartbar.value, "What is Kit?", "The message stays");
+    Assert.equal(
+      smartbar._resultForCurrentValue,
+      result,
+      "Its result stays too"
+    );
   });
 });

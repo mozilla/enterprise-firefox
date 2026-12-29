@@ -63,6 +63,7 @@
 #include "nsCOMArray.h"
 #include "nsCOMPtr.h"
 #include "nsClassHashtable.h"
+#include "nsColor.h"
 #include "nsCompatibility.h"
 #include "nsContentListDeclarations.h"
 #include "nsCycleCollectionParticipant.h"
@@ -1606,6 +1607,7 @@ class Document : public nsINode,
    */
   void ChangeContentEditableCount(Element*, int32_t aChange);
   MOZ_CAN_RUN_SCRIPT void DeferredContentEditableCountChange(Element*);
+  void MaybeEditingStateChanged();
 
   enum class EditingState : int8_t {
     eTearingDown = -2,
@@ -1771,8 +1773,6 @@ class Document : public nsINode,
 
   // TODO: Convert this to MOZ_CAN_RUN_SCRIPT
   MOZ_CAN_RUN_SCRIPT_BOUNDARY nsresult EditingStateChanged();
-
-  void MaybeEditingStateChanged();
 
  public:
   // Get the root <html> element, or return null if there isn't one (e.g.
@@ -2470,6 +2470,11 @@ class Document : public nsINode,
   void RecomputeColorScheme();
   void AddColorSchemeMeta(HTMLMetaElement&);
   void RemoveColorSchemeMeta(HTMLMetaElement&);
+
+  void AddThemeColorMeta(HTMLMetaElement&);
+  void RemoveThemeColorMeta(HTMLMetaElement&);
+  void RecomputeThemeColor();
+  Maybe<nscolor> GetThemeColor() const;
 
   /**
    * Returns true if this is what HTML 5 calls an "HTML document" (for example
@@ -3527,8 +3532,8 @@ class Document : public nsINode,
   void SynchronouslyUpdateRemoteBrowserDimensions(
       bool aIncludeInactive = false);
 
-  // Notifies any responsive content added by AddResponsiveContent upon media
-  // features values changing.
+  // Recomputes the theme color and notifies responsive content added by
+  // AddResponsiveContent when media feature values change.
   void NotifyMediaFeatureValuesChanged();
 
   // Returns cached value of dom.image.sizes_auto.enabled, so that
@@ -5490,8 +5495,6 @@ class Document : public nsINode,
   // counters so that we only report them once for the document.
   bool mReportedDocumentUseCounters : 1;
 
-  bool mHasReportedShadowDOMUsage : 1;
-
   // The HTML spec has a "iframe load in progress" flag, but that doesn't seem
   // to have the right semantics.  See
   // <https://github.com/whatwg/html/issues/4292>. What we have instead is a
@@ -5516,12 +5519,6 @@ class Document : public nsINode,
   // Has document.write() been called with a recursion depth higher than
   // allowed?
   bool mTooDeepWriteRecursion : 1;
-
-  /**
-   * Temporary flag that is set in EndUpdate() to ignore
-   * MaybeEditingStateChanged() script runners from a nested scope.
-   */
-  bool mPendingMaybeEditingStateChanged : 1;
 
   // mHasBeenEditable is set to true when mEditingState is firstly set to
   // eDesignMode or eContentEditable.
@@ -6025,12 +6022,16 @@ class Document : public nsINode,
   // here to get sane and fast <meta> element processing.
   TreeOrderedArray<HTMLMetaElement*> mColorSchemeMetaTags;
 
+  // The theme-color meta tags and their computed color, created for top-level
+  // content documents when the first such tag is inserted.
+  struct ThemeColorData;
+  UniquePtr<ThemeColorData> mThemeColor;
+
   // These member variables cache information about the viewport so we don't
   // have to recalculate it each time.
   LayoutDeviceToScreenScale mScaleMinFloat;
   LayoutDeviceToScreenScale mScaleMaxFloat;
   LayoutDeviceToScreenScale mScaleFloat;
-  CSSToLayoutDeviceScale mPixelRatio;
 
   CSSCoord mMinWidth;
   CSSCoord mMaxWidth;
@@ -6106,8 +6107,6 @@ class Document : public nsINode,
   float mSavedResolution;
 
   nsCOMPtr<nsICookieJarSettings> mCookieJarSettings;
-
-  bool mHasStoragePermission;
 
   net::ClassificationFlags mClassificationFlags;
 

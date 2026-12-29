@@ -24,6 +24,8 @@ const lazy = XPCOMUtils.declareLazy({
   loadPrompt:
     "moz-src:///browser/components/aiwindow/models/PromptLoader.sys.mjs",
   clearTimeout: "resource://gre/modules/Timer.sys.mjs",
+  describeProducts:
+    "moz-src:///browser/components/aiwindow/ui/modules/ProductData.sys.mjs",
   GetPageContent:
     "moz-src:///browser/components/aiwindow/models/PageContent.sys.mjs",
   MonitorAgent:
@@ -41,7 +43,12 @@ const lazy = XPCOMUtils.declareLazy({
     pref: "browser.ml.pageExtractor.headlessTimeoutMs",
     default: 15000,
   },
+  pageSettleDelayMs: { pref: "browser.smartwindow.agent.pageSettleDelayMs" },
 });
+
+// So another page's product data isn't taken for this one's, or new data for a
+// change.
+const PRODUCT_DATA_UNREAD = "This page's product data couldn't be read.";
 
 // Milliseconds in a day, to turn the expiry prefs (in days) into elapsed time.
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,35 +56,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // TODO: Move these constants to RS: https://bugzilla.mozilla.org/show_bug.cgi?id=2054153
 export const MAX_HISTORY_ENTRIES = 30;
 const MONITOR_RUN_TIMEOUT_MS = 5 * 60 * 1000;
-// How long monitor checks wait after load for client-rendered content.
-export const PAGE_SETTLE_DELAY_MS = 10 * 1000;
-let pageSettleDelayMs = PAGE_SETTLE_DELAY_MS;
 
-/**
- * @param {number} delayMs
- */
-export function setPageSettleDelayForTesting(delayMs) {
-  pageSettleDelayMs = delayMs;
-}
 // With the default settle delay, a headless load gets 50s on retry instead
 // of 25s. A longer browser.ml.pageExtractor.headlessTimeoutMs still wins.
 export const RETRY_PAGE_LOAD_TIMEOUT_MS = 40 * 1000;
-let retryPageLoadTimeoutForTestingMs = null;
 
-/**
- * @param {?number} timeoutMs - The retry's exact load timeout, or null to go
- *   back to the default.
- */
-export function setRetryPageLoadTimeoutForTesting(timeoutMs) {
-  retryPageLoadTimeoutForTestingMs = timeoutMs;
-}
-
-function retryPageLoadTimeoutMs() {
-  return (
-    retryPageLoadTimeoutForTestingMs ??
-    Math.max(RETRY_PAGE_LOAD_TIMEOUT_MS, lazy.headlessTimeoutMs)
-  );
-}
 // Cap on enabled monitors; paused monitors are not counted.
 export const TOTAL_NUM_MONITORS = 15;
 export const TOTAL_NUM_URLS_IN_MONITOR = 5;
@@ -273,7 +256,7 @@ export class Monitor {
    *   when the monitor paused itself, with the MONITOR_EXPIRY_REASONS entry
    *   that applied.
    * @param {object[]} [options.history] - Saved monitor history entries.
-   * @param {{ capturedAt: string, pageContent: string }} [options.initialSnapshot] -
+   * @param {{ capturedAt: string, hasProductData?: boolean, pageContent: string }} [options.initialSnapshot] -
    *   Page content extracted when the monitor was created, used as the
    *   baseline for change detection. The page content covers all watch URLs
    *   in the same concatenated format as run-time extraction.
@@ -562,13 +545,32 @@ export class Monitor {
     }
 
     // Read the pages unless the baseline backfill above already did.
-    pageContent ??= await extractMonitorPageContent(
-      this.watchUrls,
-      conversation,
-      {
-        signal,
+    if (pageContent === null) {
+      const pages = await extractMonitorPageContent(
+        this.watchUrls,
+        conversation,
+        { signal }
+      );
+      pageContent = pages.pageContent;
+      // Without this, a snapshot from before product data was read, or when
+      // reading it failed, makes all of it look like a change. It's dated,
+      // since the stock can have changed in between.
+      if (
+        initialSnapshot &&
+        !initialSnapshot.hasProductData &&
+        pages.hasProductData
+      ) {
+        const updated = { ...initialSnapshot, hasProductData: true };
+        if (pages.productData) {
+          updated.pageContent += `\n\nOnly read later, on ${now.toISOString()}:\n${pages.productData}`;
+        }
+        // An edit may have dropped the snapshot during the read.
+        if (this.initialSnapshot === initialSnapshot) {
+          this.initialSnapshot = updated;
+        }
+        initialSnapshot = updated;
       }
-    );
+    }
     throwIfAborted(signal);
 
     let monitorAgentSystemPrompt, monitorAgentUserPrompt;
@@ -671,7 +673,7 @@ export class Monitor {
    * @param {object} [options.conversation] - Existing conversation to reuse
    *   for the extraction; a fresh one is built when not provided.
    * @param {AbortSignal} [options.signal]
-   * @returns {Promise<{ capturedAt: string, pageContent: string }>}
+   * @returns {Promise<{ capturedAt: string, hasProductData?: boolean, pageContent: string }>}
    */
   async captureInitialSnapshot({ conversation = null, signal = null } = {}) {
     throwIfAborted(signal);
@@ -691,7 +693,7 @@ export class Monitor {
         MODEL_FEATURES.AGENT_MONITOR,
         { flowId: this.id }
       );
-      const pageContent = await extractMonitorPageContent(
+      const { hasProductData, pageContent } = await extractMonitorPageContent(
         watchUrlsAtCapture,
         conversation,
         { signal: captureSignal }
@@ -704,6 +706,7 @@ export class Monitor {
       }
       this.initialSnapshot = {
         capturedAt: new Date().toISOString(),
+        hasProductData,
         pageContent,
       };
       return this.initialSnapshot;
@@ -733,7 +736,7 @@ export class Monitor {
    * @param {object} [options]
    * @param {object} [options.conversation]
    * @param {AbortSignal} [options.signal]
-   * @returns {Promise<{ capturedAt: string, pageContent: string }>}
+   * @returns {Promise<{ capturedAt: string, hasProductData?: boolean, pageContent: string }>}
    */
   async ensureInitialSnapshot({ conversation = null, signal = null } = {}) {
     if (this.initialSnapshot) {
@@ -1069,8 +1072,9 @@ async function readMonitorPages(urls, conversation, { signal, loadTimeoutMs }) {
     lazy.GetPageContent.getPageContent(
       {
         url_list: urls,
+        includeMetadata: true,
         signal,
-        settleDelayMs: pageSettleDelayMs,
+        settleDelayMs: lazy.pageSettleDelayMs,
         loadTimeoutMs,
       },
       conversation
@@ -1081,6 +1085,18 @@ async function readMonitorPages(urls, conversation, { signal, loadTimeoutMs }) {
   return results;
 }
 
+/**
+ * @param {string[]} urls
+ * @param {object} conversation
+ * @param {object} [options]
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<{
+ *   hasProductData: boolean,
+ *   pageContent: string,
+ *   productData: string,
+ * }>} The pages' text, each followed by its product data, all of that data by
+ *   itself, and whether it could be read for any, even when they have none.
+ */
 async function extractMonitorPageContent(
   urls,
   conversation,
@@ -1100,7 +1116,13 @@ async function extractMonitorPageContent(
     const retried = await readMonitorPages(
       timedOutIndexes.map(index => urls[index]),
       conversation,
-      { signal, loadTimeoutMs: retryPageLoadTimeoutMs() }
+      {
+        signal,
+        loadTimeoutMs: Math.max(
+          RETRY_PAGE_LOAD_TIMEOUT_MS,
+          lazy.headlessTimeoutMs
+        ),
+      }
     );
     timedOutIndexes.forEach((resultIndex, retryIndex) => {
       results[resultIndex] = retried[retryIndex];
@@ -1123,9 +1145,26 @@ async function extractMonitorPageContent(
     );
   }
 
-  return results
-    .map(result => result.content)
-    .join("\n\n<----- PAGE BREAK ---->\n\n");
+  const hasProductData = results.some(({ metadata }) => metadata);
+  const pages = results.map(({ content, metadata }) => ({
+    content:
+      hasProductData && !metadata
+        ? `${content}\n\n${PRODUCT_DATA_UNREAD}`
+        : content,
+    products: metadata && lazy.describeProducts(metadata),
+  }));
+  return {
+    hasProductData,
+    pageContent: pages
+      .map(({ content, products }) =>
+        products ? `${content}\n\n${products}` : content
+      )
+      .join("\n\n<----- PAGE BREAK ---->\n\n"),
+    productData: pages
+      .map(({ products }) => products)
+      .filter(Boolean)
+      .join("\n\n"),
+  };
 }
 
 export function urlListsEqual(a, b) {

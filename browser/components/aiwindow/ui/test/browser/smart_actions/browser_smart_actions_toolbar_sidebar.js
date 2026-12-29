@@ -3,6 +3,10 @@
 
 "use strict";
 
+const { SmartActionsToolbar } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsToolbar.sys.mjs"
+);
+
 describe("Suggestions toolbar and the sidebar", () => {
   const page = useFeaturesWindow();
   const sandbox = useSandbox();
@@ -109,6 +113,44 @@ describe("Suggestions toolbar and the sidebar", () => {
         suggestionLabels(page.win),
         ["cheaper grinders", "Compare prices", "Find reviews"],
         "The bar shows the first ones again"
+      );
+    });
+
+    it("gives the chats back when a chat starts before the sidebar's starters load", async () => {
+      const { respond } = await askForSuggestions(page);
+      respond(ANSWER);
+      await waitForToolbar(
+        page.win,
+        () => suggestionLabels(page.win).includes("Compare prices"),
+        "Waiting for the bar's chats"
+      );
+      const loading = Promise.withResolvers();
+      onTestFinished(() => loading.resolve([]));
+      sandbox
+        .stub(SmartActionsToolbar, "startersForSidebar")
+        .returns(loading.promise);
+      await openSidebar(page.win);
+      await waitForToolbar(
+        page.win,
+        () => !suggestionLabels(page.win).includes("Compare prices"),
+        "Waiting for the bar to leave its chats to the sidebar"
+      );
+
+      const sidebar = page.win.document.getElementById(AIWindowUI.BROWSER_ID);
+      await typeInSmartbar(sidebar, "Hello");
+      await submitSmartbar(sidebar);
+      const chat = await page.engine.captureRequest({ purpose: "chat" });
+      chat.respond("Hi.");
+
+      await waitForToolbar(
+        page.win,
+        () => suggestionLabels(page.win).includes("Compare prices"),
+        "Waiting for the chats in the bar again"
+      );
+      Assert.deepEqual(
+        suggestionLabels(page.win),
+        ["cheaper grinders", "Compare prices", "Find reviews"],
+        "The bar shows them, since the sidebar never did"
       );
     });
 
@@ -359,6 +401,31 @@ describe("Suggestions toolbar and the sidebar", () => {
       );
     });
 
+    it("keeps the suggestions when jumping within the page", async () => {
+      const aiWindow = await openSidebar(page.win);
+      const { respond } = await page.engine.captureRequest({
+        purpose: "chat",
+      });
+      respond(chatActions("Compare prices"));
+      await waitForSettledStarters(aiWindow, ["Compare prices"]);
+      const load = sandbox.spy(aiWindow, "loadStarterPrompts");
+      const getStarters = sandbox.spy(
+        SmartActionsToolbar,
+        "startersForSidebar"
+      );
+
+      await SpecialPowers.spawn(page.tab.linkedBrowser, [], () => {
+        content.location.hash = "section";
+      });
+      await TestUtils.waitForCondition(
+        () => load.called,
+        "Waiting for the sidebar to follow the page"
+      );
+      await load.lastCall.returnValue;
+
+      Assert.ok(getStarters.notCalled, "It doesn't load them again");
+    });
+
     it("shows the bar's suggestions in the sidebar", async () => {
       const sidebarRequests = startersEngines(page);
 
@@ -509,9 +576,9 @@ describe("Suggestions toolbar and the sidebar", () => {
         "smartwindow-more-menu"
       ).shadowRoot;
       const panel = root.querySelector("#history-menu");
-      const shown = BrowserTestUtils.waitForEvent(panel, "shown");
-      root.querySelector(".history-menu-button").click();
-      await shown;
+      await openPanelList(panel, () =>
+        root.querySelector(".history-menu-button").click()
+      );
       (
         await TestUtils.waitForCondition(
           () => root.querySelector('[data-l10n-id="smart-actions-placement"]'),
@@ -557,9 +624,9 @@ describe("Suggestions toolbar and the sidebar", () => {
         await waitForSettledStarters(aiWindow, ["Compare prices"]);
         const menu = aiWindow.shadowRoot.querySelector("smartwindow-more-menu");
         const panel = menu.shadowRoot.querySelector("#history-menu");
-        const shown = BrowserTestUtils.waitForEvent(panel, "shown");
-        menu.shadowRoot.querySelector(".history-menu-button").click();
-        await shown;
+        await openPanelList(panel, () =>
+          menu.shadowRoot.querySelector(".history-menu-button").click()
+        );
         await aiWindow.updateComplete;
         await menu.updateComplete;
 
@@ -667,51 +734,16 @@ function startersEngines(page) {
 }
 
 /**
- * Opens the sidebar, and closes it once the test ends.
- *
- * @param {ChromeWindow} win
- * @returns {Promise<Element>} The sidebar's ai-window.
- */
-async function openSidebar(win) {
-  await AIWindowUI.openSidebar(win);
-  onTestFinished(() => AIWindowUI.closeSidebar(win));
-  const aiWindow = await AIWindowUI.waitForAiWindow(
-    win.document.getElementById(AIWindowUI.BROWSER_ID)
-  );
-  await waitForSidebarOpen(win);
-  return aiWindow;
-}
-
-/**
  * @param {Element} aiWindow
  * @param {string[]} [texts] - The expected starter labels in order.
  * @returns {Promise<object[]>} The sidebar's starters, once settled.
  */
 function waitForSettledStarters(aiWindow, texts) {
-  return TestUtils.waitForCondition(
-    () => {
-      const starters = aiWindow.conversation.transientStarters;
-      const matches = texts
-        ? starters?.length == texts.length &&
-          starters.every(({ text }, i) => text == texts[i])
-        : starters?.length;
-      return matches && starters;
-    },
-    texts
-      ? `Waiting for sidebar starters ${texts.join(", ")}`
-      : "The sidebar's starters settle"
+  return waitForSidebarStarters(
+    aiWindow.documentGlobal.browsingContext.topChromeWindow,
+    texts &&
+      (starters =>
+        starters.length == texts.length &&
+        starters.every(({ text }, i) => text == texts[i]))
   );
-}
-
-/**
- * @param {Element} aiWindow
- * @param {string} label
- * @returns {Element} The sidebar starter with the label.
- */
-function sidebarPrompt(aiWindow, label) {
-  return [
-    ...aiWindow.shadowRoot
-      .querySelector("smartwindow-prompts")
-      .shadowRoot.querySelectorAll(".sw-prompt-button"),
-  ].find(button => button.ariaLabel == label);
 }

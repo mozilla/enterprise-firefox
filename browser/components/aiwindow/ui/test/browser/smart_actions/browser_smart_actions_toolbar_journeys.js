@@ -16,6 +16,10 @@ const { SmartActionsToolbar } = ChromeUtils.importESModule(
   "moz-src:///browser/components/aiwindow/ui/modules/SmartActionsToolbar.sys.mjs"
 );
 
+const { SmartActionsPageParent } = ChromeUtils.importESModule(
+  "moz-src:///browser/components/aiwindow/ui/actors/SmartActionsPageParent.sys.mjs"
+);
+
 describe("Suggestions toolbar journeys", () => {
   const page = useToolbarWindow();
   usePrefs([
@@ -27,6 +31,8 @@ describe("Suggestions toolbar journeys", () => {
   let memoryId = null;
 
   beforeEach(async () => {
+    // The test server doesn't have the journey's pages.
+    sandbox.stub(SmartActionsPageParent.prototype, "status").resolves(200);
     // The mock engine stubs getToken too.
     AuthProvider.getToken.restore();
     stubs = await stubResumeActivityGeneration(sandbox, {
@@ -329,15 +335,9 @@ describe("Suggestions toolbar journeys", () => {
         actions: labels.map(label => ({ type: "search", label })),
       })
     );
-    const aiWindow = await AIWindowUI.waitForAiWindow(
-      win.document.getElementById(AIWindowUI.BROWSER_ID)
-    );
-    await TestUtils.waitForCondition(
-      () =>
-        aiWindow.conversation.transientStarters?.some(
-          ({ text }) => text === labels[2]
-        ),
-      "The third search starts in the sidebar"
+    // The third search starts in the sidebar.
+    await waitForSidebarStarters(win, starters =>
+      starters.some(({ text }) => text === labels[2])
     );
     const engines = page.engine.createEngine.callCount;
 
@@ -349,10 +349,15 @@ describe("Suggestions toolbar journeys", () => {
       () => suggestionLabels(win).includes(labels[2]),
       "The third search moves into the bar"
     );
-    await TestUtils.waitForCondition(() => {
-      const items = aiWindow.conversation.transientStarters;
-      return items?.length === 1 && items[0].text === labels[3];
-    }, "The sidebar keeps the fourth search");
+    const kept = await waitForSidebarStarters(
+      win,
+      starters => !starters.some(({ text }) => text === labels[2])
+    );
+    Assert.deepEqual(
+      kept.map(({ text }) => text),
+      [labels[3]],
+      "The sidebar keeps the fourth search"
+    );
     Assert.equal(
       page.engine.createEngine.callCount,
       engines,
@@ -404,18 +409,9 @@ describe("Suggestions toolbar journeys", () => {
       await AIWindowUI.openSidebar(page.win);
       onTestFinished(() => AIWindowUI.closeSidebar(page.win));
 
-      const sidebarBrowser = page.win.document.getElementById(
-        AIWindowUI.BROWSER_ID
-      );
-      const aiWindow = await AIWindowUI.waitForAiWindow(sidebarBrowser);
-      await TestUtils.waitForCondition(
-        () => aiWindow.conversation.transientStarters?.length,
-        "The sidebar's starters settle"
-      );
+      const starters = await waitForSidebarStarters(page.win);
       Assert.ok(
-        !aiWindow.conversation.transientStarters.some(
-          ({ type }) => type == "resume"
-        ),
+        !starters.some(({ type }) => type == "resume"),
         "The sidebar leaves the journey to the bar"
       );
     });

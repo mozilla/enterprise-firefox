@@ -27,6 +27,16 @@ skip-if = [
   "enterprise", # Smart Window is disabled in enterprise builds
 ]
 
+["browser_aiwindow_smartbar_command_palette_options.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
+
+["browser_aiwindow_smartbar_command_palette_submit.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
+
 ["browser_aiwindow_smartbar_focus.js"]
 skip-if = [
   "enterprise", # Smart Window is disabled in enterprise builds
@@ -116,6 +126,11 @@ skip-if = [
 ]
 
 ["browser_smartwindow_smartbar_tab_state.js"]
+skip-if = [
+  "enterprise", # Smart Window is disabled in enterprise builds
+]
+
+["browser_smartwindow_smartbar_tab_state_switching.js"]
 skip-if = [
   "enterprise", # Smart Window is disabled in enterprise builds
 ]

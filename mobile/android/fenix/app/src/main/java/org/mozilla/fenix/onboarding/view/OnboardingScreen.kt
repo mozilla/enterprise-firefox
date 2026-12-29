@@ -28,10 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +41,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import mozilla.components.compose.base.PagerIndicator
 import mozilla.components.compose.base.annotation.FlexibleWindowLightDarkPreview
@@ -52,59 +48,27 @@ import mozilla.components.compose.base.button.TextButton
 import mozilla.components.lib.state.ext.observeAsComposableState
 import mozilla.components.service.fxa.manager.AccountState
 import mozilla.components.service.fxa.store.SyncState
-import mozilla.components.support.base.log.logger.Logger
 import org.mozilla.fenix.R
 import org.mozilla.fenix.components.components
 import org.mozilla.fenix.nimbus.FxNimbus
 import org.mozilla.fenix.theme.FirefoxTheme
-
-private val logger = Logger("OnboardingScreen")
 
 /**
  * A screen for displaying onboarding.
  *
  * @param pagesToDisplay List of pages to be displayed in onboarding pager ui.
  * @param initialPageIndex The initial page index of the pager.
- * @param onMakeFirefoxDefaultClick Invoked when positive button on default browser page is clicked.
- * @param onSkipDefaultClick Invoked when negative button on default browser page is clicked.
- * @param onSignInButtonClick Invoked when the positive button on the sign in page is clicked.
- * @param onSkipSignInClick Invoked when the negative button on the sign in page is clicked.
- * @param onSyncPairingScanClick Invoked when the scan button on the pairing sync page is clicked.
- * @param onSyncPairingEmailClick Invoked when the email button on the pairing sync page is clicked.
- * @param onSyncPairingSkipClick Invoked when the skip button on the pairing sync page is clicked.
- * @param termsOfServiceEventHandler Invoked when the primary button on the terms of service page is clicked.
- * @param onMarketingDataLearnMoreClick callback for when the user clicks the learn more text link
- * @param onMarketingOptInToggle callback for when the user toggles the opt-in checkbox
- * @param onMarketingDataContinueClick callback for when the user clicks the continue button on the marketing data opt
- *   out screen.
- * @param onMarketingDataSkipClick callback for when the user clicks the skip button on the marketing data opt out
- *   screen.
+ * @param onAction Invoked when the user interacts with an onboarding card.
  * @param onFinish Invoked when the onboarding is completed.
- * @param onImpression Invoked when a page in the pager is displayed.
- * @param currentIndex callback for when the current horizontal pager page changes
- * @param onNavigateToNextPage callback for when the user navigates to the next page in onboarding.
+ * @param onPageChanged Invoked when the pager moves to a page, with the page index and whether the pager moved forward.
  */
 @Composable
-@Suppress("LongParameterList", "LongMethod")
-fun OnboardingScreen(
+internal fun OnboardingScreen(
     pagesToDisplay: MutableList<OnboardingPageUiData>,
     initialPageIndex: Int,
-    onMakeFirefoxDefaultClick: () -> Unit,
-    onSkipDefaultClick: () -> Unit,
-    onSignInButtonClick: () -> Unit,
-    onSkipSignInClick: () -> Unit,
-    onSyncPairingScanClick: () -> Unit,
-    onSyncPairingEmailClick: () -> Unit,
-    onSyncPairingSkipClick: () -> Unit,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
     onFinish: (pageType: OnboardingPageUiData) -> Unit,
-    onImpression: (pageType: OnboardingPageUiData) -> Unit,
-    currentIndex: (index: Int) -> Unit,
-    onNavigateToNextPage: () -> Unit,
+    onPageChanged: (index: Int, isForwardNavigation: Boolean) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
     // Pages can be appended from a background thread. Create a copy per composition so the pager's page count always
@@ -117,19 +81,8 @@ fun OnboardingScreen(
         )
     val isSignedIn by components.backgroundServices.syncStore.observeAsComposableState(::isAccountAuthenticated)
     val isSetToDefault by components.appStore.observeAsComposableState { it.isDefaultBrowser }
-    var lastSettledPage by remember { mutableIntStateOf(pagerState.settledPage) }
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .distinctUntilChanged()
-            .collect { page ->
-                if (page > lastSettledPage) {
-                    onNavigateToNextPage()
-                }
-                currentIndex(page)
-                lastSettledPage = page
-            }
-    }
+    PageChangedEffect(pagerState, onPageChanged)
 
     if (FxNimbus.features.onboardingHaptics.value().enabled) {
         OnboardingPagerHaptics(pagerState)
@@ -159,59 +112,28 @@ fun OnboardingScreen(
         scrollToNextPageOrDismiss = scrollToNextPageOrDismiss,
     )
 
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .collect { page ->
-                val pageUiData = pagesToDisplay.getOrNull(page)
-                if (pageUiData != null) {
-                    onImpression(pageUiData)
-                } else {
-                    logger.warn("Skipping impression for page $page, only ${pagesToDisplay.size} pages to display")
-                }
-            }
-    }
-
     OnboardingContent(
         pagesToDisplay = pages,
         pagerState = pagerState,
-        onMakeFirefoxDefaultClick = {
-            setToDefaultClick(
-                isSetToDefault = isSetToDefault,
-                scrollToNextPageOrDismiss = scrollToNextPageOrDismiss,
-                onMakeFirefoxDefaultClick = onMakeFirefoxDefaultClick,
-            )
-        },
-        onMakeFirefoxDefaultSkipClick = {
-            onSkipDefaultClick()
-            scrollToNextPageOrDismiss()
-        },
-        onSignInButtonClick = onSignInButtonClick,
-        onSignInSkipClick = {
-            onSkipSignInClick()
-            scrollToNextPageOrDismiss()
-        },
-        termsOfServiceEventHandler = termsOfServiceEventHandler,
-        onAgreeAndConfirmTermsOfService = {
-            termsOfServiceEventHandler.onAcceptTermsButtonClicked()
-            scrollToNextPageOrDismiss()
-        },
-        onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-        onMarketingOptInToggle = onMarketingOptInToggle,
-        onMarketingDataContinueClick = { allowMarketingDataCollection ->
-            onMarketingDataContinueClick(allowMarketingDataCollection)
-            scrollToNextPageOrDismiss()
-        },
-        onMarketingDataSkipClick = {
-            onMarketingDataSkipClick()
-            scrollToNextPageOrDismiss()
-        },
-        onSyncPairingScanClick = onSyncPairingScanClick,
-        onSyncPairingEmailClick = onSyncPairingEmailClick,
-        onSyncPairingSkipClick = {
-            onSyncPairingSkipClick()
-            scrollToNextPageOrDismiss()
-        },
+        onAction = { action -> onCardAction(action, isSetToDefault, scrollToNextPageOrDismiss, onAction) },
     )
+}
+
+@VisibleForTesting
+internal fun onCardAction(
+    action: OnboardingAction,
+    isSetToDefault: Boolean,
+    scrollToNextPageOrDismiss: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
+) {
+    if (action == OnboardingAction.DefaultBrowser.SetAsDefaultClicked && isSetToDefault) {
+        scrollToNextPageOrDismiss()
+    } else {
+        onAction(action)
+        if (action.advancesToNextPage) {
+            scrollToNextPageOrDismiss()
+        }
+    }
 }
 
 /**
@@ -234,6 +156,21 @@ internal fun resumedPageIndex(pageIndex: Int, pageCount: Int): Int {
     val lastPageIndex = maxOf(0, pageCount - 1)
     // Bound the saved index to the available pages so a stale value can't point past the last page.
     return pageIndex.coerceIn(0, lastPageIndex)
+}
+
+@Composable
+private fun PageChangedEffect(
+    pagerState: PagerState,
+    onPageChanged: (index: Int, isForwardNavigation: Boolean) -> Unit,
+) {
+    LaunchedEffect(pagerState) {
+        var previousPage = pagerState.settledPage
+        snapshotFlow { pagerState.currentPage }
+            .collect { page ->
+                onPageChanged(page, page > previousPage)
+                previousPage = page
+            }
+    }
 }
 
 @Composable
@@ -281,20 +218,35 @@ internal fun isSyncPage(
     when (pagesToDisplay.getOrNull(currentPageIndex)?.type) {
         OnboardingPageUiData.Type.SYNC_PAIRING,
         OnboardingPageUiData.Type.SYNC_SIGN_IN -> true
+
         else -> false
     }
 
-private fun setToDefaultClick(
-    isSetToDefault: Boolean,
-    scrollToNextPageOrDismiss: () -> Unit,
-    onMakeFirefoxDefaultClick: () -> Unit,
-) {
-    if (isSetToDefault) {
-        scrollToNextPageOrDismiss()
-    } else {
-        onMakeFirefoxDefaultClick()
-    }
-}
+/**
+ * Whether the pager should move to the next page right after [this] action is handled. Actions that return false either
+ * stay on the page or advance later once an external flow completes (default browser changed, sync pairing completed).
+ */
+@VisibleForTesting
+internal val OnboardingAction.advancesToNextPage: Boolean
+    get() =
+        when (this) {
+            OnboardingAction.DefaultBrowser.SkipClicked,
+            OnboardingAction.SyncSignIn.SkipClicked,
+            OnboardingAction.SyncPairing.SkipClicked,
+            OnboardingAction.TermsOfService.AcceptClicked,
+            is OnboardingAction.MarketingData.ContinueClicked,
+            OnboardingAction.MarketingData.SkipClicked -> true
+
+            OnboardingAction.DefaultBrowser.SetAsDefaultClicked,
+            OnboardingAction.SyncSignIn.SignInClicked,
+            OnboardingAction.SyncPairing.EmailClicked,
+            OnboardingAction.SyncPairing.ScanClicked,
+            is OnboardingAction.TermsOfService.TermsOfServiceLinkClicked,
+            is OnboardingAction.TermsOfService.PrivacyNoticeLinkClicked,
+            OnboardingAction.TermsOfService.ManagePrivacyPreferencesLinkClicked,
+            OnboardingAction.MarketingData.LearnMoreClicked,
+            is OnboardingAction.MarketingData.OptInToggled -> false
+        }
 
 /**
  * Moves the onboarding past the current page when the action of that page is completed outside the pager (for example:
@@ -341,23 +293,10 @@ private fun shouldScrollToNextCardFromSetToDefault(
 
 @VisibleForTesting
 @Composable
-@Suppress("LongParameterList", "LongMethod")
 internal fun OnboardingContent(
     pagesToDisplay: List<OnboardingPageUiData>,
     pagerState: PagerState,
-    onMakeFirefoxDefaultClick: () -> Unit,
-    onMakeFirefoxDefaultSkipClick: () -> Unit,
-    onSignInButtonClick: () -> Unit,
-    onSignInSkipClick: () -> Unit,
-    onSyncPairingScanClick: () -> Unit,
-    onSyncPairingEmailClick: () -> Unit,
-    onSyncPairingSkipClick: () -> Unit,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onAgreeAndConfirmTermsOfService: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val layout = getOnboardingLayout(this)
@@ -365,15 +304,8 @@ internal fun OnboardingContent(
         val pageStates = pagesToDisplay.map { pageUiData ->
             mapToOnboardingPageState(
                 onboardingPageUiData = pageUiData,
-                onMakeFirefoxDefaultClick = onMakeFirefoxDefaultClick,
-                onMakeFirefoxDefaultSkipClick = onMakeFirefoxDefaultSkipClick,
-                onSignInButtonClick = onSignInButtonClick,
-                onSignInSkipClick = onSignInSkipClick,
-                onSyncPairingScanClick = onSyncPairingScanClick,
-                onSyncPairingEmailClick = onSyncPairingEmailClick,
-                onSyncPairingSkipClick = onSyncPairingSkipClick,
-                onTermsOfServiceButtonClick = onAgreeAndConfirmTermsOfService,
                 isSmallDevice = layout.isSmall,
+                onAction = onAction,
             )
         }
 
@@ -419,11 +351,7 @@ internal fun OnboardingContent(
                 OnboardingPageForType(
                     type = pageUiData.type,
                     state = pageState,
-                    termsOfServiceEventHandler = termsOfServiceEventHandler,
-                    onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-                    onMarketingOptInToggle = onMarketingOptInToggle,
-                    onMarketingDataContinueClick = onMarketingDataContinueClick,
-                    onMarketingDataSkipClick = onMarketingDataSkipClick,
+                    onAction = onAction,
                 )
             }
 
@@ -505,31 +433,17 @@ private fun OnboardingSkipButton(
 private fun OnboardingPageForType(
     type: OnboardingPageUiData.Type,
     state: OnboardingPageState,
-    termsOfServiceEventHandler: OnboardingTermsOfServiceEventHandler,
-    onMarketingDataLearnMoreClick: () -> Unit,
-    onMarketingOptInToggle: (optIn: Boolean) -> Unit,
-    onMarketingDataContinueClick: (allowMarketingDataCollection: Boolean) -> Unit,
-    onMarketingDataSkipClick: () -> Unit,
+    onAction: (OnboardingAction) -> Unit,
 ) {
     when (type) {
         OnboardingPageUiData.Type.DEFAULT_BROWSER,
         OnboardingPageUiData.Type.SYNC_PAIRING,
         OnboardingPageUiData.Type.SYNC_SIGN_IN -> OnboardingPage(state)
 
-        OnboardingPageUiData.Type.MARKETING_DATA ->
-            MarketingDataOnboardingPage(
-                state = state,
-                onMarketingDataLearnMoreClick = onMarketingDataLearnMoreClick,
-                onMarketingOptInToggle = onMarketingOptInToggle,
-                onMarketingDataContinueClick = onMarketingDataContinueClick,
-                onMarketingDataSkipClick = onMarketingDataSkipClick,
-            )
+        OnboardingPageUiData.Type.MARKETING_DATA -> MarketingDataOnboardingPage(state = state, onAction = onAction)
 
         OnboardingPageUiData.Type.TERMS_OF_SERVICE ->
-            TermsOfServiceOnboardingPage(
-                state,
-                termsOfServiceEventHandler,
-            )
+            TermsOfServiceOnboardingPage(pageState = state, onAction = onAction)
     }
 }
 
@@ -546,19 +460,7 @@ private fun OnboardingScreenPreview() {
                 rememberPagerState(initialPage = 0) {
                     pageCount
                 },
-            onMakeFirefoxDefaultClick = {},
-            onMakeFirefoxDefaultSkipClick = {},
-            onSignInButtonClick = {},
-            onSignInSkipClick = {},
-            onAgreeAndConfirmTermsOfService = {},
-            termsOfServiceEventHandler = object : OnboardingTermsOfServiceEventHandler {},
-            onMarketingDataLearnMoreClick = {},
-            onMarketingOptInToggle = {},
-            onMarketingDataContinueClick = {},
-            onMarketingDataSkipClick = {},
-            onSyncPairingScanClick = {},
-            onSyncPairingEmailClick = {},
-            onSyncPairingSkipClick = {},
+            onAction = {},
         )
     }
 }
@@ -580,19 +482,7 @@ private fun OnboardingScreenPairingPreview() {
         OnboardingContent(
             pagesToDisplay = listOf(syncPairingPageUiData),
             pagerState = rememberPagerState(initialPage = 0) { 1 },
-            onMakeFirefoxDefaultClick = {},
-            onMakeFirefoxDefaultSkipClick = {},
-            onSignInButtonClick = {},
-            onSignInSkipClick = {},
-            onAgreeAndConfirmTermsOfService = {},
-            termsOfServiceEventHandler = object : OnboardingTermsOfServiceEventHandler {},
-            onMarketingDataLearnMoreClick = {},
-            onMarketingOptInToggle = {},
-            onMarketingDataContinueClick = {},
-            onMarketingDataSkipClick = {},
-            onSyncPairingScanClick = {},
-            onSyncPairingEmailClick = {},
-            onSyncPairingSkipClick = {},
+            onAction = {},
         )
     }
 }

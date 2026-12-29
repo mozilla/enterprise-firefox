@@ -967,6 +967,14 @@ already_AddRefed<SourceSurface> ImageBitmap::PrepareForDrawTarget(
     }
   }
 
+  if (!aTarget->IsRecording() &&
+      surface->GetType() == SurfaceType::CANVAS_RECORDING) {
+    surface = surface->GetOwnedDataSurface();
+    if (NS_WARN_IF(!surface)) {
+      return nullptr;
+    }
+  }
+
   // Replace our surface with one optimized for the target we're about to draw
   // to, under the assumption it'll likely be drawn again to that target.
   // This call should be a no-op for already-optimized surfaces
@@ -978,7 +986,14 @@ already_AddRefed<SourceSurface> ImageBitmap::PrepareForDrawTarget(
 }
 
 already_AddRefed<layers::Image> ImageBitmap::TransferAsImage() {
-  RefPtr<layers::Image> image = mData;
+  SurfaceFromElementResult sfer = SurfaceFrom(0);
+  RefPtr<layers::Image> image = sfer.mLayersImage;
+  if (!image && sfer.GetSourceSurface()) {
+    image = CreateImageFromSurface(sfer.GetSourceSurface());
+  }
+  if (!image) {
+    return nullptr;
+  }
   Close();
   return image.forget();
 }
@@ -996,7 +1011,7 @@ UniquePtr<ImageBitmapCloneData> ImageBitmap::ToCloneData() const {
     return nullptr;
   }
 
-  RefPtr<DataSourceSurface> dataSurface = surface->GetDataSurface();
+  RefPtr<DataSourceSurface> dataSurface = surface->GetOwnedDataSurface();
   if (NS_WARN_IF(!dataSurface)) {
     // This can reasonably fail in many cases (e.g. canvas state doesn't allow
     // reading back the snapshot).
@@ -1008,6 +1023,7 @@ UniquePtr<ImageBitmapCloneData> ImageBitmap::ToCloneData() const {
   result->mAlphaType = mAlphaType;
   result->mSurface = std::move(dataSurface);
   result->mWriteOnly = mWriteOnly;
+  result->mFromCanvas = mFromCanvas;
   return result;
 }
 
@@ -1027,6 +1043,7 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromCloneData(
 
   RefPtr<ImageBitmap> ret = new ImageBitmap(
       aGlobal, data, true, aData->mWriteOnly, aData->mAlphaType);
+  ret->mFromCanvas = aData->mFromCanvas;
 
   ErrorResult rv;
   ret->SetPictureRect(aData->mPictureRect, rv);
@@ -1055,6 +1072,7 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromOffscreenCanvas(
   RefPtr<layers::Image> data = CreateImageFromSurface(surface);
 
   RefPtr<ImageBitmap> ret = new ImageBitmap(aGlobal, data, true, writeOnly);
+  ret->mFromCanvas = true;
 
   return ret.forget();
 }
@@ -1339,9 +1357,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
     mustCopy = true;
   }
 
-  return CreateImageBitmapInternal(aGlobal, surface, aCropRect, aOptions,
-                                   writeOnly, needToReportMemoryAllocation,
-                                   mustCopy, alphaType, aRv);
+  RefPtr<ImageBitmap> ret = CreateImageBitmapInternal(
+      aGlobal, surface, aCropRect, aOptions, writeOnly,
+      needToReportMemoryAllocation, mustCopy, alphaType, aRv);
+  if (ret) {
+    ret->mFromCanvas = true;
+  }
+  return ret.forget();
 }
 
 /* static */
@@ -1390,9 +1412,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
        aOffscreenCanvas.GetContextType() == CanvasContextType::WebGL2 ||
        aOffscreenCanvas.GetContextType() == CanvasContextType::WebGPU);
 
-  return CreateImageBitmapInternal(aGlobal, surface, aCropRect, aOptions,
-                                   writeOnly, needToReportMemoryAllocation,
-                                   mustCopy, alphaType, aRv);
+  RefPtr<ImageBitmap> ret = CreateImageBitmapInternal(
+      aGlobal, surface, aCropRect, aOptions, writeOnly,
+      needToReportMemoryAllocation, mustCopy, alphaType, aRv);
+  if (ret) {
+    ret->mFromCanvas = true;
+  }
+  return ret.forget();
 }
 
 /* static */
@@ -1500,9 +1526,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
 
   bool needToReportMemoryAllocation = false;
 
-  return CreateImageBitmapInternal(aGlobal, surface, aCropRect, aOptions,
-                                   writeOnly, needToReportMemoryAllocation,
-                                   false, gfxAlphaType::Premult, aRv);
+  RefPtr<ImageBitmap> ret = CreateImageBitmapInternal(
+      aGlobal, surface, aCropRect, aOptions, writeOnly,
+      needToReportMemoryAllocation, false, gfxAlphaType::Premult, aRv);
+  if (ret) {
+    ret->mFromCanvas = true;
+  }
+  return ret.forget();
 }
 
 /* static */
@@ -1568,9 +1598,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
     }
   }
 
-  return CreateImageBitmapInternal(
+  RefPtr<ImageBitmap> ret = CreateImageBitmapInternal(
       aGlobal, surface, Some(cropRect), aOptions, aImageBitmap.mWriteOnly,
       needToReportMemoryAllocation, false, alphaType, aRv);
+  if (ret) {
+    ret->mFromCanvas = aImageBitmap.mFromCanvas;
+  }
+  return ret.forget();
 }
 
 /* static */
@@ -1968,7 +2002,8 @@ JSObject* ImageBitmap::ReadStructuredClone(
 #endif
     RefPtr<layers::Image> img = CreateImageFromSurface(aClonedSurfaces[aIndex]);
     RefPtr<ImageBitmap> imageBitmap =
-        new ImageBitmap(aParent, img, true, !!writeOnly, alphaType);
+        new ImageBitmap(aParent, img, true, !!(writeOnly & 1), alphaType);
+    imageBitmap->mFromCanvas = !!(writeOnly & 2);
 
     ErrorResult error;
     imageBitmap->SetPictureRect(
@@ -2011,14 +2046,17 @@ void ImageBitmap::WriteStructuredClone(
       BitwiseCast<uint32_t>(aImageBitmap->mPictureRect.height);
   const uint32_t alphaType = BitwiseCast<uint32_t>(aImageBitmap->mAlphaType);
 
+  // Bit 0 is write-only, bit 1 is from a canvas.
+  const uint32_t flags = uint32_t(aImageBitmap->mWriteOnly) |
+                         (uint32_t(aImageBitmap->mFromCanvas) << 1);
+
   // Indexing the cloned surfaces and send the index to the receiver.
   uint32_t index = aClonedSurfaces.Length();
 
   if (NS_WARN_IF(!JS_WriteUint32Pair(aWriter, SCTAG_DOM_IMAGEBITMAP, index)) ||
       NS_WARN_IF(!JS_WriteUint32Pair(aWriter, picRectX, picRectY)) ||
       NS_WARN_IF(!JS_WriteUint32Pair(aWriter, picRectWidth, picRectHeight)) ||
-      NS_WARN_IF(
-          !JS_WriteUint32Pair(aWriter, alphaType, aImageBitmap->mWriteOnly))) {
+      NS_WARN_IF(!JS_WriteUint32Pair(aWriter, alphaType, flags))) {
     return aRv.ThrowDataCloneError(
         "Cannot clone ImageBitmap, failed to write params");
   }

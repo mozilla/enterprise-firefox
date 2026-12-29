@@ -93,7 +93,8 @@ class MFMediaSource : public Microsoft::WRL::RuntimeClass<
   MFMediaEngineStream* GetAudioStream();
   MFMediaEngineStream* GetVideoStream();
 
-  MFMediaEngineStream* GetStreamByIndentifier(DWORD aStreamId) const;
+  Microsoft::WRL::ComPtr<MFMediaEngineStream> GetStreamByIndentifier(
+      DWORD aStreamId) const;
 
 #ifdef MOZ_WMF_CDM
   void SetCDMProxy(MFCDMProxy* aCDMProxy);
@@ -171,14 +172,14 @@ class MFMediaSource : public Microsoft::WRL::RuntimeClass<
   Microsoft::WRL::ComPtr<MFMediaEngineStream> mVideoStream
       MOZ_GUARDED_BY(mMutex);
 
+#ifdef MOZ_WMF_CDM
+  RefPtr<MFCDMProxy> mCDMProxy MOZ_GUARDED_BY(mMutex);
+#endif
+
   // Thread-safe members END
 
   // Modify and access on MF thread pool.
   float mPlaybackRate = 0.0f;
-
-#ifdef MOZ_WMF_CDM
-  RefPtr<MFCDMProxy> mCDMProxy;
-#endif
 };
 
 }  // namespace mozilla

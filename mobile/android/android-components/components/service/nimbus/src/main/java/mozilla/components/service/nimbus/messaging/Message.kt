@@ -9,59 +9,53 @@ import androidx.annotation.VisibleForTesting
 /**
  * A data class that holds a representation of a message from Nimbus.
  *
- * In order to be eligible to be shown, all `triggerIfAll` expressions AND none of the `excludeIfAny` expressions must
- * evaluate to `true`.
- *
  * @property id identifies a message as unique.
- * @property data Data information provided from Nimbus.
- * @property style Indicates how a message should be styled.
- * @property triggerIfAll A list of strings corresponding to JEXL targeting expressions. The message will be shown if
- *   _all_ expressions evaluate to `true`.
- * @property excludeIfAny A list of strings corresponding to JEXL targeting expressions. The message will _not_ be shown
- *   if _any_ expressions evaluate to `true`.
+ * @property data Data information provided from Nimbus. Message surfaces decode it into the form that they show.
+ * @property envelope Information that decides when a message should be shown.
  * @property metadata Metadata that help to identify if a message should shown.
  */
 data class Message(
     val id: String,
-    internal val data: MessageData,
-    internal val style: StyleData,
-    internal val triggerIfAll: List<String>,
-    internal val excludeIfAny: List<String> = listOf(),
+    val data: MessageData,
+    internal val envelope: Envelope = Envelope(),
     internal val metadata: Metadata,
 ) {
-    val text: String
-        get() = data.text
-
-    val title: String?
-        get() = data.title
-
-    val buttonLabel: String?
-        get() = data.buttonLabel
-
     val priority: Int
-        get() = style.priority
+        get() = envelope.style.priority
 
     val surface: MessageSurfaceId
         get() = data.surface
 
     val isExpired: Boolean
-        get() = metadata.displayCount >= style.maxDisplayCount
+        get() = metadata.displayCount >= envelope.style.maxDisplayCount
 
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
     val displayCount: Int
         get() = metadata.displayCount
-
-    val microsurvey: MicrosurveyConfig?
-        get() = data.microsurveyConfig
-
-    val messageAction: MessageAction
-        get() = MessageAction(action = data.action, actionParams = data.actionParams)
 
     /**
      * Returns true if the passed boot id, taken from [BootUtils] matches the one associated with this message when it
      * was last displayed.
      */
     fun hasShownThisCycle(bootId: String) = bootId == metadata.latestBootIdentifier
+
+    /**
+     * A data class that holds the information that decides when a message should be shown.
+     *
+     * In order to be eligible to be shown, all [triggerIfAll] expressions AND none of the [excludeIfAny] expressions
+     * must evaluate to `true`.
+     *
+     * @param style Indicates how a message should be styled.
+     * @param triggerIfAll A list of strings corresponding to JEXL targeting expressions. The message will be shown if
+     *   _all_ expressions evaluate to `true`.
+     * @param excludeIfAny A list of strings corresponding to JEXL targeting expressions. The message will _not_ be
+     *   shown if _any_ expressions evaluate to `true`.
+     */
+    data class Envelope(
+        val style: StyleData = StyleData(),
+        val triggerIfAll: List<String> = emptyList(),
+        val excludeIfAny: List<String> = emptyList(),
+    )
 
     /**
      * A data class that holds metadata that help to identify if a message should shown.

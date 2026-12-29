@@ -244,8 +244,9 @@ class HTMLCanvasElement final : public nsGenericHTMLElement,
    * caller's responsibility to keep them alive. Once a registered
    * FrameCaptureListener is destroyed it will be automatically deregistered.
    */
-  nsresult RegisterFrameCaptureListener(FrameCaptureListener* aListener,
-                                        bool aReturnPlaceholderData);
+  nsresult RegisterFrameCaptureListener(
+      FrameCaptureListener* aListener,
+      CanvasUtils::ImageExtraction aExtraction);
 
   /*
    * Returns true when there is at least one registered FrameCaptureListener
@@ -324,6 +325,8 @@ class HTMLCanvasElement final : public nsGenericHTMLElement,
                              JS::Handle<JSObject*> aGivenProto) override;
 
   CSSIntSize GetWidthHeight() override;
+
+  nsICookieJarSettings* GetCookieJarSettings() const override;
 
   virtual already_AddRefed<nsICanvasRenderingContextInternal> CreateContext(
       CanvasContextType aContextType) override;

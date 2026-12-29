@@ -94,7 +94,10 @@ class OffscreenCanvasDisplayHelper final {
 
  private:
   ~OffscreenCanvasDisplayHelper();
-  void MaybeQueueInvalidateElement() MOZ_REQUIRES(mMutex);
+
+  // Ordered such that a greater value includes the work of the lesser ones.
+  enum class InvalidateType : uint8_t { None, Observers, Element };
+  void MaybeQueueInvalidateElement(InvalidateType aType) MOZ_REQUIRES(mMutex);
   already_AddRefed<OffscreenCanvas> GetCanvasForWorker(WorkerPrivate* aWorker);
   void InvalidateElement();
 
@@ -125,7 +128,11 @@ class OffscreenCanvasDisplayHelper final {
   const mozilla::layers::ImageContainer::ProducerID mImageProducerID;
   mozilla::layers::ImageContainer::FrameID mLastFrameID MOZ_GUARDED_BY(mMutex) =
       0;
-  bool mPendingInvalidate MOZ_GUARDED_BY(mMutex) = false;
+  InvalidateType mPendingInvalidate MOZ_GUARDED_BY(mMutex) =
+      InvalidateType::None;
+  // Set when the element is snapshotted, since -moz-element() may be displaying
+  // the result and needs to know about the next frame.
+  bool mNeedsInvalidateObservers MOZ_GUARDED_BY(mMutex) = false;
   bool mPresentationEnabled MOZ_GUARDED_BY(mMutex) = true;
   bool mPendingPresent MOZ_GUARDED_BY(mMutex) = false;
   bool mIsWriteOnly MOZ_GUARDED_BY(mMutex) = false;

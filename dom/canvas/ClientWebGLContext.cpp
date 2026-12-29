@@ -29,6 +29,7 @@
 #include "mozilla/dom/CanvasRenderingContextHelper.h"
 #include "mozilla/dom/Document.h"
 #include "mozilla/dom/GeneratePlaceholderCanvasData.h"
+#include "mozilla/dom/ImageBitmap.h"
 #include "mozilla/dom/ToJSValue.h"
 #include "mozilla/dom/TypedArray.h"
 #include "mozilla/dom/WebGLContextEvent.h"
@@ -1436,8 +1437,7 @@ UniquePtr<uint8_t[]> ClientWebGLContext::GetImageBuffer(
   nsRFPService::PotentiallyDumpImage(PrincipalOrNull(), dataSurface);
   if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
     return gfxUtils::GetImageBufferWithRandomNoise(
-        dataSurface, premultAlpha, GetCookieJarSettings(), PrincipalOrNull(),
-        out_format);
+        dataSurface, premultAlpha, GetCookieJarSettings(), out_format);
   }
 
   return gfxUtils::GetImageBuffer(dataSurface, premultAlpha, out_format);
@@ -1465,7 +1465,7 @@ ClientWebGLContext::GetInputStream(
   if (extractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
     return gfxUtils::GetInputStreamWithRandomNoise(
         dataSurface, premultAlpha, mimeType, encoderOptions,
-        GetCookieJarSettings(), PrincipalOrNull(), out_stream);
+        GetCookieJarSettings(), out_stream);
   }
 
   return gfxUtils::GetInputStream(dataSurface, premultAlpha, mimeType,
@@ -3724,14 +3724,16 @@ CanvasUtils::ImageExtraction ImageExtractionResult(
   if (aCanvasElement) {
     return CanvasUtils::ImageExtractionResult(
         aCanvasElement, nsContentUtils::GetCurrentJSContext(),
-        aCanvasElement->NodePrincipal());
+        CanvasUtils::GetExtractionCallerPrincipal(
+            aCanvasElement->NodePrincipal()));
   }
   if (aOffscreenCanvas) {
     return CanvasUtils::ImageExtractionResult(
         aOffscreenCanvas, nsContentUtils::GetCurrentJSContext(),
-        aOffscreenCanvas->GetRelevantGlobal()
-            ? aOffscreenCanvas->GetRelevantGlobal()->PrincipalOrNull()
-            : nullptr);
+        CanvasUtils::GetExtractionCallerPrincipal(
+            aOffscreenCanvas->GetRelevantGlobal()
+                ? aOffscreenCanvas->GetRelevantGlobal()->PrincipalOrNull()
+                : nullptr));
   }
 
   MOZ_ASSERT_UNREACHABLE(
@@ -3780,9 +3782,8 @@ void ClientWebGLContext::GetBufferSubData(GLenum target, GLintptr srcByteOffset,
         bool skipLastElement = false;
 
         nsRFPService::RandomizeElements(
-            GetCookieJarSettings(), PrincipalOrNull(), destView->data(),
-            destView->size_bytes(), elementsPerGroup, bytesPerElement,
-            elementOffset, skipLastElement);
+            GetCookieJarSettings(), destView->data(), destView->size_bytes(),
+            elementsPerGroup, bytesPerElement, elementOffset, skipLastElement);
       }
     });
 
@@ -4654,8 +4655,19 @@ void ClientWebGLContext::TexImage(uint8_t funcDims, GLenum imageTarget,
     }
 
     if (src.mImageBitmap) {
-      return webgl::FromImageBitmap(imageTarget, size, *(src.mImageBitmap),
-                                    src.mOut_error);
+      if (src.mImageBitmap->IsClosed()) {
+        EnqueueError(LOCAL_GL_INVALID_VALUE,
+                     "`source` ImageBitmap has been closed.");
+        return {};
+      }
+
+      auto ret = webgl::FromImageBitmap(imageTarget, size, *(src.mImageBitmap),
+                                        src.mOut_error);
+      if (!ret && !src.mOut_error->Failed()) {
+        EnqueueError(LOCAL_GL_OUT_OF_MEMORY,
+                     "Failed to get the ImageBitmap pixels.");
+      }
+      return ret;
     }
 
     if (src.mImageData) {
@@ -5552,9 +5564,9 @@ void ClientWebGLContext::ReadPixels(GLint x, GLint y, GLsizei width,
               format == LOCAL_GL_SRGB_ALPHA || format == LOCAL_GL_RGBA ||
               format == LOCAL_GL_BGRA || format == LOCAL_GL_LUMINANCE_ALPHA;
           nsRFPService::RandomizeElements(
-              GetCookieJarSettings(), PrincipalOrNull(), range->data(),
-              range->size_bytes(), pii->elementsPerPixel, pii->bytesPerElement,
-              alphaChannelOffset, hasAlphaChannel);
+              GetCookieJarSettings(), range->data(), range->size_bytes(),
+              pii->elementsPerPixel, pii->bytesPerElement, alphaChannelOffset,
+              hasAlphaChannel);
         }
       }
     }

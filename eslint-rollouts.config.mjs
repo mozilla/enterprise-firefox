@@ -63,11 +63,11 @@ export default [
       "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/CardSections/CardSections.jsx",
       "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/FeatureHighlight/WidgetsFeatureHighlight.jsx",
       "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/FeatureHighlight/WidgetsRowFeatureHighlight.jsx",
+      "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/InterestPicker/InterestPicker.jsx",
       "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/ReportContent/ReportContent.jsx",
       "browser/extensions/newtab/content-src/components/DiscoveryStreamComponents/TopicNavigation/TopicNavigation.jsx",
       "browser/extensions/newtab/content-src/components/ModalOverlay/ModalOverlay.jsx",
       "browser/extensions/newtab/content-src/components/Nova/CustomizeMenu/WidgetsManagementPanel/WidgetsManagementPanel.jsx",
-      "browser/extensions/newtab/content-src/components/Nova/InterestPicker/InterestPicker.jsx",
       "browser/extensions/newtab/content-src/components/Spaces/Spaces.jsx",
       "browser/extensions/newtab/content-src/components/Widgets/Clocks/AddClockForm.jsx",
       "browser/extensions/newtab/content-src/components/Widgets/Clocks/ClocksRow.jsx",
@@ -428,15 +428,6 @@ export default [
       "devtools/shared/network-observer/NetworkObserver.sys.mjs",
       "devtools/shared/network-observer/NetworkResponseListener.sys.mjs",
     ],
-    rules: {
-      "jsdoc/no-restricted-syntax": "off",
-    },
-  },
-  {
-    // TODO(bug 2103971): give these a specific type instead of `object` in
-    // `@type`.
-    name: "rollout-jsdoc-type-object-bug2103971",
-    files: ["toolkit/components/passwordmgr/LoginRecipes.sys.mjs"],
     rules: {
       "jsdoc/no-restricted-syntax": "off",
     },

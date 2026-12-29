@@ -34,11 +34,14 @@ async function navigate(tab, url) {
 }
 
 async function clickButton(notification, l10nId) {
-  await TestUtils.waitForCondition(
-    () => !notification._clickjackingDelayActive,
-    "Wait for the infobar buttons to accept clicks"
+  const button = getButton(notification, l10nId);
+  await waitForAttribute(
+    button,
+    "disabled",
+    () => !button.disabled,
+    "The infobar button accepts clicks"
   );
-  getButton(notification, l10nId).click();
+  button.click();
 }
 
 describe("AITabCreationNotification", () => {
@@ -201,9 +204,11 @@ describe("AITabCreationNotification", () => {
       Assert.ok(bar.heading, "It has a heading");
       Assert.ok(bar.message, "It has a message");
       Assert.ok(bar.dismissable, "It can be dismissed");
-      await TestUtils.waitForCondition(
-        () => bar.getAttribute("role") == "alert",
-        "Wait for the bar to be announced"
+      await waitForAttribute(
+        bar,
+        "role",
+        () => bar.getAttribute("role") === "alert",
+        "The bar is announced"
       );
     });
 
@@ -239,6 +244,36 @@ describe("AITabCreationNotification", () => {
         !getNotification(gTab, "aitab-failed"),
         "No failed bar is left"
       );
+    });
+  });
+
+  describe("once the model declined to make the page", () => {
+    beforeEach(async () => {
+      await gNotification.showCreating({ onStop() {} });
+      await gNotification.showDeclined(2);
+    });
+
+    it("replaces the creating bar with a dismissable warning bar", () => {
+      Assert.ok(
+        !getNotification(gTab, "aitab-creating"),
+        "The creating bar is gone"
+      );
+      const bar = getNotification(gTab, "aitab-failed");
+      Assert.equal(bar.getAttribute("type"), "warning", "It is a warning bar");
+      Assert.equal(
+        bar.dataset.l10nId,
+        "smartwindow-aitab-declined-notification",
+        "It says the pages can't be used"
+      );
+      Assert.ok(bar.heading, "It has a heading");
+      Assert.ok(bar.message, "It has a message");
+      Assert.ok(bar.dismissable, "It can be dismissed");
+    });
+
+    it("closes when the tab asks for another page", async () => {
+      const next = new AITabCreationNotification(gTab);
+      await next.showCreating({ onStop() {} });
+      Assert.ok(!getNotification(gTab, "aitab-failed"), "The bar closes");
     });
   });
 

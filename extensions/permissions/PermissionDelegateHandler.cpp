@@ -56,7 +56,11 @@ static const DelegateInfo sPermissionsMap[] = {
     {"screen-wake-lock", u"screen-wake-lock",
      DelegatePolicy::eDelegateUsePermissionsPolicy},
     {"speech-recognition-model-download", nullptr,
-     DelegatePolicy::eDelegateUseIframeOrigin}};
+     DelegatePolicy::eDelegateUseIframeOrigin},
+    // Canvas extraction under fingerprinting protection. Third-party frames
+    // also use the top-level permission, unless they are blocked separately
+    // by RFPTarget::CanvasExtractionFromThirdPartiesIsBlocked.
+    {"canvas", nullptr, DelegatePolicy::eDelegateUseTopOrigin}};
 
 static_assert(PermissionDelegateHandler::DELEGATED_PERMISSION_COUNT ==
                   (sizeof(sPermissionsMap) / sizeof(DelegateInfo)),
@@ -174,6 +178,15 @@ static bool IsCrossOriginContentToTop(Document* aDocument) {
   return !aDocument->NodePrincipal()->Subsumes(topLevelPrincipal);
 }
 
+// As under the default 'self' allowlist of Permissions Policy, which an opaque
+// origin never matches, an opaque origin does not inherit a permission
+// delegated to the top-level origin.
+static bool IsOpaqueOriginDeniedTopDelegation(const DelegateInfo* aInfo,
+                                              nsIPrincipal* aPrincipal) {
+  return aInfo->mPolicy == DelegatePolicy::eDelegateUseTopOrigin &&
+         aPrincipal->GetIsNullPrincipal();
+}
+
 bool PermissionDelegateHandler::HasPermissionsPolicyAllowed(
     const DelegateInfo* info) const {
   if (info->mPolicy != DelegatePolicy::eDelegateUsePermissionsPolicy ||
@@ -206,6 +219,10 @@ bool PermissionDelegateHandler::HasPermissionDelegated(
     return false;
   }
 
+  if (IsOpaqueOriginDeniedTopDelegation(info, mPrincipal)) {
+    return false;
+  }
+
   return true;
 }
 
@@ -235,6 +252,11 @@ nsresult PermissionDelegateHandler::GetPermission(const nsACString& aType,
   if (info->mPolicy == DelegatePolicy::ePersistDeniedCrossOrigin &&
       !mDocument->IsTopLevelContentDocument() &&
       IsCrossOriginContentToTop(mDocument)) {
+    *aPermission = nsIPermissionManager::DENY_ACTION;
+    return NS_OK;
+  }
+
+  if (IsOpaqueOriginDeniedTopDelegation(info, mPrincipal)) {
     *aPermission = nsIPermissionManager::DENY_ACTION;
     return NS_OK;
   }

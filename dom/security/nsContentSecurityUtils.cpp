@@ -1320,6 +1320,24 @@ static nsLiteralCString sImgSrcMozRemoteImageAllowList[] = {
     "chrome://global/content/aboutProcesses.html"_ns,
     "chrome://mozapps/content/handling/appChooser.xhtml"_ns,
 };
+// img-src moz-page-thumb:
+static nsLiteralCString sImgSrcMozPageThumbAllowList[] = {
+    "about:aichatcontent"_ns,
+    "about:home"_ns,
+    "about:newtab"_ns,
+    "about:smartpage"_ns,
+    "chrome://browser/content/aiwindow/aiChatContent.html"_ns,
+    "chrome://browser/content/aiwindow/aitab.html"_ns,
+};
+// img-src moz-newtab-wallpaper:
+static nsLiteralCString sImgSrcMozNewtabWallpaperAllowList[] = {
+    "about:home"_ns,
+    "about:newtab"_ns,
+};
+// img-src moz-extension:
+static nsLiteralCString sImgSrcMozExtensionAllowList[] = {
+    "chrome://browser/content/sidebar/sidebar-customize.html"_ns,
+};
 // img-src data: blob:
 static nsLiteralCString sImgSrcDataBlobAllowList[] = {
     "about:addons"_ns,
@@ -1639,6 +1657,24 @@ class ImgSrcVisitor : public AllowBuiltinSrcVisitor {
     // arbitrary network requests.
     if (scheme == u"moz-remote-image"_ns) {
       if (CheckAllowList(sImgSrcMozRemoteImageAllowList)) {
+        return true;
+      }
+    }
+
+    if (scheme == u"moz-page-thumb"_ns) {
+      if (CheckAllowList(sImgSrcMozPageThumbAllowList)) {
+        return true;
+      }
+    }
+
+    if (scheme == u"moz-newtab-wallpaper"_ns) {
+      if (CheckAllowList(sImgSrcMozNewtabWallpaperAllowList)) {
+        return true;
+      }
+    }
+
+    if (scheme == u"moz-extension"_ns) {
+      if (CheckAllowList(sImgSrcMozExtensionAllowList)) {
         return true;
       }
     }

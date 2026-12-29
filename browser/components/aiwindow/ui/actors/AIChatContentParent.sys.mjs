@@ -10,6 +10,9 @@ import {
 import { XPCOMUtils } from "resource://gre/modules/XPCOMUtils.sys.mjs";
 
 const lazy = XPCOMUtils.declareLazy({
+  AIWINDOW_EVENT:
+    "moz-src:///browser/components/aiwindow/ui/modules/AIWindowConstants.sys.mjs",
+  UI_TYPES: "moz-src:///browser/components/aiwindow/ui/modules/ToolUI.sys.mjs",
   AIWindow:
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs",
   captureThumbnail:
@@ -108,6 +111,16 @@ export class AIChatContentParent extends JSWindowActorParent {
     this.sendAsyncMessage("AIChatContent:SetGenerating", { isGenerating });
   }
 
+  /**
+   * Serialize the currently rendered `<ai-chat-message>`. This returns the content
+   * only as the user sees it.
+   *
+   * @returns {Promise<Array<{role: string, message: string, hasRendered: boolean}>>}
+   */
+  getMessages() {
+    return this.sendQuery("AIChatContent:GetMessages");
+  }
+
   receiveMessage({ data, name }) {
     switch (name) {
       case "AIChatContent:DispatchFollowUp":
@@ -142,6 +155,10 @@ export class AIChatContentParent extends JSWindowActorParent {
         this.#handleToolUIUpdate(data);
         break;
 
+      case "aitab-tool-ui:state-changed":
+        this.#handleAITabCardStateChanged(data);
+        break;
+
       case "AIChatContent:RequestAssets":
         this.#handleRequestAssets(data);
         break;
@@ -163,6 +180,26 @@ export class AIChatContentParent extends JSWindowActorParent {
         this.#getAIWindowElement()?.onFirstActionLogDisplayed(data);
         break;
 
+      case "AIChatContent:AssistantMessageRendered":
+        if (
+          typeof data?.messageId === "string" &&
+          data.messageId.length <= 128
+        ) {
+          this.#getAIWindowElement()?.onAssistantMessageRendered(
+            data.messageId
+          );
+        }
+        break;
+
+      case "AIChatContent:ConversationRestored":
+        if (Number.isSafeInteger(data?.restoreId)) {
+          this.#getAIWindowElement()?.onConversationRestored(
+            this,
+            data.restoreId
+          );
+        }
+        break;
+
       case "AIChatContent:ClientError":
         this.#handleClientError(data);
         break;
@@ -176,7 +213,7 @@ export class AIChatContentParent extends JSWindowActorParent {
 
   #notifyContentReady() {
     const aiWindow = this.#getAIWindowElement();
-    aiWindow?.onContentReady();
+    aiWindow?.onContentReady(this);
     // Tell the content its mode (sidebar/fullpage) so mode-specific styling
     // (e.g. the fullpage top blur) can apply. Sent over the actor rather than
     // the load URL, which would break this actor's exact about: match.
@@ -330,6 +367,43 @@ export class AIChatContentParent extends JSWindowActorParent {
     } catch (e) {
       console.warn("Could not submit follow-up from AI Window chat", e);
     }
+  }
+
+  #renderedAITabStates = new WeakMap();
+
+  #handleAITabCardStateChanged(data) {
+    const { messageId, state } = data ?? {};
+    if (
+      this.manager !== this.browsingContext.currentWindowGlobal ||
+      typeof messageId !== "string" ||
+      messageId.length > 128 ||
+      !["choose", "complete", "deleted"].includes(state)
+    ) {
+      return;
+    }
+
+    const aiWindow = this.#getAIWindowElement();
+    const conversation = aiWindow?.conversation;
+    const message = conversation?.messages.find(m => m.id === messageId);
+    if (
+      message?.toolUIData?.uiType !== lazy.UI_TYPES.AITAB ||
+      message.toolUIData.properties?.state !== state ||
+      this.#renderedAITabStates.get(message) === state
+    ) {
+      return;
+    }
+
+    this.#renderedAITabStates.set(message, state);
+    aiWindow.dispatchEvent(
+      new aiWindow.documentGlobal.CustomEvent(
+        lazy.AIWINDOW_EVENT.AITAB_CARD_STATE_CHANGED,
+        {
+          bubbles: true,
+          composed: true,
+          detail: { conversationId: conversation.id, messageId, state },
+        }
+      )
+    );
   }
 
   #handleToolUIUpdate(data) {

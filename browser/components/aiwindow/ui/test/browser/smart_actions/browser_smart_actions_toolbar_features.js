@@ -3,6 +3,10 @@
 
 "use strict";
 
+const { NimbusTestUtils } = ChromeUtils.importESModule(
+  "resource://testing-common/NimbusTestUtils.sys.mjs"
+);
+
 describe("Smart actions toolbar suggested features", () => {
   const FEATURES_PROMPT =
     "{#can_watch}watch{/can_watch} {#can_smart_page}smart_page{/can_smart_page}{#local_actions}\n{local_actions}{/local_actions}";
@@ -84,8 +88,15 @@ describe("Smart actions toolbar suggested features", () => {
 
     Assert.deepEqual(
       showCreateForm.firstCall?.args,
-      [page.win, { condition: "A new chapter is posted" }],
-      "Fills in the condition the model wrote"
+      [
+        page.win,
+        {
+          condition: "A new chapter is posted",
+          name: "Watch for new chapters",
+          source: "suggestions_bar",
+        },
+      ],
+      "Fills in the condition and name the model wrote"
     );
   });
 
@@ -105,8 +116,13 @@ describe("Smart actions toolbar suggested features", () => {
     );
     Assert.deepEqual(
       createAITab.firstCall.args,
-      [page.win, [url], "toolbar", "Make a packing list"],
-      "Makes a Smart Page from this page, focused on the label"
+      [
+        page.win,
+        [url],
+        "toolbar",
+        { focus: "Make a packing list", title: "Make a packing list" },
+      ],
+      "Makes a Smart Page from this page, focused on and named by the label"
     );
   });
 
@@ -317,6 +333,34 @@ describe("Smart actions toolbar suggested features", () => {
         "Drops the model's Smart Page suggestion"
       );
     });
+  });
+
+  it("records exposure for a Smart Window once enrolled", async () => {
+    const unenroll = await NimbusTestUtils.enrollWithFeatureConfig({
+      featureId: "smartActionsToolbar",
+      value: { modelTypes: "chat,watch" },
+    });
+    onTestFinished(unenroll);
+    Assert.equal(
+      Services.prefs.getStringPref(
+        "browser.smartwindow.actionsToolbar.modelTypes"
+      ),
+      "chat,watch",
+      "The rollout sets the model's types"
+    );
+    // Nimbus records it once per session, and not in every build's Glean.
+    const { promise: exposure, resolve } = Promise.withResolvers();
+    sandbox
+      .stub(NimbusFeatures.smartActionsToolbar, "recordExposureEvent")
+      .callsFake(resolve);
+
+    await loadInTab(page.tab, newPageUrl());
+
+    Assert.deepEqual(
+      await exposure,
+      { once: true },
+      "Records the toolbar's exposure once per session"
+    );
   });
 });
 

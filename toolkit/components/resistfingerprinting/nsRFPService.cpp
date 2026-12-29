@@ -44,7 +44,6 @@
 #include "mozilla/dom/BrowsingContext.h"
 #include "mozilla/dom/CanvasRenderingContextHelper.h"
 #include "mozilla/dom/CanvasRenderingContext2D.h"
-#include "mozilla/dom/CanvasUtils.h"
 #include "mozilla/dom/CanonicalBrowsingContext.h"
 #include "mozilla/dom/Document.h"
 #include "mozilla/dom/Element.h"
@@ -1453,15 +1452,17 @@ Maybe<nsTArray<uint8_t>> nsRFPService::GenerateKey(nsIChannel* aChannel) {
     return Nothing();
   }
 
-  // Return nothing if fingerprinting randomization is disabled for the given
-  // channel.
+  // Return nothing if fingerprinting randomization is disabled in this
+  // browsing mode. This deliberately doesn't check whether it applies to the
+  // top-level document: documents and workers below it inherit this key and
+  // may still be randomized when the top-level site is exempted.
   //
   // Note that canvas randomization is the only fingerprinting randomization
   // protection currently.
-  if (!nsContentUtils::ShouldResistFingerprinting(
-          aChannel, RFPTarget::CanvasRandomization) &&
-      !nsContentUtils::ShouldResistFingerprinting(
-          aChannel, RFPTarget::EfficientCanvasRandomization)) {
+  const bool isPrivate = attrs.IsPrivateBrowsing();
+  if (!IsRFPEnabledFor(isPrivate, RFPTarget::CanvasRandomization, Nothing()) &&
+      !IsRFPEnabledFor(isPrivate, RFPTarget::EfficientCanvasRandomization,
+                       Nothing())) {
     return Nothing();
   }
   auto sessionKeyStr = sessionKey.ToString();
@@ -1854,9 +1855,8 @@ void nsRFPService::PotentiallyDumpImage(nsIPrincipal* aPrincipal,
 
 // static
 nsresult nsRFPService::RandomizePixels(nsICookieJarSettings* aCookieJarSettings,
-                                       nsIPrincipal* aPrincipal, uint8_t* aData,
-                                       uint32_t aWidth, uint32_t aHeight,
-                                       uint32_t aSize,
+                                       uint8_t* aData, uint32_t aWidth,
+                                       uint32_t aHeight, uint32_t aSize,
                                        gfx::SurfaceFormat aSurfaceFormat) {
   constexpr uint8_t bytesPerChannel = 1;
   constexpr uint8_t bytesPerPixel = 4 * bytesPerChannel;
@@ -1874,15 +1874,15 @@ nsresult nsRFPService::RandomizePixels(nsICookieJarSettings* aCookieJarSettings,
           "Unsupported surface format for pixel randomization");
       return NS_ERROR_INVALID_ARG;
   }
-  return RandomizeElements(aCookieJarSettings, aPrincipal, aData, aSize,
-                           bytesPerPixel, bytesPerChannel, offset, true);
+  return RandomizeElements(aCookieJarSettings, aData, aSize, bytesPerPixel,
+                           bytesPerChannel, offset, true);
 }
 
 // static
 nsresult nsRFPService::RandomizeElements(
-    nsICookieJarSettings* aCookieJarSettings, nsIPrincipal* aPrincipal,
-    uint8_t* aData, uint32_t aSizeInBytes, uint8_t aElementsPerGroup,
-    uint8_t aBytesPerElement, uint8_t aElementOffset, bool aSkipLastElement) {
+    nsICookieJarSettings* aCookieJarSettings, uint8_t* aData,
+    uint32_t aSizeInBytes, uint8_t aElementsPerGroup, uint8_t aBytesPerElement,
+    uint8_t aElementOffset, bool aSkipLastElement) {
   NS_ENSURE_ARG_POINTER(aData);
   MOZ_ASSERT(aElementsPerGroup >= 1);
   MOZ_ASSERT(aBytesPerElement >= 1);
@@ -1896,11 +1896,6 @@ nsresult nsRFPService::RandomizeElements(
   uint32_t groupCount = aSizeInBytes / groupSize;
 
   if (groupCount <= 1) {
-    return NS_OK;
-  }
-
-  if (aPrincipal && CanvasUtils::GetCanvasExtractDataPermission(aPrincipal) ==
-                        nsIPermissionManager::ALLOW_ACTION) {
     return NS_OK;
   }
 

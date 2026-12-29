@@ -354,11 +354,10 @@ mozilla::UniquePtr<uint8_t[]> CanvasContext::GetImageBuffer(
   *out_imageSize = dataSurface->GetSize();
 
   nsRFPService::PotentiallyDumpImage(PrincipalOrNull(), dataSurface);
-  if (ShouldResistFingerprinting(RFPTarget::CanvasRandomization)) {
+  if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
     return gfxUtils::GetImageBufferWithRandomNoise(
         dataSurface,
-        /* aIsAlphaPremultiplied */ true, GetCookieJarSettings(),
-        PrincipalOrNull(), &*out_format);
+        /* aIsAlphaPremultiplied */ true, GetCookieJarSettings(), &*out_format);
   }
 
   return gfxUtils::GetImageBuffer(dataSurface, /* aIsAlphaPremultiplied */ true,
@@ -381,7 +380,7 @@ NS_IMETHODIMP CanvasContext::GetInputStream(
   if (aExtractionBehavior == CanvasUtils::ImageExtraction::Randomize) {
     return gfxUtils::GetInputStreamWithRandomNoise(
         dataSurface, /* aIsAlphaPremultiplied */ true, aMimeType,
-        aEncoderOptions, GetCookieJarSettings(), PrincipalOrNull(), aStream);
+        aEncoderOptions, GetCookieJarSettings(), aStream);
   }
 
   return gfxUtils::GetInputStream(dataSurface, /* aIsAlphaPremultiplied */ true,

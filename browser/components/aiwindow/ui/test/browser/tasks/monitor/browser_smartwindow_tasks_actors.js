@@ -90,13 +90,7 @@ describe("the Smart Window tasks page", () => {
           const aiTasks = content.document.querySelector("ai-tasks");
           Assert.ok(aiTasks, "AI Tasks component exists");
 
-          const aiTasksJS = aiTasks.wrappedJSObject || aiTasks;
-
-          // Wait for initialization to complete
-          await ContentTaskUtils.waitForCondition(
-            () => aiTasksJS.monitors !== undefined,
-            "AI Tasks should initialize and load monitors"
-          );
+          await aiTasks.wrappedJSObject.updateComplete;
 
           // Test that constants were loaded from the parent process
           const actor = content.windowGlobalChild.getActor("SmartWindowTasks");
@@ -129,13 +123,7 @@ describe("the Smart Window tasks page", () => {
           await content.customElements.whenDefined("ai-tasks");
 
           const aiTasks = content.document.querySelector("ai-tasks");
-          const aiTasksJS = aiTasks.wrappedJSObject || aiTasks;
-
-          // Wait for initialization to complete
-          await ContentTaskUtils.waitForCondition(
-            () => aiTasksJS.monitors !== undefined,
-            "AI Tasks should initialize and load monitors"
-          );
+          await aiTasks.wrappedJSObject.updateComplete;
 
           const actor = content.windowGlobalChild.getActor("SmartWindowTasks");
 
@@ -232,13 +220,7 @@ describe("the Smart Window tasks page", () => {
           await content.customElements.whenDefined("ai-tasks");
 
           const aiTasks = content.document.querySelector("ai-tasks");
-          const aiTasksJS = aiTasks.wrappedJSObject || aiTasks;
-
-          // Wait for initialization to complete
-          await ContentTaskUtils.waitForCondition(
-            () => aiTasksJS.monitors !== undefined,
-            "AI Tasks should initialize and load monitors"
-          );
+          await aiTasks.wrappedJSObject.updateComplete;
 
           const actor = content.windowGlobalChild.getActor("SmartWindowTasks");
 
@@ -360,13 +342,7 @@ describe("the Smart Window tasks page", () => {
           await content.customElements.whenDefined("ai-tasks");
 
           const aiTasks = content.document.querySelector("ai-tasks");
-          const aiTasksJS = aiTasks.wrappedJSObject || aiTasks;
-
-          // Wait for initialization to complete
-          await ContentTaskUtils.waitForCondition(
-            () => aiTasksJS.monitors !== undefined,
-            "AI Tasks should initialize and load monitors"
-          );
+          await aiTasks.wrappedJSObject.updateComplete;
 
           const actor = content.windowGlobalChild.getActor("SmartWindowTasks");
 
@@ -563,6 +539,38 @@ describe("the Smart Window tasks page", () => {
             Assert.ok(!result.success, `"${reportId}" isn't opened`);
           }
           Assert.equal(gBrowser.tabs.length, tabCount, "No tab is opened");
+        });
+
+        it("should delete a report through the ResearchAgent", async () => {
+          const deleteReport = sandbox
+            .stub(ResearchAgent, "deleteReport")
+            .callsFake(async id => id === "report-running");
+
+          const deleted = await queryTasksActor(
+            "SmartWindowTasks:DeleteResearchReport",
+            { reportId: "report-running" }
+          );
+          Assert.ok(deleted.success, "A known report is deleted");
+          Assert.equal(
+            deleted.reportId,
+            "report-running",
+            "The reply names the report it's for"
+          );
+          Assert.ok(
+            deleteReport.calledOnceWith("report-running"),
+            "The ResearchAgent deletes the report, which also stops it"
+          );
+
+          const missing = await queryTasksActor(
+            "SmartWindowTasks:DeleteResearchReport",
+            { reportId: "report-missing" }
+          );
+          Assert.ok(!missing.success, "An unknown report isn't deleted");
+          Assert.equal(
+            missing.reportId,
+            "report-missing",
+            "A failed reply names the report too"
+          );
         });
 
         describe("with research enabled", () => {

@@ -736,6 +736,10 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
     const cmd = document.getElementById("cmd_reportBrokenSite");
     const allowedByPolicy = Services.policies.isAllowed("feedbackCommands");
     cmd.toggleAttribute("hidden", !allowedByPolicy);
+    document.documentElement.toggleAttribute(
+      "report-broken-site-disabled",
+      !allowedByPolicy
+    );
     const app = document.documentGlobal.PanelMultiView.getViewNode(
       document,
       "appMenu-report-broken-site-button"
@@ -747,9 +751,6 @@ export var ReportBrokenSite = new (class ReportBrokenSite {
     const trustPanelButton = document.getElementById(
       "trustpanel-report-broken-site-button"
     );
-    if (trustPanelButton) {
-      trustPanelButton.hidden = !allowedByPolicy;
-    }
     if (canReportUrl) {
       cmd.removeAttribute("disabled");
       app.removeAttribute("disabled");

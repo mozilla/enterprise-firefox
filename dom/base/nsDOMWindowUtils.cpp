@@ -485,6 +485,15 @@ nsDOMWindowUtils::GetViewportInfo(uint32_t aDisplayWidth,
 }
 
 NS_IMETHODIMP
+nsDOMWindowUtils::GetThemeColor(int64_t* aResult) {
+  Document* doc = GetDocument();
+  NS_ENSURE_STATE(doc);
+  const auto color = doc->GetThemeColor();
+  *aResult = color ? int64_t(*color) : -1;
+  return NS_OK;
+}
+
+NS_IMETHODIMP
 nsDOMWindowUtils::GetViewportFitInfo(nsAString& aViewportFit) {
   Document* doc = GetDocument();
   NS_ENSURE_STATE(doc);
@@ -4358,11 +4367,6 @@ nsDOMWindowUtils::GetRddProcessPid(int32_t* aPid) {
 
   return NS_OK;
 }
-
-struct StateTableEntry {
-  const char* mStateString;
-  ElementState mState;
-};
 
 NS_IMETHODIMP
 nsDOMWindowUtils::GetStorageUsage(Storage* aStorage, int64_t* aRetval) {

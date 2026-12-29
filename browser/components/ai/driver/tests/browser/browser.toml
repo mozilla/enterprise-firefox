@@ -6,4 +6,8 @@ prefs = [
   "browser.smartwindow.enabled=true",
 ]
 
+["browser_aidriver_chatturn.js"]
+
 ["browser_aidriver_pageextractor.js"]
+
+["browser_aidriver_profiler.js"]
