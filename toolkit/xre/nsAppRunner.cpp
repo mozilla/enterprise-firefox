@@ -5429,10 +5429,6 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
   #endif
 #endif  // MOZ_THUNDERBIRD
 
-#if defined(MOZ_ENTERPRISE) && !defined(MOZ_THUNDERBIRD)
-  FOG::SetApplicationID("firefox.enterprise.desktop"_ns);
-#endif
-
   nsCOMPtr<nsIFile> xreBinDirectory;
   xreBinDirectory = mDirProvider.GetGREBinDir();
 
