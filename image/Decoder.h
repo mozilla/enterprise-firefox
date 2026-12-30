@@ -288,6 +288,10 @@ class Decoder {
   // is only 0 if we haven't begun any frames.
   uint32_t GetFrameCount() { return mFrameCount; }
 
+  // The number of times a progressive decoder has redrawn the whole frame with
+  // more detail, not including the final pass.
+  virtual uint32_t GetIntermediatePassCount() const { return 0; }
+
   // Did we discover that the image we're decoding is animated?
   bool HasAnimation() const { return mImageMetadata.HasAnimation(); }
 
@@ -306,7 +310,7 @@ class Decoder {
            (mMetadataDecode && HasSize() && !WantsFrameCount()) || HasError();
   }
 
-  /// Are we in the middle of a frame right now? Used for assertions only.
+  /// Are we in the middle of a frame right now?
   bool InFrame() const { return mInFrame; }
 
   /// Is the image valid if embedded inside an ICO.

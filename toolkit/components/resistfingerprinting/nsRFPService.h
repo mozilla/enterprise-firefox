@@ -246,7 +246,11 @@ enum CanvasExtractionAPI : uint8_t {
   ToDataURL = 0,
   ToBlob = 1,
   GetImageData = 2,
-  ReadPixels = 3
+  ReadPixels = 3,
+  CaptureStream = 4,
+  VideoFrameFromCanvas = 5,
+  WebGPUCopyExternalImage = 6,
+  GetBufferSubData = 7,
 };
 
 enum CanvasUsageSource : uint64_t {
@@ -307,7 +311,22 @@ enum CanvasUsageSource : uint64_t {
   MainThread_Canvas_OffscreenCanvas2D_getImageData = 1llu << 38,
   MainThread_Canvas_OffscreenCanvas2D_toBlob = 1llu << 39,
 
-  // After you go past 40 - metrics.yaml will need to be updated
+  // Readback through other APIs, whatever the context type.
+  MainThread_Canvas_captureStream = 1llu << 40,
+
+  // Readback through other APIs, by context type, whatever the canvas or
+  // thread.
+  AnyThread_AnyCanvas_2D_VideoFrame = 1llu << 41,
+  AnyThread_AnyCanvas_WebGL_VideoFrame = 1llu << 42,
+  AnyThread_AnyCanvas_WebGPU_VideoFrame = 1llu << 43,
+  AnyThread_AnyCanvas_ImageBitmap_VideoFrame = 1llu << 44,
+  AnyThread_AnyCanvas_2D_WebGPUCopyExternalImage = 1llu << 45,
+  AnyThread_AnyCanvas_WebGL_WebGPUCopyExternalImage = 1llu << 46,
+  AnyThread_AnyCanvas_WebGPU_WebGPUCopyExternalImage = 1llu << 47,
+  AnyThread_AnyCanvas_ImageBitmap_WebGPUCopyExternalImage = 1llu << 48,
+  AnyThread_AnyCanvas_WebGL2_getBufferSubData = 1llu << 49,
+
+  // Each new bit needs a label in both source metrics in metrics.yaml.
 
 };
 MOZ_MAKE_ENUM_CLASS_BITWISE_OPERATORS(CanvasUsageSource);

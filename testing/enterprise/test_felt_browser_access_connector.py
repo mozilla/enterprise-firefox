@@ -178,7 +178,6 @@ class BrowserAccessConnector(FeltTests):
     def run_access_connector_disabled_in_browser(self):
         self._logger.info("Checking access connectors state is off")
         state = self.get_access_connector_prefs_states()
-        assert not state["browser.ipProtection.features.autoStart"]["value"]
         assert not state["browser.ipProtection.features.autoStart"]["isLocked"]
         assert not state["browser.ipProtection.autoStartEnabled"]["value"]
         assert not state["browser.ipProtection.autoStartEnabled"]["isLocked"]

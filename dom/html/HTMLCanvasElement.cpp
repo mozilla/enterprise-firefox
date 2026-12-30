@@ -1070,6 +1070,11 @@ already_AddRefed<CanvasCaptureMediaStream> HTMLCanvasElement::CaptureStream(
     return nullptr;
   }
 
+  auto usage = CanvasUsage::CreateUsage(false, GetCurrentContextType(),
+                                        CanvasExtractionAPI::CaptureStream,
+                                        GetWidthHeight(), GetCurrentContext());
+  OwnerDoc()->RecordCanvasUsage(usage);
+
   return stream.forget();
 }
 
@@ -1093,13 +1098,10 @@ nsresult HTMLCanvasElement::ExtractData(JSContext* aCx,
   CanvasUtils::ImageExtraction extractionBehaviour =
       CanvasUtils::ImageExtractionResult(this, aCx, &aSubjectPrincipal);
 
-  if (extractionBehaviour != CanvasUtils::ImageExtraction::Placeholder) {
-    auto size = GetWidthHeight();
-    auto usage = CanvasUsage::CreateUsage(false, GetCurrentContextType(),
-                                          CanvasExtractionAPI::ToDataURL, size,
-                                          GetCurrentContext());
-    OwnerDoc()->RecordCanvasUsage(usage);
-  }
+  auto usage = CanvasUsage::CreateUsage(false, GetCurrentContextType(),
+                                        CanvasExtractionAPI::ToDataURL,
+                                        GetWidthHeight(), GetCurrentContext());
+  OwnerDoc()->RecordCanvasUsage(usage);
 
   nsCString randomizationKey = VoidCString();
   if (extractionBehaviour == CanvasUtils::ImageExtraction::EfficientRandomize) {
@@ -1260,9 +1262,7 @@ void HTMLCanvasElement::ToBlob(JSContext* aCx, BlobCallback& aCallback,
   auto usage = CanvasUsage::CreateUsage(false, GetCurrentContextType(),
                                         CanvasExtractionAPI::ToBlob,
                                         GetWidthHeight(), GetCurrentContext());
-  if (extractionBehaviour != CanvasUtils::ImageExtraction::Placeholder) {
-    OwnerDoc()->RecordCanvasUsage(usage);
-  }
+  OwnerDoc()->RecordCanvasUsage(usage);
 
   CanvasRenderingContextHelper::ToBlob(aCx, callback, aType, aParams,
                                        extractionBehaviour, aRv);

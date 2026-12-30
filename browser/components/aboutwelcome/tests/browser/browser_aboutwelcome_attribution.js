@@ -10,7 +10,7 @@ const { AttributionCode } = ChromeUtils.importESModule(
   "moz-src:///browser/components/attribution/AttributionCode.sys.mjs"
 );
 const { AddonRepository } = ChromeUtils.importESModule(
-  "resource://gre/modules/addons/AddonRepository.sys.mjs"
+  "moz-src:///toolkit/mozapps/extensions/internal/AddonRepository.sys.mjs"
 );
 
 const TEST_ATTRIBUTION_DATA = {
@@ -57,7 +57,8 @@ const TEST_PROTON_CONTENT = [
       title: "Step 2",
       primary_button: {
         label: {
-          string_id: "onboarding-multistage-import-primary-button-label",
+          string_id:
+            "mr2022-onboarding-import-primary-button-label-no-attribution",
         },
         action: {
           type: "SHOW_MIGRATION_WIZARD",
