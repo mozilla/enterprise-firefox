@@ -41,6 +41,8 @@ skip-if = [
   "enterprise", # Enterprise does not show the IP Protection toolbar button or panel containing the bandwidth UI.
 ]
 
+["browser_ipprotection_bandwidth_promo.js"]
+
 ["browser_ipprotection_confirmation_hints_site_exclusion.js"]
 skip-if = [
   "enterprise", # Enterprise has no site exclusion feature; confirmation hints on tab navigation never fire.

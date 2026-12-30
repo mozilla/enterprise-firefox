@@ -2317,7 +2317,7 @@ static inline bool NeedFrameFor(const nsFrameConstructorState& aState,
     return true;
   }
 
-  aChildContent->SetFlags(NS_CREATE_FRAME_IF_NON_WHITESPACE |
+  aChildContent->SetFlags(NS_REFRAME_IF_NON_WHITESPACE |
                           NS_REFRAME_IF_WHITESPACE);
   return !aChildContent->TextIsOnlyWhitespace();
 }
@@ -5355,7 +5355,7 @@ void nsCSSFrameConstructor::ConstructFramesFromItem(
   if (item.mIsText) {
     // If this is collapsible whitespace next to a line boundary,
     // don't create a frame. item.IsWhitespace() also sets the
-    // NS_CREATE_FRAME_IF_NON_WHITESPACE flag in the text node. (If we
+    // NS_REFRAME_IF_NON_WHITESPACE flag in the text node. (If we
     // end up creating a frame, nsTextFrame::Init will clear the flag.)
     // We don't do this for generated content, because some generated
     // text content is empty text nodes that are about to be initialized.
@@ -5762,6 +5762,12 @@ nsIFrame* nsCSSFrameConstructor::AdjustSiblingFrame(
     return nullptr;
   }
 
+  if (nsIFrame* parent = aSibling->GetParent(); parent->IsLetterFrame()) {
+    // First-letter frames wrap a text-node, wrapping letter frame is the real
+    // sibling.
+    aSibling = parent;
+  }
+
   if (aSibling->HasAnyStateBits(NS_FRAME_OUT_OF_FLOW)) {
     aSibling = aSibling->GetPlaceholderFrame();
     MOZ_ASSERT(aSibling);
@@ -5949,30 +5955,29 @@ void nsCSSFrameConstructor::AddTextItemIfNeeded(
     FrameConstructionItemList& aItems) {
   MOZ_ASSERT(aPossibleTextContent, "Must have node");
   if (!aPossibleTextContent->IsText() ||
-      !aPossibleTextContent->HasFlag(NS_CREATE_FRAME_IF_NON_WHITESPACE) ||
+      !aPossibleTextContent->HasFlag(NS_REFRAME_IF_NON_WHITESPACE) ||
       aPossibleTextContent->HasStyleFlag(NodeStyleFlags::NeedsFrame)) {
     // Not text, or not suppressed due to being all-whitespace (if it were being
-    // suppressed, it would have the NS_CREATE_FRAME_IF_NON_WHITESPACE flag), or
+    // suppressed, it would have the NS_REFRAME_IF_NON_WHITESPACE flag), or
     // going to be reframed anyway.
     return;
   }
   MOZ_ASSERT(!aPossibleTextContent->GetPrimaryFrame(),
-             "Text node has a frame and NS_CREATE_FRAME_IF_NON_WHITESPACE");
+             "Text node has a frame and NS_REFRAME_IF_NON_WHITESPACE");
   AddFrameConstructionItems(aState, aPossibleTextContent, false, aParentStyle,
                             aInsertion, aItems);
 }
 
-void nsCSSFrameConstructor::ReframeTextIfNeeded(nsIContent* aContent) {
-  if (!aContent->IsText() ||
-      !aContent->HasFlag(NS_CREATE_FRAME_IF_NON_WHITESPACE) ||
+void nsCSSFrameConstructor::CreateWhitespaceTextFrameIfNeeded(
+    nsIContent* aContent) {
+  if (!aContent->IsText() || !aContent->HasFlag(NS_REFRAME_IF_NON_WHITESPACE) ||
+      aContent->GetPrimaryFrame() ||
       aContent->HasStyleFlag(NodeStyleFlags::NeedsFrame)) {
     // Not text, or not suppressed due to being all-whitespace (if it were being
-    // suppressed, it would have the NS_CREATE_FRAME_IF_NON_WHITESPACE flag), or
+    // suppressed, it would have the NS_REFRAME_IF_NON_WHITESPACE flag), or
     // going to be reframed anyway.
     return;
   }
-  MOZ_ASSERT(!aContent->GetPrimaryFrame(),
-             "Text node has a frame and NS_CREATE_FRAME_IF_NON_WHITESPACE");
   ContentInserted(aContent, InsertionKind::Async);
 }
 
@@ -6394,53 +6399,26 @@ void nsCSSFrameConstructor::ContentRangeInserted(
   // is not the normal structure and requires custom updating
   // logic.
   nsContainerFrame* containingBlock = state.mFloatedList.mContainingBlock;
-  bool haveFirstLetterStyle = false;
-  bool haveFirstLineStyle = false;
+  const bool haveFirstLetterStyle =
+      containingBlock && HasFirstLetterStyle(containingBlock);
 
-  // In order to shave off some cycles, we only dig up the
-  // containing block haveFirst* flags if the parent frame where
-  // the insertion/append is occurring is an inline or block
-  // container. For other types of containers this isn't relevant.
-  StyleDisplayInside parentDisplayInside =
-      insertion.mParentFrame->StyleDisplay()->DisplayInside();
+  if (haveFirstLetterStyle) {
+    // Remove the old letter frames before doing the insertion
+    RemoveLetterFrames(mPresShell, containingBlock);
 
-  // Examine the insertion.mParentFrame where the insertion is taking
-  // place. If it's a certain kind of container then some special
-  // processing is done.
-  if (StyleDisplayInside::Flow == parentDisplayInside) {
-    // Recover the special style flags for the containing block
-    if (containingBlock) {
-      haveFirstLetterStyle = HasFirstLetterStyle(containingBlock);
-      haveFirstLineStyle = ShouldHaveFirstLineStyle(
-          containingBlock->GetContent(), containingBlock->Style());
-    }
-
-    if (haveFirstLetterStyle) {
-      // If our current insertion.mParentFrame is a Letter frame, use its parent
-      // as our new parent hint
-      if (insertion.mParentFrame->IsLetterFrame()) {
-        // If insertion.mParentFrame is out of flow, then we actually want the
-        // parent of the placeholder frame.
-        if (insertion.mParentFrame->HasAnyStateBits(NS_FRAME_OUT_OF_FLOW)) {
-          nsPlaceholderFrame* placeholderFrame =
-              insertion.mParentFrame->GetPlaceholderFrame();
-          NS_ASSERTION(placeholderFrame, "No placeholder for out-of-flow?");
-          insertion.mParentFrame = placeholderFrame->GetParent();
-        } else {
-          insertion.mParentFrame = insertion.mParentFrame->GetParent();
-        }
-      }
-
-      // Remove the old letter frames before doing the insertion
-      RemoveLetterFrames(mPresShell, state.mFloatedList.mContainingBlock);
-
-      // Removing the letterframes messes around with the frame tree, removing
-      // and creating frames.  We need to reget our prevsibling, parent frame,
-      // etc.
-      prevSibling = GetInsertionPrevSibling(&insertion, aStartChild, &isAppend);
-      frameType = insertion.mParentFrame->Type();
-    }
+    // Removing the letterframes messes around with the frame tree, removing
+    // and creating frames.  We need to reget our prevsibling, parent frame,
+    // etc.
+    prevSibling = GetInsertionPrevSibling(&insertion, aStartChild, &isAppend);
+    frameType = insertion.mParentFrame->Type();
   }
+
+  // ::first-line only needs special handling when inserting directly into the
+  // block.
+  const bool haveFirstLineStyle =
+      insertion.mParentFrame == containingBlock &&
+      ShouldHaveFirstLineStyle(containingBlock->GetContent(),
+                               containingBlock->Style());
 
   // This handles fallback to 'list-style-type' when a 'list-style-image' fails
   // to load.
@@ -6596,8 +6574,7 @@ void nsCSSFrameConstructor::ContentRangeInserted(
     }
   }
 
-  if (haveFirstLineStyle && insertion.mParentFrame == containingBlock &&
-      isAppend) {
+  if (haveFirstLineStyle && isAppend) {
     // It's possible that the new frame goes into a first-line
     // frame. Look at it and see...
     AppendFirstLineFrames(state, containingBlock->GetContent(), containingBlock,
@@ -7116,7 +7093,7 @@ bool nsCSSFrameConstructor::ContentWillBeRemoved(nsIContent* aChild,
     nsIContent* prevSibling = aChild->GetPreviousSibling();
     if (prevSibling && prevSibling->GetPreviousSibling()) {
       LAYOUT_PHASE_TEMP_EXIT();
-      ReframeTextIfNeeded(prevSibling);
+      CreateWhitespaceTextFrameIfNeeded(prevSibling);
       LAYOUT_PHASE_TEMP_REENTER();
     }
     // Reframe any text node just after the node being removed, if there is
@@ -7124,7 +7101,7 @@ bool nsCSSFrameConstructor::ContentWillBeRemoved(nsIContent* aChild,
     nsIContent* nextSibling = aChild->GetNextSibling();
     if (nextSibling && prevSibling && nextSibling->GetNextSibling()) {
       LAYOUT_PHASE_TEMP_EXIT();
-      ReframeTextIfNeeded(nextSibling);
+      CreateWhitespaceTextFrameIfNeeded(nextSibling);
       LAYOUT_PHASE_TEMP_REENTER();
     }
   }
@@ -7182,7 +7159,8 @@ static void InvalidateCanvasIfNeeded(PresShell* aPresShell, nsIContent* aNode) {
 
 bool nsCSSFrameConstructor::EnsureFrameForTextNodeIsCreatedAfterFlush(
     CharacterData* aContent) {
-  if (!aContent->HasFlag(NS_CREATE_FRAME_IF_NON_WHITESPACE)) {
+  if (!aContent->HasFlag(NS_REFRAME_IF_NON_WHITESPACE) ||
+      aContent->GetPrimaryFrame()) {
     return false;
   }
 
@@ -7211,7 +7189,7 @@ void nsCSSFrameConstructor::CharacterDataChanged(
                           LAYOUT_FrameConstruction);
   AUTO_LAYOUT_PHASE_ENTRY_POINT(mPresShell->GetPresContext(), FrameC);
 
-  if ((aContent->HasFlag(NS_CREATE_FRAME_IF_NON_WHITESPACE) &&
+  if ((aContent->HasFlag(NS_REFRAME_IF_NON_WHITESPACE) &&
        !aContent->TextIsOnlyWhitespace()) ||
       (aContent->HasFlag(NS_REFRAME_IF_WHITESPACE) &&
        aContent->TextIsOnlyWhitespace())) {
@@ -11364,8 +11342,7 @@ bool nsCSSFrameConstructor::FrameConstructionItem::IsWhitespace(
   // Set content whitespace flags, but not for generated content, where we
   // never expect to see these.
   if (!(aState.mAdditionalStateBits & NS_FRAME_GENERATED_CONTENT)) {
-    mContent->SetFlags(NS_CREATE_FRAME_IF_NON_WHITESPACE |
-                       NS_REFRAME_IF_WHITESPACE);
+    mContent->SetFlags(NS_REFRAME_IF_NON_WHITESPACE | NS_REFRAME_IF_WHITESPACE);
   }
   return mContent->TextIsOnlyWhitespace();
 }
