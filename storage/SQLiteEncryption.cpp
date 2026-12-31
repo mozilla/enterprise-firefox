@@ -26,11 +26,9 @@
 #include "nsDirectoryServiceDefs.h"
 #include "nsDirectoryServiceUtils.h"
 #include "nsIFile.h"
-#include "nsIInputStream.h"
 #include "nsIObserver.h"
 #include "nsIObserverService.h"
 #include "nsLocalFile.h"
-#include "nsNetUtil.h"
 #include "nsServiceManagerUtils.h"
 #include "nsString.h"
 #include "nsTArray.h"
@@ -326,44 +324,21 @@ nsresult EnsureKeystoreAndKekLocked(const nsACString& aProfilePathUtf8) {
 // at-rest-encrypted databases into this new profile, but their per-database
 // DEKs live in the SOURCE profile's keystore and this profile's own
 // (per-profile random) KEK cannot unwrap them. When such a copied, existing
-// database is first opened here and its DEK is missing, the migrator's on-disk
-// marker `<profile>/.sqlite-refresh-source` (the source profile path -- the
-// only channel that survives the reset's migration->browser boundary) lets us
-// transfer just that database's DEK from the source keystore, re-wrapped under
-// this profile's own KEK, and read it. The source profile is still on disk at
-// this point (the reset's file deletion is a deferred background task). Never
+// database is first opened here and its DEK is missing, the source profile
+// path handed over in memory by SetProfileRefreshSource lets us transfer just
+// that database's DEK from the source keystore, re-wrapped under this
+// profile's own KEK, and read it. The source profile is still on disk at this
+// point (the reset's file deletion is a deferred background task). Never
 // copies the source keystore (its LocalKey is foreign). Caller holds
 // sStateMutex and has resolved sHandle + sKekRef. Returns NS_OK with aOutDek
-// filled on success, or NS_ERROR_NOT_AVAILABLE (no marker / no source DEK /
-// etc.) so the caller falls through to its normal missing-DEK handling.
-nsresult TransferRefreshedDekLocked(nsIFile* aProfileDir,
-                                    const nsACString& aCollection,
+// filled on success, or NS_ERROR_NOT_AVAILABLE (no refresh in progress / no
+// source DEK / etc.) so the caller falls through to its normal missing-DEK
+// handling.
+nsresult TransferRefreshedDekLocked(const nsACString& aCollection,
                                     nsTArray<uint8_t>& aOutDek) {
   sStateMutex.AssertCurrentThreadOwns();
 
-  // Read the source profile path from the marker file.
-  nsCOMPtr<nsIFile> marker;
-  if (NS_FAILED(aProfileDir->Clone(getter_AddRefs(marker)))) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  marker->Append(u".sqlite-refresh-source"_ns);
-  bool exists = false;
-  if (NS_FAILED(marker->Exists(&exists)) || !exists) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  nsCOMPtr<nsIInputStream> markerStream;
-  if (NS_FAILED(
-          NS_NewLocalFileInputStream(getter_AddRefs(markerStream), marker))) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  nsAutoCString sourcePath;
-  nsresult rv = NS_ReadInputStreamToString(markerStream, sourcePath, -1);
-  markerStream->Close();
-  if (NS_FAILED(rv)) {
-    return NS_ERROR_NOT_AVAILABLE;
-  }
-  sourcePath.Trim(" \t\r\n");
-  if (sourcePath.IsEmpty()) {
+  if (sRefreshSrcPath.IsEmpty()) {
     return NS_ERROR_NOT_AVAILABLE;
   }
 
@@ -372,18 +347,12 @@ nsresult TransferRefreshedDekLocked(nsIFile* aProfileDir,
   // lockstore caches keystores via a Weak ref that self-evicts when the last
   // Arc drops, so closing here would force a re-open of the source SQLite for
   // the next database (which fails -- only the first transfer would succeed).
-  if (sRefreshSrcHandle && !sRefreshSrcPath.Equals(sourcePath)) {
-    keystore_close(sRefreshSrcHandle);
-    sRefreshSrcHandle = nullptr;
-    sRefreshSrcPath.Truncate();
-  }
   if (!sRefreshSrcHandle) {
-    if (NS_FAILED(keystore_open(&sourcePath, &sRefreshSrcHandle)) ||
+    if (NS_FAILED(keystore_open(&sRefreshSrcPath, &sRefreshSrcHandle)) ||
         !sRefreshSrcHandle) {
       sRefreshSrcHandle = nullptr;
       return NS_ERROR_NOT_AVAILABLE;
     }
-    sRefreshSrcPath = sourcePath;
   }
   KeystoreHandle* srcHandle = sRefreshSrcHandle;
 
@@ -413,7 +382,7 @@ nsresult TransferRefreshedDekLocked(nsIFile* aProfileDir,
   // Import into THIS keystore, re-wrapped under our own KEK, then read it back.
   (void)keystore_import_dek(sHandle, &aCollection, &sKekRef, dek.Elements(),
                             dek.Length(), /* extractable */ true);
-  rv = keystore_get_dek(sHandle, &aCollection, &sKekRef, &aOutDek);
+  nsresult rv = keystore_get_dek(sHandle, &aCollection, &sKekRef, &aOutDek);
   MOZ_LOG(
       GetSQLiteEncryptionLog(), LogLevel::Info,
       ("refresh: transferred DEK for %s from source profile (rv=0x%" PRIx32 ")",
@@ -504,6 +473,15 @@ void InitEncryptionKeystore() {
     os->RemoveObserver(sObserver, "xpcom-will-shutdown");
     sObserver = nullptr;
   }
+}
+
+void SetProfileRefreshSource(const nsACString& aSourceProfilePath) {
+  StaticMutexAutoLock lock(sStateMutex);
+  if (sRefreshSrcHandle) {
+    (void)keystore_close(sRefreshSrcHandle);
+    sRefreshSrcHandle = nullptr;
+  }
+  sRefreshSrcPath = aSourceProfilePath;
 }
 
 bool IsBootstrapDatabasePath(const nsACString& aPath) {
@@ -684,16 +662,16 @@ nsresult GetEncryptionKey(const nsACString& aDatabasePath, OpenIntent aIntent,
     if (rv == NS_ERROR_NOT_AVAILABLE) {
       // A Profile Refresh may have copied this already-encrypted
       // database from a source profile whose DEK is not yet in this
-      // profile's keystore. If the migrator left a refresh-source
-      // marker, transfer this database's DEK from the source keystore
-      // (re-wrapped under our own KEK); the imported key is the source's
-      // real DEK, so the copied ciphertext stays readable. This must run
-      // BEFORE minting: in a refresh the copied database is first opened
+      // profile's keystore. If a refresh is in progress (see
+      // SetProfileRefreshSource), transfer this database's DEK from the source
+      // keystore (re-wrapped under our own KEK); the imported key is the
+      // source's real DEK, so the copied ciphertext stays readable. This must
+      // run BEFORE minting: in a refresh the copied database is first opened
       // with CreateIfNew (the migrator's file copy lands afterwards), so
       // a missing DEK is not a cue to mint a fresh one -- that would
       // re-key the copied contents into garbage. Mint below only when
       // there is no refresh source to recover.
-      rv = TransferRefreshedDekLocked(profileDir, collection, dek);
+      rv = TransferRefreshedDekLocked(collection, dek);
     }
     if (rv == NS_ERROR_NOT_AVAILABLE && aIntent == OpenIntent::CreateIfNew) {
       if (sMarkerWriteFailed) {
