@@ -139,6 +139,7 @@ const SHORT_DESC_L10N_IDS = {
   corruptedContentErrorv2: "neterror-short-desc-corrupted-content",
   inadequateSecurityError: "neterror-short-desc-inadequate-security",
   blockedByPolicy: "fp-neterror-blocked-by-policy-intro",
+  blockedByPolicyEnterprise: "fp-neterror-blocked-by-policy-intro",
   blockedByCOOP: "neterror-short-desc-coop-coep",
   blockedByCOEP: "neterror-short-desc-coop-coep",
   // TODO(Bug 2089542): Update strings
