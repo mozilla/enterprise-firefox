@@ -2,8 +2,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-import ipaddr
+import ipaddress
 import socket
+import json
 import hmac
 import hashlib
 import passlib.utils  # for saslprep
@@ -11,12 +12,10 @@ import copy
 import random
 import operator
 import os
-import platform
 import six
 import string
 import time
 from functools import reduce
-from string import Template
 from twisted.internet import reactor, protocol
 from twisted.internet.error import CannotListenError
 from twisted.internet.task import LoopingCall
@@ -64,7 +63,6 @@ STUN_PORT = 3478
 STUNS_PORT = 5349
 
 TURN_REDIRECT_PORT = 3479
-TURNS_REDIRECT_PORT = 5350
 TURN_WRONG_RELAYED_ADDR_PORT = 3480
 
 
@@ -302,7 +300,7 @@ class StunMessage(object):
         return (self.cookie >> 16) ^ port
 
     def add_xor_address(self, addr_port, attr_type):
-        ip_address = ipaddr.IPAddress(addr_port.host)
+        ip_address = ipaddress.ip_address(addr_port.host)
         version = STUN_IPV6 if ip_address.version == 6 else STUN_IPV4
         xaddr = self.get_xaddr(int(ip_address), version)
         xport = self.get_xport(addr_port.port)
@@ -323,18 +321,20 @@ class StunMessage(object):
             return None
 
         padding, family, xport, xaddr = unpack(addr_attr.data, self.__v4addr_fmt)
-        addr_ctor = IPv4Address
+        port = self.get_xport(xport)
+
         if family == STUN_IPV6:
+            # Unpack again to get the full address
             padding, family, xport, xaddr = unpack(addr_attr.data, self.__v6addr_fmt)
-            addr_ctor = IPv6Address
         elif family != STUN_IPV4:
             raise ValueError("Invalid family: {}".format(family))
 
-        return addr_ctor(
-            "UDP",
-            str(ipaddr.IPAddress(self.get_xaddr(xaddr, family))),
-            self.get_xport(xport),
-        )
+        addr = self.get_xaddr(xaddr, family)
+
+        if family == STUN_IPV6:
+            return IPv6Address("UDP", str(ipaddress.IPv6Address(addr)), port)
+        else:
+            return IPv4Address("UDP", str(ipaddress.IPv4Address(addr)), port)
 
     def add_nonce(self, nonce):
         self.attributes.append(StunAttribute(NONCE, bytearray(nonce, "utf-8")))
@@ -375,7 +375,7 @@ class StunMessage(object):
         self.find(MESSAGE_INTEGRITY).data = digest
 
     def add_alternate_server(self, host, port):
-        address = ipaddr.IPAddress(host)
+        address = ipaddress.ip_address(host)
         version = STUN_IPV6 if address.version == 6 else STUN_IPV4
         self.add_address(int(address), version, port, ALTERNATE_SERVER)
 
@@ -395,7 +395,9 @@ class Allocation(protocol.DatagramProtocol):
         self.allocator_address = allocator_address
         self.username = username
         self.expiry = time.time()
-        self.port = reactor.listenUDP(0, self, interface=v4_address)
+        self.port = reactor.listenUDP(
+            0, self, interface=other_transport_handler.transport.getHost().host
+        )
 
     def datagramReceived(self, data, address):
         host = address[0]
@@ -528,7 +530,11 @@ class StunHandler(object):
 
             allocate_response.add_message_integrity(turn_user, turn_realm, turn_pass)
             allocations[self.get_allocation_tuple()] = allocation
-            print("Allocation created for {}".format(self.get_allocation_tuple()))
+            print(
+                "Allocation created for {}, allocation is {}".format(
+                    self.get_allocation_tuple(), self.get_relayed_address(allocation)
+                )
+            )
         return allocate_response
 
     def handle_refresh(self, request):
@@ -605,6 +611,11 @@ class StunHandler(object):
                     request, 400, "Missing XOR-PEER-ADDRESS on permission request"
                 )
 
+            print(
+                "Permission for {} to send to {} created".format(
+                    peer_address, self.get_relayed_address(allocation)
+                )
+            )
             permission_response.add_message_integrity(turn_user, turn_realm, turn_pass)
             allocation.permissions.add(peer_address.host)
 
@@ -872,12 +883,9 @@ class TcpStunWrongRelayedAddrHandler(TcpStunHandlerBase):
         return StunWrongRelayedAddrHandler(self)
 
 
-def get_default_route(family):
-    dummy_socket = socket.socket(family, socket.SOCK_DGRAM)
-    if family is socket.AF_INET:
-        dummy_socket.connect(("8.8.8.8", 53))
-    else:
-        dummy_socket.connect(("2001:4860:4860::8888", 53))
+def get_default_route():
+    dummy_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    dummy_socket.connect(("8.8.8.8", 53))
 
     default_route = dummy_socket.getsockname()[0]
     dummy_socket.close()
@@ -888,11 +896,7 @@ turn_user = "foo"
 turn_pass = "bar"
 turn_realm = "mozilla.invalid"
 allocations = {}
-v4_address = get_default_route(socket.AF_INET)
-try:
-    v6_address = get_default_route(socket.AF_INET6)
-except:
-    v6_address = ""
+real_addr_v4 = get_default_route()
 
 
 def can_bind(interface):
@@ -1049,19 +1053,13 @@ def create_self_signed_cert(name):
 if __name__ == "__main__":
     random.seed()
 
-    if platform.system() == "Windows":
-        # Windows is finicky about allowing real interfaces to talk to loopback.
-        interface_4 = v4_address
-        interface_6 = v6_address
-        hostname = socket.gethostname()
-    else:
-        # Our linux builders do not have a hostname that resolves to the real
-        # interface.
-        interface_4 = "127.0.0.1"
-        interface_6 = "::1"
-        hostname = "localhost"
+    loopback_4 = "127.0.0.1"
+    loopback_6 = "::1"
+    hostname = "localhost"
 
-    interfaces = [interface_4, interface_6] if can_bind(interface_6) else [interface_4]
+    interfaces = [loopback_4, real_addr_v4]
+    if can_bind(loopback_6):
+        interfaces.append(loopback_6)
 
     stun_port = listen_all(
         STUN_PORT,
@@ -1083,7 +1081,6 @@ if __name__ == "__main__":
             TcpStunWrongRelayedAddrHandlerFactory,
         ),
     )
-    turns_redirect_port = TURNS_REDIRECT_PORT
 
     try:
         from twisted.internet import ssl
@@ -1099,16 +1096,6 @@ if __name__ == "__main__":
             tls_listeners(interfaces, TcpStunHandlerFactory, tls_context_factory),
         )
 
-        if interface_6 in interfaces:
-            turns_redirect_port = listen_all(
-                TURNS_REDIRECT_PORT,
-                tls_listeners(
-                    [interface_6],
-                    lambda: TcpStunRedirectHandlerFactory(stuns_port),
-                    tls_context_factory,
-                ),
-            )
-
         f = open(CERT_FILE, "r")
         lines = f.readlines()
         lines.pop(0)  # Remove BEGIN CERTIFICATE
@@ -1116,42 +1103,41 @@ if __name__ == "__main__":
         # pylint --py3k: W1636 W1649
         lines = list(map(str.strip, lines))
         certbase64 = "".join(lines)  # pylint --py3k: W1649
-
-        turns_url = ', "turns:%s%s"' % (
-            hostname,
-            url_port(stuns_port, STUNS_PORT),
-        )
-        cert_prop = ', "turns_port":"%d", "cert":"%s"' % (stuns_port, certbase64)
+        turns_url = f"turns:{hostname}{url_port(stuns_port, STUNS_PORT)}"
     except:
-        turns_url = ""
-        cert_prop = ""
+        stuns_port = None
+        turns_url = None
+        certbase64 = None
         pass
 
     allocation_pruner = LoopingCall(prune_allocations)
     allocation_pruner.start(1)
 
-    template = Template(
-        '[\
-{"urls":["stun:$hostname$stun_port"]}, \
-{"username":"$user","credential":"$pwd", \
-"urls": ["turn:$hostname$stun_port", "turn:$hostname$stun_port?transport=tcp" $turns_url], \
-"turn_redirect_port":"$TURN_REDIRECT_PORT","turns_redirect_port":"$TURNS_REDIRECT_PORT", \
-"turn_wrong_relayed_addr_port":"$TURN_WRONG_RELAYED_ADDR_PORT" \
-$cert_prop}]'  # Hack to make it easier to override cert checks
-    )
+    stun_port_string = url_port(stun_port, STUN_PORT)
+    turn_urls_array = [
+        f"turn:{hostname}{stun_port_string}",
+        f"turn:{hostname}{stun_port_string}?transport=tcp",
+    ]
+    if turns_url:
+        turn_urls_array.append(turns_url)
 
-    print(
-        template.substitute(
-            user=turn_user,
-            pwd=turn_pass,
-            hostname=hostname,
-            turns_url=turns_url,
-            cert_prop=cert_prop,
-            stun_port=url_port(stun_port, STUN_PORT),
-            TURN_REDIRECT_PORT=turn_redirect_port,
-            TURNS_REDIRECT_PORT=turns_redirect_port,
-            TURN_WRONG_RELAYED_ADDR_PORT=turn_wrong_relayed_addr_port,
-        )
-    )
+    ice_servers_array = [
+        # STUN
+        {"urls": [f"stun:{hostname}{stun_port_string}"]},
+        # TURN
+        {
+            "username": f"{turn_user}",
+            "credential": f"{turn_pass}",
+            "urls": turn_urls_array,
+            # Non-standard props
+            "turn_redirect_port": turn_redirect_port,
+            "turn_wrong_relayed_addr_port": turn_wrong_relayed_addr_port,
+            "cert": certbase64,
+            "turns_port": stuns_port,
+            # Allows some testing with real V4 addresses
+            "real_addr_v4": real_addr_v4,
+        },
+    ]
 
+    print(json.dumps(ice_servers_array))
     reactor.run()

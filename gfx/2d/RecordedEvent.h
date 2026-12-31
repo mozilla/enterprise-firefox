@@ -12,7 +12,9 @@
 #include <unordered_map>
 
 #include "RecordingTypes.h"
+#include "mozilla/Casting.h"
 #include "mozilla/PodOperations.h"
+#include "mozilla/gfx/Matrix.h"
 #include "mozilla/gfx/Point.h"
 #include "mozilla/gfx/Types.h"
 #include "mozilla/ipc/ByteBuf.h"
@@ -27,10 +29,10 @@ const uint32_t kMagicInt = 0xc001feed;
 // loss of backwards compatibility. Old streams will not work in a player
 // using a newer major revision. And new streams will not work in a player
 // using an older major revision.
-const uint16_t kMajorRevision = 10;
+const uint16_t kMajorRevision = 11;
 // A change in minor revision means additions of new events. New streams will
 // not play in older players.
-const uint16_t kMinorRevision = 3;
+const uint16_t kMinorRevision = 0;
 
 struct ReferencePtr {
   ReferencePtr() : mLongPtr(0) {}
@@ -453,23 +455,142 @@ struct PatternStorageStreamFormat {
   }
 };
 
-// DrawOptions has padding, which is written as zeroes so that equal options
-// are always written as identical bytes.
+// Matrix is written as one byte, followed by only the components that are
+// needed for that kind of transform.
+template <class S>
+struct ElementStreamFormat<S, Matrix> {
+  enum class Kind : uint8_t {
+    IDENTITY,
+    TRANSLATION,
+    UNIFORM_SCALE_TRANSLATION,
+    SCALE_TRANSLATION,
+    FULL
+  };
+
+  static Kind GetKind(const Matrix& aMatrix) {
+    // Compare the bits, so that negative zeroes are kept.
+    auto same = [](Float aA, Float aB) {
+      return BitwiseCast<uint32_t>(aA) == BitwiseCast<uint32_t>(aB);
+    };
+    if (!same(aMatrix._12, 0.0f) || !same(aMatrix._21, 0.0f)) {
+      return Kind::FULL;
+    }
+    if (!same(aMatrix._11, aMatrix._22)) {
+      return Kind::SCALE_TRANSLATION;
+    }
+    if (!same(aMatrix._11, 1.0f)) {
+      return Kind::UNIFORM_SCALE_TRANSLATION;
+    }
+    if (!same(aMatrix._31, 0.0f) || !same(aMatrix._32, 0.0f)) {
+      return Kind::TRANSLATION;
+    }
+    return Kind::IDENTITY;
+  }
+
+  static void Write(S& aStream, const Matrix& aElement) {
+    const Kind kind = GetKind(aElement);
+    WriteElement(aStream, kind);
+    switch (kind) {
+      case Kind::FULL:
+        aStream.write(reinterpret_cast<const char*>(&aElement),
+                      sizeof(aElement));
+        return;
+      case Kind::SCALE_TRANSLATION:
+        WriteElement(aStream, aElement._22);
+        [[fallthrough]];
+      case Kind::UNIFORM_SCALE_TRANSLATION:
+        WriteElement(aStream, aElement._11);
+        [[fallthrough]];
+      case Kind::TRANSLATION:
+        WriteElement(aStream, aElement._31);
+        WriteElement(aStream, aElement._32);
+        return;
+      case Kind::IDENTITY:
+        return;
+    }
+  }
+
+  [[nodiscard]] static bool Read(S& aStream, Matrix& aElement) {
+    uint8_t kind = 0;
+    if (!ElementStreamFormat<S, uint8_t>::Read(aStream, kind)) {
+      return false;
+    }
+    Matrix matrix;
+    switch (Kind(kind)) {
+      case Kind::FULL:
+        if (!aStream.read(reinterpret_cast<char*>(&matrix), sizeof(matrix))) {
+          return false;
+        }
+        break;
+      case Kind::SCALE_TRANSLATION:
+        if (!ElementStreamFormat<S, Float>::Read(aStream, matrix._22)) {
+          return false;
+        }
+        [[fallthrough]];
+      case Kind::UNIFORM_SCALE_TRANSLATION:
+        if (!ElementStreamFormat<S, Float>::Read(aStream, matrix._11)) {
+          return false;
+        }
+        if (Kind(kind) == Kind::UNIFORM_SCALE_TRANSLATION) {
+          matrix._22 = matrix._11;
+        }
+        [[fallthrough]];
+      case Kind::TRANSLATION:
+        if (!ElementStreamFormat<S, Float>::Read(aStream, matrix._31) ||
+            !ElementStreamFormat<S, Float>::Read(aStream, matrix._32)) {
+          return false;
+        }
+        break;
+      case Kind::IDENTITY:
+        break;
+      default:
+        aStream.SetIsBad();
+        return false;
+    }
+    aElement = matrix;
+    return true;
+  }
+};
+
+// DrawOptions is written as one byte, followed by the alpha if it isn't 1.
 template <class S>
 struct ElementStreamFormat<S, DrawOptions> {
+  static constexpr uint8_t kCompositionOpMask = 0x1f;
+  static constexpr uint8_t kAntialiasModeShift = 5;
+  static constexpr uint8_t kAntialiasModeMask = 0x3;
+  static constexpr uint8_t kHasAlpha = 0x80;
+  static_assert(uint8_t(CompositionOp::OP_COUNT) <= kCompositionOpMask);
+  static_assert(uint8_t(AntialiasMode::DEFAULT) <= kAntialiasModeMask);
+
   static void Write(S& aStream, const DrawOptions& aElement) {
-    char bytes[sizeof(DrawOptions)] = {};
-    memcpy(bytes + offsetof(DrawOptions, mAlpha), &aElement.mAlpha,
-           sizeof(aElement.mAlpha));
-    memcpy(bytes + offsetof(DrawOptions, mCompositionOp),
-           &aElement.mCompositionOp, sizeof(aElement.mCompositionOp));
-    memcpy(bytes + offsetof(DrawOptions, mAntialiasMode),
-           &aElement.mAntialiasMode, sizeof(aElement.mAntialiasMode));
-    aStream.write(bytes, sizeof(bytes));
+    MOZ_ASSERT(uint8_t(aElement.mCompositionOp) <= kCompositionOpMask);
+    MOZ_ASSERT(uint8_t(aElement.mAntialiasMode) <= kAntialiasModeMask);
+    const bool hasAlpha = aElement.mAlpha != 1.0f;
+    const uint8_t packed =
+        uint8_t((uint8_t(aElement.mCompositionOp) & kCompositionOpMask) |
+                (uint8_t(aElement.mAntialiasMode) & kAntialiasModeMask)
+                    << kAntialiasModeShift |
+                (hasAlpha ? kHasAlpha : 0));
+    WriteElement(aStream, packed);
+    if (hasAlpha) {
+      WriteElement(aStream, aElement.mAlpha);
+    }
   }
 
   [[nodiscard]] static bool Read(S& aStream, DrawOptions& aElement) {
-    return aStream.read(reinterpret_cast<char*>(&aElement), sizeof(aElement));
+    uint8_t packed = 0;
+    if (!ElementStreamFormat<S, uint8_t>::Read(aStream, packed)) {
+      return false;
+    }
+    Float alpha = 1.0f;
+    if ((packed & kHasAlpha) &&
+        !ElementStreamFormat<S, Float>::Read(aStream, alpha)) {
+      return false;
+    }
+    aElement = DrawOptions(
+        alpha, CompositionOp(packed & kCompositionOpMask),
+        AntialiasMode((packed >> kAntialiasModeShift) & kAntialiasModeMask));
+    return true;
   }
 };
 

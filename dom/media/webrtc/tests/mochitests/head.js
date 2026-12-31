@@ -423,6 +423,7 @@ function setupEnvironment() {
       ["media.peerconnection.nat_simulator.redirect_address", ""],
       ["media.peerconnection.nat_simulator.redirect_targets", ""],
       ["media.peerconnection.treat_warnings_as_errors", true],
+      ["media.peerconnection.ice.loopback", true],
     ],
   };
 
@@ -435,22 +436,15 @@ function setupEnvironment() {
     );
   }
 
-  const abi = SpecialPowers.XPCOMABI;
-  const os = SpecialPowers.OS;
-  dump(`OS: ${os}, ABI: ${abi}\n`);
-  if (os === "Darwin" && abi.includes("aarch64")) {
-    // TODO: Is there a way to detect whether we're in CI or not?
-    dump("Disabling webrtc mDNS\n");
-    defaultMochitestPrefs.set.push([
-      "media.peerconnection.ice.obfuscate_host_addresses",
-      false,
-    ]);
-  } else {
-    defaultMochitestPrefs.set.push([
-      "media.peerconnection.ice.obfuscate_host_addresses",
-      true,
-    ]);
-  }
+  // TODO: mDNS is pretty busted, see
+  // https://bugzilla.mozilla.org/show_bug.cgi?id=2041035
+  dump("Disabling webrtc mDNS\n");
+  defaultMochitestPrefs.set.push([
+    "media.peerconnection.ice.obfuscate_host_addresses",
+    false,
+  ]);
+
+  dump(`OS: ${SpecialPowers.OS}, ABI: ${SpecialPowers.XPCOMABI}\n`);
 
   // Platform codec prefs should be matched because fake H.264 GMP codec doesn't
   // produce/consume real bitstreams. [TODO] remove after bug 1509012 is fixed.
@@ -943,37 +937,6 @@ const collectMemoryUsage = async path => {
     )
   );
   return { usage, reportCount };
-};
-
-// Some DNS helper functions
-const dnsLookup = async hostname => {
-  // Convenience API for various networking related stuff. _Almost_ convenient
-  // enough.
-  const neckoDashboard = SpecialPowers.Cc[
-    "@mozilla.org/network/dashboard;1"
-  ].getService(Ci.nsIDashboard);
-
-  const results = await new Promise(r => {
-    neckoDashboard.requestDNSLookup(hostname, results => {
-      r(SpecialPowers.wrap(results));
-    });
-  });
-
-  // |address| is an array-like dictionary (ie; keys are all integers).
-  // We convert to an array to make it less unwieldy.
-  const addresses = [...results.address];
-  info(`DNS results for ${hostname}: ${JSON.stringify(addresses)}`);
-  return addresses;
-};
-
-const dnsLookupV4 = async hostname => {
-  const addresses = await dnsLookup(hostname);
-  return addresses.filter(address => !address.includes(":"));
-};
-
-const dnsLookupV6 = async hostname => {
-  const addresses = await dnsLookup(hostname);
-  return addresses.filter(address => address.includes(":"));
 };
 
 const getTurnHostname = turnUrl => {

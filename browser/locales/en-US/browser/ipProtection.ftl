@@ -88,6 +88,12 @@ ipprotection-holiday-promo-offramp-title = Unlimited VPN data ends January 31
 #   $maxUsage (number) - The maximum amount of data a user can use in a month (in GB)
 ipprotection-holiday-promo-offramp-description = On public Wi-Fi or shopping? Use VPN to help keep your browsing private. Your { $maxUsage } GB monthly limit returns February 1.
 
+# Variables
+#   $maxUsage (number) - The maximum amount of data a user can use in a month (in GB)
+ipprotection-holiday-promo-offramp-confirmation-title = Built-in VPN is back to { $maxUsage } GB as of February 1
+# "On public Wi-Fi or shopping?" is short for "Are you on public Wi-Fi or shopping online?".
+ipprotection-holiday-promo-offramp-confirmation-description = On public Wi-Fi or shopping? Use VPN to help keep your browsing private.
+
 ## Panel
 
 # Also used for the callout shown in private browsing
@@ -139,8 +145,8 @@ ip-protection-auto-on-promo =
   .heading = Turn on VPN automatically?
   .message = VPN will turn on each time you start up { -brand-short-name }.
 ip-protection-auto-on-promo-button = Use this setting
-ip-protection-auto-on-promo-success =
-  .heading = Saved. VPN will turn on whenever you start { -brand-short-name }
+ip-protection-auto-on-promo-success-1 =
+  .heading = Saved. VPN will turn on whenever you start { -brand-short-name }.
   .message = Change this anytime in settings.
 
 ## Auto-on at browser launch in about:settings

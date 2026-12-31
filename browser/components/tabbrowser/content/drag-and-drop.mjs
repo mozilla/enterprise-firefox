@@ -1453,6 +1453,8 @@ export class TabDragAndDrop {
           this.#dndPanel = document.createXULElement("panel");
           this.#dndPanel.className = "dragfeedback-tab";
           this.#dndPanel.setAttribute("type", "drag");
+          // Keep the drag feedback out of the popup rollup chain.
+          this.#dndPanel.setAttribute("noautohide", "true");
           let wrapper = /** @type {HTMLDivElement} */ (
             document.createElementNS("http://www.w3.org/1999/xhtml", "div")
           );
@@ -1696,6 +1698,25 @@ export class TabDragAndDrop {
         ).x
       : 0;
 
+    if (
+      !isPinned &&
+      this._tabbrowserTabs.arrowScrollbox.hasAttribute("overflowing")
+    ) {
+      // The dragged element is taken out of the layout below, and the tabs of
+      // a group that is about to collapse shrink to nothing. Letting the
+      // scrolled content shrink along with them would clamp the scroll
+      // position, and could even stop the tab strip from overflowing, either
+      // of which shifts the items that stay put. Reserve the space up front, as
+      // measuring it flushes layout.
+      let missingSpace = this.#marginBoxExtent(tabStripItemElement);
+      if (expandGroupOnDrop) {
+        for (let groupItem of tab.group.tabsAndSplitViews) {
+          missingSpace += this.#marginBoxExtent(groupItem);
+        }
+      }
+      this.#reserveSpaceInScrolledContent(periphery, missingSpace);
+    }
+
     for (let movingTab of movingTabs) {
       movingTab = elementToMove(movingTab);
       movingTab.style.width = rect.width + "px";
@@ -1728,22 +1749,6 @@ export class TabDragAndDrop {
     }
 
     if (
-      !isPinned &&
-      this._tabbrowserTabs.arrowScrollbox.hasAttribute("overflowing")
-    ) {
-      // The dragged element is taken out of the layout below, and the tabs of
-      // a group that is about to collapse shrink to nothing. Letting the
-      // scrolled content shrink along with them would clamp the scroll
-      // position, and could even stop the tab strip from overflowing, either
-      // of which shifts the items that stay put.
-      let missingSpace = this.#marginBoxExtent(tabStripItemElement);
-      if (expandGroupOnDrop) {
-        for (let groupItem of tab.group.tabsAndSplitViews) {
-          missingSpace += this.#marginBoxExtent(groupItem);
-        }
-      }
-      this.#reserveSpaceInScrolledContent(periphery, missingSpace);
-    } else if (
       isPinned &&
       this._tabbrowserTabs.pinnedTabsContainer.hasAttribute("overflowing")
     ) {

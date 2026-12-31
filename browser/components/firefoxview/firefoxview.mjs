@@ -138,7 +138,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   updateSyncVisibility();
 
   if (Cu.isInAutomation) {
-    Services.obs.notifyObservers(null, "firefoxview-entered");
+    Services.obs.notifyObservers(window, "firefoxview-entered");
   }
 });
 
@@ -148,7 +148,7 @@ document.addEventListener("visibilitychange", () => {
     if (Cu.isInAutomation) {
       // allow all the component visibilitychange handlers to execute before notifying
       requestAnimationFrame(() => {
-        Services.obs.notifyObservers(null, "firefoxview-entered");
+        Services.obs.notifyObservers(window, "firefoxview-entered");
       });
     }
   }
