@@ -14,6 +14,7 @@ kind-dependencies:
     - release-balrog-scheduling
     - release-bouncer-aliases
     - release-version-bump
+    - enterprise-oci-tag
 
 task-defaults:
     description: mark release as shipped in Ship-It
@@ -76,6 +77,34 @@ tasks:
                 slackText: |-
                     Fenix/Focus/Klar {version} are live and rolled out at 25%.
                     - <https://www.firefox.com/firefox/android/{version}/releasenotes/|Android {version} Release Notes>
+        task-context:
+            substitution-fields:
+                - extra.notify.slackText
+
+    firefox-enterprise:
+        name: release-firefox-enterprise_mark_as_shipped
+        shipping-product: firefox-enterprise
+        # Depends on every enterprise-oci-tag task (one per console) through
+        # release_deps, so the release is only marked as shipped in Ship-It
+        # once all OCI images have been tagged.
+        scopes:
+            by-release-level:
+                production:
+                    - "{scope-prefix}:ship-it:server:production"
+                    - "{scope-prefix}:ship-it:action:mark-as-shipped"
+                    - queue:route:notify.slack-channel.C0B01QK6RHC.on-completed
+                staging:
+                    - "{scope-prefix}:ship-it:server:staging"
+                    - "{scope-prefix}:ship-it:action:mark-as-shipped"
+        routes:
+            by-release-level:
+                production:
+                    - notify.slack-channel.C0B01QK6RHC.on-completed
+                staging: []
+        extra:
+            notify:
+                slackText: |-
+                    Firefox Enterprise {version} is live.
         task-context:
             substitution-fields:
                 - extra.notify.slackText
