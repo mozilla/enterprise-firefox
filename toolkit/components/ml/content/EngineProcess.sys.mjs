@@ -272,6 +272,10 @@ export const FEATURES = {
   "widget-generation": {
     engineId: "smart-openai",
   },
+  // see browser/components/aiwindow/ui/modules/SmartActionsSuggestions.sys.mjs
+  "smart-actions": {
+    engineId: "smart-openai",
+  },
   // see dom/media/webspeech/recognition/SpeechRecognition.cpp
   "speech-recognition": {
     engineId: "parakeet-gguf",
@@ -1085,6 +1089,7 @@ export class PipelineOptions {
     "timeoutMS",
     "serviceType",
     "purpose",
+    "maxRetries",
   ]);
 
   /**

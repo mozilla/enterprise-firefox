@@ -567,6 +567,22 @@ export const FeatureManifest: {
                 };
                 description: string;
             };
+            semanticHistoryDistanceThresholdMax: {
+                type: string;
+                setPref: {
+                    branch: string;
+                    pref: string;
+                };
+                description: string;
+            };
+            semanticHistoryDistanceThresholdPerChar: {
+                type: string;
+                setPref: {
+                    branch: string;
+                    pref: string;
+                };
+                description: string;
+            };
             semanticHistorySmartwindowDistanceThreshold: {
                 type: string;
                 setPref: {
@@ -7009,6 +7025,14 @@ export const FeatureManifest: {
                 description: string;
             };
             aiTabMenus: {
+                type: string;
+                setPref: {
+                    branch: string;
+                    pref: string;
+                };
+                description: string;
+            };
+            smartFormFillEnableInClassic: {
                 type: string;
                 setPref: {
                     branch: string;

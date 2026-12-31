@@ -100,3 +100,6 @@ tags = "remote-settings"
 ["browser_trigger_nimbusUpdate.js"]
 skip-if = ["enterprise"] # Nimbus studies are disabled on Firefox Enterprise
 tags = "remote-settings"
+
+["browser_trigger_pageKindRead.js"]
+support-files = ["page_kind.sjs"]
