@@ -332,6 +332,34 @@ add_task(async function test_builtin_fixed_prefs_are_set_and_locked() {
   }
 });
 
+add_task(async function test_keep_blocked_data_for_same_page() {
+  if (!AppConstants.MOZ_ENTERPRISE) {
+    ok(true, "The pref only exists in Enterprise builds");
+    return;
+  }
+
+  for (let [InterceptionPoints, expected] of [
+    [{ ClipboardCopy: { KeepBlockedDataForSamePage: false } }, false],
+    [{ ClipboardCopy: { KeepBlockedDataForSamePage: true } }, true],
+    [{ ClipboardCopy: {} }, true],
+    [{}, true],
+  ]) {
+    await setupPolicyEngineWithJson({
+      policies: {
+        DataLossPrevention: {
+          Rules: [dlpRule("a-rule", ["TextPaste"])],
+          InterceptionPoints,
+        },
+      },
+    });
+
+    checkLockedPref(
+      `${CA_PREFIX}interception_point.clipboard_copy.keep_blocked_data_for_same_site_and_tab`,
+      expected
+    );
+  }
+});
+
 // External-agent-only prefs must be released when the built-in engine wins, so
 // its connection settings cannot linger in a profile the agent no longer serves.
 add_task(async function test_external_only_prefs_released_for_builtin() {
