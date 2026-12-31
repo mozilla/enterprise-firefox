@@ -53,6 +53,7 @@ default_optimizations = (
     {"reprocess-symbols": None},
     # optimization strategy for mozlint tests
     {"skip-unless-mozlint": voluptuous.Any(str, [str])},
+    {"skip-unless-mozlint-or-if-changed": [voluptuous.Any(str, [str])]},
     # optimization strategy for sphinx-js documentation
     {"skip-unless-sphinx-js": None},
 )
@@ -97,6 +98,7 @@ class OptimizationSchema(Schema, forbid_unknown_fields=False, kw_only=True):
     reprocess_symbols: Optional[None] = None
     # optimization strategy for mozlint tests
     skip_unless_mozlint: Optional[Union[str, list[str]]] = None
+    skip_unless_mozlint_or_if_changed: Optional[list[Union[str, list[str]]]] = None
     # optimization strategy for sphinx-js documentation
     skip_unless_sphinx_js: Optional[None] = None
 

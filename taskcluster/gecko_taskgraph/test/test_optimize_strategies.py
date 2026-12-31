@@ -4,6 +4,7 @@
 
 import json
 import math
+import os
 from collections import defaultdict
 from datetime import datetime
 from time import mktime
@@ -1819,6 +1820,45 @@ def test_mozlint_should_remove_task2(
 
     result = opt.should_remove_task(default_tasks[0], params, "")
     assert result == expected
+
+
+@pytest.mark.parametrize(
+    "files_changed,expected",
+    [
+        pytest.param(["browser/base/content/browser.js"], True, id="no strings"),
+        pytest.param(
+            ["browser/locales/en-US/browser/browser.ftl"], False, id="strings"
+        ),
+        pytest.param(
+            [
+                "browser/locales/en-US/browser/browser.ftl",
+                "browser/locales/l10n-changesets.json",
+            ],
+            True,
+            id="daily merge",
+        ),
+        pytest.param(
+            ["browser/locales/en-US/browser/browser.ftl", "config/milestone.txt"],
+            True,
+            id="promotion",
+        ),
+        pytest.param(
+            ["tools/lint/enterprise-l10n.yml", "config/milestone.txt"],
+            True,
+            id="linter changed in promotion",
+        ),
+    ],
+)
+def test_skip_unless_mozlint_or_if_changed(params, files_changed, expected):
+    kind_dir = os.path.join(GECKO, "taskcluster", "kinds", "source-test")
+    job = load_yaml(kind_dir, "mozlint-enterprise.yml")["l10n"]
+    ((name, args),) = job["optimization"].items()
+    label = default_tasks[0].label
+    graph = TaskGraph({label: default_tasks[0]}, Graph({label}, set()))
+    params["files_changed"] = files_changed
+
+    removed = registry[name].should_remove_tasks(graph, [label], params, {label: args})
+    assert (label in removed) == expected
 
 
 def test_skip_unless_missing(monkeypatch, responses, params):

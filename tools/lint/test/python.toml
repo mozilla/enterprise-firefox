@@ -28,6 +28,8 @@ skip-if = [
 
 ["test_condprof_addons.py"]
 
+["test_enterprise_l10n.py"]
+
 ["test_eslint.py"]
 skip-if = ["os == 'win'"]  # busts the tree for subsequent tasks on the same worker (bug 1708591)
 # Setup conflicts with stylelint setup so this should run sequentially.

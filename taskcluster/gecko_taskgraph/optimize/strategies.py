@@ -10,7 +10,7 @@ import logging
 import mozpack.path as mozpath
 from mozbuild.base import MozbuildObject
 from taskgraph.optimize.base import OptimizationStrategy, register_strategy
-from taskgraph.optimize.strategies import IndexSearch
+from taskgraph.optimize.strategies import IndexSearch, SkipUnlessChanged
 from taskgraph.util.parameterization import resolve_timestamps
 
 from gecko_taskgraph.optimize.mozlint import SkipUnlessMozlint
@@ -76,6 +76,14 @@ class SkipUnlessHasRelevantTests(OptimizationStrategy):
 
 
 register_strategy("skip-unless-mozlint", args=("tools/lint",))(SkipUnlessMozlint)
+
+
+@register_strategy("skip-if-changed")
+class SkipIfChanged(SkipUnlessChanged):
+    """Skips a task if any file matching the given patterns changed."""
+
+    def should_remove_task(self, task, params, file_patterns):
+        return self.check(params["files_changed"], file_patterns)
 
 
 @register_strategy("skip-unless-missing")

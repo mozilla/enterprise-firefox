@@ -62,6 +62,11 @@ register_strategy(
     args=("skip-unless-missing", "skip-unless-changed"),
     kwargs={"split_args": lambda args, _: (args[0], args[1])},
 )(All)
+register_strategy(
+    "skip-unless-mozlint-or-if-changed",
+    args=("skip-unless-mozlint", "skip-if-changed"),
+    kwargs={"split_args": lambda args, _: (args[0], args[1])},
+)(Any)
 
 # Pass-through aliases through which performance tasks are optimized, so
 # their cadence can be overridden (e.g. by the perf batching shadow
