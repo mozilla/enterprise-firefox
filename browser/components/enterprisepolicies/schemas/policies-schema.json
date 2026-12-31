@@ -4574,7 +4574,14 @@
         }
       ],
       "patternProperties": {
-        "^(?!Add$|Delete$).*$": { "type": "string" }
+        "^(?!Add$|Delete$).*$": {
+          "type": "string",
+          "x-compatibility": {
+            "firefox_enterprise": {
+              "version_added": false
+            }
+          }
+        }
       },
       "properties": {
         "Add": {
