@@ -19,7 +19,7 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     },
     "en-GB": {
         "pin": false,
@@ -41,7 +41,7 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     },
     "es-ES": {
         "pin": false,
@@ -63,7 +63,7 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     },
     "fr": {
         "pin": false,
@@ -85,7 +85,7 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     },
     "it": {
         "pin": false,
@@ -107,7 +107,7 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     },
     "nl": {
         "pin": false,
@@ -129,6 +129,6 @@
             "win64-aarch64-devedition",
             "win64-devedition"
         ],
-        "revision": "54e78e1b8b00ea8ad2ae65a1273a5c0601994663"
+        "revision": "639a032d0a4d03ed0dd61fc9ec6dd334a705c43d"
     }
 }
